@@ -8,15 +8,15 @@
 
 **Known.** `AcDb:Header` begins with the 16-byte sentinel `CF 7B 1F 23 FD DE 38 A9 5F 7C 68 B8 4E 6D 33 5F` and a 4-byte section length, followed by an additional 4-byte field when `(AC1024+ && maint_version > 3) || AC1032`. In `AC1021` through `AC1032`, strings and handles occupy trailing streams positioned from `header_bits` (`160` or `192`) plus `bitsize`. From `AC1018` onward, `CECOLOR` stores its color method in bits `24..32` of `rgb` (`0xC0` ByLayer, `0xC1` ByBlock, `0xC2` RGB, `0xC3` ACI). `MEASUREMENT` lives in `AcDb:Template` after a length-prefixed description (`u16` ASCII bytes through `AC1018`, UTF-16LE code units from `AC1021`).
 
-**Need.** Confirm corner-case header flags, trailing sentinel/CRC-16 checks, and unconsumed header handle bits on minimal `AC1012` through `AC1032` drawings differing only in `INSUNITS` and `MEASUREMENT`, and verify color-name handling inside `AcDb:Header` when `CECOLOR` carries book names.
+**Need.** Confirm corner-case header flags and unconsumed header handle bits on minimal `AC1012` through `AC1032` drawings differing only in `INSUNITS` and `MEASUREMENT`, and verify color-name handling inside `AcDb:Header` when `CECOLOR` carries book names.
 
 ### DW-5276A. Object map (`AcDb:Handles`) and `AcDb:AcDbObjects` entity decoding
 
 **Question.** How are modular-char delta entries in `AcDb:Handles` resolved to byte offsets in `AcDb:AcDbObjects`, and which rare flags or trailing bits vary across `AC1012` through `AC1032`?
 
-**Known.** `AcDb:Handles` stores CRC-16-protected (`0xC0C1` seed) pages of `(handle_delta: UMC, offset_delta: MC)` pairs, with second-header fallback locator `2` on `AC1012` through `AC1015`. Each record in `AcDb:AcDbObjects` carries a modular-short size, optional `UMC` handle-stream bit length (`AC1024+`), a version-dependent object type (`BS` through `AC1021`, `BOT` from `AC1024`), a handle, `EED`, common entity/object header, and data/string/handle sub-streams. `BLL` encodes a fixed 3-bit length followed by little-endian bytes. Duplicate handle-map offsets are deduplicated during loading so repeated entries cannot amplify memory.
+**Known.** `AcDb:Handles` stores CRC-16-protected (`0xC0C1` seed) pages of `(handle_delta: UMC, offset_delta: MC)` pairs, with second-header fallback locator `2` on `AC1012` through `AC1015`. Each record in `AcDb:AcDbObjects` carries a modular-short size, optional `UMC` handle-stream bit length (`AC1024+`), a version-dependent object type (`BS` through `AC1021`, `BOT` from `AC1024`), a handle, `EED`, common entity/object header, and data/string/handle sub-streams. `BLL` encodes a fixed 3-bit length followed by little-endian bytes. Duplicate handle-map offsets are deduplicated during loading so repeated entries cannot amplify memory. R13–R2000 `entmode == 3` entities without an explicit owner handle resolve via `BLOCK_HEADER` entity chains (`block_entity`, `endblk_entity`, `first_entity..=last_entity`) plus `POLYLINE_*`/`INSERT`/`MINSERT` child handle chains.
 
-**Need.** Verify raw lineweight code `28` (observed alongside DXF `-1`), `entmode == 3` ownership, the single trailing `0` bit on non-`HATCH`/`MPOLYGON` `AC1021` through `AC1032` entity records, and `AC1018` non-ASCII `AcDb:SummaryInfo` codepage decoding against minimal drawings saved across `AC1012` through `AC1032`.
+**Need.** Verify raw lineweight code `28` (observed alongside DXF `-1`), the single trailing `0` bit on non-`HATCH`/`MPOLYGON` `AC1021` through `AC1032` entity records, and `AC1018` non-ASCII `AcDb:SummaryInfo` codepage decoding against minimal drawings saved across `AC1012` through `AC1032`.
 
 ### DW-5276B. Embedded ACIS/ASM B-rep storage in `AcDb:AcDsPrototype_1b` and `3DSOLID`
 
@@ -94,9 +94,9 @@
 
 **Question.** What exact fields follow `mtext_type > 1` inside `AC1032` multi-line `ATTDEF` and `ATTRIB` records before `tag` and `flags`?
 
-**Known.** Single-line `ATTDEF` and `ATTRIB` records (`mtext_type == 1`) store `tag`, `field_length`, `flags`, `lock_position`, and `prompt` immediately after the `mtext_type` byte. Records with `mtext_type > 1` embed an annotative prefix (`2` flag bits, `3` `BS` values, and 29 header bits), an `MTEXT` body decoded by the shared `MTEXT` parser, and one `BS` separator before `tag` and the trailing attribute fields.
+**Known.** Single-line `ATTDEF` and `ATTRIB` records (`mtext_type == 1`) store `tag`, `field_length`, `flags`, `lock_position`, and `prompt` immediately after the `mtext_type` byte. Records with `mtext_type > 1` embed a common entity header (`entmode`, `num_reactors`, `is_xdic_missing`, `has_ds_data`, raw `BS` color, `ltype_scale`, `ltype_flags`, `material_flags`, `plotstyle_flags`, `shadow_flags`, visual-style flags, `invisible`, `linewt`, and corresponding handle entries), an `MTEXT` body decoded by the shared `MTEXT` parser, and one `BS` separator before `tag` and the trailing attribute fields.
 
-**Need.** Confirm the semantic meaning of the 29-bit annotative prefix and trailing separator on multi-line `ATTDEF`/`ATTRIB` pairs saved across `AC1032` variants.
+**Need.** Confirm whether the embedded `color.raw` `BS` or trailing `BS` separator carries extra RGB, name, or annotative flags on multi-line `ATTDEF`/`ATTRIB` pairs saved across `AC1032` variants.
 
 ### DW-5276L. Per-viewport layer property override `XRECORD` schemas
 

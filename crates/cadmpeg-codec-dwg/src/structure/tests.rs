@@ -29,7 +29,7 @@ use super::blocks::{
 use super::layers::{GroupData, LayerFilterData, LayerIndexData, SortEntsTableData};
 use super::layouts::{GeoData, ViewportData};
 use super::metadata_objs::{decode_eed_bytes, parse_xrecord};
-use super::{decode_color_fields, map_database_structure, DocumentProperties};
+use super::{map_database_structure, DocumentProperties};
 use crate::dispatch::parse_dictionary;
 
 fn test_ctx(arena: &DecodeArena) -> (DecodeContext<'_>, NativeToken) {
@@ -117,6 +117,8 @@ fn make_block_header(
             insert_handles: Vec::new(),
             block_entity: None,
             endblk_entity: None,
+            first_entity: None,
+            last_entity: None,
             insert_units: Some(4),
             explodable: Some(true),
             block_scaling: Some(0),
@@ -553,6 +555,36 @@ fn maps_blocks_nested_inserts_minsert_cycles_xrefs_dynblocks_and_attribs_validly
             0x20,
             "VIEWPORT",
             ObjectPayload::Slice(Box::new(ViewportData {
+                center: [139.7, 107.95, 0.0],
+                width: 279.4,
+                height: 215.9,
+                view_target: [0.0; 3],
+                view_dir: [0.0, 0.0, 1.0],
+                view_twist: 0.0,
+                view_size: 215.9,
+                lens_length: 50.0,
+                front_z: 0.0,
+                back_z: 0.0,
+                view_center: [139.7, 107.95],
+                status_flag: 0x8020,
+                style_sheet: String::new(),
+                render_mode: 0,
+                frozen_layers: Vec::new(),
+                clip_boundary: None,
+                named_ucs: None,
+                base_ucs: None,
+            })),
+        ),
+    )
+    .unwrap();
+    db.push_object(
+        &ctx,
+        entity_record(
+            0xA2,
+            0x11,
+            0x20,
+            "VIEWPORT",
+            ObjectPayload::Slice(Box::new(ViewportData {
                 center: [100.0, 80.0, 0.0],
                 width: 200.0,
                 height: 100.0,
@@ -567,7 +599,7 @@ fn maps_blocks_nested_inserts_minsert_cycles_xrefs_dynblocks_and_attribs_validly
                 status_flag: 0x20,
                 style_sheet: String::new(),
                 render_mode: 0,
-                frozen_layers: vec![0x21],
+                frozen_layers: vec![0x21, 0x0],
                 clip_boundary: Some(0x91),
                 named_ucs: None,
                 base_ucs: None,
@@ -675,16 +707,28 @@ fn maps_blocks_nested_inserts_minsert_cycles_xrefs_dynblocks_and_attribs_validly
         ..DocumentProperties::default()
     };
 
+    let display_only = std::collections::BTreeSet::new();
+    super::blocks::seed_product_definitions(&db, &props, &display_only, &mut ir);
+    let solid_owner = ids::block_definition_id(ObjectKey::Handle(0x30));
+    ir.model
+        .product_definitions
+        .iter_mut()
+        .find(|d| d.id == solid_owner)
+        .expect("PartA seeded")
+        .bodies
+        .push(solid_id.clone());
+
     map_database_structure(
         &ctx,
         token,
         &db,
         &props,
-        &std::collections::BTreeSet::new(),
+        &display_only,
         &mut ir,
         &mut losses,
     )
     .unwrap();
+    super::metadata_objs::bind_eed_and_dictvars(&ctx, token, &db, &mut ir, &mut losses).unwrap();
 
     // Validate neutral IR has zero error findings (root, single body owner, no cycles, valid views/layers/drawings).
     let report = validate_neutral(&ir).expect("validate_neutral succeeds");
@@ -792,7 +836,42 @@ fn maps_blocks_nested_inserts_minsert_cycles_xrefs_dynblocks_and_attribs_validly
     let size = sheet.size.expect("sheet size");
     assert!((size.width.get() - 279.4).abs() < 1e-6);
     assert!((size.height.get() - 215.9).abs() < 1e-6);
+    // Overall sheet viewport (0xA1, id 1) is skipped; model viewport (0xA2, id 2) is emitted with shows=[#root].
     assert_eq!(sheet.items.len(), 1);
+    assert_eq!(
+        sheet.items[0].drawing,
+        ids::drawing_view_id(ObjectKey::Handle(0xA2))
+    );
+    let view_drawing = ir
+        .model
+        .drawings
+        .iter()
+        .find(|d| d.id == ids::drawing_view_id(ObjectKey::Handle(0xA2)))
+        .expect("model viewport drawing");
+    let DrawingDefinition::View(view) = &view_drawing.definition else {
+        panic!("expected View definition");
+    };
+    assert_eq!(
+        view.shows,
+        vec![cadmpeg_ir::references::InstanceTarget::new(
+            cadmpeg_ir::pmi::PmiTarget::Product {
+                product: ids::root_definition_id(),
+            }
+        )]
+    );
+    let vp_details = ir
+        .model
+        .attributes
+        .iter()
+        .find(|a| a.name == "dwg.viewport.details")
+        .expect("viewport details attribute");
+    let expected_layer_id = ids::layer_id(ObjectKey::Handle(0x21));
+    assert!(vp_details.values.iter().any(|v| {
+        matches!(v, Some(cadmpeg_ir::attributes::AttributeValue::String(s)) if s == expected_layer_id.as_str())
+    }));
+    assert!(losses
+        .iter()
+        .any(|l| DwgLossCode::ViewportLayerFreezeNotApplied.matches(l)));
 
     // Check saved views (Plan + *Active home view).
     assert_eq!(ir.model.saved_views.len(), 2);
@@ -802,30 +881,55 @@ fn maps_blocks_nested_inserts_minsert_cycles_xrefs_dynblocks_and_attribs_validly
 #[test]
 fn decodes_r13_to_r2018_color_encodings_and_eed_and_insert_transform() {
     assert_eq!(
-        decode_color_fields(&DwgColor {
+        DwgColor {
             index: 7,
             ..DwgColor::default()
-        }),
-        (Some(7), None)
+        }
+        .resolved_aci(),
+        Some(7)
     );
     assert_eq!(
-        decode_color_fields(&DwgColor {
+        DwgColor {
+            index: 0,
+            rgb: 0xC000_0000,
+            ..DwgColor::default()
+        }
+        .resolved_aci(),
+        Some(256)
+    );
+    assert_eq!(
+        DwgColor {
+            index: 0,
+            rgb: 0xC100_0000,
+            ..DwgColor::default()
+        }
+        .resolved_aci(),
+        Some(0)
+    );
+    assert_eq!(
+        DwgColor {
             index: 0,
             rgb: 0xC300_0001,
             ..DwgColor::default()
-        }),
-        (Some(1), None)
+        }
+        .resolved_aci(),
+        Some(1)
     );
+    let rgb = DwgColor {
+        index: 0,
+        rgb: 0xC211_2233,
+        ..DwgColor::default()
+    };
+    assert_eq!(rgb.resolved_aci(), None);
+    assert_eq!(rgb.true_rgb(), Some([0x11, 0x22, 0x33]));
+    assert!(decode_eed_bytes(&[0, 5, 0, b'a'], DwgVersion::Ac1018, 30).is_none());
+    assert!(decode_eed_bytes(&[0, 5, 0, b'a'], DwgVersion::Ac1032, 30).is_none());
     assert_eq!(
-        decode_color_fields(&DwgColor {
-            index: 0,
-            rgb: 0xC211_2233,
-            ..DwgColor::default()
-        }),
-        (None, Some([0x11, 0x22, 0x33]))
+        decode_eed_bytes(&[3, 3, 0, 30, b'F', b'o', b'o'], DwgVersion::Ac1018, 30),
+        Some(vec![super::metadata_objs::ResbufValue::Text(
+            "Foo".to_owned()
+        )])
     );
-    assert!(decode_eed_bytes(&[0, 5, 0, b'a'], DwgVersion::Ac1018).is_none());
-    assert!(decode_eed_bytes(&[0, 5, 0, b'a'], DwgVersion::Ac1032).is_none());
     let xf = build_insert_transform(
         [0.0, 0.0, 0.0],
         [0.0, 0.0, 0.0],
@@ -932,4 +1036,397 @@ fn decodes_structure_metadata_through_public_codec_path() {
             String::from_utf8_lossy(&tag)
         );
     }
+}
+
+#[test]
+fn resolves_entmode3_block_chain_and_polyline_vertices() {
+    use crate::entities::curves::{OwnedVertices, Polyline2dEntity, Vertex2dEntity};
+
+    let arena = DecodeArena::new();
+    let (ctx, _token) = test_ctx(&arena);
+    let mut db = DwgDatabase::new(DwgVersion::Ac1015, 30);
+    db.header.parsed = true;
+    db.header.block_record_mspace = Some(0x10);
+    db.header.block_record_pspace = Some(0x11);
+
+    let make_ent3 = |h: u64, next: Option<u64>, payload: ObjectPayload| ObjectRecord {
+        key: ObjectKey::Handle(h),
+        handle: h,
+        type_code: 0,
+        is_entity: true,
+        common: CommonData::Entity(Box::new(CommonEntityData {
+            handle: h,
+            entmode: 3,
+            owner: None,
+            layer: Some(0x20),
+            next_entity: next,
+            ltype_scale: 1.0,
+            ..CommonEntityData::default()
+        })),
+        payload,
+        unconsumed_bits: 0,
+    };
+
+    db.push_object(
+        &ctx,
+        object_record(
+            0x20,
+            2,
+            "LAYER",
+            ObjectPayload::Layer(Box::new(LayerEntry {
+                key: Some(ObjectKey::Handle(0x20)),
+                name: "0".to_owned(),
+                plottable: true,
+                color: DwgColor {
+                    rgb: 0xC300_0007,
+                    ..DwgColor::default()
+                },
+                ..LayerEntry::default()
+            })),
+        ),
+    )
+    .unwrap();
+    db.push_object(
+        &ctx,
+        make_block_header(0x10, "*Model_Space", [0.0; 3], false, false, true, None),
+    )
+    .unwrap();
+    db.push_object(
+        &ctx,
+        make_block_header(0x11, "*Paper_Space", [0.0; 3], false, false, true, None),
+    )
+    .unwrap();
+    db.push_object(
+        &ctx,
+        object_record(
+            0x30,
+            1,
+            "BLOCK_HEADER",
+            ObjectPayload::BlockHeader(Box::new(BlockHeaderEntry {
+                key: Some(ObjectKey::Handle(0x30)),
+                name: "BlockA".to_owned(),
+                block_entity: Some(0x31),
+                endblk_entity: Some(0x36),
+                first_entity: Some(0x32),
+                last_entity: Some(0x32),
+                ..BlockHeaderEntry::default()
+            })),
+        ),
+    )
+    .unwrap();
+    db.push_object(
+        &ctx,
+        make_ent3(
+            0x31,
+            None,
+            ObjectPayload::Slice(Box::new(super::blocks::BlockEntityData {
+                name: "BlockA".to_owned(),
+            })),
+        ),
+    )
+    .unwrap();
+    db.push_object(
+        &ctx,
+        make_ent3(
+            0x32,
+            None,
+            ObjectPayload::Slice(Box::new(Polyline2dEntity {
+                flags: 0,
+                curve_type: 0,
+                start_width: 0.0,
+                end_width: 0.0,
+                thickness: 0.0,
+                elevation: 0.0,
+                extrusion: [0.0, 0.0, 1.0],
+                vertices: OwnedVertices::Chain {
+                    first: 0x33,
+                    last: 0x34,
+                    seqend: 0x35,
+                },
+            })),
+        ),
+    )
+    .unwrap();
+    db.push_object(
+        &ctx,
+        make_ent3(
+            0x33,
+            Some(0x34),
+            ObjectPayload::Slice(Box::new(Vertex2dEntity {
+                flags: 0,
+                point_ocs: [0.0, 0.0, 0.0],
+                start_width: 0.0,
+                end_width: 0.0,
+                bulge: 0.0,
+                id: 0,
+                tangent_dir: 0.0,
+            })),
+        ),
+    )
+    .unwrap();
+    db.push_object(
+        &ctx,
+        make_ent3(
+            0x34,
+            None,
+            ObjectPayload::Slice(Box::new(Vertex2dEntity {
+                flags: 0,
+                point_ocs: [1.0, 0.0, 0.0],
+                start_width: 0.0,
+                end_width: 0.0,
+                bulge: 0.0,
+                id: 0,
+                tangent_dir: 0.0,
+            })),
+        ),
+    )
+    .unwrap();
+    db.push_object(
+        &ctx,
+        make_ent3(
+            0x35,
+            None,
+            ObjectPayload::Slice(Box::new(super::blocks::SeqEndData)),
+        ),
+    )
+    .unwrap();
+    db.push_object(
+        &ctx,
+        make_ent3(
+            0x36,
+            None,
+            ObjectPayload::Slice(Box::new(super::blocks::EndBlkData)),
+        ),
+    )
+    .unwrap();
+
+    let mut losses = Vec::new();
+    db.finalize_references(&ctx, &mut losses).unwrap();
+    super::blocks::resolve_entmode3_owners(&mut db, &mut losses);
+
+    for h in 0x31..=0x36 {
+        let oi = db.handle_index[&h];
+        assert_eq!(
+            db.objects[oi.index()].common.owner(),
+            Some(0x30),
+            "handle 0x{h:x} must belong to BlockA (0x30)"
+        );
+    }
+    let blk_oi = db.handle_index[&0x30];
+    let ObjectPayload::BlockHeader(bh) = &db.objects[blk_oi.index()].payload else {
+        panic!("expected BlockHeader");
+    };
+    assert_eq!(bh.entities.len(), 6);
+    assert!(
+        losses
+            .iter()
+            .all(|n| !DwgLossCode::ContainerNoncanonical.matches(n)),
+        "unexpected noncanonical loss: {losses:?}"
+    );
+}
+
+#[test]
+fn attdef_r2018_multiline_consumes_embedded_mtext_header_and_handles() {
+    use crate::bits::{BitReader, BitWriter};
+    use crate::record::RecordStreams;
+
+    let mut dw = BitWriter::new(DwgVersion::Ac1032);
+    // dataflags: elev/align/oblique/rot/width/gen/halign/valign all defaulted except none.
+    dw.write_rc(0xFF);
+    dw.write_rd(0.0); // ins_pt.x
+    dw.write_rd(0.0); // ins_pt.y
+    dw.write_b(true); // extrusion = (0, 0, 1)
+    dw.write_b(true); // thickness = 0.0
+    dw.write_rd(2.5); // height
+    dw.write_rc(0); // is_locked_in_block
+    dw.write_rc(4); // mtext_type = 4 (multi-line ATTDEF)
+
+    // Embedded MTEXT common entity header:
+    dw.write_bb(0); // entmode = 0 -> reads owner handle
+    dw.write_bl(0); // num_reactors = 0
+    dw.write_b(true); // is_xdic_missing = true
+    dw.write_b(false); // has_ds_data = false
+    dw.write_bs(256); // color.raw = ByLayer
+    dw.write_bd(1.0); // ltype_scale
+    dw.write_bb(3); // ltype_flags = 3 -> reads ltype handle
+    dw.write_bb(3); // material_flags = 3 -> reads material handle
+    dw.write_bb(0); // plotstyle_flags = 0
+    dw.write_rc(0); // shadow_flags = 0
+    dw.write_b(false); // has_fvs
+    dw.write_b(false); // has_facevs
+    dw.write_b(false); // has_evs
+    dw.write_bs(0); // invisible
+    dw.write_rc(29); // linewt = ByLayer
+
+    // Embedded MTEXT body:
+    for v in [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0] {
+        dw.write_bd(v);
+    }
+    dw.write_bd(0.0); // rect_width
+    dw.write_bd(0.0); // rect_height
+    dw.write_bd(2.5); // text_height
+    dw.write_bs(1); // attachment
+    dw.write_bs(5); // flow_dir
+    dw.write_bd(0.0); // extents_height
+    dw.write_bd(0.0); // extents_width
+    dw.write_bs(1); // linespace_style
+    dw.write_bd(1.0); // linespace_factor
+    dw.write_b(false); // unk
+    dw.write_bl(0); // bg_fill_flag = 0
+    dw.write_b(false); // is_not_annotative = false
+
+    dw.write_bs(0); // emb_pad
+    dw.write_bs(0); // field_length
+    dw.write_rc(0); // flags
+    dw.write_b(false); // lock_position
+    dw.write_rc(0); // keep_duplicate_records
+    let data_bits = dw.bit_len();
+    let data_bytes = dw.finish();
+
+    let mut sw = BitWriter::new(DwgVersion::Ac1032);
+    sw.write_tu(""); // text
+    sw.write_tu("Line1"); // mtext.text
+    sw.write_tu("TAG"); // tag
+    sw.write_tu("Prompt"); // prompt
+    let str_bits = sw.bit_len();
+    let str_bytes = sw.finish();
+
+    let mut hw = BitWriter::new(DwgVersion::Ac1032);
+    hw.write_h(5, 0x11); // ATTDEF style
+    hw.write_h(4, 0x00); // embedded MTEXT owner
+    hw.write_h(5, 0x10); // embedded MTEXT layer
+    hw.write_h(5, 0x15); // embedded MTEXT ltype
+    hw.write_h(5, 0x96); // embedded MTEXT material
+    hw.write_h(5, 0x11); // embedded MTEXT style
+    let hdl_bits = hw.bit_len();
+    let hdl_bytes = hw.finish();
+
+    let mut rec = RecordStreams {
+        data: BitReader::window(&data_bytes, 0, data_bits, DwgVersion::Ac1032, 30)
+            .expect("data reader"),
+        strings: Some(
+            BitReader::window(&str_bytes, 0, str_bits, DwgVersion::Ac1032, 30).expect("str reader"),
+        ),
+        handles: BitReader::window(&hdl_bytes, 0, hdl_bits, DwgVersion::Ac1032, 30)
+            .expect("hdl reader"),
+        raw_bytes: &data_bytes,
+        version: DwgVersion::Ac1032,
+        codepage: 30,
+        type_code: 3,
+        type_name: "ATTDEF".to_owned(),
+        is_entity: true,
+        common: CommonData::Entity(Box::new(CommonEntityData {
+            handle: 0x100,
+            ..CommonEntityData::default()
+        })),
+    };
+
+    let ObjectPayload::Slice(box_any) = super::blocks::parse_attdef(&mut rec).expect("attdef")
+    else {
+        panic!("expected slice payload");
+    };
+    let att = box_any.downcast_ref::<AttributeEntityData>().expect("att");
+    assert_eq!(att.mtext_type, Some(4));
+    assert!(att.has_embedded_mtext);
+    assert_eq!(att.text_value, "Line1");
+    assert_eq!(att.tag, "TAG");
+    assert_eq!(att.prompt.as_deref(), Some("Prompt"));
+    assert!(rec.finish().is_clean(), "leftover bits: {:?}", rec.finish());
+}
+
+#[test]
+fn binds_eed_and_dictvar_to_dimension_and_text_pmi_after_notes_emit() {
+    let arena = DecodeArena::new();
+    let (ctx, token) = test_ctx(&arena);
+    let mut db = DwgDatabase::new(DwgVersion::Ac1032, 30);
+
+    // APPID "MYAPP" at handle 0x10
+    let mut app = ObjectRecord {
+        key: ObjectKey::Handle(0x10),
+        handle: 0x10,
+        type_code: 0x43,
+        is_entity: false,
+        common: CommonData::Object(Box::new(CommonObjectData {
+            handle: 0x10,
+            ..CommonObjectData::default()
+        })),
+        payload: ObjectPayload::AppId(Box::new(AppIdEntry {
+            key: Some(ObjectKey::Handle(0x10)),
+            name: "MYAPP".to_owned(),
+        })),
+        unconsumed_bits: 0,
+    };
+    app.type_code = 0x43;
+    db.push_object(&ctx, app).unwrap();
+
+    // Dimension entity at handle 0x20 with one UTF-16LE EED string "dimnote"
+    let mut eed_bytes = vec![0_u8, 7, 0];
+    for ch in "dimnote".encode_utf16() {
+        eed_bytes.extend_from_slice(&ch.to_le_bytes());
+    }
+    let dim_rec = ObjectRecord {
+        key: ObjectKey::Handle(0x20),
+        handle: 0x20,
+        type_code: 0x15,
+        is_entity: true,
+        common: CommonData::Entity(Box::new(CommonEntityData {
+            handle: 0x20,
+            eed: vec![EedChunk {
+                app_handle: RawHandle {
+                    code: 0,
+                    size: 1,
+                    value: 0x10,
+                },
+                bytes: eed_bytes,
+            }],
+            ..CommonEntityData::default()
+        })),
+        payload: ObjectPayload::Unparsed,
+        unconsumed_bits: 0,
+    };
+    db.push_object(&ctx, dim_rec).unwrap();
+
+    // DICTIONARYVAR owned by handle 0x20
+    db.push_object(
+        &ctx,
+        ObjectRecord {
+            key: ObjectKey::Handle(0x21),
+            handle: 0x21,
+            type_code: 0x1F4,
+            is_entity: false,
+            common: CommonData::Object(Box::new(CommonObjectData {
+                handle: 0x21,
+                owner: Some(0x20),
+                ..CommonObjectData::default()
+            })),
+            payload: ObjectPayload::DictionaryVar {
+                schema: 0,
+                value: "varval".to_owned(),
+            },
+            unconsumed_bits: 0,
+        },
+    )
+    .unwrap();
+
+    let mut ir = CadIr::empty();
+    let dim_pmi_id = ids::pmi_id("dim", ObjectKey::Handle(0x20));
+    ir.model.pmi.push(cadmpeg_ir::pmi::PmiAnnotation::new(
+        dim_pmi_id.clone(),
+        Vec::new(),
+        cadmpeg_ir::pmi::PmiDefinition::Note {
+            text: "dim".to_owned(),
+        },
+    ));
+    let mut losses = Vec::new();
+    super::metadata_objs::bind_eed_and_dictvars(&ctx, token, &db, &mut ir, &mut losses).unwrap();
+
+    assert!(ir.model.attributes.iter().any(|a| {
+        a.name == "dwg.eed.MYAPP"
+            && matches!(&a.target.entity, AttributeTarget::Pmi(id) if *id == dim_pmi_id)
+    }));
+    assert!(ir.model.attributes.iter().any(|a| {
+        a.name == "dwg.dictvar.h21"
+            && matches!(&a.target.entity, AttributeTarget::Pmi(id) if *id == dim_pmi_id)
+    }));
+    ctx.finish_session().unwrap();
 }

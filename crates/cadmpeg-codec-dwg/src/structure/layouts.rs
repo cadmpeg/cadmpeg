@@ -10,8 +10,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, Placed, Sheet, SheetSize, View};
+use cadmpeg_ir::ids::LayerId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::{NativeField, NativeRecord, NativeToken};
+use cadmpeg_ir::pmi::PmiTarget;
+use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{
     FinitePoint3, FiniteVector, NonzeroVector, PositiveLength, PositiveReal, UnitVector3,
@@ -20,13 +23,14 @@ use cadmpeg_ir::views::{SavedView, ViewCamera, ViewProjection};
 
 use crate::bits::BitError;
 use crate::ids::{self, ObjectKey};
+use crate::loss::DwgLossCode;
 use crate::model::{DwgDatabase, LayoutEntry, ObjectPayload, UcsEntry, ViewEntry, VportEntry};
 use crate::record::RecordStreams;
 
 use super::blocks::push_attr;
 use super::{
-    charge_native_records, read_2bd_1, read_3bd_1, read_cmc_from_record, read_common_table_flags,
-    slice_payload, HandleTargets, MAX_NATIVE_STRUCTURE_RECORDS, MAX_STRUCTURE_ITEMS, MIN_AXIS_NORM,
+    charge_native_records, read_2bd_1, read_3bd_1, read_common_table_flags, slice_payload,
+    HandleTargets, MAX_NATIVE_STRUCTURE_RECORDS, MAX_STRUCTURE_ITEMS, MIN_AXIS_NORM,
 };
 
 /// Maximum `GEODATA` mesh points or faces admitted per record.
@@ -171,7 +175,7 @@ pub(crate) fn parse_layout(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload,
     let _extmin = rec.data.read_3bd()?;
     let _extmax = rec.data.read_3bd()?;
     let num_viewports = if rec.version.is_at_least_r2004() {
-        let count = crate::bits::BitReader::count_u32(rec.data.read_bl()?);
+        let count = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
         if count > MAX_STRUCTURE_ITEMS {
             return Err(BitError::InvalidLength);
         }
@@ -238,7 +242,7 @@ pub(crate) fn parse_viewport(rec: &mut RecordStreams<'_>) -> Result<ObjectPayloa
         if rec.version.is_at_least_r2007() {
             let _grid_major = rec.data.read_bs()?;
         }
-        num_frozen = crate::bits::BitReader::count_u32(rec.data.read_bl()?);
+        num_frozen = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
         if num_frozen > MAX_STRUCTURE_ITEMS {
             return Err(BitError::InvalidLength);
         }
@@ -261,7 +265,7 @@ pub(crate) fn parse_viewport(rec: &mut RecordStreams<'_>) -> Result<ObjectPayloa
         let _light_type = rec.data.read_rc()?;
         let _brightness = rec.data.read_bd()?;
         let _contrast = rec.data.read_bd()?;
-        let _ambient = read_cmc_from_record(rec)?;
+        let _ambient = rec.read_cmc()?;
     }
 
     let mut frozen_layers = Vec::new();
@@ -271,7 +275,10 @@ pub(crate) fn parse_viewport(rec: &mut RecordStreams<'_>) -> Result<ObjectPayloa
     if rec.version.is_at_least_r2000() {
         frozen_layers.reserve(num_frozen.min(32));
         for _ in 0..num_frozen {
-            frozen_layers.push(rec.read_handle()?);
+            let h = rec.read_handle()?;
+            if h != 0 {
+                frozen_layers.push(h);
+            }
         }
         let clip = rec.read_handle()?;
         clip_boundary = (clip != 0).then_some(clip);
@@ -335,7 +342,7 @@ pub(crate) fn parse_view(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, B
         let _lighting_type = rec.data.read_rc()?;
         let _brightness = rec.data.read_bd()?;
         let _contrast = rec.data.read_bd()?;
-        let _ambient = read_cmc_from_record(rec)?;
+        let _ambient = rec.read_cmc()?;
         let _bg = rec.read_handle()?;
         let _vs = rec.read_handle()?;
         let _sun = rec.read_handle()?;
@@ -427,7 +434,7 @@ pub(crate) fn parse_vport(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, 
         let _lighting_type = rec.data.read_rc()?;
         let _brightness = rec.data.read_bd()?;
         let _contrast = rec.data.read_bd()?;
-        let _ambient = read_cmc_from_record(rec)?;
+        let _ambient = rec.read_cmc()?;
     }
     let lower_left = rec.data.read_2rd()?;
     let upper_right = rec.data.read_2rd()?;
@@ -518,7 +525,7 @@ pub(crate) fn parse_geodata(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload
     let _obs_from = rec.read_string()?;
     let _obs_to = rec.read_string()?;
     let _obs_cov = rec.read_string()?;
-    let mesh_point_count = crate::bits::BitReader::count_u32(rec.data.read_bl()?);
+    let mesh_point_count = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if mesh_point_count > MAX_GEODATA_MESH_ITEMS {
         return Err(BitError::InvalidLength);
     }
@@ -526,7 +533,7 @@ pub(crate) fn parse_geodata(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload
         let _src = rec.data.read_2rd()?;
         let _dst = rec.data.read_2rd()?;
     }
-    let mesh_face_count = crate::bits::BitReader::count_u32(rec.data.read_bl()?);
+    let mesh_face_count = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if mesh_face_count > MAX_GEODATA_MESH_ITEMS {
         return Err(BitError::InvalidLength);
     }
@@ -623,7 +630,7 @@ pub(crate) fn map_layouts_views_and_geo(
     db: &DwgDatabase,
     targets: &mut HandleTargets,
     ir: &mut CadIr,
-    _losses: &mut Vec<LossNote>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let (_units, _sys, mm_per_unit, _unstated) = db.resolved_units();
     let mut attrs_out: Vec<SourceAttribute> = Vec::new();
@@ -631,8 +638,17 @@ pub(crate) fn map_layouts_views_and_geo(
     let mut native_ucs: Vec<NativeRecord> = Vec::new();
     let mut native_vports: Vec<NativeRecord> = Vec::new();
     let mut native_geo: Vec<NativeRecord> = Vec::new();
+    let layer_ids: BTreeMap<u64, LayerId> = db
+        .layers
+        .iter()
+        .filter_map(|&idx| db.objects.get(idx.index()))
+        .filter(|rec| matches!(rec.payload, ObjectPayload::Layer(_)))
+        .map(|rec| (rec.handle, ids::layer_id(rec.key)))
+        .collect();
+    let mut vp_frozen_override_count = 0_usize;
 
-    // Group paper-space VIEWPORT entities by their owning block_header handle.
+    // Group paper-space VIEWPORT entities by their owning block_header handle
+    // in block order (falling back to ascending handle order).
     let mut vps_by_block: BTreeMap<u64, Vec<(u64, &ViewportData)>> = BTreeMap::new();
     for rec in &db.objects {
         if let Some(vp) = slice_payload::<ViewportData>(rec) {
@@ -642,6 +658,23 @@ pub(crate) fn map_layouts_views_and_geo(
                 .or_default()
                 .push((rec.handle, vp));
         }
+    }
+    let mut block_entity_pos: BTreeMap<(u64, u64), usize> = BTreeMap::new();
+    for &idx in &db.blocks {
+        let rec = &db.objects[idx.index()];
+        if let ObjectPayload::BlockHeader(bh) = &rec.payload {
+            for (pos, &ent_idx) in bh.entities.iter().enumerate() {
+                if let Some(ent_rec) = db.objects.get(ent_idx.index()) {
+                    block_entity_pos.insert((rec.handle, ent_rec.handle), pos);
+                }
+            }
+        }
+    }
+    for (&owner, vps) in &mut vps_by_block {
+        vps.sort_by_key(|(h, _)| {
+            let pos = block_entity_pos.get(&(owner, *h)).copied();
+            (pos.is_none(), pos, *h)
+        });
     }
 
     // Sort layouts deterministically by (tab_order, handle).
@@ -715,11 +748,16 @@ pub(crate) fn map_layouts_views_and_geo(
         let mut sheet_items = Vec::new();
         if let Some(bh) = layout.block_header_handle {
             if let Some(vps) = vps_by_block.remove(&bh) {
-                for (vp_h, vp) in vps {
+                // Skip the first viewport in each paper-space layout block:
+                // viewport id 1 is the overall sheet frame, not a model view.
+                for (vp_h, vp) in vps.into_iter().skip(1) {
                     let vp_key = db.object_key(vp_h);
                     let view_id = ids::drawing_view_id(vp_key);
                     targets.drawings.insert(vp_h, view_id.clone());
                     let mut view = View::default();
+                    view.shows.push(InstanceTarget::new(PmiTarget::Product {
+                        product: ids::root_definition_id(),
+                    }));
                     if vp.height.is_finite()
                         && vp.height > 0.0
                         && vp.view_size.is_finite()
@@ -760,7 +798,18 @@ pub(crate) fn map_layouts_views_and_geo(
                     let mut view_drawing =
                         Drawing::new(view_id.clone(), DrawingDefinition::View(Box::new(view)));
                     view_drawing.visible = Some(true);
-                    if vp.clip_boundary.is_some() || !vp.frozen_layers.is_empty() {
+                    let resolved_frozen: Vec<&str> = vp
+                        .frozen_layers
+                        .iter()
+                        .filter(|&&h| h != 0)
+                        .filter_map(|h| layer_ids.get(h).map(LayerId::as_str))
+                        .collect();
+                    if !resolved_frozen.is_empty() {
+                        if let Some(next) = vp_frozen_override_count.checked_add(1) {
+                            vp_frozen_override_count = next;
+                        }
+                    }
+                    if vp.clip_boundary.is_some() || !resolved_frozen.is_empty() {
                         let mut vals = vec![
                             AttributeValue::float(vp.width),
                             AttributeValue::float(vp.height),
@@ -769,14 +818,8 @@ pub(crate) fn map_layouts_views_and_geo(
                         if let Some(cb) = vp.clip_boundary {
                             vals.push(Some(AttributeValue::Reference(format!("0x{cb:x}"))));
                         }
-                        if !vp.frozen_layers.is_empty() {
-                            let list = vp
-                                .frozen_layers
-                                .iter()
-                                .map(|h| format!("0x{h:x}"))
-                                .collect::<Vec<_>>()
-                                .join(",");
-                            vals.push(Some(AttributeValue::String(list)));
+                        if !resolved_frozen.is_empty() {
+                            vals.push(Some(AttributeValue::String(resolved_frozen.join(","))));
                         }
                         push_attr(
                             ctx,
@@ -832,6 +875,12 @@ pub(crate) fn map_layouts_views_and_geo(
         )?;
         ctx.charge_entities(1, "dwg drawing sheet")?;
         ir.model.drawings.push(drawing);
+    }
+
+    if vp_frozen_override_count > 0 {
+        losses.push(DwgLossCode::ViewportLayerFreezeNotApplied.note(format!(
+            "{vp_frozen_override_count} paper-space viewport(s) carry per-viewport frozen layer overrides not representable as global layer visibility"
+        )));
     }
 
     // Map named VIEW records into SavedView (without claiming home unless no other exists).

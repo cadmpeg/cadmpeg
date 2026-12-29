@@ -2,7 +2,7 @@
 //! Object record framing (`MS` size, R2010+ handle-stream size, `BS`/`BOT` type
 //! code, data/string/handle sub-streams, and common entity/object headers).
 
-use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext};
 
 use crate::bits::{BitError, BitReader, DwgColor, EedChunk};
 use crate::dialect::DwgVersion;
@@ -214,6 +214,7 @@ impl RecordStreams<'_> {
 /// Frames one object record at byte `offset` in `objects_bytes`, reading its
 /// length, type code, sub-stream bounds, handle, EED, and common header.
 pub(crate) fn frame_object_record<'a>(
+    ctx: &DecodeContext<'_>,
     objects_bytes: &'a [u8],
     offset: usize,
     version: DwgVersion,
@@ -302,6 +303,12 @@ pub(crate) fn frame_object_record<'a>(
                 return Err(BitError::InvalidLength);
             }
             if p_len <= MAX_PREVIEW_BYTES {
+                if ctx
+                    .retain_bytes(u64_from_index(p_len), "dwg entity preview")
+                    .is_err()
+                {
+                    return Err(BitError::InvalidLength);
+                }
                 preview = data.read_bytes(p_len)?;
             } else {
                 data.skip_bits(p_len.checked_mul(8).ok_or(BitError::LengthOverflow)?)?;
@@ -800,7 +807,15 @@ mod tests {
         framed.write_bytes(&raw);
         let buf = framed.finish();
 
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &buf,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        )
+        .unwrap();
         let mut rec = frame_object_record(
+            &ctx,
             &buf,
             0,
             DwgVersion::Ac1018,
@@ -814,5 +829,6 @@ mod tests {
         assert!(!rec.common.is_entity());
         assert!(rec.read_cmc().is_err());
         assert!(!rec.finish().is_exact());
+        ctx.finish_session().unwrap();
     }
 }

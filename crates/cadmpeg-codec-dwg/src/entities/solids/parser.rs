@@ -8,7 +8,7 @@ use crate::record::RecordStreams;
 
 /// Maximum single SAT text chunk length admitted (bytes).
 // resource-cap: MAX_SAT_BLOCK_BYTES = 2
-const MAX_SAT_BLOCK_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_SAT_BLOCK_BYTES: usize = 64 * 1024 * 1024;
 
 /// Maximum cumulative SAT text payload admitted per entity (bytes).
 // resource-cap: MAX_SAT_TOTAL_BYTES = 2
@@ -16,7 +16,7 @@ const MAX_SAT_TOTAL_BYTES: usize = 128 * 1024 * 1024;
 
 /// Maximum number of SAT text chunks admitted per entity.
 // resource-cap: MAX_SAT_BLOCKS = 2
-const MAX_SAT_BLOCKS: usize = 65_536;
+pub(crate) const MAX_SAT_BLOCKS: usize = 65_536;
 
 /// Maximum binary SAB payload admitted per entity (bytes).
 // resource-cap: MAX_SAB_BYTES = 2
@@ -112,8 +112,6 @@ pub(crate) struct SolidEntityData {
     pub(crate) kind: SolidEntityKind,
     pub(crate) owner_handle: Option<u64>,
     pub(crate) acis: AcisPayload,
-    #[cfg(test)]
-    pub(crate) wireframe_present: bool,
     pub(crate) surface_tail_unparsed: bool,
 }
 
@@ -326,8 +324,6 @@ fn parse_solid_entity(
         kind,
         owner_handle: rec.common.owner(),
         acis: primary_acis,
-        #[cfg(test)]
-        wireframe_present,
         surface_tail_unparsed,
     })))
 }
@@ -457,22 +453,39 @@ fn read_sat_v1(rec: &mut RecordStreams<'_>) -> Result<AcisPayload, BitError> {
 }
 
 /// Reads an unaligned binary SAB stream starting at the current bit cursor
-/// through its trailing end marker.
+/// through its trailing end marker without double-copying large payloads.
 pub(crate) fn read_sab_v2(rec: &mut RecordStreams<'_>) -> Result<AcisPayload, BitError> {
     let start_bit = rec.data.position();
     let max_bytes = (rec.data.remaining() / 8).min(MAX_SAB_BYTES);
     if max_bytes == 0 {
         return Err(BitError::Eof);
     }
-    let rest = rec.data.read_bytes(max_bytes)?;
-    let Some(end_len) = find_sab_end(&rest) else {
-        return Err(BitError::Eof);
+    let (end_len, payload) = if start_bit.is_multiple_of(8) {
+        let start_byte = start_bit / 8;
+        let end_byte = start_byte
+            .checked_add(max_bytes)
+            .ok_or(BitError::LengthOverflow)?;
+        let slice = rec
+            .raw_bytes
+            .get(start_byte..end_byte)
+            .ok_or(BitError::Eof)?;
+        let end_len = find_sab_end(slice).ok_or(BitError::Eof)?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(end_len)
+            .map_err(|_| BitError::InvalidLength)?;
+        out.extend_from_slice(&slice[..end_len]);
+        (end_len, out)
+    } else {
+        let mut rest = rec.data.read_bytes(max_bytes)?;
+        let end_len = find_sab_end(&rest).ok_or(BitError::Eof)?;
+        rest.truncate(end_len);
+        (end_len, rest)
     };
     let end_bit = start_bit
         .checked_add(end_len.checked_mul(8).ok_or(BitError::LengthOverflow)?)
         .ok_or(BitError::LengthOverflow)?;
     rec.data.seek(end_bit)?;
-    Ok(AcisPayload::SabV2(rest[..end_len].to_vec()))
+    Ok(AcisPayload::SabV2(payload))
 }
 
 fn find_sab_end(buf: &[u8]) -> Option<usize> {
@@ -559,6 +572,5 @@ mod tests {
             panic!("expected SabV2");
         };
         assert_eq!(got, sab);
-        assert!(!parsed.wireframe_present);
     }
 }

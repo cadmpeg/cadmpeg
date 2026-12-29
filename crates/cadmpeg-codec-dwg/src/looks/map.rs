@@ -16,12 +16,13 @@ use cadmpeg_ir::assets::{image_media_type, Asset, AssetContent};
 use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::ids::{AppearanceId, BodyId, IdentityKey};
+use cadmpeg_ir::ids::{AppearanceId, BodyId, IdentityKey, ProductDefinitionId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::members::NonEmptyMembers;
 use cadmpeg_ir::native::{push_json_str, NativeRecord, NativeToken};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal};
+use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Color, Edge, EdgeCarrier, EdgeEnds, Point, Region, Shell, Vertex,
 };
@@ -30,10 +31,13 @@ use cadmpeg_ir::CadIr;
 use crate::bits::DwgColor;
 use crate::ids::{self, ObjectKey};
 use crate::looks::palette::{
-    aci_rgb, direct_rgb, layer_lookup, resolve_entity_look, EntityLookInput, ResolvedLook,
+    aci_rgb, classify_color, direct_rgb, layer_lookup, resolve_entity_look, ColorSource,
+    EntityLookInput, ResolvedLook,
 };
 use crate::looks::parse::{collect_dbcolors, LooksObject};
-use crate::looks::types::{BackgroundObject, MaterialColor, MaterialMap, RenderSettingsObject};
+use crate::looks::types::{
+    BackgroundObject, MaterialColor, MaterialMap, MaterialObject, RenderSettingsObject,
+};
 use crate::loss::DwgLossCode;
 use crate::model::{DwgDatabase, LayerEntry, ObjectPayload, ObjectRecord};
 use crate::record::CommonData;
@@ -237,15 +241,65 @@ fn resolve_common_look(
     ))
 }
 
-fn push_closed_poly_wire(
+fn material_overrides_object_color(mat: &MaterialObject) -> bool {
+    if mat.name.eq_ignore_ascii_case("Global")
+        || mat.name.eq_ignore_ascii_case("ByLayer")
+        || mat.name.eq_ignore_ascii_case("ByBlock")
+    {
+        return false;
+    }
+    if mat.diffuse.flag == 1 {
+        return true;
+    }
+    [
+        &mat.diffuse_map,
+        &mat.specular_map,
+        &mat.reflection_map,
+        &mat.opacity_map,
+        &mat.bump_map,
+        &mat.refraction_map,
+    ]
+    .into_iter()
+    .any(|m| m.filename.as_deref().is_some_and(|s| !s.is_empty()))
+}
+
+fn inherits_from_enclosing(
+    ent: &crate::record::CommonEntityData,
+    layer: Option<&LayerEntry>,
+    owner_h: u64,
+    def_index: &crate::owners::DefinitionIndex,
+) -> bool {
+    if !def_index.is_reusable_block_owner(owner_h) {
+        return false;
+    }
+    match classify_color(&ent.color) {
+        ColorSource::ByBlock => true,
+        ColorSource::ByLayer => layer.is_some_and(|l| l.name == "0"),
+        _ => false,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ClosedPolyWire<'a> {
     key: ObjectKey,
     ord: u32,
-    corners: &[[f64; 3]],
+    corners: &'a [[f64; 3]],
     unit_scale: f64,
-    label: &str,
-    look: Option<&ResolvedLook>,
-    ir: &mut CadIr,
-) -> Option<BodyId> {
+    label: &'a str,
+    look: Option<&'a ResolvedLook>,
+    owner_def: &'a ProductDefinitionId,
+}
+
+fn push_closed_poly_wire(spec: ClosedPolyWire<'_>, ir: &mut CadIr) -> Option<BodyId> {
+    let ClosedPolyWire {
+        key,
+        ord,
+        corners,
+        unit_scale,
+        label,
+        look,
+        owner_def,
+    } = spec;
     if corners.len() < 2 {
         return None;
     }
@@ -309,12 +363,11 @@ fn push_closed_poly_wire(
         visible: look.map(|l| !l.hidden),
         ..Body::new(bid.clone(), BodyKind::Wire)
     });
-    let root_def = ids::root_definition_id();
     if let Some(def) = ir
         .model
         .product_definitions
         .iter_mut()
-        .find(|d| d.id == root_def)
+        .find(|d| d.id == *owner_def)
     {
         def.bodies.push(bid.clone());
     }
@@ -363,6 +416,7 @@ pub(crate) fn apply(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let (_units, _unit_sys, unit_scale, _unstated) = db.resolved_units();
+    let def_index = crate::owners::DefinitionIndex::build(db, display_only);
     let layers = layer_lookup(db);
     let dbcolors: HashMap<u64, DwgColor> = collect_dbcolors(&db.objects).into_iter().collect();
 
@@ -913,6 +967,7 @@ pub(crate) fn apply(
                             continue;
                         }
                         let look = resolve_common_look(db, &rec.common, &layers, &dbcolors);
+                        let owner_def = def_index.owner_def_for_record(rec);
                         let lbl = "IMAGE";
                         let w = img.image_size[0];
                         let h = img.image_size[1];
@@ -934,12 +989,15 @@ pub(crate) fn apply(
                                 p0[2] + img.vvec[2] * h,
                             ];
                             push_closed_poly_wire(
-                                rec.key,
-                                0,
-                                &[p0, p1, p2, p3],
-                                unit_scale,
-                                lbl,
-                                look.as_ref(),
+                                ClosedPolyWire {
+                                    key: rec.key,
+                                    ord: 0,
+                                    corners: &[p0, p1, p2, p3],
+                                    unit_scale,
+                                    label: lbl,
+                                    look: look.as_ref(),
+                                    owner_def: &owner_def,
+                                },
                                 ir,
                             );
                         }
@@ -958,12 +1016,15 @@ pub(crate) fn apply(
                                 })
                                 .collect();
                             push_closed_poly_wire(
-                                rec.key,
-                                1,
-                                &clip_3d,
-                                unit_scale,
-                                "IMAGE_CLIP",
-                                look.as_ref(),
+                                ClosedPolyWire {
+                                    key: rec.key,
+                                    ord: 1,
+                                    corners: &clip_3d,
+                                    unit_scale,
+                                    label: "IMAGE_CLIP",
+                                    look: look.as_ref(),
+                                    owner_def: &owner_def,
+                                },
                                 ir,
                             );
                         }
@@ -987,6 +1048,7 @@ pub(crate) fn apply(
                     }
                     LooksObject::Underlay(ul) => {
                         let look = resolve_common_look(db, &rec.common, &layers, &dbcolors);
+                        let owner_def = def_index.owner_def_for_record(rec);
                         if ul.clip_verts.len() >= 2 {
                             let expanded = expand_clip_2d(&ul.clip_verts, ul.clip_verts.len() == 2);
                             let world_pts: Vec<[f64; 3]> = expanded
@@ -1002,12 +1064,15 @@ pub(crate) fn apply(
                                 })
                                 .collect();
                             push_closed_poly_wire(
-                                rec.key,
-                                0,
-                                &world_pts,
-                                unit_scale,
-                                ul.kind.label(),
-                                look.as_ref(),
+                                ClosedPolyWire {
+                                    key: rec.key,
+                                    ord: 0,
+                                    corners: &world_pts,
+                                    unit_scale,
+                                    label: ul.kind.label(),
+                                    look: look.as_ref(),
+                                    owner_def: &owner_def,
+                                },
                                 ir,
                             );
                         }
@@ -1058,13 +1123,17 @@ pub(crate) fn apply(
                             }
                         }
                         if let Some(corners) = ole.corners {
+                            let owner_def = def_index.owner_def_for_record(rec);
                             push_closed_poly_wire(
-                                rec.key,
-                                0,
-                                &corners,
-                                unit_scale,
-                                "OLE2FRAME",
-                                look.as_ref(),
+                                ClosedPolyWire {
+                                    key: rec.key,
+                                    ord: 0,
+                                    corners: &corners,
+                                    unit_scale,
+                                    label: "OLE2FRAME",
+                                    look: look.as_ref(),
+                                    owner_def: &owner_def,
+                                },
                                 ir,
                             );
                         }
@@ -1228,6 +1297,7 @@ pub(crate) fn apply(
 /// `invisible` bit marks the item hidden so objects are never dropped or
 /// falsely hidden through layer `"0"`.
 pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64>, ir: &mut CadIr) {
+    let def_index = crate::owners::DefinitionIndex::build(db, display_only);
     let layers = layer_lookup(db);
     let dbcolors: HashMap<u64, DwgColor> = collect_dbcolors(&db.objects).into_iter().collect();
     let mut material_ids: HashMap<u64, AppearanceId> = HashMap::new();
@@ -1239,17 +1309,20 @@ pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64
         .map(|b| b.id.clone())
         .collect();
     let mut body_to_rec: HashMap<BodyId, &ObjectRecord> = HashMap::with_capacity(db.objects.len());
+    let mut tess_to_rec: HashMap<cadmpeg_ir::ids::TessellationId, &ObjectRecord> = HashMap::new();
     let mut occ_to_rec: HashMap<cadmpeg_ir::ids::OccurrenceId, &ObjectRecord> = HashMap::new();
-    let mut pmi_to_rec: HashMap<cadmpeg_ir::ids::PmiId, &ObjectRecord> = HashMap::new();
+    let mut legacy_key_to_rec: HashMap<String, &ObjectRecord> = HashMap::new();
     let model_space_h = db.header.block_record_mspace.unwrap_or(0);
 
     for rec in &db.objects {
         if let ObjectPayload::Slice(payload) = &rec.payload {
-            if matches!(
-                payload.downcast_ref::<LooksObject>(),
-                Some(LooksObject::Material(_))
-            ) {
-                material_ids.insert(rec.handle, ids::appearance_id(rec.key));
+            if let Some(LooksObject::Material(mat)) = payload.downcast_ref::<LooksObject>() {
+                // Only materials carrying an explicit diffuse color or texture
+                // override entity color; built-in Global/ByLayer/ByBlock and
+                // ByObject materials defer to resolved ACI/true-color/alpha.
+                if material_overrides_object_color(mat) {
+                    material_ids.insert(rec.handle, ids::appearance_id(rec.key));
+                }
             }
         }
         if !rec.is_entity {
@@ -1260,6 +1333,9 @@ pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64
                 continue;
             }
         }
+        if matches!(rec.key, ObjectKey::Legacy { .. }) {
+            legacy_key_to_rec.insert(rec.key.token(), rec);
+        }
         body_to_rec.insert(ids::body_id(rec.key), rec);
         if let ObjectPayload::Slice(payload) = &rec.payload {
             let owner_h = rec.common.owner().unwrap_or(model_space_h);
@@ -1268,7 +1344,14 @@ pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64
             } else {
                 ObjectKey::Handle(0)
             };
-            if payload.is::<crate::structure::blocks::InsertData>() {
+            if payload.is::<crate::entities::mesh::Face3dEntity>()
+                || payload.is::<crate::entities::mesh::SolidTraceEntity>()
+                || payload.is::<crate::entities::mesh::PolylineMeshEntity>()
+                || payload.is::<crate::entities::mesh::PolylinePfaceEntity>()
+                || payload.is::<crate::entities::mesh::SubdMeshEntity>()
+            {
+                tess_to_rec.insert(ids::tessellation_id(rec.key), rec);
+            } else if payload.is::<crate::structure::blocks::InsertData>() {
                 occ_to_rec.insert(ids::occurrence_id(owner_key, rec.key), rec);
             } else if let Some(min) =
                 payload.downcast_ref::<crate::structure::blocks::MinsertData>()
@@ -1292,20 +1375,6 @@ pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64
                     }
                 }
             }
-        }
-        for kind in [
-            "text",
-            "mtext",
-            "rtext",
-            "arcalignedtext",
-            "dim",
-            "leader",
-            "mleader",
-            "tol",
-            "table",
-            "revcloud",
-        ] {
-            pmi_to_rec.insert(ids::pmi_id(kind, rec.key), rec);
         }
     }
 
@@ -1349,8 +1418,17 @@ pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64
             continue;
         };
         let visible = (ent.invisible & 1) == 0;
-        body.color = Some(look.color);
+        let layer = ent.layer.and_then(|h| layers.get(&h).copied());
+        let owner_h = ent.owner.unwrap_or(0);
+        let has_override_mat = look
+            .material_handle
+            .is_some_and(|h| material_ids.contains_key(&h));
         body.visible = Some(visible);
+        if !has_override_mat && inherits_from_enclosing(ent, layer, owner_h, &def_index) {
+            body.color = None;
+            continue;
+        }
+        body.color = Some(look.color);
         let ord = body_binding_counts.entry(rec.key).or_insert(0);
         let binding_id = if *ord == 0 {
             ids::appearance_binding_id("body", rec.key)
@@ -1373,6 +1451,52 @@ pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64
         );
     }
 
+    for tess in &mut ir.model.tessellations {
+        let rec = tess_to_rec.get(&tess.id).copied().or_else(|| {
+            crate::structure::parse_handle_from_id(tess.id.as_str())
+                .and_then(|h| db.resolve_handle(h))
+        });
+        let Some(rec) = rec else {
+            continue;
+        };
+        let CommonData::Entity(ent) = &rec.common else {
+            continue;
+        };
+        let Some(look) = resolve_common_look(db, &rec.common, &layers, &dbcolors) else {
+            continue;
+        };
+        let visible = (ent.invisible & 1) == 0;
+        let layer = ent.layer.and_then(|h| layers.get(&h).copied());
+        let owner_h = ent.owner.unwrap_or(0);
+        let has_override_mat = look
+            .material_handle
+            .is_some_and(|h| material_ids.contains_key(&h));
+        let inherits =
+            !has_override_mat && inherits_from_enclosing(ent, layer, owner_h, &def_index);
+        if let Meshed::Definition {
+            color,
+            visible: tess_vis,
+            ..
+        } = &mut tess.of
+        {
+            *tess_vis = Some(visible);
+            *color = (!inherits).then_some(look.color);
+        }
+        if inherits {
+            continue;
+        }
+        let suffix = tess.id.as_str().rsplit_once('#').map_or("", |(_, s)| s);
+        let binding_id = appearance_binding_id_for_kind("tess", suffix);
+        push_binding(
+            binding_id,
+            AppearanceTarget::Tessellation(tess.id.clone()),
+            &look,
+            visible,
+            &mut ir.model.appearances,
+            &mut ir.model.appearance_bindings,
+        );
+    }
+
     for occ in &mut ir.model.occurrences {
         let Some(&rec) = occ_to_rec.get(&occ.id) else {
             continue;
@@ -1384,9 +1508,17 @@ pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64
             continue;
         };
         let visible = (ent.invisible & 1) == 0;
+        let layer = ent.layer.and_then(|h| layers.get(&h).copied());
+        let owner_h = ent.owner.unwrap_or(0);
+        let has_override_mat = look
+            .material_handle
+            .is_some_and(|h| material_ids.contains_key(&h));
         occ.visible = Some(visible);
+        if !has_override_mat && inherits_from_enclosing(ent, layer, owner_h, &def_index) {
+            continue;
+        }
         let suffix = occ.id.as_str().rsplit_once('#').map_or("", |(_, s)| s);
-        let binding_id = appearance_binding_id_for_occ(suffix);
+        let binding_id = appearance_binding_id_for_kind("occ", suffix);
         push_binding(
             binding_id,
             AppearanceTarget::Occurrence(occ.id.clone()),
@@ -1399,9 +1531,20 @@ pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64
 
     if let Some(pmi_arena) = cadmpeg_core::text::NonBlankString::new("pmi") {
         for pmi in &ir.model.pmi {
-            let Some(&rec) = pmi_to_rec.get(&pmi.id) else {
+            let rec = crate::structure::parse_handle_from_id(pmi.id.as_str())
+                .and_then(|h| db.resolve_handle(h))
+                .or_else(|| {
+                    let (_, key) = pmi.id.as_str().split_once('#')?;
+                    let (_, rest) = key.rsplit_once("-l")?;
+                    let tok = format!("l{rest}");
+                    legacy_key_to_rec.get(&tok).copied()
+                });
+            let Some(rec) = rec else {
                 continue;
             };
+            if !rec.is_entity {
+                continue;
+            }
             let CommonData::Entity(ent) = &rec.common else {
                 continue;
             };
@@ -1409,7 +1552,8 @@ pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64
                 continue;
             };
             let visible = (ent.invisible & 1) == 0;
-            let binding_id = ids::appearance_binding_id("pmi", rec.key);
+            let suffix = pmi.id.as_str().rsplit_once('#').map_or("", |(_, s)| s);
+            let binding_id = appearance_binding_id_for_kind("pmi", suffix);
             push_binding(
                 binding_id,
                 AppearanceTarget::Record {
@@ -1434,10 +1578,13 @@ pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64
     ir.model.appearance_bindings.dedup_by(|a, b| a.id == b.id);
 }
 
-fn appearance_binding_id_for_occ(occ_suffix: &str) -> cadmpeg_ir::ids::AppearanceBindingId {
+fn appearance_binding_id_for_kind(
+    kind: &str,
+    suffix: &str,
+) -> cadmpeg_ir::ids::AppearanceBindingId {
     cadmpeg_ir::ids::AppearanceBindingId::compose(
         &cadmpeg_ir::identity_namespace!("dwg", "look", "appearance-binding"),
-        IdentityKey::encode_key_text(&format!("occ-{occ_suffix}")),
+        IdentityKey::encode_key_text(&format!("{kind}-{suffix}")),
     )
 }
 
@@ -1489,21 +1636,442 @@ mod tests {
 
         let mut ir = CadIr::empty();
         let bid = push_closed_poly_wire(
-            ObjectKey::Handle(0x12),
-            0,
-            &[
-                [0.0, 0.0, 0.0],
-                [10.0, 0.0, 0.0],
-                [10.0, 5.0, 0.0],
-                [0.0, 5.0, 0.0],
-            ],
-            1.0,
-            "IMAGE",
-            None,
+            ClosedPolyWire {
+                key: ObjectKey::Handle(0x12),
+                ord: 0,
+                corners: &[
+                    [0.0, 0.0, 0.0],
+                    [10.0, 0.0, 0.0],
+                    [10.0, 5.0, 0.0],
+                    [0.0, 5.0, 0.0],
+                ],
+                unit_scale: 1.0,
+                label: "IMAGE",
+                look: None,
+                owner_def: &ids::root_definition_id(),
+            },
             &mut ir,
         );
         assert!(bid.is_some());
         assert_eq!(ir.geometry.bodies.len(), 1);
         assert_eq!(ir.geometry.curves.len(), 1);
+    }
+
+    #[test]
+    fn global_material_preserves_color_and_insert_chain_inherits_byblock_and_layer_zero() {
+        use crate::dialect::DwgVersion;
+        use crate::looks::types::MaterialObject;
+        use crate::model::{
+            BlockHeaderEntry, DwgDatabase, LayerEntry, ObjectPayload, ObjectRecord,
+        };
+        use crate::record::{CommonData, CommonEntityData};
+        use crate::structure::blocks::{seed_product_definitions, InsertData};
+        use crate::structure::DocumentProperties;
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        use cadmpeg_ir::appearance::AppearanceTarget;
+        use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+        use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, Presentation};
+        use cadmpeg_ir::references::InstanceTarget;
+        use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
+        use cadmpeg_ir::transform::Transform;
+
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut db = DwgDatabase::new(DwgVersion::Ac1032, 30);
+        db.header.block_record_mspace = Some(0x10);
+        db.header.insunits = Some(4);
+
+        let make_ent = |handle: u64, owner: u64, layer: u64, color: DwgColor, material: u64| {
+            CommonData::Entity(Box::new(CommonEntityData {
+                handle,
+                entmode: if owner == 0x10 { 2 } else { 0 },
+                owner: Some(owner),
+                layer: Some(layer),
+                color,
+                material_flags: if material != 0 { 3 } else { 0 },
+                material: (material != 0).then_some(material),
+                ..CommonEntityData::default()
+            }))
+        };
+
+        // Built-in Global (diffuse.flag == 0), ByLayer (diffuse.flag == 1),
+        // and ByBlock (diffuse.flag == 1) materials must NOT mask entity color.
+        for (mh, mname, dflag) in [
+            (0x0D, "Global", 0),
+            (0x0E, "ByLayer", 1),
+            (0x0F, "ByBlock", 1),
+        ] {
+            db.push_object(
+                &ctx,
+                ObjectRecord {
+                    key: ObjectKey::Handle(mh),
+                    handle: mh,
+                    type_code: 500,
+                    is_entity: false,
+                    common: CommonData::Object(Box::default()),
+                    payload: ObjectPayload::Slice(Box::new(LooksObject::Material(Box::new(
+                        MaterialObject {
+                            name: mname.to_owned(),
+                            diffuse: MaterialColor {
+                                flag: dflag,
+                                factor: 1.0,
+                                rgb: 0x00FF_FFFF,
+                            },
+                            opacity_percent: 1.0,
+                            ..MaterialObject::default()
+                        },
+                    )))),
+                    unconsumed_bits: 0,
+                },
+            )
+            .unwrap();
+        }
+
+        // Layers: "0" (white) and "Walls" (cyan ACI 4).
+        db.push_object(
+            &ctx,
+            ObjectRecord {
+                key: ObjectKey::Handle(0x20),
+                handle: 0x20,
+                type_code: 0x33,
+                is_entity: false,
+                common: CommonData::Object(Box::default()),
+                payload: ObjectPayload::Layer(Box::new(LayerEntry {
+                    name: "0".to_owned(),
+                    color: DwgColor {
+                        index: 7,
+                        rgb: 0xC300_0007,
+                        ..DwgColor::default()
+                    },
+                    material_handle: Some(0x0D),
+                    ..LayerEntry::default()
+                })),
+                unconsumed_bits: 0,
+            },
+        )
+        .unwrap();
+        db.push_object(
+            &ctx,
+            ObjectRecord {
+                key: ObjectKey::Handle(0x21),
+                handle: 0x21,
+                type_code: 0x33,
+                is_entity: false,
+                common: CommonData::Object(Box::default()),
+                payload: ObjectPayload::Layer(Box::new(LayerEntry {
+                    name: "Walls".to_owned(),
+                    color: DwgColor {
+                        index: 4,
+                        rgb: 0xC300_0004,
+                        ..DwgColor::default()
+                    },
+                    material_handle: Some(0x0D),
+                    ..LayerEntry::default()
+                })),
+                unconsumed_bits: 0,
+            },
+        )
+        .unwrap();
+
+        // Blocks: *Model_Space (0x10), inner block B (0x30), outer wrapper block A (0x40).
+        for (h, name) in [(0x10, "*Model_Space"), (0x30, "B"), (0x40, "A")] {
+            db.push_object(
+                &ctx,
+                ObjectRecord {
+                    key: ObjectKey::Handle(h),
+                    handle: h,
+                    type_code: 0x31,
+                    is_entity: false,
+                    common: CommonData::Object(Box::default()),
+                    payload: ObjectPayload::BlockHeader(Box::new(BlockHeaderEntry {
+                        key: Some(ObjectKey::Handle(h)),
+                        name: name.to_owned(),
+                        ..BlockHeaderEntry::default()
+                    })),
+                    unconsumed_bits: 0,
+                },
+            )
+            .unwrap();
+        }
+
+        let by_layer = DwgColor {
+            index: 256,
+            rgb: 0xC000_0000,
+            ..DwgColor::default()
+        };
+        let by_block = DwgColor {
+            index: 0,
+            rgb: 0xC100_0000,
+            ..DwgColor::default()
+        };
+        let explicit_rgb = |r: u8, g: u8, b: u8, a: u8| DwgColor {
+            index: 0,
+            rgb: 0xC200_0000 | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b),
+            alpha_raw: Some(0x0200_0000 | u32::from(a)),
+            ..DwgColor::default()
+        };
+
+        // Entities in block B: ByBlock (0x50, material ByBlock), layer-0 ByLayer (0x51),
+        // explicit magenta (0x52, material ByLayer), ByBlock 3DFACE (0x53).
+        for (h, layer, col, mat, is_face) in [
+            (0x50, 0x21, by_block.clone(), 0x0F, false),
+            (0x51, 0x20, by_layer.clone(), 0x0D, false),
+            (
+                0x52,
+                0x20,
+                explicit_rgb(0xFF, 0x00, 0xFF, 0x80),
+                0x0E,
+                false,
+            ),
+            (0x53, 0x21, by_block.clone(), 0x0D, true),
+        ] {
+            let payload = if is_face {
+                ObjectPayload::Slice(Box::new(crate::entities::mesh::Face3dEntity {
+                    corners: [
+                        [0.0, 0.0, 0.0],
+                        [1.0, 0.0, 0.0],
+                        [1.0, 1.0, 0.0],
+                        [1.0, 1.0, 0.0],
+                    ],
+                    invis_flags: 0,
+                }))
+            } else {
+                ObjectPayload::Unparsed
+            };
+            db.push_object(
+                &ctx,
+                ObjectRecord {
+                    key: ObjectKey::Handle(h),
+                    handle: h,
+                    type_code: if is_face { 0x1C } else { 0x13 },
+                    is_entity: true,
+                    common: make_ent(h, 0x30, layer, col, mat),
+                    payload,
+                    unconsumed_bits: 0,
+                },
+            )
+            .unwrap();
+        }
+
+        // Inserts: I_red (0x60 in model, red), I_green (0x61 in model, green),
+        // I_mid_inherit (0x62 in A, ByBlock), I_outer_blue (0x63 in model, blue).
+        for (h, owner, proto, col) in [
+            (0x60, 0x10, 0x30, explicit_rgb(0xFF, 0x00, 0x00, 0xFF)),
+            (0x61, 0x10, 0x30, explicit_rgb(0x00, 0xFF, 0x00, 0xC0)),
+            (0x62, 0x40, 0x30, by_block),
+            (0x63, 0x10, 0x40, explicit_rgb(0x00, 0x00, 0xFF, 0xFF)),
+        ] {
+            db.push_object(
+                &ctx,
+                ObjectRecord {
+                    key: ObjectKey::Handle(h),
+                    handle: h,
+                    type_code: 0x07,
+                    is_entity: true,
+                    common: make_ent(h, owner, 0x20, col, 0x0D),
+                    payload: ObjectPayload::Slice(Box::new(InsertData {
+                        block_header: proto,
+                        ins_pt: [0.0; 3],
+                        scale: [1.0; 3],
+                        rotation: 0.0,
+                        extrusion: [0.0, 0.0, 1.0],
+                        has_attribs: false,
+                        first_attrib: None,
+                        last_attrib: None,
+                        attribs: Vec::new(),
+                        seqend: None,
+                    })),
+                    unconsumed_bits: 0,
+                },
+            )
+            .unwrap();
+        }
+
+        // Model-space dimension (0x70) with both `dim-h70` and `dim-pres-h70`.
+        db.push_object(
+            &ctx,
+            ObjectRecord {
+                key: ObjectKey::Handle(0x70),
+                handle: 0x70,
+                type_code: 0x15,
+                is_entity: true,
+                common: make_ent(0x70, 0x10, 0x21, explicit_rgb(0x11, 0x22, 0x33, 0xFF), 0x0D),
+                payload: ObjectPayload::Unparsed,
+                unconsumed_bits: 0,
+            },
+        )
+        .unwrap();
+
+        let mut ir = CadIr::empty();
+        let display_only = BTreeSet::new();
+        seed_product_definitions(&db, &DocumentProperties::default(), &display_only, &mut ir);
+
+        let block_b_id = ids::block_definition_id(ObjectKey::Handle(0x30));
+        let block_a_id = ids::block_definition_id(ObjectKey::Handle(0x40));
+        let root_id = ids::root_definition_id();
+        for h in [0x50, 0x51, 0x52] {
+            let bid = ids::body_id(ObjectKey::Handle(h));
+            ir.geometry
+                .bodies
+                .push(Body::new(bid.clone(), BodyKind::Wire));
+            ir.model
+                .product_definitions
+                .iter_mut()
+                .find(|d| d.id == block_b_id)
+                .unwrap()
+                .bodies
+                .push(bid);
+        }
+        let mut tess = Tessellation::new(
+            ids::tessellation_id(ObjectKey::Handle(0x53)),
+            TessellationMesh::List {
+                vertices: vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(1.0, 0.0, 0.0),
+                    Point3::new(1.0, 1.0, 0.0),
+                ],
+                triangles: vec![[0, 1, 2]],
+            },
+            Vec::new(),
+        )
+        .unwrap();
+        tess.of = Meshed::Definition {
+            definition: block_b_id.clone(),
+            name: None,
+            color: None,
+            visible: None,
+        };
+        ir.model.tessellations.push(tess);
+
+        for (occ_h, owner_h, owner_id, proto_id) in [
+            (0x60, 0x10, &root_id, &block_b_id),
+            (0x61, 0x10, &root_id, &block_b_id),
+            (0x62, 0x40, &block_a_id, &block_b_id),
+            (0x63, 0x10, &root_id, &block_a_id),
+        ] {
+            let oid = ids::occurrence_id(ObjectKey::Handle(owner_h), ObjectKey::Handle(occ_h));
+            ir.model
+                .occurrences
+                .push(cadmpeg_ir::products::Occurrence::new(
+                    oid.clone(),
+                    proto_id.clone(),
+                    Some(Transform::identity()),
+                ));
+            ir.model
+                .product_definitions
+                .iter_mut()
+                .find(|d| d.id == *owner_id)
+                .unwrap()
+                .occurrences
+                .push(oid);
+        }
+
+        ir.model.pmi.push(PmiAnnotation::new(
+            ids::pmi_id("dim", ObjectKey::Handle(0x70)),
+            Vec::new(),
+            PmiDefinition::Presentation(Presentation::new(None, None, Vec::new())),
+        ));
+        ir.model.pmi.push(PmiAnnotation::new(
+            ids::pmi_id("dim-pres", ObjectKey::Handle(0x70)),
+            Vec::new(),
+            PmiDefinition::Presentation(Presentation::new(None, None, Vec::new())),
+        ));
+
+        bind_all_appearances(&db, &display_only, &mut ir);
+
+        // Verify Global, ByLayer, and ByBlock materials did not mask colors.
+        for mh in [0x0D, 0x0E, 0x0F] {
+            assert!(
+                ir.model
+                    .appearance_bindings
+                    .iter()
+                    .all(|b| b.appearance != ids::appearance_id(ObjectKey::Handle(mh))),
+                "built-in material 0x{mh:x} must not be bound"
+            );
+        }
+
+        let occ_red = ids::occurrence_id(ObjectKey::Handle(0x10), ObjectKey::Handle(0x60));
+        let occ_green = ids::occurrence_id(ObjectKey::Handle(0x10), ObjectKey::Handle(0x61));
+        let occ_mid = ids::occurrence_id(ObjectKey::Handle(0x40), ObjectKey::Handle(0x62));
+        let occ_blue = ids::occurrence_id(ObjectKey::Handle(0x10), ObjectKey::Handle(0x63));
+        let path_red = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occ_red))]);
+        let path_green = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occ_green))]);
+        let path_nested = OccurrencePath(vec![
+            PathStep::new(StepRef::Occurrence(occ_blue)),
+            PathStep::new(StepRef::Occurrence(occ_mid)),
+        ]);
+
+        let eff = |entity: AppearanceTarget, path: OccurrencePath| {
+            ir.effective_display_color(&InstanceTarget {
+                entity,
+                path: Some(path),
+                state: None,
+            })
+            .unwrap()
+            .map(Color::to_rgba8)
+        };
+
+        // ByBlock (0x50), layer-0 ByLayer (0x51), and ByBlock 3DFACE (0x53) inherit from every insert chain.
+        for target in [
+            AppearanceTarget::Body(ids::body_id(ObjectKey::Handle(0x50))),
+            AppearanceTarget::Body(ids::body_id(ObjectKey::Handle(0x51))),
+            AppearanceTarget::Tessellation(ids::tessellation_id(ObjectKey::Handle(0x53))),
+        ] {
+            assert_eq!(
+                eff(target.clone(), path_red.clone()),
+                Some([0xFF, 0x00, 0x00, 0xFF])
+            );
+            assert_eq!(
+                eff(target.clone(), path_green.clone()),
+                Some([0x00, 0xFF, 0x00, 0xC0])
+            );
+            assert_eq!(
+                eff(target, path_nested.clone()),
+                Some([0x00, 0x00, 0xFF, 0xFF])
+            );
+        }
+
+        // Explicit color (0x52) always keeps its own RGBA (including alpha 0x80).
+        let explicit_tgt = AppearanceTarget::Body(ids::body_id(ObjectKey::Handle(0x52)));
+        assert_eq!(
+            eff(explicit_tgt.clone(), path_red),
+            Some([0xFF, 0x00, 0xFF, 0x80])
+        );
+        assert_eq!(
+            eff(explicit_tgt.clone(), path_green),
+            Some([0xFF, 0x00, 0xFF, 0x80])
+        );
+        assert_eq!(
+            eff(explicit_tgt, path_nested),
+            Some([0xFF, 0x00, 0xFF, 0x80])
+        );
+
+        // Both dim-h70 and dim-pres-h70 receive appearance bindings with color 0x112233FF.
+        for pmi_kind in ["dim", "dim-pres"] {
+            let pid = ids::pmi_id(pmi_kind, ObjectKey::Handle(0x70));
+            let b = ir
+                .model
+                .appearance_bindings
+                .iter()
+                .find(|b| match &b.target.entity {
+                    AppearanceTarget::Record { arena, id } => {
+                        arena.as_str() == "pmi" && id.as_str() == pid.as_str()
+                    }
+                    _ => false,
+                })
+                .unwrap_or_else(|| panic!("missing appearance binding for {pmi_kind}"));
+            let app = ir
+                .model
+                .appearances
+                .iter()
+                .find(|a| a.id == b.appearance)
+                .unwrap();
+            assert_eq!(
+                app.base_color.map(Color::to_rgba8),
+                Some([0x11, 0x22, 0x33, 0xFF])
+            );
+        }
+        ctx.finish_session().unwrap();
     }
 }

@@ -334,7 +334,7 @@ pub(crate) fn parse_image(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, 
     let nverts = if clip_boundary_type == 1 {
         2_usize
     } else {
-        BitReader::count_u32(rec.data.read_bl()?)
+        cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?)
     };
     if nverts > MAX_CLIP_VERTS {
         return Err(BitError::InvalidLength);
@@ -476,7 +476,7 @@ fn parse_underlay(
     let flag = rec.data.read_rc()?;
     let contrast = rec.data.read_rc()?;
     let fade = rec.data.read_rc()?;
-    let nclip = BitReader::count_u32(rec.data.read_bl()?);
+    let nclip = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if nclip > MAX_CLIP_VERTS {
         return Err(BitError::InvalidLength);
     }
@@ -520,7 +520,7 @@ pub(crate) fn parse_oleframe(rec: &mut RecordStreams<'_>) -> Result<ObjectPayloa
     } else {
         0
     };
-    let data_size = BitReader::count_u32(rec.data.read_bl()?);
+    let data_size = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if data_size > rec.raw_bytes.len() || data_size > MAX_OLE_BYTES {
         return Err(BitError::InvalidLength);
     }
@@ -545,7 +545,7 @@ pub(crate) fn parse_ole2frame(rec: &mut RecordStreams<'_>) -> Result<ObjectPaylo
     } else {
         0
     };
-    let data_size = BitReader::count_u32(rec.data.read_bl()?);
+    let data_size = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if data_size > rec.raw_bytes.len() || data_size > MAX_OLE_BYTES {
         return Err(BitError::InvalidLength);
     }
@@ -564,7 +564,7 @@ pub(crate) fn parse_ole2frame(rec: &mut RecordStreams<'_>) -> Result<ObjectPaylo
         // endian-exception: reconstructed-scalar
         let cfb_len = u32::from_le_bytes([raw[124], raw[125], raw[126], raw[127]]);
         let cfb_end = OLE2_HEADER_BYTES
-            .checked_add(BitReader::count_u32(cfb_len))
+            .checked_add(cadmpeg_core::decode::index_from_u32(cfb_len))
             .unwrap_or(raw.len())
             .min(raw.len());
         let body = if cfb_end > OLE2_HEADER_BYTES {
@@ -679,7 +679,7 @@ pub(crate) fn parse_light(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, 
 /// Parses a `LIGHTLIST` object.
 pub(crate) fn parse_lightlist(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, BitError> {
     let class_version = rec.data.read_bl()?;
-    let num_lights = BitReader::count_u32(rec.data.read_bl()?);
+    let num_lights = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if num_lights > MAX_LOOKS_LIST_LEN {
         return Err(BitError::InvalidLength);
     }
@@ -735,7 +735,7 @@ pub(crate) fn parse_sunstudy(rec: &mut RecordStreams<'_>) -> Result<ObjectPayloa
         let _sheet_subset = rec.read_string()?;
     }
     let _select_dates = rec.data.read_b()?;
-    let num_dates = BitReader::count_u32(rec.data.read_bl()?);
+    let num_dates = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if num_dates > MAX_LOOKS_LIST_LEN {
         return Err(BitError::InvalidLength);
     }
@@ -749,7 +749,7 @@ pub(crate) fn parse_sunstudy(rec: &mut RecordStreams<'_>) -> Result<ObjectPayloa
         let _end = rec.data.read_bl()?;
         let _interval = rec.data.read_bl()?;
     }
-    let num_hours = BitReader::count_u32(rec.data.read_bl()?);
+    let num_hours = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if num_hours > MAX_LOOKS_LIST_LEN {
         return Err(BitError::InvalidLength);
     }
@@ -1435,7 +1435,7 @@ pub(crate) fn parse_pointcloud(rec: &mut RecordStreams<'_>) -> Result<ObjectPayl
     let class_version = rec.data.read_bs()?;
     let origin = rec.data.read_3bd()?;
     let saved_filename = rec.read_string()?;
-    let num_source_files = BitReader::count_u32(rec.data.read_bl()?);
+    let num_source_files = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if num_source_files > MAX_LOOKS_LIST_LEN {
         return Err(BitError::InvalidLength);
     }
@@ -1559,7 +1559,7 @@ pub(crate) fn parse_pointcloud_colormap(
 }
 
 fn skip_color_ramps(rec: &mut RecordStreams<'_>, class_version: u16) -> Result<usize, BitError> {
-    let count = BitReader::count_u32(rec.data.read_bl()?);
+    let count = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if count > MAX_LOOKS_LIST_LEN {
         return Err(BitError::InvalidLength);
     }
@@ -1568,7 +1568,7 @@ fn skip_color_ramps(rec: &mut RecordStreams<'_>, class_version: u16) -> Result<u
             let _guid = rec.read_string()?;
         }
         let _ver = rec.data.read_bs()?;
-        let n = BitReader::count_u32(rec.data.read_bl()?);
+        let n = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
         if n > MAX_LOOKS_LIST_LEN {
             return Err(BitError::InvalidLength);
         }
@@ -1608,7 +1608,7 @@ pub(crate) fn parse_geomapimage(rec: &mut RecordStreams<'_>) -> Result<ObjectPay
     let nverts = if clip_type == 1 {
         2_usize
     } else {
-        BitReader::count_u32(rec.data.read_bl()?)
+        cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?)
     };
     if nverts > MAX_CLIP_VERTS {
         return Err(BitError::InvalidLength);
@@ -1634,7 +1634,7 @@ pub(crate) fn parse_geomapimage(rec: &mut RecordStreams<'_>) -> Result<ObjectPay
     let (pixel_size, image_bytes) = if rec.data.remaining() >= 96 {
         let w = rec.data.read_bl()?;
         let h = rec.data.read_bl()?;
-        let sz = BitReader::count_u32(rec.data.read_bl()?);
+        let sz = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
         ([w, h], sz)
     } else {
         ([0, 0], 0)

@@ -51,6 +51,7 @@ pub(crate) struct NotesContext<'a> {
     pub(crate) dimassocs: HashMap<u64, Vec<&'a DimAssocData>>,
     pub(crate) existing_bodies: HashSet<BodyId>,
     pub(crate) layer_index: HashMap<LayerId, usize>,
+    pub(crate) def_index: crate::owners::DefinitionIndex,
 }
 
 /// Decoded Extended Entity Data (`EED`) item.
@@ -204,6 +205,17 @@ pub(crate) fn insert_opt(
     }
 }
 
+/// Builds the owning `ProductDefinition` target for an annotation record.
+pub(crate) fn owner_targets(
+    rec: &ObjectRecord,
+    nctx: &NotesContext<'_>,
+) -> Vec<InstanceTarget<cadmpeg_ir::pmi::PmiTarget>> {
+    let product = nctx.def_index.owner_def_for_record(rec);
+    vec![InstanceTarget::new(cadmpeg_ir::pmi::PmiTarget::Product {
+        product,
+    })]
+}
+
 /// Attaches a PMI annotation to the entity's existing presentation layer, if any.
 pub(crate) fn attach_to_layer(
     rec: &ObjectRecord,
@@ -290,6 +302,8 @@ pub(crate) fn emit_notes(
         .map(|(i, l)| (l.id.clone(), i))
         .collect();
 
+    let def_index = crate::owners::DefinitionIndex::build(db, display_only);
+
     let nctx = NotesContext {
         db,
         scale,
@@ -303,6 +317,7 @@ pub(crate) fn emit_notes(
         dimassocs,
         existing_bodies,
         layer_index,
+        def_index,
     };
 
     for rec in &db.objects {
@@ -359,21 +374,22 @@ fn check_revcloud_xdata(rec: &ObjectRecord, nctx: &NotesContext<'_>, ir: &mut Ca
             continue;
         }
         let items = eed_items(&chunk.bytes, ver, nctx.db.codepage);
+        let body_id = ids::body_id(rec.key);
+        let targets = if nctx.existing_bodies.contains(&body_id) {
+            vec![InstanceTarget::new(cadmpeg_ir::pmi::PmiTarget::Body {
+                body: body_id,
+            })]
+        } else {
+            owner_targets(rec, nctx)
+        };
         let mut ann = cadmpeg_ir::pmi::PmiAnnotation::new(
             ids::pmi_id("revcloud", rec.key),
-            Vec::new(),
+            targets,
             cadmpeg_ir::pmi::PmiDefinition::Note {
                 text: "Revision cloud".to_owned(),
             },
         );
         ann.name = Some("REVCLOUD".to_owned());
-        let body_id = ids::body_id(rec.key);
-        if nctx.existing_bodies.contains(&body_id) {
-            ann.targets
-                .push(InstanceTarget::new(cadmpeg_ir::pmi::PmiTarget::Body {
-                    body: body_id,
-                }));
-        }
         for (idx, item) in items.iter().enumerate() {
             let opt = match item {
                 EedItem::Int16(v) => Some(NativeOption::Integer(

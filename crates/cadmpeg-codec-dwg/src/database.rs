@@ -25,6 +25,10 @@ const VARIABLE_BEGIN_SENTINEL: [u8; 16] = [
     0xCF, 0x7B, 0x1F, 0x23, 0xFD, 0xDE, 0x38, 0xA9, 0x5F, 0x7C, 0x68, 0xB8, 0x4E, 0x6D, 0x33, 0x5F,
 ];
 
+const VARIABLE_END_SENTINEL: [u8; 16] = [
+    0x30, 0x84, 0xE0, 0xDC, 0x02, 0x21, 0xC7, 0x56, 0xA0, 0x83, 0x97, 0x47, 0xB1, 0x92, 0xCC, 0xA0,
+];
+
 const CLASS_BEGIN_SENTINEL: [u8; 16] = [
     0x8D, 0xA1, 0xC4, 0xB8, 0xC4, 0xA9, 0xF8, 0xC5, 0xC0, 0xDC, 0xF4, 0x5F, 0xE7, 0xCF, 0xB6, 0x8A,
 ];
@@ -98,6 +102,7 @@ pub(crate) fn read_database(
             opened.header.maintenance_version,
             codepage,
             db.header.measurement,
+            losses,
         ) {
             Ok(vars) => db.header = vars,
             Err(err) => {
@@ -113,7 +118,7 @@ pub(crate) fn read_database(
     let mut handle_map = Vec::new();
     let mut loaded_handles = false;
     if let Some(hdl_view) = read_logical_section(ctx, root, opened, "AcDb:Handles", work, losses)? {
-        match parse_handle_map(hdl_view.window(), version, codepage, work) {
+        match parse_handle_map(ctx, hdl_view.window(), version, codepage, work) {
             Ok((entries, mismatches)) => {
                 handle_crc_mismatches = mismatches;
                 if mismatches > 0 {
@@ -136,7 +141,7 @@ pub(crate) fn read_database(
     if !loaded_handles && !version.is_at_least_r2004() {
         if let Some(fallback_view) = locate_second_header_handles(root, version, codepage) {
             if let Ok((entries, _)) =
-                parse_handle_map(fallback_view.window(), version, codepage, work)
+                parse_handle_map(ctx, fallback_view.window(), version, codepage, work)
             {
                 if !entries.is_empty() {
                     handle_map = entries;
@@ -193,6 +198,7 @@ pub(crate) fn read_database(
                 }
 
                 let Ok(mut rec) = frame_object_record(
+                    ctx,
                     obj_bytes,
                     offset_usize,
                     version,
@@ -266,6 +272,12 @@ pub(crate) fn read_database(
                     (ObjectPayload::Unparsed, 0)
                 };
 
+                if let ObjectPayload::Slice(ref any) = payload {
+                    let slice_bytes = dispatch::estimate_slice_bytes(any.as_ref())?;
+                    if slice_bytes > 0 {
+                        ctx.retain_bytes(slice_bytes, "dwg slice payload")?;
+                    }
+                }
                 let record = ObjectRecord {
                     key: ObjectKey::Handle(obj_handle),
                     handle: obj_handle,
@@ -278,7 +290,7 @@ pub(crate) fn read_database(
                 db.push_object(ctx, record)?;
             }
             if duplicate_offsets > 0 {
-                losses.push(DwgLossCode::HandleMapUnreadable.note(format!(
+                losses.push(DwgLossCode::ContainerNoncanonical.note(format!(
                     "{duplicate_offsets} duplicate object offset(s) in AcDb:Handles skipped"
                 )));
             }
@@ -437,6 +449,7 @@ fn parse_header(
     maint_version: u8,
     codepage: u16,
     measurement: Option<i16>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<HeaderVars, BitError> {
     let sent_off = memchr::memmem::find(sec, &VARIABLE_BEGIN_SENTINEL).ok_or(BitError::Eof)?;
     let start_bit = sent_off
@@ -445,7 +458,42 @@ fn parse_header(
         .ok_or(BitError::LengthOverflow)?;
     let total_bits = sec.len().checked_mul(8).ok_or(BitError::LengthOverflow)?;
     let mut r = BitReader::window(sec, start_bit, total_bits, version, codepage)?;
-    let _size = r.read_rl()?;
+    let size = index_from_u32(r.read_rl()?);
+    let extra_4 =
+        if (version.is_at_least_r2010() && maint_version > 3) || version.is_at_least_r2018() {
+            4_usize
+        } else {
+            0_usize
+        };
+    let crc_off = sent_off
+        .checked_add(20)
+        .and_then(|v| v.checked_add(extra_4))
+        .and_then(|v| v.checked_add(size));
+    match crc_off.and_then(|off| off.checked_add(18).map(|end| (off, end))) {
+        Some((off, end)) if end <= sec.len() => {
+            let stored_crc = View::over_retained(&sec[off..off + 2])
+                .u16_le()
+                .unwrap_or(0);
+            let calc_crc = crc16_dwg(0xC0C1, &sec[sent_off + 16..off]);
+            if stored_crc != calc_crc {
+                losses.push(DwgLossCode::HeaderUnreadable.note(format!(
+                    "AcDb:Header CRC-16 mismatch (stored 0x{stored_crc:04x}, computed 0x{calc_crc:04x})"
+                )));
+            }
+            if sec.get(off + 2..end) != Some(VARIABLE_END_SENTINEL.as_slice()) {
+                losses.push(
+                    DwgLossCode::HeaderUnreadable
+                        .note("AcDb:Header trailing 16-byte end sentinel mismatch"),
+                );
+            }
+        }
+        _ => {
+            losses.push(
+                DwgLossCode::HeaderUnreadable
+                    .note("AcDb:Header declared length extends past section bounds"),
+            );
+        }
+    }
 
     let (mut hdl_opt, str_opt) = if version.is_at_least_r2007() {
         let mut endbits = sent_off
@@ -479,11 +527,10 @@ fn parse_header(
         }
         let hdl = BitReader::window(sec, hdl_start, total_bits, version, codepage)?;
         let (_, str_bounds) = open_string_stream(sec, str_end, version, codepage)?;
-        let str_r = match str_bounds {
-            Some((s, e)) => BitReader::window(sec, s, e, version, codepage)?,
-            None => BitReader::window(sec, 0, 0, version, codepage)?,
-        };
-        (Some(hdl), Some(str_r))
+        let str_r = str_bounds
+            .map(|(s, e)| BitReader::window(sec, s, e, version, codepage))
+            .transpose()?;
+        (Some(hdl), str_r)
     } else {
         (None, None)
     };
@@ -830,54 +877,51 @@ fn parse_header(
     vars.ltype_continuous = Some(read_h(&mut r, &mut hdl_opt)?);
 
     if let Some(mut sr) = str_opt {
-        read_header_strings(&mut sr, version, &mut vars);
+        if let Err(err) = read_header_strings(&mut sr, version, &mut vars) {
+            losses.push(
+                DwgLossCode::HeaderUnreadable
+                    .note(format!("AcDb:Header string stream truncated: {err}")),
+            );
+        }
     }
 
     vars.parsed = true;
     Ok(vars)
 }
 
-fn read_header_strings(sr: &mut BitReader<'_>, version: DwgVersion, vars: &mut HeaderVars) {
+fn read_header_strings(
+    sr: &mut BitReader<'_>,
+    version: DwgVersion,
+    vars: &mut HeaderVars,
+) -> Result<(), BitError> {
     for _ in 0..4 {
-        if sr.read_tu().is_err() {
-            return;
-        }
+        sr.read_tu()?;
     }
-    let Ok(menu) = sr.read_tu() else { return };
-    vars.menu = Some(menu);
-    if sr.read_tu().is_err() {
-        return; // DIMPOST
+    vars.menu = Some(sr.read_tu()?);
+    let _dimpost = sr.read_tu()?;
+    let _dimapost = sr.read_tu()?;
+    if version.is_at_least_r2010() {
+        let _dimaltmzs = sr.read_tu()?;
+        let _dimmzs = sr.read_tu()?;
     }
-    if sr.read_tu().is_err() {
-        return; // DIMAPOST
-    }
-    if version.is_at_least_r2010() && (sr.read_tu().is_err() || sr.read_tu().is_err()) {
-        return; // DIMALTMZS, DIMMZS
-    }
-    let Ok(hyperlink) = sr.read_tu() else { return };
-    vars.hyperlink_base = Some(hyperlink);
-    let Ok(stylesheet) = sr.read_tu() else {
-        return;
-    };
-    vars.stylesheet = Some(stylesheet);
-    let Ok(fp_guid) = sr.read_tu() else { return };
-    vars.fingerprint_guid = Some(fp_guid);
-    let Ok(ver_guid) = sr.read_tu() else { return };
-    vars.version_guid = Some(ver_guid);
-    if let Ok(proj) = sr.read_tu() {
-        vars.project_name = Some(proj);
-    }
+    vars.hyperlink_base = Some(sr.read_tu()?);
+    vars.stylesheet = Some(sr.read_tu()?);
+    vars.fingerprint_guid = Some(sr.read_tu()?);
+    vars.version_guid = Some(sr.read_tu()?);
+    vars.project_name = Some(sr.read_tu()?);
+    Ok(())
 }
 
 type HandleMapEntries = Vec<(u64, i64)>;
 
 fn parse_handle_map(
+    ctx: &DecodeContext<'_>,
     sec: &[u8],
     version: DwgVersion,
     codepage: u16,
     work: &WorkBudget,
 ) -> Result<(HandleMapEntries, usize), &'static str> {
-    let mut entries = Vec::new();
+    let mut entries: HandleMapEntries = Vec::new();
     let mut mismatches = 0_usize;
     let mut pos = 0_usize;
     let total = sec.len();
@@ -930,6 +974,17 @@ fn parse_handle_map(
                 .ok_or("handle map offset overflow")?;
             if entries.len() >= MAX_HANDLE_MAP_ENTRIES {
                 return Err("handle map entry count exceeds cap");
+            }
+            if entries.len() == entries.capacity() {
+                let grow = entries.capacity().max(64);
+                let byte_cost = cadmpeg_core::decode::u64_from_index(grow)
+                    .checked_mul(16)
+                    .ok_or("handle map retained byte overflow")?;
+                ctx.retain_bytes(byte_cost, "dwg handle map")
+                    .map_err(|_| "handle map exceeded retained byte budget")?;
+                entries
+                    .try_reserve(grow)
+                    .map_err(|_| "handle map allocation failed")?;
             }
             entries.push((last_handle, last_offset));
         }
@@ -988,4 +1043,51 @@ fn locate_second_header_handles(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bits::BitWriter;
+
+    #[test]
+    fn parse_header_reports_bad_crc_and_sentinel_without_refusing() {
+        let mut w = BitWriter::new(DwgVersion::Ac1015);
+        for _ in 0..4 {
+            w.write_bd(0.0);
+        }
+        for _ in 0..4 {
+            w.write_tv("");
+        }
+        let body = w.finish();
+        let mut sec = Vec::new();
+        sec.extend_from_slice(&VARIABLE_BEGIN_SENTINEL);
+        sec.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+        sec.extend_from_slice(&body);
+        let crc_off = sec.len();
+        let crc = crc16_dwg(0xC0C1, &sec[16..crc_off]) ^ 0xFFFF; // corrupt CRC
+        sec.extend_from_slice(&crc.to_le_bytes());
+        sec.extend_from_slice(&[0xAA; 16]); // corrupt end sentinel
+
+        let mut losses = Vec::new();
+        // parse_header returns Err on truncated body, while recording CRC and end-sentinel losses.
+        assert!(parse_header(&sec, DwgVersion::Ac1015, 0, 30, Some(1), &mut losses).is_err());
+        assert!(
+            losses
+                .iter()
+                .filter(|n| DwgLossCode::HeaderUnreadable.matches(n))
+                .count()
+                >= 2,
+            "expected CRC and end-sentinel losses, got: {losses:?}"
+        );
+
+        let mut short = Vec::new();
+        short.extend_from_slice(&VARIABLE_BEGIN_SENTINEL);
+        short.extend_from_slice(&1024_u32.to_le_bytes());
+        let mut losses2 = Vec::new();
+        assert!(parse_header(&short, DwgVersion::Ac1015, 0, 30, Some(1), &mut losses2).is_err());
+        assert!(losses2
+            .iter()
+            .any(|n| DwgLossCode::HeaderUnreadable.matches(n)));
+    }
 }

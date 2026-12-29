@@ -18,7 +18,7 @@ use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, FiniteVector, NonzeroVector, PositiveLength};
 
-use crate::bits::{BitError, BitReader, DwgColor};
+use crate::bits::{BitError, DwgColor};
 use crate::ids::{self, ObjectKey};
 use crate::loss::DwgLossCode;
 use crate::model::{DimStyleEntry, DimStyleVars, DwgDatabase, ObjectPayload, ObjectRecord};
@@ -640,7 +640,7 @@ pub(crate) fn parse_dimassoc(rec: &mut RecordStreams<'_>) -> Result<ObjectPayloa
         let osnap_dist = rec.data.read_bd()?;
         let osnap_pt = rec.data.read_3bd()?;
         if matches!(osnap_type, 6 | 11) {
-            let ni = BitReader::count_u32(rec.data.read_bl()?);
+            let ni = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
             if ni > MAX_DIMASSOC_HANDLES {
                 return Err(BitError::InvalidLength);
             }
@@ -1168,6 +1168,10 @@ pub(crate) fn emit_dimension(
         }
     }
 
+    if targets.is_empty() {
+        targets = super::owner_targets(rec, nctx);
+    }
+
     let dim_id = ids::pmi_id("dim", rec.key);
     let pres_id = ids::pmi_id("dim-pres", rec.key);
 
@@ -1316,7 +1320,7 @@ pub(crate) fn emit_dimension(
 
     let mut pres_ann = PmiAnnotation::new(
         pres_id.clone(),
-        Vec::new(),
+        super::owner_targets(rec, nctx),
         PmiDefinition::Presentation(pres),
     );
     pres_ann.name = Some(format!("DIM_{label}"));

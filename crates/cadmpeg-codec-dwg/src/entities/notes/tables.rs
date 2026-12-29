@@ -9,7 +9,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::{Placement, PmiAnnotation, PmiDefinition, Presentation, PresentationForm};
 use cadmpeg_ir::scalar::{Angle, FiniteVector};
 
-use crate::bits::{BitError, BitReader, DwgColor};
+use crate::bits::{BitError, DwgColor};
 use crate::ids;
 use crate::model::{ObjectPayload, ObjectRecord};
 use crate::record::RecordStreams;
@@ -184,7 +184,7 @@ pub(crate) fn read_table_value(rec: &mut RecordStreams<'_>) -> Result<TableValue
             }
             4 | 512 => {
                 if is_2007 {
-                    let sz = BitReader::count_u32(rec.data.read_bl()?);
+                    let sz = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
                     if sz > MAX_VALUE_BYTES {
                         return Err(BitError::InvalidLength);
                     }
@@ -198,7 +198,7 @@ pub(crate) fn read_table_value(rec: &mut RecordStreams<'_>) -> Result<TableValue
                 }
             }
             8 => {
-                let sz = BitReader::count_u32(rec.data.read_bl()?);
+                let sz = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
                 if sz > MAX_VALUE_BYTES {
                     return Err(BitError::InvalidLength);
                 }
@@ -271,7 +271,7 @@ fn read_cell_style(rec: &mut RecordStreams<'_>) -> Result<(), BitError> {
                 rec.data.read_bd()?;
             }
         }
-        let nb = BitReader::count_u32(rec.data.read_bl()?);
+        let nb = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
         if nb > MAX_TABLE_BORDERS {
             return Err(BitError::InvalidLength);
         }
@@ -292,7 +292,7 @@ fn read_cell_style(rec: &mut RecordStreams<'_>) -> Result<(), BitError> {
 }
 
 fn read_custom_data_items(rec: &mut RecordStreams<'_>) -> Result<(), BitError> {
-    let n = BitReader::count_u32(rec.data.read_bl()?);
+    let n = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if n > MAX_TABLE_ITEMS {
         return Err(BitError::InvalidLength);
     }
@@ -307,7 +307,7 @@ fn read_table_content_fields(rec: &mut RecordStreams<'_>) -> Result<TableContent
     let name = rec.read_string()?;
     let description = rec.read_string()?;
     let ncols_u32 = rec.data.read_bl()?;
-    let ncols = BitReader::count_u32(ncols_u32);
+    let ncols = cadmpeg_core::decode::index_from_u32(ncols_u32);
     if ncols > MAX_TABLE_COLS {
         return Err(BitError::InvalidLength);
     }
@@ -321,14 +321,14 @@ fn read_table_content_fields(rec: &mut RecordStreams<'_>) -> Result<TableContent
         col_widths.push(rec.data.read_bd()?);
     }
     let nrows_u32 = rec.data.read_bl()?;
-    let nrows = BitReader::count_u32(nrows_u32);
+    let nrows = cadmpeg_core::decode::index_from_u32(nrows_u32);
     if nrows > MAX_TABLE_ROWS {
         return Err(BitError::InvalidLength);
     }
     let mut row_heights = Vec::with_capacity(nrows.min(64));
     let mut cells = Vec::new();
     for r_idx in 0..nrows {
-        let row_cells = BitReader::count_u32(rec.data.read_bl()?);
+        let row_cells = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
         if row_cells > MAX_TABLE_COLS {
             return Err(BitError::InvalidLength);
         }
@@ -347,7 +347,7 @@ fn read_table_content_fields(rec: &mut RecordStreams<'_>) -> Result<TableContent
                 let _nc = rec.data.read_bl()?;
                 let _unk = rec.data.read_bl()?;
             }
-            let ncont = BitReader::count_u32(rec.data.read_bl()?);
+            let ncont = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
             if ncont > MAX_TABLE_ITEMS {
                 return Err(BitError::InvalidLength);
             }
@@ -371,7 +371,7 @@ fn read_table_content_fields(rec: &mut RecordStreams<'_>) -> Result<TableContent
                     }
                     _ => {}
                 }
-                let na = BitReader::count_u32(rec.data.read_bl()?);
+                let na = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
                 if na > MAX_TABLE_ITEMS {
                     return Err(BitError::InvalidLength);
                 }
@@ -392,7 +392,7 @@ fn read_table_content_fields(rec: &mut RecordStreams<'_>) -> Result<TableContent
                 let _geom_flag = rec.data.read_bl()?;
                 let _w_gap = rec.data.read_bd()?;
                 let _h_gap = rec.data.read_bd()?;
-                let ng = BitReader::count_u32(rec.data.read_bl()?);
+                let ng = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
                 if ng > MAX_TABLE_ITEMS {
                     return Err(BitError::InvalidLength);
                 }
@@ -422,7 +422,7 @@ fn read_table_content_fields(rec: &mut RecordStreams<'_>) -> Result<TableContent
         let _rstyle_id = rec.data.read_bl()?;
         row_heights.push(rec.data.read_bd()?);
     }
-    let nfr = BitReader::count_u32(rec.data.read_bl()?);
+    let nfr = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if nfr > MAX_TABLE_ITEMS {
         return Err(BitError::InvalidLength);
     }
@@ -431,7 +431,7 @@ fn read_table_content_fields(rec: &mut RecordStreams<'_>) -> Result<TableContent
         field_refs.push(rec.read_handle()?);
     }
     read_cell_style(rec)?;
-    let nmg = BitReader::count_u32(rec.data.read_bl()?);
+    let nmg = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if nmg > MAX_TABLE_CELLS {
         return Err(BitError::InvalidLength);
     }
@@ -469,7 +469,7 @@ pub(crate) fn parse_tablecontent(rec: &mut RecordStreams<'_>) -> Result<ObjectPa
 pub(crate) fn parse_tablegeometry(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, BitError> {
     let num_rows = rec.data.read_bl()?;
     let num_cols = rec.data.read_bl()?;
-    let cell_count = BitReader::count_u32(rec.data.read_bl()?);
+    let cell_count = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if cell_count > MAX_TABLE_CELLS {
         return Err(BitError::InvalidLength);
     }
@@ -478,7 +478,7 @@ pub(crate) fn parse_tablegeometry(rec: &mut RecordStreams<'_>) -> Result<ObjectP
         let _w = rec.data.read_bd()?;
         let _h = rec.data.read_bd()?;
         let _tg = rec.read_handle()?;
-        let ng = BitReader::count_u32(rec.data.read_bl()?);
+        let ng = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
         if ng > MAX_TABLE_ITEMS {
             return Err(BitError::InvalidLength);
         }
@@ -530,7 +530,7 @@ pub(crate) fn parse_tablestyle(rec: &mut RecordStreams<'_>) -> Result<ObjectPayl
         let _sty_id = rec.data.read_bl()?;
         let _sty_type = rec.data.read_bl()?;
         let _sty_name = rec.read_string()?;
-        let count = BitReader::count_u32(rec.data.read_bl()?);
+        let count = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
         if count > MAX_TABLE_ITEMS {
             return Err(BitError::InvalidLength);
         }
@@ -565,7 +565,7 @@ pub(crate) fn parse_tablestyle(rec: &mut RecordStreams<'_>) -> Result<ObjectPayl
 
 /// Parses a `CELLSTYLEMAP` object record.
 pub(crate) fn parse_cellstylemap(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, BitError> {
-    let count = BitReader::count_u32(rec.data.read_bl()?);
+    let count = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if count > MAX_TABLE_ITEMS {
         return Err(BitError::InvalidLength);
     }
@@ -608,7 +608,7 @@ pub(crate) fn parse_table(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, 
     let extrusion = rec.data.read_3bd()?;
     let has_attribs = rec.data.read_b()?;
     let num_owned = if rec.version.is_at_least_r2004() && has_attribs {
-        BitReader::count_u32(rec.data.read_bl()?)
+        cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?)
     } else {
         0
     };
@@ -648,7 +648,7 @@ pub(crate) fn parse_table(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, 
             let _break_spacing = rec.data.read_bd()?;
             let _break_unk1 = rec.data.read_bl()?;
             let _break_unk2 = rec.data.read_bl()?;
-            let nbh = BitReader::count_u32(rec.data.read_bl()?);
+            let nbh = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
             if nbh > MAX_TABLE_BREAKS {
                 return Err(BitError::InvalidLength);
             }
@@ -658,7 +658,7 @@ pub(crate) fn parse_table(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, 
                 let _f = rec.data.read_bl()?;
             }
         }
-        let nbr = BitReader::count_u32(rec.data.read_bl()?);
+        let nbr = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
         if nbr > MAX_TABLE_BREAKS {
             return Err(BitError::InvalidLength);
         }
@@ -684,8 +684,8 @@ pub(crate) fn parse_table(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, 
         let _horiz_dir = rec.data.read_3bd()?;
         let ncols_u32 = rec.data.read_bl()?;
         let nrows_u32 = rec.data.read_bl()?;
-        let ncols = BitReader::count_u32(ncols_u32);
-        let nrows = BitReader::count_u32(nrows_u32);
+        let ncols = cadmpeg_core::decode::index_from_u32(ncols_u32);
+        let nrows = cadmpeg_core::decode::index_from_u32(nrows_u32);
         if ncols > MAX_TABLE_COLS || nrows > MAX_TABLE_ROWS {
             return Err(BitError::InvalidLength);
         }
@@ -729,7 +729,7 @@ pub(crate) fn parse_table(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, 
                     let _bscale = rec.data.read_bd()?;
                     let has_attrs = rec.data.read_b()?;
                     if has_attrs {
-                        let n_attr = BitReader::count_u32(rec.data.read_bl()?);
+                        let n_attr = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
                         if n_attr > MAX_TABLE_ITEMS {
                             return Err(BitError::InvalidLength);
                         }
@@ -958,11 +958,24 @@ pub(crate) fn emit_table(
             .as_deref()
             .map(|s| clean_text(s, nctx.db.codepage).plain);
         if resolved.is_none() && !cell.field_handles.is_empty() {
+            let mut active = std::collections::HashSet::new();
+            let mut memo = std::collections::HashMap::new();
+            let mut budget = 1_024_usize;
             let parts: Vec<String> = cell
                 .field_handles
                 .iter()
-                .filter_map(|fh| nctx.fields.get(fh))
-                .filter_map(|f| field_evaluated_text(f, &nctx.fields, 0))
+                .filter_map(|&fh| nctx.fields.get(&fh).map(|f| (fh, f)))
+                .filter_map(|(fh, f)| {
+                    field_evaluated_text(
+                        fh,
+                        f,
+                        &nctx.fields,
+                        0,
+                        &mut active,
+                        &mut memo,
+                        &mut budget,
+                    )
+                })
                 .map(|s| clean_text(&s, nctx.db.codepage).plain)
                 .collect();
             if !parts.is_empty() {
@@ -998,7 +1011,11 @@ pub(crate) fn emit_table(
     let mut pres = Presentation::new(shown, placement, Vec::new());
     pres.form = Some(PresentationForm::Note);
     let id = ids::pmi_id("table", rec.key);
-    let mut ann = PmiAnnotation::new(id.clone(), Vec::new(), PmiDefinition::Presentation(pres));
+    let mut ann = PmiAnnotation::new(
+        id.clone(),
+        super::owner_targets(rec, nctx),
+        PmiDefinition::Presentation(pres),
+    );
     ann.name = Some("ACAD_TABLE".to_owned());
     insert_opt(
         &mut ann.source_settings,

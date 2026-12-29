@@ -7,9 +7,7 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::ids::{
-    BodyId, CurveId, EdgeId, IdentityKey, ProductDefinitionId, TessellationId, VertexId,
-};
+use cadmpeg_ir::ids::{CurveId, EdgeId, ProductDefinitionId, VertexId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::members::NonEmptyMembers;
 use cadmpeg_ir::pmi::{
@@ -43,6 +41,10 @@ const MAX_PG_VERTS: usize = 65_536;
 /// Maximum segments generated when tessellating a single `LWPOLYLINE` bulge arc.
 // resource-cap: MAX_BULGE_SEGS = 1
 const MAX_BULGE_SEGS: usize = 24;
+
+/// Maximum merged polygon ring vertices passed to planar ear clipping.
+// resource-cap: MAX_EAR_CLIP_VERTS = 2
+const MAX_EAR_CLIP_VERTS: usize = 4_096;
 
 /// Minimum vector magnitude treated as non-degenerate.
 const DIR_NORM_EPS: f64 = 1e-12;
@@ -190,29 +192,8 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 fn arbitrary_x_axis(normal: [f64; 3]) -> Option<[f64; 3]> {
-    let n = normalize(normal)?;
-    let ref_axis = if n[0].abs() < (1.0 / 64.0) && n[1].abs() < (1.0 / 64.0) {
-        [0.0, 1.0, 0.0]
-    } else {
-        [0.0, 0.0, 1.0]
-    };
-    normalize(cross(ref_axis, n))
-}
-
-fn sub_body_id(entity_key: ObjectKey, ord: u32) -> BodyId {
-    let text = format!("{}-pg{ord}", entity_key.token());
-    BodyId::compose(
-        &cadmpeg_ir::identity_namespace!("dwg", "pg", "body"),
-        IdentityKey::encode_key_text(&text),
-    )
-}
-
-fn sub_tess_id(entity_key: ObjectKey, ord: u32) -> TessellationId {
-    let text = format!("{}-pg{ord}", entity_key.token());
-    TessellationId::compose(
-        &cadmpeg_ir::identity_namespace!("dwg", "pg", "tessellation"),
-        IdentityKey::encode_key_text(&text),
-    )
+    normalize(normal)?;
+    Some(crate::space::arbitrary_axis_frame(normal).0)
 }
 
 /// Input bundle for [`decode_proxy_graphics`].
@@ -225,6 +206,7 @@ pub(crate) struct ProxyGraphicsInput<'a> {
     pub(crate) owner_def: ProductDefinitionId,
     pub(crate) label: Option<&'a str>,
     pub(crate) default_color: Option<Color>,
+    pub(crate) work: &'a cadmpeg_core::decode::WorkBudget,
 }
 
 /// Decodes `preview` proxy graphics for `entity_key` and emits wire bodies,
@@ -242,6 +224,7 @@ pub(crate) fn decode_proxy_graphics(
         owner_def,
         label,
         default_color,
+        work,
     } = input;
     let mut emit = EmitCtx {
         entity_key,
@@ -431,7 +414,7 @@ pub(crate) fn decode_proxy_graphics(
                 }
             }
             9 => {
-                emit_shell_mesh(&mut emit, payload, &cur_xform, state.color(), ir);
+                emit_shell_mesh(&mut emit, payload, &cur_xform, state.color(), work, ir);
             }
             10 | 11 | 36 | 38 => {
                 let is_utf16 = matches!(opcode, 36 | 38);
@@ -518,7 +501,9 @@ pub(crate) fn decode_proxy_graphics(
             33 => {
                 if let Some(blen_u32) = read_u32_le(payload, 0) {
                     if let Ok(blen) = usize::try_from(blen_u32) {
-                        if let Some(stream) = payload.get(4..4 + blen) {
+                        if let Some(stream) =
+                            4_usize.checked_add(blen).and_then(|e| payload.get(4..e))
+                        {
                             if let Some((pts, closed)) =
                                 decode_embedded_lwpolyline(stream, version, codepage)
                             {
@@ -753,6 +738,7 @@ fn emit_circle_or_arc(
                 ends,
                 color,
                 label: emit.label,
+                owner_def: &emit.owner_def,
             },
             ir,
         ) {
@@ -851,6 +837,7 @@ fn emit_ellipse_wire(
                         ends: None,
                         color,
                         label: emit.label,
+                        owner_def: &emit.owner_def,
                     },
                     ir,
                 ) {
@@ -927,6 +914,7 @@ fn emit_polyline_wire(
                 ends,
                 color,
                 label: emit.label,
+                owner_def: &emit.owner_def,
             },
             ir,
         ) {
@@ -972,6 +960,7 @@ fn emit_polyline_wire(
             ends,
             color,
             label: emit.label,
+            owner_def: &emit.owner_def,
         },
         ir,
     ) {
@@ -994,6 +983,7 @@ struct WireEdgeSpec<'a> {
     ends: Option<EdgeEnds>,
     color: Option<Color>,
     label: Option<&'a str>,
+    owner_def: &'a ProductDefinitionId,
 }
 
 fn push_wire_edge(
@@ -1008,6 +998,7 @@ fn push_wire_edge(
         ends,
         color,
         label,
+        owner_def,
     } = spec;
     let entity_key = *entity_key;
     let Ok(carrier) = EdgeCarrier::new(Some(curve_id), param_range) else {
@@ -1016,7 +1007,7 @@ fn push_wire_edge(
     let eid: EdgeId = ids::edge_id(entity_key, ord);
     let sid = ids::shell_id(entity_key, ord);
     let rid = ids::region_id(entity_key, ord);
-    let bid = sub_body_id(entity_key, ord);
+    let bid = ids::pg_body_id(entity_key, ord);
     ir.geometry.edges.push(Edge {
         ends,
         ..Edge::new(eid.clone(), carrier)
@@ -1032,12 +1023,11 @@ fn push_wire_edge(
         name: label.map(str::to_owned),
         ..Body::new(bid.clone(), BodyKind::Wire)
     });
-    let root_def = ids::root_definition_id();
     if let Some(def) = ir
         .model
         .product_definitions
         .iter_mut()
-        .find(|d| d.id == root_def)
+        .find(|d| d.id == *owner_def)
     {
         def.bodies.push(bid);
     }
@@ -1065,10 +1055,15 @@ fn emit_grid_mesh(
         rows,
         cols,
     } = grid;
-    let count = rows * cols;
-    let mut vertices = Vec::with_capacity(count);
+    let Some(count) = rows.checked_mul(cols) else {
+        return;
+    };
+    let mut vertices = Vec::with_capacity(count.min(256));
     for i in 0..count {
-        let Some(p) = read_pt3(payload, offset + i * 24) else {
+        let Some(off) = i.checked_mul(24).and_then(|v| offset.checked_add(v)) else {
+            return;
+        };
+        let Some(p) = read_pt3(payload, off) else {
             return;
         };
         let wp = xform_pt(m, p, emit.unit_scale);
@@ -1097,6 +1092,7 @@ fn emit_shell_mesh(
     payload: &[u8],
     m: &[f64; 16],
     color: Option<Color>,
+    work: &cadmpeg_core::decode::WorkBudget,
     ir: &mut CadIr,
 ) {
     let Some(nv_u32) = read_u32_le(payload, 0) else {
@@ -1150,41 +1146,48 @@ fn emit_shell_mesh(
         let Ok(n) = usize::try_from(raw_count) else {
             break;
         };
-        if pos + n > face_list.len() {
+        let Some(face_end) = pos.checked_add(n) else {
+            break;
+        };
+        if face_end > face_list.len() {
             break;
         }
         let mut outer = Vec::with_capacity(n);
-        for &idx in &face_list[pos..pos + n] {
+        for &idx in &face_list[pos..face_end] {
             if let Ok(u) = u32::try_from(idx) {
                 if usize::try_from(u).is_ok_and(|ui| ui < nv) {
                     outer.push(u);
                 }
             }
         }
-        pos += n;
+        pos = face_end;
         let mut holes: Vec<Vec<u32>> = Vec::new();
         while pos < face_list.len() && face_list[pos] < 0 {
             let hlen = usize::try_from(face_list[pos].unsigned_abs()).unwrap_or(0);
             pos += 1;
-            if pos + hlen > face_list.len() {
+            let Some(hole_end) = pos.checked_add(hlen) else {
+                pos = face_list.len();
+                break;
+            };
+            if hole_end > face_list.len() {
                 pos = face_list.len();
                 break;
             }
             let mut hole = Vec::with_capacity(hlen);
-            for &idx in &face_list[pos..pos + hlen] {
+            for &idx in &face_list[pos..hole_end] {
                 if let Ok(u) = u32::try_from(idx) {
                     if usize::try_from(u).is_ok_and(|ui| ui < nv) {
                         hole.push(u);
                     }
                 }
             }
-            pos += hlen;
+            pos = hole_end;
             if hole.len() >= 3 {
                 holes.push(hole);
             }
         }
         if outer.len() >= 3 {
-            triangulate_face_with_holes(&vertices, &outer, &holes, &mut triangles);
+            triangulate_face_with_holes(&vertices, &outer, &holes, work, &mut triangles);
         }
     }
 
@@ -1222,6 +1225,7 @@ fn triangulate_face_with_holes(
     vertices: &[Point3],
     outer: &[u32],
     holes: &[Vec<u32>],
+    work: &cadmpeg_core::decode::WorkBudget,
     out: &mut Vec<[u32; 3]>,
 ) {
     if holes.is_empty() && outer.len() == 3 {
@@ -1231,6 +1235,14 @@ fn triangulate_face_with_holes(
     if holes.is_empty() && outer.len() == 4 {
         out.push([outer[0], outer[1], outer[2]]);
         out.push([outer[0], outer[2], outer[3]]);
+        return;
+    }
+    let Some(total_ring_verts) = holes.iter().try_fold(outer.len(), |acc, h| {
+        acc.checked_add(h.len()).and_then(|v| v.checked_add(2))
+    }) else {
+        return;
+    };
+    if total_ring_verts > MAX_EAR_CLIP_VERTS {
         return;
     }
     // Newell normal on outer loop to choose a stable projection plane.
@@ -1303,28 +1315,37 @@ fn triangulate_face_with_holes(
     hole_list.sort_by(|a, b| b.0.total_cmp(&a.0));
 
     for (_max_x, hk, h_idx, h_2d) in hole_list {
-        let Some(bridge_i) = find_bridge_vertex(&poly_2d, h_2d[hk]) else {
+        let Some(merged_len) = poly_idx.len().checked_add(h_idx.len()) else {
+            return;
+        };
+        if !work.charge_by(merged_len) {
+            return;
+        }
+        let Some(bridge_i) = find_bridge_vertex(&poly_2d, h_2d[hk], work) else {
             continue;
         };
-        let mut merged_idx = Vec::with_capacity(poly_idx.len() + h_idx.len() + 2);
-        let mut merged_2d = Vec::with_capacity(poly_2d.len() + h_2d.len() + 2);
-        merged_idx.extend_from_slice(&poly_idx[..=bridge_i]);
-        merged_2d.extend_from_slice(&poly_2d[..=bridge_i]);
+        if merged_len
+            .checked_add(2)
+            .is_none_or(|v| v > MAX_EAR_CLIP_VERTS)
+        {
+            return;
+        }
+        let mut tail_idx = Vec::with_capacity(h_idx.len() + 2);
+        let mut tail_2d = Vec::with_capacity(h_2d.len() + 2);
         for step in 0..=h_idx.len() {
             let k = (hk + step) % h_idx.len();
-            merged_idx.push(h_idx[k]);
-            merged_2d.push(h_2d[k]);
+            tail_idx.push(h_idx[k]);
+            tail_2d.push(h_2d[k]);
         }
-        merged_idx.push(poly_idx[bridge_i]);
-        merged_2d.push(poly_2d[bridge_i]);
-        merged_idx.extend_from_slice(&poly_idx[bridge_i + 1..]);
-        merged_2d.extend_from_slice(&poly_2d[bridge_i + 1..]);
-        poly_idx = merged_idx;
-        poly_2d = merged_2d;
+        tail_idx.push(poly_idx[bridge_i]);
+        tail_2d.push(poly_2d[bridge_i]);
+        let ins = bridge_i + 1;
+        poly_idx.splice(ins..ins, tail_idx);
+        poly_2d.splice(ins..ins, tail_2d);
     }
 
     let start_len = out.len();
-    ear_clip_2d(&poly_idx, &poly_2d, out);
+    ear_clip_2d(&poly_idx, &poly_2d, work, out);
     if out.len() == start_len {
         for i in 1..outer.len() - 1 {
             out.push([outer[0], outer[i], outer[i + 1]]);
@@ -1332,11 +1353,18 @@ fn triangulate_face_with_holes(
     }
 }
 
-fn find_bridge_vertex(outer: &[[f64; 2]], m: [f64; 2]) -> Option<usize> {
+fn find_bridge_vertex(
+    outer: &[[f64; 2]],
+    m: [f64; 2],
+    work: &cadmpeg_core::decode::WorkBudget,
+) -> Option<usize> {
     // Cast horizontal ray +X from hole rightmost vertex `m` to closest outer edge.
     let mut best_x = f64::INFINITY;
     let mut best_edge_v = None;
     for i in 0..outer.len() {
+        if !work.charge() {
+            return None;
+        }
         let a = outer[i];
         let b = outer[(i + 1) % outer.len()];
         let (lo, hi) = if a[1] <= b[1] { (a, b) } else { (b, a) };
@@ -1390,51 +1418,64 @@ fn find_bridge_vertex(outer: &[[f64; 2]], m: [f64; 2]) -> Option<usize> {
     Some(p_idx)
 }
 
-fn ear_clip_2d(indices: &[u32], pts: &[[f64; 2]], out: &mut Vec<[u32; 3]>) {
-    let mut ring: Vec<usize> = (0..pts.len()).collect();
-    let max_iters = ring.len() * ring.len() + 8;
-    let mut iters = 0_usize;
-    while ring.len() > 3 && iters < max_iters {
-        iters += 1;
-        let n = ring.len();
-        let mut clipped = false;
-        for i in 0..n {
-            let ia = ring[(i + n - 1) % n];
-            let ib = ring[i];
-            let ic = ring[(i + 1) % n];
-            let (a, b, c) = (pts[ia], pts[ib], pts[ic]);
-            if orient_2d(a, b, c) <= POLY_EPS {
-                continue;
-            }
+fn ear_clip_2d(
+    indices: &[u32],
+    pts: &[[f64; 2]],
+    work: &cadmpeg_core::decode::WorkBudget,
+    out: &mut Vec<[u32; 3]>,
+) {
+    let total = pts.len();
+    if !(3..=MAX_EAR_CLIP_VERTS).contains(&total) {
+        return;
+    }
+    let mut prev: Vec<usize> = (0..total)
+        .map(|i| if i == 0 { total - 1 } else { i - 1 })
+        .collect();
+    let mut next: Vec<usize> = (0..total).map(|i| (i + 1) % total).collect();
+    let mut alive = total;
+    let mut cur = 0_usize;
+    let mut skipped = 0_usize;
+
+    while alive > 3 && skipped < alive {
+        if !work.charge() {
+            return;
+        }
+        let ia = prev[cur];
+        let ib = cur;
+        let ic = next[cur];
+        let (a, b, c) = (pts[ia], pts[ib], pts[ic]);
+        if orient_2d(a, b, c) > POLY_EPS {
             let mut empty = true;
-            for (k, &idx) in ring.iter().enumerate() {
-                if k == i || k == (i + n - 1) % n || k == (i + 1) % n {
-                    continue;
+            let mut probe = next[ic];
+            while probe != ia {
+                if !work.charge() {
+                    return;
                 }
-                if indices[idx] == indices[ia]
-                    || indices[idx] == indices[ib]
-                    || indices[idx] == indices[ic]
+                if indices[probe] != indices[ia]
+                    && indices[probe] != indices[ib]
+                    && indices[probe] != indices[ic]
+                    && point_in_triangle_2d(pts[probe], a, b, c)
                 {
-                    continue;
-                }
-                if point_in_triangle_2d(pts[idx], a, b, c) {
                     empty = false;
                     break;
                 }
+                probe = next[probe];
             }
             if empty {
                 out.push([indices[ia], indices[ib], indices[ic]]);
-                ring.remove(i);
-                clipped = true;
-                break;
+                next[ia] = ic;
+                prev[ic] = ia;
+                cur = ic;
+                alive -= 1;
+                skipped = 0;
+                continue;
             }
         }
-        if !clipped {
-            break;
-        }
+        cur = ic;
+        skipped += 1;
     }
-    if ring.len() == 3 {
-        out.push([indices[ring[0]], indices[ring[1]], indices[ring[2]]]);
+    if alive == 3 {
+        out.push([indices[prev[cur]], indices[cur], indices[next[cur]]]);
     }
 }
 
@@ -1450,7 +1491,7 @@ fn push_tessellation(
     }
     let ord = emit.mesh_ord;
     emit.mesh_ord += 1;
-    let tid = sub_tess_id(emit.entity_key, ord);
+    let tid = ids::pg_tess_id(emit.entity_key, ord);
     let mesh = TessellationMesh::List {
         vertices,
         triangles,
@@ -1560,7 +1601,11 @@ fn emit_text_annotation(
     };
     ir.model.pmi.push(PmiAnnotation::new(
         id,
-        Vec::new(),
+        vec![cadmpeg_ir::references::InstanceTarget::new(
+            cadmpeg_ir::pmi::PmiTarget::Product {
+                product: emit.owner_def.clone(),
+            },
+        )],
         PmiDefinition::Presentation(pres),
     ));
     emit.summary.texts_emitted += 1;
@@ -1768,6 +1813,7 @@ mod tests {
             (999, vec![0; 4]),
         ]);
         let mut ir = CadIr::empty();
+        let work = cadmpeg_core::decode::WorkBudget::new(100_000);
         let sum = decode_proxy_graphics(
             ProxyGraphicsInput {
                 entity_key: ObjectKey::Handle(0x42),
@@ -1778,6 +1824,7 @@ mod tests {
                 owner_def: ids::root_definition_id(),
                 label: Some("CustomWall"),
                 default_color: None,
+                work: &work,
             },
             &mut ir,
         );
@@ -1805,7 +1852,14 @@ mod tests {
             Point3::new(3.0, 7.0, 0.0),
         ];
         let mut tris = Vec::new();
-        triangulate_face_with_holes(&vertices, &[0, 1, 2, 3], &[vec![4, 5, 6, 7]], &mut tris);
+        let work = cadmpeg_core::decode::WorkBudget::new(100_000);
+        triangulate_face_with_holes(
+            &vertices,
+            &[0, 1, 2, 3],
+            &[vec![4, 5, 6, 7]],
+            &work,
+            &mut tris,
+        );
         let mut area = 0.0;
         for [i0, i1, i2] in tris {
             let a = pt_arr(vertices[usize::try_from(i0).expect("i0")]);
@@ -1814,5 +1868,42 @@ mod tests {
             area += 0.5 * vec_norm(cross(sub(b, a), sub(c, a)));
         }
         assert!((area - 84.0).abs() < 1e-6, "expected area 84, got {area}");
+    }
+
+    #[test]
+    fn ear_clipper_caps_oversized_rings_and_honors_work_budget_and_checks_len_overflow() {
+        let oversized = MAX_EAR_CLIP_VERTS + 1;
+        let verts: Vec<Point3> = (0..oversized)
+            .map(|i| {
+                let ang = 2.0 * core::f64::consts::PI * f64::from(u32::try_from(i).expect("idx"))
+                    / f64::from(u32::try_from(oversized).expect("len"));
+                Point3::new(libm::cos(ang), libm::sin(ang), 0.0)
+            })
+            .collect();
+        let outer: Vec<u32> = (0..oversized).map(|i| u32::try_from(i).unwrap()).collect();
+        let mut tris = Vec::new();
+        let tiny_work = cadmpeg_core::decode::WorkBudget::new(16);
+        triangulate_face_with_holes(&verts, &outer, &[], &tiny_work, &mut tris);
+        assert!(tris.is_empty());
+
+        // Opcode 33 with blen = u32::MAX must not panic/overflow on 32-bit or 64-bit.
+        let stream = build_stream(&[(33, u32::MAX.to_le_bytes().to_vec())]);
+        let mut ir = CadIr::empty();
+        let work = cadmpeg_core::decode::WorkBudget::new(100);
+        let sum = decode_proxy_graphics(
+            ProxyGraphicsInput {
+                entity_key: ObjectKey::Handle(0x99),
+                preview: &stream,
+                version: DwgVersion::Ac1027,
+                codepage: 30,
+                unit_scale: 1.0,
+                owner_def: ids::root_definition_id(),
+                label: None,
+                default_color: None,
+                work: &work,
+            },
+            &mut ir,
+        );
+        assert_eq!(sum.wires_emitted, 0);
     }
 }

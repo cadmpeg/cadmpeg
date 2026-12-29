@@ -74,6 +74,7 @@ pub(crate) struct CurveLossCounts {
     pub(crate) owner_unmapped: usize,
     pub(crate) invalid_entities: usize,
     pub(crate) ray_unbounded: usize,
+    pub(crate) xline_unbounded: usize,
     pub(crate) thickness_not_extruded: usize,
     pub(crate) width_not_transferred: usize,
     pub(crate) fit_tol_not_replicated: usize,
@@ -102,6 +103,12 @@ impl CurveLossCounts {
             losses.push(DwgLossCode::CurveRayUnbounded.note(format!(
                 "{} RAY entity record(s) mapped as unbounded lines preserving origin and direction",
                 self.ray_unbounded
+            )));
+        }
+        if self.xline_unbounded > 0 {
+            losses.push(DwgLossCode::CurveXlineUnbounded.note(format!(
+                "{} XLINE entity record(s) mapped as unbounded free curves preserving origin and direction",
+                self.xline_unbounded
             )));
         }
         if self.thickness_not_extruded > 0 {
@@ -185,6 +192,18 @@ impl<'a> MapContext<'a> {
                 owner_defs.insert(mspace, pos);
             }
         }
+        for &lay_idx in &db.layouts {
+            let rec = &db.objects[lay_idx.index()];
+            if let ObjectPayload::Layout(lay) = &rec.payload {
+                if !lay.name.eq_ignore_ascii_case("MODEL") {
+                    if let Some(bh) = lay.block_header_handle.filter(|&h| h != 0) {
+                        if let Some(&pos) = def_pos.get(&ids::layout_definition_id(rec.key)) {
+                            owner_defs.insert(bh, pos);
+                        }
+                    }
+                }
+            }
+        }
         for &blk_idx in &db.blocks {
             let rec = &db.objects[blk_idx.index()];
             let ObjectPayload::BlockHeader(ref entry) = rec.payload else {
@@ -193,6 +212,9 @@ impl<'a> MapContext<'a> {
             let key = entry.key.unwrap_or(rec.key);
             if Some(rec.handle) == db.header.block_record_mspace {
                 owner_defs.insert(rec.handle, root_def_idx);
+                continue;
+            }
+            if owner_defs.contains_key(&rec.handle) {
                 continue;
             }
             if let Some(&pos) = def_pos.get(&ids::block_definition_id(key)) {
@@ -1855,6 +1877,8 @@ fn map_infinite_line(
     });
     if is_ray {
         bump_count(&mut ctx.counts.ray_unbounded);
+    } else {
+        bump_count(&mut ctx.counts.xline_unbounded);
     }
     true
 }

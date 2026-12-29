@@ -2,14 +2,12 @@
 //! Bounded extraction of `AutoCAD` `.dwg` preview, summary, and application
 //! metadata sections (`AcDb:Preview`, `AcDb:SummaryInfo`, `AcDb:AppInfo`).
 
-use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::bits::decode_codepage_bytes;
-use crate::container::{
-    read_logical_section, read_r2004_uncompressed_page, OpenedDocument, SECURITY_ENCRYPT_PROPERTIES,
-};
+use crate::container::{read_logical_section, OpenedDocument, SECURITY_ENCRYPT_PROPERTIES};
 use crate::dialect::ContainerGeneration;
 use crate::loss::DwgLossCode;
 use cadmpeg_core::decode::WorkBudget;
@@ -96,66 +94,86 @@ impl MetaString {
 
 /// Extracts `AcDb:Preview` metadata when present and unencrypted.
 pub(crate) fn extract_preview(
+    ctx: &DecodeContext<'_>,
     root: View<'_>,
     opened: &OpenedDocument,
+    work: &WorkBudget,
     losses: &mut Vec<LossNote>,
-) -> Option<PreviewSummary> {
+) -> Result<Option<PreviewSummary>, CodecError> {
     if (opened.header.security_flags & SECURITY_ENCRYPT_PROPERTIES) != 0 {
-        return None;
+        return Ok(None);
     }
 
-    let preview_view = locate_section_view(
+    let Some(preview_view) = locate_metadata_section_view(
+        ctx,
         root,
         opened,
-        "AcDb:Preview",
-        opened.header.preview_addr,
-        None,
-    )?;
+        MetadataSectionRef {
+            name: "AcDb:Preview",
+            direct_addr: opened.header.preview_addr,
+            direct_max_len: None,
+        },
+        work,
+        losses,
+    )?
+    else {
+        return Ok(None);
+    };
 
     if preview_view.remaining() < 21 {
         losses.push(
             DwgLossCode::MetadataUnreadable
                 .note("AcDb:Preview section is shorter than sentinel and header"),
         );
-        return None;
+        return Ok(None);
     }
 
     let mut cursor = preview_view;
-    let sentinel = cursor.array::<16>()?;
+    let Some(sentinel) = cursor.array::<16>() else {
+        return Ok(None);
+    };
     if sentinel != PREVIEW_START_SENTINEL {
         losses.push(
             DwgLossCode::MetadataUnreadable
                 .note("AcDb:Preview does not open with the expected 16-byte start sentinel"),
         );
-        return None;
+        return Ok(None);
     }
 
-    let overall_size = cursor.u32_le()?;
-    let image_count = cursor.u8()?;
+    let Some(overall_size) = cursor.u32_le() else {
+        return Ok(None);
+    };
+    let Some(image_count) = cursor.u8() else {
+        return Ok(None);
+    };
+    if usize::from(image_count) > MAX_PREVIEW_ENTRIES {
+        losses.push(DwgLossCode::MetadataUnreadable.note(format!(
+            "AcDb:Preview declares {image_count} entries exceeding cap {MAX_PREVIEW_ENTRIES}"
+        )));
+    }
     let entry_count = usize::from(image_count).min(MAX_PREVIEW_ENTRIES);
 
     let mut formats = Vec::new();
     let mut image_bytes: u64 = 0;
-    let mut best_rank: u8 = 0;
-    let mut image: Option<(&'static str, &'static str, Vec<u8>)> = None;
+    let mut best_entry: Option<(u8, u8, u32, u32)> = None;
 
     for _ in 0..entry_count {
         let Some(code) = cursor.u8() else {
             losses.push(
                 DwgLossCode::MetadataUnreadable.note("AcDb:Preview entry table is truncated"),
             );
-            return None;
+            return Ok(None);
         };
         let Some(start_abs) = cursor.u32_le() else {
             losses.push(
                 DwgLossCode::MetadataUnreadable.note("AcDb:Preview entry offset is truncated"),
             );
-            return None;
+            return Ok(None);
         };
         let Some(size) = cursor.u32_le() else {
             losses
                 .push(DwgLossCode::MetadataUnreadable.note("AcDb:Preview entry size is truncated"));
-            return None;
+            return Ok(None);
         };
         let label = classify_preview_entry(root, code, start_abs, size);
         if code != 1 {
@@ -168,15 +186,20 @@ pub(crate) fn extract_preview(
                 3 => 1,
                 _ => 0,
             };
-            if rank > best_rank {
-                if let Some(extracted) = extract_preview_payload(root, code, start_abs, size) {
-                    best_rank = rank;
-                    image = Some(extracted);
-                }
+            let best_rank = best_entry.map_or(0, |e| e.0);
+            if rank > best_rank && preview_entry_has_valid_payload(root, code, start_abs, size) {
+                best_entry = Some((rank, code, start_abs, size));
             }
         }
         formats.push(label);
     }
+
+    let image = match best_entry {
+        Some((_, code, start_abs, size)) => {
+            extract_preview_payload(ctx, root, code, start_abs, size)?
+        }
+        None => None,
+    };
 
     if !check_preview_end_sentinel(preview_view, overall_size) {
         losses.push(
@@ -185,11 +208,11 @@ pub(crate) fn extract_preview(
         );
     }
 
-    Some(PreviewSummary {
+    Ok(Some(PreviewSummary {
         formats,
         image_bytes,
         image,
-    })
+    }))
 }
 
 /// Extracts `AcDb:SummaryInfo` fields when present and unencrypted.
@@ -277,6 +300,11 @@ pub(crate) fn extract_summary_info(
     };
     let mut custom_properties = Vec::new();
     if let Some(count) = custom_property_count {
+        if usize::from(count) > MAX_CUSTOM_PROPERTIES {
+            losses.push(DwgLossCode::MetadataUnreadable.note(format!(
+                "AcDb:SummaryInfo declares {count} custom properties exceeding cap {MAX_CUSTOM_PROPERTIES}"
+            )));
+        }
         let bounded = usize::from(count).min(MAX_CUSTOM_PROPERTIES);
         for _ in 0..bounded {
             let key = match read_length_prefixed_string(ctx, &mut cursor, utf16, codepage)? {
@@ -320,6 +348,9 @@ pub(crate) fn extract_app_info(
     if opened.header.version.generation() == ContainerGeneration::R13ToR15 {
         return Ok(None);
     }
+    if (opened.header.security_flags & SECURITY_ENCRYPT_PROPERTIES) != 0 {
+        return Ok(None);
+    }
 
     let Some(view) = locate_metadata_section_view(
         ctx,
@@ -337,7 +368,7 @@ pub(crate) fn extract_app_info(
         return Ok(None);
     };
 
-    if let Some(parsed) = parse_app_info_utf16(ctx, view, opened.header.codepage)? {
+    if let Some(parsed) = parse_app_info_utf16(ctx, view, opened.header.codepage, losses)? {
         return Ok(Some(parsed));
     }
 
@@ -348,6 +379,7 @@ fn parse_app_info_utf16(
     ctx: &DecodeContext<'_>,
     mut cursor: View<'_>,
     codepage: u16,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Option<AppInfo>, CodecError> {
     let Some(class_ver) = cursor.u32_le() else {
         return Ok(None);
@@ -370,7 +402,12 @@ fn parse_app_info_utf16(
         }));
     };
     let mut entries = Vec::new();
-    let count = usize::try_from(entry_count).unwrap_or(0).min(4);
+    if index_from_u32(entry_count) > 4 {
+        losses.push(DwgLossCode::MetadataUnreadable.note(format!(
+            "AcDb:AppInfo declares {entry_count} entries exceeding cap 4"
+        )));
+    }
+    let count = index_from_u32(entry_count).min(4);
     for _ in 0..count {
         if cursor.skip(16).is_none() {
             break;
@@ -456,42 +493,18 @@ fn locate_metadata_section_view<'a>(
             return Ok(Some(view));
         }
     }
-    Ok(locate_section_view(
+    Ok(locate_direct_section_view(
         root,
-        opened,
-        spec.name,
         spec.direct_addr,
         spec.direct_max_len,
     ))
 }
 
-fn locate_section_view<'a>(
-    root: View<'a>,
-    opened: &OpenedDocument,
-    section_name: &str,
+fn locate_direct_section_view(
+    root: View<'_>,
     direct_addr: u32,
     direct_max_len: Option<usize>,
-) -> Option<View<'a>> {
-    if opened.header.version.generation() == ContainerGeneration::R2004Paged {
-        if let Some(sec) = opened.sections.iter().find(|s| s.name == section_name) {
-            if sec.encrypted || sec.compressed || sec.logical_size == 0 {
-                return None;
-            }
-            if let Some(first_page) = sec.pages.first() {
-                if let Some(phys) = opened.page_map.get(&first_page.page_id) {
-                    if let Some(view) = read_r2004_uncompressed_page(
-                        root,
-                        phys.offset,
-                        first_page.data_size,
-                        sec.logical_size,
-                    ) {
-                        return Some(view);
-                    }
-                }
-            }
-        }
-    }
-
+) -> Option<View<'_>> {
     if direct_addr == 0 {
         return None;
     }
@@ -544,30 +557,62 @@ fn check_preview_end_sentinel(preview: View<'_>, overall_size: u32) -> bool {
     preview.window().get(end_off..end_sentinel_end) == Some(PREVIEW_END_SENTINEL.as_slice())
 }
 
+fn preview_entry_has_valid_payload(root: View<'_>, code: u8, start_abs: u32, size: u32) -> bool {
+    let start = index_from_u32(start_abs);
+    let len = index_from_u32(size);
+    if len == 0 || len > MAX_PREVIEW_ASSET_BYTES {
+        return false;
+    }
+    let Some(slice) = start
+        .checked_add(len)
+        .and_then(|end| root.window().get(start..end))
+    else {
+        return false;
+    };
+    match code {
+        6 => slice.get(..4) == Some(PNG_SIGNATURE.as_slice()),
+        2 => slice.get(..4) == Some(DIB_HEADER_SIZE_LE.as_slice()),
+        3 => true,
+        _ => false,
+    }
+}
+
+type PreviewImage = (&'static str, &'static str, Vec<u8>);
+
 fn extract_preview_payload(
+    ctx: &DecodeContext<'_>,
     root: View<'_>,
     code: u8,
     start_abs: u32,
     size: u32,
-) -> Option<(&'static str, &'static str, Vec<u8>)> {
+) -> Result<Option<PreviewImage>, CodecError> {
     let start = index_from_u32(start_abs);
     let len = index_from_u32(size);
     if len == 0 || len > MAX_PREVIEW_ASSET_BYTES {
-        return None;
+        return Ok(None);
     }
-    let slice = start
+    let Some(slice) = start
         .checked_add(len)
-        .and_then(|end| root.window().get(start..end))?;
+        .and_then(|end| root.window().get(start..end))
+    else {
+        return Ok(None);
+    };
+    let len_u64 = u64_from_index(slice.len());
+    if len_u64 > ctx.per_expand_allowance() {
+        return Ok(None);
+    }
     match code {
         6 if slice.get(..4) == Some(PNG_SIGNATURE.as_slice()) => {
-            Some(("preview.png", "image/png", slice.to_vec()))
+            let out = ctx.retained_copy(slice, "dwg preview png")?;
+            Ok(Some(("preview.png", "image/png", out)))
         }
         2 if slice.get(..4) == Some(DIB_HEADER_SIZE_LE.as_slice()) => {
-            let file_size = u32::try_from(14_usize.checked_add(slice.len())?).ok()?;
-            let mut out = Vec::with_capacity(14 + slice.len());
-            out.extend_from_slice(b"BM");
-            out.extend_from_slice(&file_size.to_le_bytes());
-            out.extend_from_slice(&0_u32.to_le_bytes());
+            let Some(total_len) = 14_usize.checked_add(slice.len()) else {
+                return Ok(None);
+            };
+            let Ok(file_size) = u32::try_from(total_len) else {
+                return Ok(None);
+            };
             // endian-exception: reconstructed-scalar
             let hdr_size = u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]);
             let bit_count = if slice.len() >= 16 {
@@ -589,15 +634,29 @@ fn extract_preview_payload(
             } else {
                 0
             };
-            let pix_off = 14_u32
-                .checked_add(hdr_size)?
-                .checked_add(palette_entries.checked_mul(4)?)?;
+            let Some(pix_off) = 14_u32.checked_add(hdr_size).and_then(|v| {
+                palette_entries
+                    .checked_mul(4)
+                    .and_then(|p| v.checked_add(p))
+            }) else {
+                return Ok(None);
+            };
+            ctx.retain_bytes(u64_from_index(total_len), "dwg preview bmp")?;
+            let mut out = Vec::new();
+            out.try_reserve_exact(total_len)
+                .map_err(|_| CodecError::Malformed("preview bmp allocation failed".into()))?;
+            out.extend_from_slice(b"BM");
+            out.extend_from_slice(&file_size.to_le_bytes());
+            out.extend_from_slice(&0_u32.to_le_bytes());
             out.extend_from_slice(&pix_off.to_le_bytes());
             out.extend_from_slice(slice);
-            Some(("preview.bmp", "image/bmp", out))
+            Ok(Some(("preview.bmp", "image/bmp", out)))
         }
-        3 => Some(("preview.wmf", "image/wmf", slice.to_vec())),
-        _ => None,
+        3 => {
+            let out = ctx.retained_copy(slice, "dwg preview wmf")?;
+            Ok(Some(("preview.wmf", "image/wmf", out)))
+        }
+        _ => Ok(None),
     }
 }
 
@@ -712,6 +771,15 @@ mod tests {
         let opened = container::open(&ctx, root, true, &work).unwrap();
         assert!(has_nonempty_section(&opened, "AcDb:Header"));
         assert!(!has_nonempty_section(&opened, "AcDb:Missing"));
+
+        let mut enc_opened = opened;
+        enc_opened.header.security_flags = SECURITY_ENCRYPT_PROPERTIES;
+        let mut losses = Vec::new();
+        assert!(
+            extract_app_info(&ctx, root, &enc_opened, &work, &mut losses)
+                .unwrap()
+                .is_none()
+        );
         ctx.finish_session().unwrap();
     }
 }

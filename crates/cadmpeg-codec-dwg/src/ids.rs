@@ -92,6 +92,24 @@ pub(crate) fn body_id(entity_key: ObjectKey) -> BodyId {
     )
 }
 
+/// Body identity for a proxy-graphics sub-entity wire body.
+pub(crate) fn pg_body_id(entity_key: ObjectKey, ord: u32) -> BodyId {
+    let text = format!("{}-pg{ord}", entity_key.token());
+    BodyId::compose(
+        &cadmpeg_ir::identity_namespace!("dwg", "pg", "body"),
+        IdentityKey::encode_key_text(&text),
+    )
+}
+
+/// Tessellation identity for a proxy-graphics sub-entity mesh.
+pub(crate) fn pg_tess_id(entity_key: ObjectKey, ord: u32) -> TessellationId {
+    let text = format!("{}-pg{ord}", entity_key.token());
+    TessellationId::compose(
+        &cadmpeg_ir::identity_namespace!("dwg", "pg", "tessellation"),
+        IdentityKey::encode_key_text(&text),
+    )
+}
+
 /// Region identity for a body derived from `entity_key`.
 pub(crate) fn region_id(entity_key: ObjectKey, ord: u32) -> RegionId {
     let text = format!("{}-r{ord}", entity_key.token());

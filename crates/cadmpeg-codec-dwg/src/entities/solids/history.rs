@@ -7,7 +7,6 @@
 //! surface definition is reported with an exact loss naming its type.
 
 use crate::bits::BitError;
-use crate::entities::solids::parser::{read_inline_acis, AcisPayload};
 use crate::model::ObjectPayload;
 use crate::record::RecordStreams;
 
@@ -265,11 +264,8 @@ fn parse_history_object(
                     && matches!(rec.data.read_b(), Ok(false))
                     && rec.data.read_b().is_ok() =>
             {
-                if let Ok(av) = rec.data.read_bs() {
-                    if let Ok(payload) = read_inline_acis(rec, av) {
-                        let _has_acis = !matches!(payload, AcisPayload::Empty);
-                    }
-                }
+                let av = rec.data.read_bs()?;
+                skip_inline_acis(rec, av)?;
             }
             _ => {}
         }
@@ -372,6 +368,33 @@ fn skip_bd_list(rec: &mut RecordStreams<'_>) -> Result<(), BitError> {
         let _item = rec.data.read_bd()?;
     }
     Ok(())
+}
+
+fn skip_inline_acis(rec: &mut RecordStreams<'_>, acis_version: u16) -> Result<(), BitError> {
+    use crate::entities::solids::parser::{MAX_SAT_BLOCKS, MAX_SAT_BLOCK_BYTES};
+    if acis_version == 1 {
+        for _ in 0..MAX_SAT_BLOCKS {
+            let block_len =
+                usize::try_from(rec.data.read_bl()?).map_err(|_| BitError::InvalidLength)?;
+            if block_len == 0 {
+                return Ok(());
+            }
+            if block_len > MAX_SAT_BLOCK_BYTES {
+                return Err(BitError::InvalidLength);
+            }
+            rec.data
+                .skip_bits(block_len.checked_mul(8).ok_or(BitError::LengthOverflow)?)?;
+        }
+        return Err(BitError::InvalidLength);
+    }
+    if acis_version == 2 {
+        let rem = rec.data.remaining();
+        if rem > 0 {
+            rec.data.skip_bits(rem)?;
+        }
+        return Ok(());
+    }
+    Err(BitError::InvalidCode)
 }
 
 /// Drains unmapped history/associative-surface tails so `database.rs` does not

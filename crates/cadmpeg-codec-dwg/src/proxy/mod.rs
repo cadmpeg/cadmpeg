@@ -7,7 +7,7 @@ pub(crate) mod graphics;
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::{push_json_str, NativeRecord, NativeToken};
 use cadmpeg_ir::report::loss::LossNote;
@@ -27,6 +27,10 @@ const MAX_PROXY_DXF_GROUPS: usize = 8192;
 /// Maximum raw proxy bytes retained in a native record summary.
 // resource-cap: MAX_PROXY_PREVIEW_BYTES = 2
 const MAX_PROXY_PREVIEW_BYTES: usize = 16 * 1024 * 1024;
+
+/// Maximum work units granted to decode one entity's proxy-graphics stream.
+// resource-cap: MAX_PG_WORK = 1
+const MAX_PG_WORK: usize = 2 * 1024 * 1024;
 
 /// Decoded value of one DXF group inside a `from_dxf == 1` proxy payload.
 #[derive(Debug, Clone, PartialEq)]
@@ -77,7 +81,7 @@ fn parse_proxy_inner(
         None
     };
     let class_name = if rec.version.is_at_least_r2004() {
-        rec.read_string().ok()
+        Some(rec.read_string()?)
     } else {
         None
     };
@@ -99,11 +103,7 @@ fn parse_proxy_inner(
 
     let mut objids = Vec::new();
     while rec.handles.remaining() >= 8 {
-        if let Ok(h) = rec.read_handle() {
-            objids.push(h);
-        } else {
-            break;
-        }
+        objids.push(rec.read_handle()?);
     }
 
     let dxf_groups = if from_dxf && data_numbits >= 4 {
@@ -116,9 +116,17 @@ fn parse_proxy_inner(
         // Consume any trailing padding/unparsed tail in the proxy payload so
         // callers report the proxy cleanly as framed rather than unconsumed.
         rec.data.seek(payload_end)?;
+        if let Some(sr) = rec.strings.as_mut() {
+            let s_end = sr.end();
+            sr.seek(s_end)?;
+        }
         groups
     } else {
         rec.data.seek(payload_end)?;
+        if let Some(sr) = rec.strings.as_mut() {
+            let s_end = sr.end();
+            sr.seek(s_end)?;
+        }
         Vec::new()
     };
 
@@ -209,7 +217,10 @@ fn decode_proxy_dxf_groups(
             DxfValType::String => {
                 let s = if let Some(sr) = str_reader.as_mut() {
                     if sr.remaining() > 0 {
-                        sr.read_tu().unwrap_or_default()
+                        match sr.read_tu() {
+                            Ok(s) => s,
+                            Err(_) => break,
+                        }
                     } else {
                         String::new()
                     }
@@ -297,7 +308,7 @@ pub(crate) fn apply_proxies(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let version = db.version.unwrap_or(DwgVersion::Ac1018);
-    let root_def = ids::root_definition_id();
+    let def_index = crate::owners::DefinitionIndex::build(db, display_only);
     let layers = crate::looks::palette::layer_lookup(db);
     let dbcolors: std::collections::HashMap<u64, crate::bits::DwgColor> =
         crate::looks::parse::collect_dbcolors(&db.objects)
@@ -369,6 +380,14 @@ pub(crate) fn apply_proxies(
                     None,
                     &dbcolors,
                 );
+                let owner_def = def_index.owner_def_for_record(rec);
+                let pg_budget = ent
+                    .preview
+                    .len()
+                    .checked_mul(64)
+                    .unwrap_or(MAX_PG_WORK)
+                    .clamp(65_536, MAX_PG_WORK);
+                let pg_work = WorkBudget::new(pg_budget);
                 let sum = graphics::decode_proxy_graphics(
                     graphics::ProxyGraphicsInput {
                         entity_key: rec.key,
@@ -376,9 +395,10 @@ pub(crate) fn apply_proxies(
                         version,
                         codepage: db.codepage,
                         unit_scale,
-                        owner_def: root_def.clone(),
+                        owner_def,
                         label,
                         default_color: Some(resolved.color),
+                        work: &pg_work,
                     },
                     ir,
                 );
@@ -649,5 +669,51 @@ mod tests {
         }
         assert_eq!(groups[3], (70, ProxyDxfValue::Int16(42)));
         assert_eq!(groups[4], (330, ProxyDxfValue::Handle(0x99)));
+    }
+
+    #[test]
+    fn from_dxf_false_proxy_consumes_trailing_string_stream() {
+        use crate::bits::BitWriter;
+        let mut dw = BitWriter::new(DwgVersion::Ac1032);
+        dw.write_bl(552);
+        dw.write_bl(31);
+        dw.write_bl(125);
+        dw.write_b(false); // from_dxf = false
+        let data_bits = dw.bit_len();
+        let data_bytes = dw.finish();
+
+        let mut sw = BitWriter::new(DwgVersion::Ac1032);
+        sw.write_tu("cn:AcDbOpaque");
+        sw.write_tu("{\"opaque\":true}");
+        let str_bits = sw.bit_len();
+        let str_bytes = sw.finish();
+
+        let mut rec = RecordStreams {
+            data: BitReader::window(&data_bytes, 0, data_bits, DwgVersion::Ac1032, 30)
+                .expect("data reader"),
+            strings: Some(
+                BitReader::window(&str_bytes, 0, str_bits, DwgVersion::Ac1032, 30)
+                    .expect("str reader"),
+            ),
+            handles: BitReader::window(&[], 0, 0, DwgVersion::Ac1032, 30).expect("hdl reader"),
+            raw_bytes: &data_bytes,
+            version: DwgVersion::Ac1032,
+            codepage: 30,
+            type_code: 0x1F3,
+            type_name: "PROXY_OBJECT".to_owned(),
+            is_entity: false,
+            common: CommonData::Object(Box::default()),
+        };
+
+        let ObjectPayload::Slice(box_any) = parse_proxy_object(&mut rec).expect("parse proxy")
+        else {
+            panic!("expected slice payload");
+        };
+        let parsed = box_any
+            .downcast_ref::<ProxyRecord>()
+            .expect("ProxyRecord payload");
+        assert_eq!(parsed.class_name.as_deref(), Some("cn:AcDbOpaque"));
+        assert!(!parsed.from_dxf);
+        assert!(rec.finish().is_clean());
     }
 }

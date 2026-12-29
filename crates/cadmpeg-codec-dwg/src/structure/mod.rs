@@ -23,7 +23,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::bits::{BitError, BitReader, DwgColor};
+use crate::bits::{BitError, BitReader};
 use crate::model::{DwgDatabase, ObjectRecord};
 
 /// Minimum vector norm treated as non-degenerate when building frames or views.
@@ -129,55 +129,6 @@ pub(crate) fn read_3bd_1(reader: &mut BitReader<'_>) -> Result<[f64; 3], BitErro
     ])
 }
 
-/// Reads a `CMC` color using the record's string stream when present (R2007+).
-pub(crate) fn read_cmc_from_record(
-    rec: &mut crate::record::RecordStreams<'_>,
-) -> Result<DwgColor, BitError> {
-    let index = rec.data.read_bs()?;
-    let mut color = DwgColor {
-        index,
-        ..DwgColor::default()
-    };
-    if rec.version.is_at_least_r2004() {
-        color.rgb = rec.data.read_bl()?;
-        color.flag = rec.data.read_rc()?;
-        if (color.flag & 0x01) != 0 {
-            color.name = Some(rec.read_string()?);
-        }
-        if (color.flag & 0x02) != 0 {
-            color.book_name = Some(rec.read_string()?);
-        }
-    }
-    Ok(color)
-}
-
-/// Decodes a `DwgColor` into `(aci_index, optional_rgb)` handling both
-/// R13..R2000 `color.index` and R2004+ method-tagged `color.rgb` (`0xC2` true
-/// RGB, `0xC3` ACI in low byte).
-pub(crate) fn decode_color_fields(color: &DwgColor) -> (Option<i16>, Option<[u8; 3]>) {
-    let method = (color.rgb >> 24) & 0xFF;
-    match method {
-        0xC2 => {
-            let r = u8::try_from((color.rgb >> 16) & 0xFF).unwrap_or(0);
-            let g = u8::try_from((color.rgb >> 8) & 0xFF).unwrap_or(0);
-            let b = u8::try_from(color.rgb & 0xFF).unwrap_or(0);
-            (None, Some([r, g, b]))
-        }
-        0xC3 => {
-            let aci = i16::try_from(color.rgb & 0xFF).unwrap_or(7);
-            (Some(aci), None)
-        }
-        _ => {
-            let signed = if color.index >= 0x8000 {
-                i16::try_from(i32::from(color.index) - 65_536).unwrap_or(0)
-            } else {
-                i16::try_from(color.index).unwrap_or(0)
-            };
-            (Some(signed), None)
-        }
-    }
-}
-
 /// Maps an optional handle from `ir`'s already-emitted neutral entities to an
 /// [`ObjectId`] target for layer membership or attribute attachment.
 #[derive(Debug, Default)]
@@ -274,19 +225,27 @@ fn sort_neutral_arenas(ir: &mut CadIr) {
         .attributes
         .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
     // Disambiguate colliding attribute identities (e.g. repeated EED app chunks
-    // on the same object) so no attribute is dropped and order stays strict.
-    let mut prev_id: Option<String> = None;
-    let mut dup_ord = 0_usize;
+    // on the same object) against all used IDs so no attribute is dropped.
+    let mut used_ids: std::collections::HashSet<String> =
+        std::collections::HashSet::with_capacity(ir.model.attributes.len());
     for attr in &mut ir.model.attributes {
-        if prev_id.as_deref() == Some(attr.id.as_str()) {
-            dup_ord = dup_ord.checked_add(1).unwrap_or(1);
-            let disamb = format!("{}-{dup_ord}", attr.id.as_str());
-            if let Ok(next_id) = cadmpeg_ir::ids::AttributeId::mint(disamb) {
-                attr.id = next_id;
+        if used_ids.insert(attr.id.as_str().to_owned()) {
+            continue;
+        }
+        let base = attr.id.as_str().to_owned();
+        let mut ord = 1_usize;
+        loop {
+            let cand = format!("{base}-{ord}");
+            if used_ids.insert(cand.clone()) {
+                if let Ok(next_id) = cadmpeg_ir::ids::AttributeId::mint(cand) {
+                    attr.id = next_id;
+                }
+                break;
             }
-        } else {
-            prev_id = Some(attr.id.as_str().to_owned());
-            dup_ord = 0;
+            let Some(next) = ord.checked_add(1) else {
+                break;
+            };
+            ord = next;
         }
     }
     ir.model
@@ -298,12 +257,10 @@ fn sort_neutral_arenas(ir: &mut CadIr) {
 /// Discovers source handles already encoded in `ir.geometry.bodies`,
 /// `ir.model.tessellations`, and `ir.model.pmi` for both handle-addressed
 /// R13+ objects and key-addressed legacy objects.
-fn index_existing_ir_targets(db: &DwgDatabase, ir: &CadIr, targets: &mut HandleTargets) {
+pub(crate) fn index_existing_ir_targets(db: &DwgDatabase, ir: &CadIr, targets: &mut HandleTargets) {
     let mut body_key_map: std::collections::HashMap<cadmpeg_ir::ids::BodyId, u64> =
         std::collections::HashMap::with_capacity(db.objects.len());
     let mut tess_key_map: std::collections::HashMap<cadmpeg_ir::ids::TessellationId, u64> =
-        std::collections::HashMap::new();
-    let mut pmi_key_map: std::collections::HashMap<cadmpeg_ir::ids::PmiId, u64> =
         std::collections::HashMap::new();
     let mut legacy_token_map: std::collections::HashMap<String, u64> =
         std::collections::HashMap::new();
@@ -316,10 +273,6 @@ fn index_existing_ir_targets(db: &DwgDatabase, ir: &CadIr, targets: &mut HandleT
         if matches!(rec.key, crate::ids::ObjectKey::Legacy { .. }) {
             legacy_token_map.insert(rec.key.token(), rec.handle);
         }
-        if rec.is_entity {
-            pmi_key_map.insert(crate::ids::pmi_id("text", rec.key), rec.handle);
-            pmi_key_map.insert(crate::ids::pmi_id("mtext", rec.key), rec.handle);
-        }
     }
     let resolve_id = |id: &str| -> Option<u64> {
         if let Some(h) = parse_handle_from_id(id) {
@@ -330,11 +283,25 @@ fn index_existing_ir_targets(db: &DwgDatabase, ir: &CadIr, targets: &mut HandleT
         if let Some(&h) = legacy_token_map.get(tok) {
             return Some(h);
         }
+        let mut parts = key.rsplit('-');
+        if let (Some(idx), Some(sec)) = (parts.next(), parts.next()) {
+            let legacy_tok = format!("{sec}-{idx}");
+            if let Some(&h) = legacy_token_map.get(&legacy_tok) {
+                return Some(h);
+            }
+        }
         // Handle suffixed keys like `l16-3-c1` or `l16-3-0`.
         if let Some((prefix, _)) = key.rsplit_once('-') {
             let tok2 = prefix.split('-').next_back()?;
             if let Some(&h) = legacy_token_map.get(tok2) {
                 return Some(h);
+            }
+            let mut p2 = prefix.rsplit('-');
+            if let (Some(idx), Some(sec)) = (p2.next(), p2.next()) {
+                let legacy_tok = format!("{sec}-{idx}");
+                if let Some(&h) = legacy_token_map.get(&legacy_tok) {
+                    return Some(h);
+                }
             }
         }
         None
@@ -354,10 +321,8 @@ fn index_existing_ir_targets(db: &DwgDatabase, ir: &CadIr, targets: &mut HandleT
         }
     }
     for pmi in &ir.model.pmi {
-        if let Some(&h) = pmi_key_map.get(&pmi.id) {
-            targets.pmi.insert(h, pmi.id.clone());
-        } else if let Some(h) = resolve_id(pmi.id.as_str()) {
-            targets.pmi.insert(h, pmi.id.clone());
+        if let Some(h) = resolve_id(pmi.id.as_str()) {
+            targets.pmi.entry(h).or_insert_with(|| pmi.id.clone());
         }
     }
 }
@@ -393,14 +358,6 @@ pub(crate) fn slice_payload<T: 'static>(record: &ObjectRecord) -> Option<&T> {
         crate::model::ObjectPayload::Slice(boxed) => boxed.downcast_ref::<T>(),
         _ => None,
     }
-}
-
-/// Returns `true` when `name` is the model-space or a paper-space block name.
-pub(crate) fn is_space_block_name(name: &str) -> bool {
-    name.eq_ignore_ascii_case("*MODEL_SPACE")
-        || name
-            .get(..12)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("*PAPER_SPACE"))
 }
 
 /// Charges estimated JSON bytes for a batch of native records against `ctx`.

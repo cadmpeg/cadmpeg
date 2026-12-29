@@ -139,10 +139,6 @@ pub(crate) struct AcdsStorage<'a> {
     pub(crate) search_handle_count: usize,
     pub(crate) has_prvsav: bool,
     pub(crate) freesp_count: usize,
-    #[cfg(test)]
-    pub(crate) schema_strings: Vec<String>,
-    #[cfg(test)]
-    pub(crate) uprops: Vec<(u32, u32)>,
     pub(crate) records: Vec<AcdsRecord>,
     /// Latest ACIS/ASM record index per entity handle.
     asm_by_handle: HashMap<u64, usize>,
@@ -258,7 +254,7 @@ pub(crate) fn parse_acds<'a>(
 
     let mut segidx_view = View::over_retained(segidx_bytes);
     let mut segments: Vec<Option<AcdsSegment>> = Vec::with_capacity(seg_count.min(256));
-    let mut segment_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut segment_count = 0_usize;
     for idx in 0..seg_count {
         if !work.charge() {
             losses.push(
@@ -292,7 +288,9 @@ pub(crate) fn parse_acds<'a>(
             )));
             continue;
         };
-        *segment_counts.entry(hdr.name.clone()).or_insert(0) += 1;
+        segment_count = segment_count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("AcDs segment count overflow".to_owned()))?;
         segments.push(Some(AcdsSegment {
             name: hdr.name,
             offset: off,
@@ -302,18 +300,18 @@ pub(crate) fn parse_acds<'a>(
         }));
     }
 
-    // Parse schema strings and schema index (`schidx` + `schdat`).
-    #[cfg(test)]
-    let (schema_strings, schemas, uprops) = parse_schemas(raw, &header, &segments, work, losses);
-    #[cfg(not(test))]
+    // Parse schema strings and schema index (`schidx` + `schdat`), then index by schema ID.
     let (_schema_strings, schemas, _uprops) = parse_schemas(raw, &header, &segments, work, losses);
+    let mut schema_index: HashMap<u32, usize> = HashMap::with_capacity(schemas.len());
+    for (pos, schema) in schemas.iter().enumerate() {
+        schema_index.entry(schema.index).or_insert(pos);
+    }
 
     // Parse optional `search`, `prvsav`, and `freesp` segments.
     let search_groups = parse_search(raw, &header, &segments, work);
     let (has_prvsav, _prvsav_header) = parse_prvsav(raw, &header, &segments);
     let freesp_entries = parse_freesp(raw, &segments, work);
 
-    let segment_count: usize = segment_counts.values().copied().sum();
     let schema_count = schemas.len();
     let search_handle_count: usize = search_groups.iter().map(|g| g.handle_count).sum();
     let freesp_count = freesp_entries.len();
@@ -339,6 +337,7 @@ pub(crate) fn parse_acds<'a>(
                 datidx: ds,
                 segments: &segments,
                 schemas: &schemas,
+                schema_index: &schema_index,
                 work,
             },
             &mut state,
@@ -358,10 +357,6 @@ pub(crate) fn parse_acds<'a>(
         search_handle_count,
         has_prvsav,
         freesp_count,
-        #[cfg(test)]
-        schema_strings,
-        #[cfg(test)]
-        uprops,
         records: state.records,
         asm_by_handle: state.asm_by_handle,
         thumbnail_count: state.thumbnail_count,
@@ -551,6 +546,13 @@ fn parse_schemas(
 
     // Resolve schema property names from `schdat` records referenced by `prop_descs`.
     for (index, segidx, offset) in prop_descs {
+        if !work.charge() {
+            losses.push(
+                DwgLossCode::BodyScanCapped
+                    .note("AcDb:AcDsPrototype_1b schema property resolution reached work bound"),
+            );
+            break;
+        }
         let mut prop_names = Vec::new();
         if let Some(target) = segment_at(segments, segidx) {
             if let Some(base) = target.offset.checked_add(ACDS_SEG_HEADER_LEN) {
@@ -572,6 +574,9 @@ fn parse_schemas(
             if let (Some(n_pe_u32), Some(_u2)) = (v.u32_le(), v.u32_le()) {
                 let n_pe = index_from_u32(n_pe_u32).min(MAX_ACDS_SCHEMAS);
                 for _ in 0..n_pe {
+                    if !work.charge() {
+                        break;
+                    }
                     let (Some(segidx), Some(offset), Some(_prop_idx)) =
                         (v.u32_le(), v.u32_le(), v.u32_le())
                     else {
@@ -758,6 +763,7 @@ struct DatidxInput<'a> {
     datidx: &'a AcdsSegment,
     segments: &'a [Option<AcdsSegment>],
     schemas: &'a [AcdsSchema],
+    schema_index: &'a HashMap<u32, usize>,
     work: &'a WorkBudget,
 }
 
@@ -780,6 +786,7 @@ fn parse_datidx_records(
     let datidx = input.datidx;
     let segments = input.segments;
     let schemas = input.schemas;
+    let schema_index = input.schema_index;
     let work = input.work;
     let Some(range) = segment_body_range(raw, datidx) else {
         losses.push(
@@ -940,7 +947,7 @@ fn parse_datidx_records(
             PayloadBytes::Inline(r) => raw.get(r.clone()).unwrap_or(&[]),
             PayloadBytes::Assembled(b) => b.as_slice(),
         };
-        let kind = classify_payload(slice, schema_idx, schemas);
+        let kind = classify_payload(slice, schema_idx, schemas, schema_index, work);
         let rec_idx = state.records.len();
         match &kind {
             AcdsRecordKind::AsmData => {
@@ -1052,6 +1059,14 @@ fn assemble_blob(
         return Ok(None);
     };
 
+    // Reserve cumulative blob bytes before allocating/copying so repeated
+    // failing blobs cannot bypass `MAX_ACDS_TOTAL_BLOB_BYTES`.
+    *total_blob_bytes = next_total;
+
+    ctx.retain_bytes(
+        cadmpeg_core::decode::u64_from_index(total_len),
+        "dwg acds blob01 buffer",
+    )?;
     let mut out = ctx.alloc_filled(total_len, 0_u8, "dwg acds blob01 buffer")?;
     let mut intervals: Vec<(usize, usize)> = Vec::with_capacity(num_pages.min(64));
     let mut tv = View::over_retained(table_slice);
@@ -1159,11 +1174,20 @@ fn assemble_blob(
         return Ok(None);
     }
 
-    *total_blob_bytes = next_total;
     Ok(Some((out, num_pages)))
 }
 
-fn classify_payload(bytes: &[u8], schema_idx: u32, schemas: &[AcdsSchema]) -> AcdsRecordKind {
+fn classify_payload(
+    bytes: &[u8],
+    schema_idx: u32,
+    schemas: &[AcdsSchema],
+    schema_index: &HashMap<u32, usize>,
+    work: &WorkBudget,
+) -> AcdsRecordKind {
+    // Charge one unit per constant-time schema index lookup; the caller bounds loop count.
+    if !work.charge() {
+        return AcdsRecordKind::Other(format!("schema-{schema_idx}"));
+    }
     if bytes.starts_with(b"ASM BinaryFile4")
         || bytes.starts_with(b"ASM BinaryFile8")
         || bytes.starts_with(b"ACIS BinaryFile")
@@ -1173,7 +1197,7 @@ fn classify_payload(bytes: &[u8], schema_idx: u32, schemas: &[AcdsSchema]) -> Ac
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return AcdsRecordKind::ThumbnailPng;
     }
-    if let Some(schema) = schemas.iter().find(|s| s.index == schema_idx) {
+    if let Some(schema) = schema_index.get(&schema_idx).and_then(|&i| schemas.get(i)) {
         if schema.prop_names.iter().any(|n| n == "ASM_Data") {
             return AcdsRecordKind::AsmData;
         }
@@ -1483,11 +1507,7 @@ mod tests {
         assert!(losses.is_empty(), "{losses:?}");
         assert_eq!(storage.asm_bytes_for_handle(0x22), Some(asm.as_slice()));
         assert_eq!(storage.thumbnail_count, 1);
-        assert_eq!(
-            storage.schema_strings,
-            vec!["AcDbDs::ID", "ASM_Data", "Thumbnail_Data"]
-        );
-        assert_eq!(storage.uprops, vec![(8, 1)]);
+        assert_eq!(storage.schema_count, 1);
         ctx.finish_session().unwrap();
     }
 
@@ -1524,5 +1544,129 @@ mod tests {
             .iter()
             .any(|n| DwgLossCode::AcisStorageMalformed.matches(n)));
         ctx2.finish_session().unwrap();
+    }
+
+    #[test]
+    fn classifies_many_schemas_and_records_in_linear_work() {
+        let num_schemas = 10_000_usize;
+        let num_records = 10_000_usize;
+        let mut out = vec![0_u8; 128];
+        let mut segs: Vec<Option<BuiltSeg>> = vec![None];
+
+        // seg 1: _data_ with one minimal inline record header + empty payload
+        let d_off = out.len();
+        let obj_algn = (ACDS_SEG_HEADER_LEN + 20).div_ceil(16);
+        let mut d_body = Vec::new();
+        d_body.extend_from_slice(&20_u32.to_le_bytes());
+        d_body.extend_from_slice(&0_u32.to_le_bytes());
+        d_body.extend_from_slice(&1_u64.to_le_bytes());
+        d_body.extend_from_slice(&0_u32.to_le_bytes());
+        d_body.resize(obj_algn * 16 - ACDS_SEG_HEADER_LEN, 0);
+        d_body.extend_from_slice(&0_u32.to_le_bytes());
+        let d_sz = ACDS_SEG_HEADER_LEN + d_body.len();
+        write_seg_header(
+            &mut out,
+            *b"_data_",
+            1,
+            0,
+            u32::try_from(d_sz).unwrap(),
+            u32::try_from(obj_algn).unwrap(),
+        );
+        out.extend_from_slice(&d_body);
+        segs.push(Some(BuiltSeg {
+            offset: d_off,
+            size: d_sz,
+        }));
+
+        // seg 2: empty schdat
+        let sd_off = out.len();
+        let sd_body = b"sss\x00\x00\x00\x00";
+        let sd_sz = ACDS_SEG_HEADER_LEN + sd_body.len();
+        write_seg_header(&mut out, *b"schdat", 2, 0, u32::try_from(sd_sz).unwrap(), 0);
+        out.extend_from_slice(sd_body);
+        segs.push(Some(BuiltSeg {
+            offset: sd_off,
+            size: sd_sz,
+        }));
+
+        // seg 3: schidx with 10k schemas
+        let si_off = out.len();
+        let mut si_body = Vec::with_capacity(8 + num_schemas * 12);
+        si_body.extend_from_slice(&u32::try_from(num_schemas).unwrap().to_le_bytes());
+        si_body.extend_from_slice(&0_u32.to_le_bytes());
+        for i in 0..num_schemas {
+            si_body.extend_from_slice(&u32::try_from(i).unwrap().to_le_bytes());
+            si_body.extend_from_slice(&2_u32.to_le_bytes());
+            si_body.extend_from_slice(&0_u32.to_le_bytes());
+        }
+        let si_sz = ACDS_SEG_HEADER_LEN + si_body.len();
+        write_seg_header(&mut out, *b"schidx", 3, 0, u32::try_from(si_sz).unwrap(), 0);
+        out.extend_from_slice(&si_body);
+        segs.push(Some(BuiltSeg {
+            offset: si_off,
+            size: si_sz,
+        }));
+
+        // seg 4: datidx with 10k entries referencing a missing schema ID
+        let di_off = out.len();
+        let mut di_body = Vec::with_capacity(8 + num_records * 12);
+        di_body.extend_from_slice(&u32::try_from(num_records).unwrap().to_le_bytes());
+        di_body.extend_from_slice(&0_u32.to_le_bytes());
+        for _ in 0..num_records {
+            di_body.extend_from_slice(&1_u32.to_le_bytes());
+            di_body.extend_from_slice(&0_u32.to_le_bytes());
+            di_body.extend_from_slice(&0xDEAD_0000_u32.to_le_bytes());
+        }
+        let di_sz = ACDS_SEG_HEADER_LEN + di_body.len();
+        write_seg_header(&mut out, *b"datidx", 4, 0, u32::try_from(di_sz).unwrap(), 0);
+        out.extend_from_slice(&di_body);
+        segs.push(Some(BuiltSeg {
+            offset: di_off,
+            size: di_sz,
+        }));
+
+        // seg 5: segidx
+        let sg_off = out.len();
+        let total_segs = segs.len() + 1;
+        let sg_sz = ACDS_SEG_HEADER_LEN + total_segs * 12;
+        segs.push(Some(BuiltSeg {
+            offset: sg_off,
+            size: sg_sz,
+        }));
+        write_seg_header(&mut out, *b"segidx", 5, 0, u32::try_from(sg_sz).unwrap(), 0);
+        for seg in &segs {
+            match seg {
+                Some(s) => {
+                    out.extend_from_slice(&u64::try_from(s.offset).unwrap().to_le_bytes());
+                    out.extend_from_slice(&u32::try_from(s.size).unwrap().to_le_bytes());
+                }
+                None => out.extend_from_slice(&[0_u8; 12]),
+            }
+        }
+        let fsz = u32::try_from(out.len()).unwrap();
+        out[0..4].copy_from_slice(&ACDS_HEADER_SIG.to_le_bytes());
+        out[4..8].copy_from_slice(&128_u32.to_le_bytes());
+        out[12..16].copy_from_slice(&2_u32.to_le_bytes());
+        out[20..24].copy_from_slice(&1_u32.to_le_bytes());
+        out[24..32].copy_from_slice(&u64::try_from(sg_off).unwrap().to_le_bytes());
+        out[32..36].copy_from_slice(&u32::try_from(total_segs).unwrap().to_le_bytes());
+        out[36..40].copy_from_slice(&3_u32.to_le_bytes());
+        out[40..44].copy_from_slice(&4_u32.to_le_bytes());
+        out[52..56].copy_from_slice(&fsz.to_le_bytes());
+
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&out, &arena, &DecodePolicy::default()).unwrap();
+        // O(N + M) budget: would be exceeded by orders of magnitude under linear scan.
+        let work = WorkBudget::new(num_schemas * 2 + num_records * 2 + 64);
+        let mut losses = Vec::new();
+        let storage = parse_acds(&ctx, &out, &work, &mut losses).unwrap().unwrap();
+        assert!(losses.is_empty(), "{losses:?}");
+        assert_eq!(storage.records.len(), num_records);
+        assert_eq!(
+            storage.other_records.get("schema-3735879680").copied(),
+            Some(num_records)
+        );
+        ctx.finish_session().unwrap();
     }
 }

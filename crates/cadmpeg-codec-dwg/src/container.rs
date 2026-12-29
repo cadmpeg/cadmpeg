@@ -167,8 +167,8 @@ struct R2007SystemPageSpec<'a> {
     label: &'a str,
 }
 
-/// Detects whether `prefix` begins with a structurally valid `AutoCAD` R13-R2018+
-/// `.dwg` file header.
+/// Detects whether `prefix` begins with a structurally valid supported
+/// `AutoCAD` R13-R2018+ `.dwg` file header.
 pub(crate) fn detect(prefix: View<'_>) -> Confidence {
     if probe_header(prefix).is_some() {
         Confidence::High
@@ -417,39 +417,6 @@ pub(crate) fn declared_entries(header: &FileMetadataHeader) -> Vec<(NonBlankStri
     declared
 }
 
-/// Reads an uncompressed R2004/R2010/R2013/R2018 data page payload after
-/// verifying its 32-byte XOR-masked page header (`0x4163043B`).
-pub(crate) fn read_r2004_uncompressed_page(
-    root: View<'_>,
-    page_offset: u64,
-    declared_data_size: u64,
-    logical_limit: u64,
-) -> Option<View<'_>> {
-    let off_usize = index_from_u64(page_offset)?;
-    let hdr_end = off_usize.checked_add(R2004_DATA_PAGE_HEADER_LEN)?;
-    let abs_start = root.start().checked_add(off_usize)?;
-    let abs_hdr_end = root.start().checked_add(hdr_end)?;
-    let mut hdr_view = root.child(abs_start, abs_hdr_end)?;
-
-    let offset_lo32 = u32::try_from(page_offset & 0xFFFF_FFFF).ok()?;
-    let sec_mask = R2004_DATA_PAGE_MASK_KEY ^ offset_lo32;
-    let page_type = hdr_view.u32_le()? ^ sec_mask;
-    if page_type != R2004_DATA_PAGE_TYPE {
-        return None;
-    }
-    hdr_view.skip(4)?; // section_number
-    let hdr_data_size = u64::from(hdr_view.u32_le()? ^ sec_mask);
-
-    let stored_size = if declared_data_size > 0 {
-        declared_data_size.min(hdr_data_size)
-    } else {
-        hdr_data_size
-    };
-    let take_len = index_from_u64(stored_size.min(logical_limit))?;
-    let payload_end = abs_hdr_end.checked_add(take_len)?;
-    root.child(abs_hdr_end, payload_end)
-}
-
 /// Reads and reassembles a complete logical data section across all three
 /// container generations (R13–R15 flat, R2004+ paged/LZ77, R2007 RS/LZ77).
 pub(crate) fn read_logical_section<'a>(
@@ -505,62 +472,65 @@ pub(crate) fn read_logical_section<'a>(
         return Ok(None);
     };
 
-    let mut assembled = match opened.header.version.generation() {
+    match opened.header.version.generation() {
         ContainerGeneration::R2004Paged => {
-            read_r2004_logical_section(ctx, root, opened, sec, logical_usize, work, losses)?
+            read_r2004_logical_section(ctx, root, opened, sec, logical_usize, work, losses)
         }
         ContainerGeneration::R2007ReedSolomon => {
-            read_r2007_logical_section(ctx, root, opened, sec, logical_usize, work, losses)?
+            read_r2007_logical_section(ctx, root, opened, sec, logical_usize, work, losses)
         }
-        ContainerGeneration::R13ToR15 | ContainerGeneration::Legacy => None,
-    };
-    let Some(buf) = assembled.take() else {
-        return Ok(None);
-    };
-    let mut writer = ctx.begin_expand(ExpandSpec::Exact(u64_from_index(buf.len())))?;
-    writer.write(&buf)?;
-    Ok(Some(writer.finalize()?))
+        ContainerGeneration::R13ToR15 | ContainerGeneration::Legacy => Ok(None),
+    }
 }
 
 /// Maximum assembled logical byte size admitted for a single data section.
 // resource-cap: MAX_DATA_SECTION_BYTES = 2
 const MAX_DATA_SECTION_BYTES: u64 = 256 * 1024 * 1024;
 
-fn read_r2004_logical_section(
-    ctx: &DecodeContext<'_>,
-    root: View<'_>,
+fn write_zero_padding(
+    writer: &mut cadmpeg_core::decode::ExpandWriter<'_, '_>,
+    mut count: usize,
+) -> Result<(), CodecError> {
+    static ZEROS: [u8; 64 * 1024] = [0_u8; 64 * 1024];
+    while count > 0 {
+        let step = count.min(ZEROS.len());
+        writer.write(&ZEROS[..step])?;
+        count -= step;
+    }
+    Ok(())
+}
+
+fn read_r2004_logical_section<'a>(
+    ctx: &DecodeContext<'a>,
+    root: View<'a>,
     opened: &OpenedDocument,
     sec: &SectionEntry,
     logical_len: usize,
     work: &WorkBudget,
     losses: &mut Vec<LossNote>,
-) -> Result<Option<Vec<u8>>, CodecError> {
+) -> Result<Option<View<'a>>, CodecError> {
     let max_page = index_from_u64(sec.max_page_size).unwrap_or(0);
-    let pages_cap = sec
-        .pages
-        .len()
-        .checked_mul(max_page)
-        .ok_or_else(|| CodecError::Malformed("R2004 section size overflow".to_owned()))?;
-    let alloc_len = if logical_len > pages_cap {
-        logical_len
-            .checked_add(max_page)
-            .ok_or_else(|| CodecError::Malformed("R2004 section size overflow".to_owned()))?
-    } else {
-        logical_len.max(pages_cap)
-    };
-    if u64_from_index(alloc_len) > MAX_DATA_SECTION_BYTES
-        || u64_from_index(alloc_len) > ctx.per_expand_allowance()
-        || !work.charge_by(alloc_len)
-    {
+    if sec.compressed && max_page == 0 {
         losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
-            "R2004 section '{}' allocation ({alloc_len} bytes) exceeds budget or cap",
+            "R2004 compressed section '{}' declares zero max page size",
             sec.name
         )));
         return Ok(None);
     }
-    let mut out = ctx.alloc_filled(alloc_len, 0_u8, "dwg r2004 section buffer")?;
-    let mut scratch = Vec::new();
+    if u64_from_index(logical_len) > MAX_DATA_SECTION_BYTES
+        || u64_from_index(logical_len) > ctx.per_expand_allowance()
+        || !work.charge_by(logical_len)
+    {
+        losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
+            "R2004 section '{}' allocation ({logical_len} bytes) exceeds budget or cap",
+            sec.name
+        )));
+        return Ok(None);
+    }
+
     let mut seen_pages = std::collections::BTreeSet::new();
+    let mut ordered_pages: Vec<(usize, usize, usize, i64)> =
+        Vec::with_capacity(sec.pages.len().min(256));
 
     for page_ref in &sec.pages {
         if !work.charge() {
@@ -621,68 +591,111 @@ fn read_r2004_logical_section(
         let Some(payload_end) = hdr_end.checked_add(data_size) else {
             return Ok(None);
         };
-        let Some(payload) = root.window().get(hdr_end..payload_end) else {
+        if root.window().get(hdr_end..payload_end).is_none() {
             losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
                 "R2004 section '{}' page {} payload escapes input",
                 sec.name, page_ref.page_id
             )));
             return Ok(None);
-        };
+        }
+        if start_off > logical_len {
+            losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
+                "R2004 section '{}' page {} starts past logical size",
+                sec.name, page_ref.page_id
+            )));
+            return Ok(None);
+        }
         if sec.compressed
-            && max_page > 0
-            && start_off
-                .checked_add(max_page)
-                .is_some_and(|e| e <= out.len())
+            && (u64_from_index(max_page) > MAX_DATA_SECTION_BYTES
+                || u64_from_index(max_page) > ctx.per_expand_allowance()
+                || start_off.checked_add(max_page).is_none())
         {
+            losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
+                "R2004 compressed section '{}' page {} exceeds page-size bounds",
+                sec.name, page_ref.page_id
+            )));
+            return Ok(None);
+        }
+        ordered_pages.push((start_off, hdr_end, data_size, page_ref.page_id));
+    }
+
+    ordered_pages.sort_by_key(|p| p.0);
+
+    // Stream sorted pages straight into the expansion writer to avoid holding
+    // a second full-section copy in memory.
+    let mut writer = ctx.begin_expand(ExpandSpec::Exact(u64_from_index(logical_len)))?;
+    let mut written = 0_usize;
+    let mut scratch = Vec::new();
+
+    for (start_off, hdr_end, data_size, page_id) in ordered_pages {
+        if start_off < written {
+            losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
+                "R2004 section '{}' page {page_id} overlaps earlier page data",
+                sec.name
+            )));
+            return Ok(None);
+        }
+        if start_off > written {
+            write_zero_padding(&mut writer, start_off - written)?;
+            written = start_off;
+        }
+        let Some(payload_end) = hdr_end.checked_add(data_size) else {
+            return Ok(None);
+        };
+        let Some(payload) = root.window().get(hdr_end..payload_end) else {
+            losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
+                "R2004 section '{}' page {page_id} payload escapes input",
+                sec.name
+            )));
+            return Ok(None);
+        };
+        if sec.compressed {
             if let Err(reason) = decompress_r2004_page(payload, max_page, &mut scratch, work) {
                 losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
-                    "R2004 section '{}' page {} decompression failed: {reason}",
-                    sec.name, page_ref.page_id
+                    "R2004 section '{}' page {page_id} decompression failed: {reason}",
+                    sec.name
                 )));
                 return Ok(None);
             }
-            let Some(dst_end) = start_off.checked_add(scratch.len()) else {
-                return Ok(None);
-            };
-            if let Some(dst) = out.get_mut(start_off..dst_end) {
-                dst.copy_from_slice(&scratch);
+            let avail = logical_len - written;
+            let take = scratch.len().min(avail);
+            if let Some(src) = scratch.get(..take) {
+                writer.write(src)?;
+                written = written
+                    .checked_add(take)
+                    .ok_or_else(|| CodecError::Malformed("R2004 written offset overflow".into()))?;
             }
         } else {
-            let Some(avail) = logical_len.checked_sub(start_off) else {
-                losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
-                    "R2004 section '{}' page {} starts past logical size",
-                    sec.name, page_ref.page_id
-                )));
-                return Ok(None);
-            };
+            let avail = logical_len - written;
             let take = data_size.min(avail);
-            let Some(dst_end) = start_off.checked_add(take) else {
-                return Ok(None);
-            };
-            let (Some(src), Some(dst)) = (payload.get(..take), out.get_mut(start_off..dst_end))
-            else {
+            let Some(src) = payload.get(..take) else {
                 losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
-                    "R2004 section '{}' page {} exceeds section bounds",
-                    sec.name, page_ref.page_id
+                    "R2004 section '{}' page {page_id} exceeds section bounds",
+                    sec.name
                 )));
                 return Ok(None);
             };
-            dst.copy_from_slice(src);
+            writer.write(src)?;
+            written = written
+                .checked_add(take)
+                .ok_or_else(|| CodecError::Malformed("R2004 written offset overflow".into()))?;
         }
     }
-    out.truncate(logical_len);
-    Ok(Some(out))
+    if written < logical_len {
+        write_zero_padding(&mut writer, logical_len - written)?;
+    }
+    Ok(Some(writer.finalize()?))
 }
 
-fn read_r2007_logical_section(
-    ctx: &DecodeContext<'_>,
-    root: View<'_>,
+fn read_r2007_logical_section<'a>(
+    ctx: &DecodeContext<'a>,
+    root: View<'a>,
     opened: &OpenedDocument,
     sec: &SectionEntry,
     logical_len: usize,
     work: &WorkBudget,
     losses: &mut Vec<LossNote>,
-) -> Result<Option<Vec<u8>>, CodecError> {
+) -> Result<Option<View<'a>>, CodecError> {
     if u64_from_index(logical_len) > ctx.per_expand_allowance() || !work.charge_by(logical_len) {
         losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
             "R2007 section '{}' allocation ({logical_len} bytes) exceeds budget or cap",
@@ -690,10 +703,12 @@ fn read_r2007_logical_section(
         )));
         return Ok(None);
     }
-    let mut out = ctx.alloc_filled(logical_len, 0_u8, "dwg r2007 section buffer")?;
-    let mut scratch = Vec::new();
+
     let k_u64 = u64_from_index(RS_DATA_LEN);
     let mut sum_uncomp = 0_usize;
+    let mut seen_pages = std::collections::BTreeSet::new();
+    let mut ordered_pages: Vec<(usize, usize, SectionPageRef, PhysicalPage)> =
+        Vec::with_capacity(sec.pages.len().min(256));
 
     for page_ref in &sec.pages {
         if !work.charge() {
@@ -703,6 +718,20 @@ fn read_r2007_logical_section(
             );
             return Ok(None);
         }
+        if !seen_pages.insert(page_ref.page_id) {
+            losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
+                "R2007 section '{}' references duplicate page {}",
+                sec.name, page_ref.page_id
+            )));
+            return Ok(None);
+        }
+        if page_ref.data_size > 0 && page_ref.uncomp_size == 0 {
+            losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
+                "R2007 section '{}' page {} declares nonzero data with zero uncompressed size",
+                sec.name, page_ref.page_id
+            )));
+            return Ok(None);
+        }
         let Some(phys) = opened.page_map.get(&page_ref.page_id).copied() else {
             losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
                 "R2007 section '{}' missing page {}",
@@ -710,6 +739,13 @@ fn read_r2007_logical_section(
             )));
             return Ok(None);
         };
+        if page_ref.data_size > phys.size {
+            losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
+                "R2007 section '{}' page {} data size {} exceeds physical page size {}",
+                sec.name, page_ref.page_id, page_ref.data_size, phys.size
+            )));
+            return Ok(None);
+        }
         let Some(off_usize) = index_from_u64(phys.offset) else {
             return Ok(None);
         };
@@ -719,13 +755,13 @@ fn read_r2007_logical_section(
         let Some(page_end) = off_usize.checked_add(page_sz_usize) else {
             return Ok(None);
         };
-        let Some(page_raw) = root.window().get(off_usize..page_end) else {
+        if root.window().get(off_usize..page_end).is_none() {
             losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
                 "R2007 section '{}' page {} escapes input",
                 sec.name, page_ref.page_id
             )));
             return Ok(None);
-        };
+        }
         let Some(dst_off) = index_from_u64(page_ref.start_offset) else {
             return Ok(None);
         };
@@ -752,6 +788,43 @@ fn read_r2007_logical_section(
             )));
             return Ok(None);
         }
+        ordered_pages.push((dst_off, uncomp_usize, *page_ref, phys));
+    }
+
+    ordered_pages.sort_by_key(|p| p.0);
+
+    let mut writer = ctx.begin_expand(ExpandSpec::Exact(u64_from_index(logical_len)))?;
+    let mut written = 0_usize;
+    let mut scratch = Vec::new();
+
+    for (dst_off, uncomp_usize, page_ref, phys) in ordered_pages {
+        if dst_off < written {
+            losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
+                "R2007 section '{}' page {} overlaps earlier page data",
+                sec.name, page_ref.page_id
+            )));
+            return Ok(None);
+        }
+        if dst_off > written {
+            write_zero_padding(&mut writer, dst_off - written)?;
+            written = dst_off;
+        }
+        let Some(off_usize) = index_from_u64(phys.offset) else {
+            return Ok(None);
+        };
+        let Some(page_sz_usize) = index_from_u64(phys.size) else {
+            return Ok(None);
+        };
+        let Some(page_end) = off_usize.checked_add(page_sz_usize) else {
+            return Ok(None);
+        };
+        let Some(page_raw) = root.window().get(off_usize..page_end) else {
+            losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
+                "R2007 section '{}' page {} escapes input",
+                sec.name, page_ref.page_id
+            )));
+            return Ok(None);
+        };
 
         let aligned = page_ref.data_size.checked_add(7).map_or(0, |v| v & !7);
         let blocks_u64 = aligned.checked_add(k_u64 - 1).map_or(0, |v| v / k_u64);
@@ -764,6 +837,7 @@ fn read_r2007_logical_section(
         };
         let use_rs = page_ref.data_size != page_ref.uncomp_size
             || (sec.encoding != 1 && phys.size == rs_coded_size);
+        let mut page_written = 0_usize;
         if use_rs {
             let Some(blocks) = index_from_u64(blocks_u64) else {
                 return Ok(None);
@@ -778,6 +852,13 @@ fn read_r2007_logical_section(
             let Some(enc_len) = blocks.checked_mul(RS_CODEWORD_LEN) else {
                 return Ok(None);
             };
+            if !work.charge_by(enc_len) {
+                losses.push(DwgLossCode::BodyScanCapped.note(format!(
+                    "R2007 section '{}' page {} RS decode reached work bound",
+                    sec.name, page_ref.page_id
+                )));
+                return Ok(None);
+            }
             let Some(enc_slice) = page_raw.get(..enc_len) else {
                 losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
                     "R2007 section '{}' page {} shorter than RS payload",
@@ -805,24 +886,29 @@ fn read_r2007_logical_section(
                     return Ok(None);
                 }
                 let copy_len = scratch.len().min(uncomp_usize);
-                if let (Some(src), Some(dst)) = (
-                    scratch.get(..copy_len),
-                    out.get_mut(dst_off..dst_off + copy_len),
-                ) {
-                    dst.copy_from_slice(src);
+                if let Some(src) = scratch.get(..copy_len) {
+                    writer.write(src)?;
+                    page_written = copy_len;
                 }
-            } else if let (Some(src), Some(dst)) =
-                (pedata.get(..uncomp_usize), out.get_mut(dst_off..dst_end))
-            {
-                dst.copy_from_slice(src);
+            } else if let Some(src) = pedata.get(..uncomp_usize) {
+                writer.write(src)?;
+                page_written = uncomp_usize;
             }
-        } else if let (Some(src), Some(dst)) =
-            (page_raw.get(..uncomp_usize), out.get_mut(dst_off..dst_end))
-        {
-            dst.copy_from_slice(src);
+        } else if let Some(src) = page_raw.get(..uncomp_usize) {
+            writer.write(src)?;
+            page_written = uncomp_usize;
         }
+        if page_written < uncomp_usize {
+            write_zero_padding(&mut writer, uncomp_usize - page_written)?;
+        }
+        written = written
+            .checked_add(uncomp_usize)
+            .ok_or_else(|| CodecError::Malformed("R2007 written offset overflow".into()))?;
     }
-    Ok(Some(out))
+    if written < logical_len {
+        write_zero_padding(&mut writer, logical_len - written)?;
+    }
+    Ok(Some(writer.finalize()?))
 }
 
 enum ProbedHeader {
@@ -1838,6 +1924,12 @@ fn read_r2007_system_page<'a>(
         )));
         return Ok(None);
     };
+    if !work.charge_by(encoded_len) {
+        losses.push(DwgLossCode::BodyScanCapped.note(format!(
+            "R2007 {label} Reed-Solomon deinterleave reached work bound"
+        )));
+        return Ok(None);
+    }
     let Some(deinterleaved) = rs_deinterleave(encoded, blocks, RS_SYSTEM_DATA_LEN) else {
         losses.push(
             DwgLossCode::SectionDirectoryUnreadable
@@ -1928,4 +2020,95 @@ fn parse_ascii_cstr(raw: &[u8]) -> String {
     let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
     let slice = raw.get(..end).unwrap_or(&[]);
     String::from_utf8_lossy(slice).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
+
+    use super::*;
+
+    #[test]
+    fn r2007_logical_section_rejects_duplicate_and_zero_uncomp_rs_pages() {
+        let blocks = 4_000_usize;
+        let phys_size = blocks * RS_CODEWORD_LEN;
+        let buf = vec![0_u8; phys_size];
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&buf, &arena, &DecodePolicy::default()).unwrap();
+
+        let mut page_map = BTreeMap::new();
+        page_map.insert(
+            1_i64,
+            PhysicalPage {
+                offset: 0,
+                size: u64_from_index(phys_size),
+            },
+        );
+        let page_ref = SectionPageRef {
+            page_id: 1,
+            data_size: 1_000_000,
+            uncomp_size: 0,
+            start_offset: 0,
+        };
+        let opened = OpenedDocument {
+            header: FileMetadataHeader {
+                version: DwgVersion::Ac1021,
+                maintenance_version: 0,
+                preview_addr: 0,
+                app_version: None,
+                app_maintenance_version: None,
+                codepage: 30,
+                security_flags: 0,
+                summary_info_addr: 0,
+                vba_project_addr: 0,
+                app_info_addr: 0,
+            },
+            sections: vec![SectionEntry {
+                name: "AcDb:Header".to_owned(),
+                logical_size: 1,
+                page_count: 100,
+                max_page_size: 1_000_000,
+                compressed: true,
+                encrypted: false,
+                encoding: 4,
+                flat_offset: None,
+                pages: vec![page_ref; 100],
+            }],
+            page_map,
+            page_count: 1,
+            gap_count: 0,
+            directory_loaded: true,
+            losses: Vec::new(),
+        };
+
+        // Tiny work budget ensures duplicate/zero-uncomp rejection happens before RS churn.
+        let work = WorkBudget::new(16);
+        let mut losses = Vec::new();
+        let got =
+            read_logical_section(&ctx, root, &opened, "AcDb:Header", &work, &mut losses).unwrap();
+        assert!(got.is_none());
+        assert!(losses
+            .iter()
+            .any(|n| DwgLossCode::SectionDirectoryUnreadable.matches(n)));
+
+        // Valid single page whose RS encoded size exceeds the remaining budget is refused before deinterleave.
+        let mut opened_big = opened;
+        opened_big.sections[0].pages = vec![SectionPageRef {
+            page_id: 1,
+            data_size: u64_from_index(blocks * RS_DATA_LEN),
+            uncomp_size: 1,
+            start_offset: 0,
+        }];
+        let work2 = WorkBudget::new(16);
+        let mut losses2 = Vec::new();
+        let got2 =
+            read_logical_section(&ctx, root, &opened_big, "AcDb:Header", &work2, &mut losses2)
+                .unwrap();
+        assert!(got2.is_none());
+        assert!(losses2
+            .iter()
+            .any(|n| DwgLossCode::BodyScanCapped.matches(n)));
+        ctx.finish_session().unwrap();
+    }
 }

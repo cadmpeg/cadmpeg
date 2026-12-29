@@ -15,8 +15,6 @@ use cadmpeg_core::decode::{index_from_u32, View, WorkBudget};
 use self::entities::{
     parse_entity_section, LegacyEntity, LegacyEntityKind, LegacyEntitySection, LegacySectionSpan,
 };
-#[cfg(test)]
-use self::header::LegacyAuxHeader;
 use self::header::{
     parse_aux_header, parse_header, probe_table_dir_looks_valid, LegacyFileHeader,
     LegacyHeaderVars, LEGACY_EARLY_VARS_OFFSET,
@@ -107,6 +105,28 @@ impl LegacyVersion {
         matches!(self, Self::Ac1007 | Self::Ac1008 | Self::Ac1009)
     }
 
+    /// Canonical 6-byte ASCII version signature label.
+    pub(crate) const fn tag(self) -> &'static str {
+        match self {
+            Self::Mc00 => "MC0.0",
+            Self::Ac12 => "AC1.2",
+            Self::Ac140 => "AC1.40",
+            Self::Ac150 => "AC1.50",
+            Self::Ac210 => "AC2.10",
+            Self::Ac221 => "AC2.21",
+            Self::Ac222 => "AC2.22",
+            Self::Ac1001 => "AC1001",
+            Self::Ac1002 => "AC1002",
+            Self::Ac1003 => "AC1003",
+            Self::Ac1004 => "AC1004",
+            Self::Ac1005 => "AC1005",
+            Self::Ac1006 => "AC1006",
+            Self::Ac1007 => "AC1007",
+            Self::Ac1008 => "AC1008",
+            Self::Ac1009 => "AC1009",
+        }
+    }
+
     /// Maps a verified pre-R13 legacy version to its registered dialect version.
     pub(crate) const fn to_dwg_version(self) -> Option<crate::dialect::DwgVersion> {
         use crate::dialect::DwgVersion;
@@ -120,6 +140,14 @@ impl LegacyVersion {
             _ => None,
         }
     }
+
+    /// Returns the error used when a recognized pre-R13 signature has no registered dialect.
+    pub(crate) fn unsupported_error(self) -> cadmpeg_core::CodecError {
+        cadmpeg_core::CodecError::NotImplemented(format!(
+            "pre-R13 AutoCAD DWG version {} is recognized but not yet supported",
+            self.tag()
+        ))
+    }
 }
 
 /// Complete parsed pre-R13 drawing database prior to shared-model conversion.
@@ -131,8 +159,6 @@ pub(crate) struct LegacyDocument {
     pub(crate) entities: Vec<LegacyEntity>,
     pub(crate) block_entities: Vec<LegacyEntity>,
     pub(crate) extra_entities: Vec<LegacyEntity>,
-    #[cfg(test)]
-    pub(crate) aux_header: Option<LegacyAuxHeader>,
     pub(crate) header_crc_ok: Option<bool>,
     pub(crate) entities_sentinel_ok: Option<bool>,
     /// Resolved anonymous block names keyed by 0-based `BLOCK` table index.
@@ -329,10 +355,7 @@ pub(crate) fn parse_legacy(root: View<'_>, work: &WorkBudget) -> Option<LegacyDo
         &mut warnings,
     );
 
-    let aux_header = parse_aux_header(root, &header, &table_locators, &mut warnings);
-    #[cfg(not(test))]
-    // discarded-value: aux header is parsed for validation warnings and retained only in tests
-    let _ = aux_header;
+    let _aux_header = parse_aux_header(root, &header, &table_locators, &mut warnings);
     let resolved_block_names = resolve_anonymous_block_names(&header, &tables, &block_entities);
 
     Some(LegacyDocument {
@@ -342,8 +365,6 @@ pub(crate) fn parse_legacy(root: View<'_>, work: &WorkBudget) -> Option<LegacyDo
         entities,
         block_entities,
         extra_entities,
-        #[cfg(test)]
-        aux_header,
         header_crc_ok: parsed_hdr.header_crc_ok,
         entities_sentinel_ok: parsed_hdr.entities_sentinel_ok,
         resolved_block_names,

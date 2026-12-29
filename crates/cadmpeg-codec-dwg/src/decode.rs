@@ -31,15 +31,178 @@ use crate::structure::{self, DocumentProperties};
 // resource-cap: MAX_DATABASE_WORK = 2
 const MAX_DATABASE_WORK: usize = 512 * 1024 * 1024;
 
+fn compute_db_budget(logical_hint: usize, input_len: usize, expand_cap: usize) -> usize {
+    let section_hint = logical_hint
+        .checked_mul(3)
+        .and_then(|n| n.checked_add(input_len))
+        .and_then(|n| n.checked_add(MAX_DIRECTORY_WORK))
+        .unwrap_or(MAX_DATABASE_WORK);
+    let size_hint = input_len.checked_mul(16).unwrap_or(MAX_DATABASE_WORK);
+    section_hint
+        .max(size_hint)
+        .clamp(MAX_DIRECTORY_WORK, MAX_DATABASE_WORK)
+        .min(expand_cap)
+}
+
+/// Detects whether `prefix` begins with a supported pre-R13 or R13-R2018+ DWG header.
+pub(crate) fn detect(prefix: View<'_>) -> cadmpeg_ir::codec::Confidence {
+    if legacy::probe_version(prefix)
+        .and_then(legacy::LegacyVersion::to_dwg_version)
+        .is_some()
+    {
+        return cadmpeg_ir::codec::Confidence::High;
+    }
+    container::detect(prefix)
+}
+
+/// Inspects container metadata for supported pre-R13 and R13-R2018+ DWG files.
+pub(crate) fn inspect(
+    ctx: &DecodeContext<'_>,
+    root: View<'_>,
+) -> Result<cadmpeg_ir::ContainerSummary, CodecError> {
+    if let Some(legacy_ver) = legacy::probe_version(root) {
+        let Some(version) = legacy_ver.to_dwg_version() else {
+            return Err(legacy_ver.unsupported_error());
+        };
+        let work = WorkBudget::new(MAX_DIRECTORY_WORK.max(root.window().len()));
+        return legacy_summary(root, legacy_ver, version, &work);
+    }
+    container::summary(ctx, root)
+}
+
+fn legacy_summary(
+    root: View<'_>,
+    legacy_ver: legacy::LegacyVersion,
+    version: DwgVersion,
+    work: &WorkBudget,
+) -> Result<cadmpeg_ir::ContainerSummary, CodecError> {
+    use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
+    use cadmpeg_core::decode::u64_from_index;
+
+    let doc = legacy::parse_legacy(root, work).ok_or_else(|| {
+        CodecError::WrongFormat(
+            "input does not start with a recognized pre-R13 AutoCAD `.dwg` header".into(),
+        )
+    })?;
+    let codepage = doc.vars.codepage.unwrap_or(30);
+    let declared = vec![
+        (
+            cadmpeg_core::nonblank_const!("version_tag"),
+            version.tag().to_owned(),
+        ),
+        (
+            cadmpeg_core::nonblank_const!("release"),
+            version.release_label().to_owned(),
+        ),
+        (
+            cadmpeg_core::nonblank_const!("codepage"),
+            codepage.to_string(),
+        ),
+    ];
+
+    let mut header_attrs = BTreeMap::new();
+    header_attrs.insert("version_tag".to_owned(), version.tag().to_owned());
+    header_attrs.insert("release".to_owned(), version.release_label().to_owned());
+    header_attrs.insert(
+        "container_generation".to_owned(),
+        ContainerGeneration::Legacy.label().to_owned(),
+    );
+    header_attrs.insert("codepage".to_owned(), codepage.to_string());
+    let header_len = u64_from_index(if legacy_ver.has_table_directory() {
+        legacy::header::LEGACY_HEADER_VARS_OFFSET
+    } else {
+        legacy::header::LEGACY_EARLY_VARS_OFFSET
+    });
+    let mut entries = vec![ContainerEntry {
+        name: "file-header".to_owned(),
+        role: ContainerRole::Metadata,
+        storage: EntryStorage::verbatim(VerbatimLabel::Stored, header_len),
+        attributes: header_attrs,
+    }];
+
+    if let Some(ent_span) = doc
+        .header
+        .entities_end
+        .checked_sub(doc.header.entities_start)
+        .filter(|&len| len > 0)
+    {
+        let mut attrs = BTreeMap::new();
+        attrs.insert("records".to_owned(), doc.entities.len().to_string());
+        entries.push(ContainerEntry {
+            name: "entities".to_owned(),
+            role: ContainerRole::ModelData,
+            storage: EntryStorage::verbatim(VerbatimLabel::Stored, u64::from(ent_span)),
+            attributes: attrs,
+        });
+    }
+    if doc.header.blocks_size > 0 {
+        let mut attrs = BTreeMap::new();
+        attrs.insert("records".to_owned(), doc.block_entities.len().to_string());
+        entries.push(ContainerEntry {
+            name: "blocks".to_owned(),
+            role: ContainerRole::ModelData,
+            storage: EntryStorage::verbatim(
+                VerbatimLabel::Stored,
+                u64::from(doc.header.blocks_size),
+            ),
+            attributes: attrs,
+        });
+    }
+    if doc.header.extras_size > 0 {
+        let mut attrs = BTreeMap::new();
+        attrs.insert("records".to_owned(), doc.extra_entities.len().to_string());
+        entries.push(ContainerEntry {
+            name: "extras".to_owned(),
+            role: ContainerRole::ModelData,
+            storage: EntryStorage::verbatim(
+                VerbatimLabel::Stored,
+                u64::from(doc.header.extras_size),
+            ),
+            attributes: attrs,
+        });
+    }
+
+    let mut losses = Vec::new();
+    if doc.header_crc_ok == Some(false) {
+        losses.push(
+            DwgLossCode::ContainerNoncanonical
+                .note("pre-R13 file header CRC-16 does not match computed header checksum"),
+        );
+    }
+    if doc.entities_sentinel_ok == Some(false) {
+        losses.push(
+            DwgLossCode::ContainerNoncanonical
+                .note("pre-R13 ENTITIES section sentinel is missing or invalid"),
+        );
+    }
+
+    let notes = vec![format!(
+        "AutoCAD DWG {} ({}, {}, {} entity record(s))",
+        version.tag(),
+        version.release_label(),
+        ContainerGeneration::Legacy.label(),
+        doc.entities.len(),
+    )];
+
+    Ok(cadmpeg_ir::ContainerSummary::new(
+        dialect::layers(version, declared),
+        cadmpeg_ir::ContainerKind::Binary,
+        entries,
+        losses,
+        notes,
+    ))
+}
+
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     root: View<'_>,
 ) -> Result<Decoded, CodecError> {
     let work = WorkBudget::new(MAX_DIRECTORY_WORK.max(root.window().len()));
-    if let Some(version) =
-        legacy::probe_version(root).and_then(legacy::LegacyVersion::to_dwg_version)
-    {
+    if let Some(legacy_ver) = legacy::probe_version(root) {
+        let Some(version) = legacy_ver.to_dwg_version() else {
+            return Err(legacy_ver.unsupported_error());
+        };
         return decode_legacy(ctx, token, root, version, &work);
     }
 
@@ -126,8 +289,16 @@ pub(crate) fn decode(
             }
         }
 
+        let expand_cap = usize::try_from(ctx.per_expand_allowance()).unwrap_or(MAX_DATABASE_WORK);
+        let logical_hint = metadata::total_section_bytes(&opened)
+            .and_then(cadmpeg_core::decode::index_from_u64)
+            .unwrap_or(0);
+        let db_budget = compute_db_budget(logical_hint, root.window().len(), expand_cap);
+        let db_work = WorkBudget::new(db_budget);
+
         let mut preview_image: Option<(&'static str, &'static str, Vec<u8>)> = None;
-        if let Some(preview) = metadata::extract_preview(root, &opened, &mut losses) {
+        if let Some(preview) = metadata::extract_preview(ctx, root, &opened, &db_work, &mut losses)?
+        {
             if !preview.formats.is_empty() {
                 attributes.insert(
                     cadmpeg_core::nonblank_const!("dwg.preview_formats"),
@@ -140,27 +311,6 @@ pub(crate) fn decode(
             );
             preview_image = preview.image;
         }
-
-        let expand_cap = usize::try_from(ctx.per_expand_allowance()).unwrap_or(MAX_DATABASE_WORK);
-        let logical_hint = metadata::total_section_bytes(&opened)
-            .and_then(cadmpeg_core::decode::index_from_u64)
-            .unwrap_or(0);
-        let section_hint = logical_hint
-            .checked_mul(3)
-            .and_then(|n| n.checked_add(root.window().len()))
-            .and_then(|n| n.checked_add(MAX_DIRECTORY_WORK))
-            .unwrap_or(MAX_DATABASE_WORK);
-        let size_hint = root
-            .window()
-            .len()
-            .checked_mul(16)
-            .unwrap_or(MAX_DATABASE_WORK);
-        let db_budget = section_hint
-            .max(size_hint)
-            .min(MAX_DATABASE_WORK)
-            .min(expand_cap)
-            .max(MAX_DIRECTORY_WORK);
-        let db_work = WorkBudget::new(db_budget);
 
         let mut doc_props = DocumentProperties::default();
         if let Some(summary) =
@@ -275,7 +425,8 @@ pub(crate) fn decode(
                 }
             }
 
-            let db_read = database::read_database(ctx, root, &opened, &db_work, &mut losses)?;
+            let mut db_read = database::read_database(ctx, root, &opened, &db_work, &mut losses)?;
+            structure::blocks::resolve_entmode3_owners(&mut db_read.db, &mut losses);
             if db_read.handle_crc_mismatches > 0 {
                 attributes.insert(
                     cadmpeg_core::nonblank_const!("dwg.handle_crc_mismatches"),
@@ -589,18 +740,6 @@ fn map_database_to_ir(
     }
 
     ir.up_axis = Some(UpAxis::Z);
-    // Seed a temporary root ProductDefinition so curves/looks/proxy can append
-    // geometry; `structure` replaces/organizes all definitions by owner right after.
-    ir.model
-        .product_definitions
-        .push(cadmpeg_ir::products::ProductDefinition {
-            units: unit_system,
-            ..cadmpeg_ir::products::ProductDefinition::root(
-                crate::ids::root_definition_id(),
-                cadmpeg_ir::ExternalDocument::default(),
-            )
-        });
-
     let display_only = structure::blocks::display_only_blocks(db);
     if !display_only.is_empty() {
         attributes.insert(
@@ -608,6 +747,12 @@ fn map_database_to_ir(
             display_only.len().to_string(),
         );
     }
+
+    // Create all owned ProductDefinitions (root model space, paper-space
+    // layouts, reusable blocks, and xrefs) once before mapping any entity so
+    // every body, tessellation, solid, media wire, proxy, and annotation
+    // receives its owning definition at birth.
+    structure::blocks::seed_product_definitions(db, doc_props, &display_only, ir);
 
     // 1. Curves, meshes, hatches, wipeouts (skipping display-only blocks).
     let curves_mapped =
@@ -733,14 +878,16 @@ fn map_database_to_ir(
     // 4. Proxies and proxy-graphics wire/mesh bodies.
     crate::proxy::apply_proxies(ctx, token, db, scale, &display_only, ir, losses)?;
 
-    // 5. Structure: clear temporary root definition before populating owned
-    //    definitions (model space, paper-space layouts, reusable blocks, xrefs),
-    //    occurrences, drawings, views, layers, dictionaries, and metadata.
-    ir.model.product_definitions.clear();
+    // 5. Structure: attach metadata, occurrences, drawings, views, layers,
+    //    dictionaries, and attributes onto the seeded definitions.
     structure::map_database_structure(ctx, token, db, doc_props, &display_only, ir, losses)?;
 
     // 6. Annotations: texts, dimensions, leaders, tolerances, tables, revclouds.
     crate::entities::notes::emit_notes(db, &display_only, ir, losses);
+
+    // 6b. Bind EED and DICTIONARYVAR attributes after annotations exist so
+    //     dimensions and other PMI entities receive their metadata directly.
+    structure::metadata_objs::bind_eed_and_dictvars(ctx, token, db, ir, losses)?;
 
     // 7. Bind resolved appearances/colors/visibility across all bodies,
     //    occurrences, and PMI records.
@@ -776,4 +923,19 @@ fn map_database_to_ir(
         || !ir.model.tessellations.is_empty()
         || !ir.model.pmi.is_empty()
         || !ir.model.drawings.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn db_budget_never_exceeds_per_expand_allowance() {
+        assert_eq!(compute_db_budget(1024, 512, 4_096), 4_096);
+        assert_eq!(compute_db_budget(0, 0, 1024), 1024);
+        assert_eq!(
+            compute_db_budget(0, 0, MAX_DATABASE_WORK),
+            MAX_DIRECTORY_WORK
+        );
+    }
 }

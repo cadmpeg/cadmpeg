@@ -21,8 +21,8 @@ use crate::record::RecordStreams;
 
 use super::blocks::push_attr;
 use super::{
-    charge_native_records, decode_color_fields, read_common_table_flags, slice_payload,
-    HandleTargets, MAX_NATIVE_STRUCTURE_RECORDS, MAX_STRUCTURE_ITEMS,
+    charge_native_records, read_common_table_flags, slice_payload, HandleTargets,
+    MAX_NATIVE_STRUCTURE_RECORDS, MAX_STRUCTURE_ITEMS,
 };
 
 /// Maximum spatial-filter clip vertices admitted per record.
@@ -108,11 +108,11 @@ pub(crate) fn parse_layer(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, 
         let locked = rec.data.read_b()?;
         (frozen, off, frozen_in_new, locked, true, None)
     };
-    let color = super::read_cmc_from_record(rec)?;
+    let color = rec.read_cmc()?;
     let off = if rec.version.is_at_least_r2000() {
         off
     } else {
-        off || decode_color_fields(&color).0.is_some_and(|i| i < 0)
+        off || color.resolved_aci().is_some_and(|i| i >= 0x8000)
     };
 
     let plotstyle_handle = if rec.version.is_at_least_r2000() {
@@ -170,7 +170,7 @@ pub(crate) fn parse_group(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, 
     let name = rec.read_string()?;
     let unnamed = rec.data.read_bs()? != 0;
     let selectable = rec.data.read_bs()? != 0;
-    let count = crate::bits::BitReader::count_u32(rec.data.read_bl()?);
+    let count = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if count > MAX_STRUCTURE_ITEMS {
         return Err(BitError::InvalidLength);
     }
@@ -188,7 +188,7 @@ pub(crate) fn parse_group(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, 
 
 /// Parses a `SORTENTSTABLE` object.
 pub(crate) fn parse_sortents_table(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, BitError> {
-    let count = crate::bits::BitReader::count_u32(rec.data.read_bl()?);
+    let count = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if count > MAX_STRUCTURE_ITEMS {
         return Err(BitError::InvalidLength);
     }
@@ -212,7 +212,7 @@ pub(crate) fn parse_sortents_table(rec: &mut RecordStreams<'_>) -> Result<Object
 /// Parses an `IDBUFFER` object.
 pub(crate) fn parse_id_buffer(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, BitError> {
     let flag = rec.data.read_rc()?;
-    let count = crate::bits::BitReader::count_u32(rec.data.read_bl()?);
+    let count = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if count > MAX_STRUCTURE_ITEMS {
         return Err(BitError::InvalidLength);
     }
@@ -229,7 +229,7 @@ pub(crate) fn parse_id_buffer(rec: &mut RecordStreams<'_>) -> Result<ObjectPaylo
 /// Parses a `LAYER_INDEX` object.
 pub(crate) fn parse_layer_index(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, BitError> {
     let _last_updated = rec.data.read_timebll()?;
-    let count = crate::bits::BitReader::count_u32(rec.data.read_bl()?);
+    let count = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if count > MAX_LAYER_INDEX_ENTRIES {
         return Err(BitError::InvalidLength);
     }
@@ -245,7 +245,7 @@ pub(crate) fn parse_layer_index(rec: &mut RecordStreams<'_>) -> Result<ObjectPay
 
 /// Parses a `LAYER_FILTER` object.
 pub(crate) fn parse_layer_filter(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, BitError> {
-    let count = crate::bits::BitReader::count_u32(rec.data.read_bl()?);
+    let count = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if count > MAX_LAYER_INDEX_ENTRIES {
         return Err(BitError::InvalidLength);
     }
@@ -325,7 +325,7 @@ pub(crate) fn map_layers_groups_and_filters(
     db: &DwgDatabase,
     targets: &mut HandleTargets,
     ir: &mut CadIr,
-    _losses: &mut Vec<LossNote>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     // Collect ltype names for layer attributes.
     let mut ltype_names: BTreeMap<u64, &str> = BTreeMap::new();
@@ -375,6 +375,7 @@ pub(crate) fn map_layers_groups_and_filters(
 
     let mut native_layer_records: Vec<NativeRecord> = Vec::new();
     let mut attrs_out: Vec<SourceAttribute> = Vec::new();
+    let mut capped_layers = 0_usize;
 
     for &idx in &db.layers {
         let rec = &db.objects[idx.index()];
@@ -391,7 +392,11 @@ pub(crate) fn map_layers_groups_and_filters(
         layer.visible = Some(visible);
         layer.items = items;
 
-        let (aci, rgb) = decode_color_fields(&entry.color);
+        let aci = entry.color.resolved_aci().map(|raw| {
+            // endian-exception: reconstructed-scalar
+            i16::from_le_bytes(raw.to_le_bytes())
+        });
+        let rgb = entry.color.true_rgb();
         let ltype_name = entry
             .ltype_handle
             .and_then(|h| ltype_names.get(&h).copied())
@@ -441,6 +446,10 @@ pub(crate) fn map_layers_groups_and_filters(
                 layer.native_ref = Some(nid.clone());
                 native_layer_records.push(NativeRecord::from_identity(nid, fields));
             }
+        } else {
+            capped_layers = capped_layers
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("capped counter overflow".into()))?;
         }
 
         // Attach clear layer properties via AttributeTarget::Record on presentation_layers.
@@ -482,6 +491,8 @@ pub(crate) fn map_layers_groups_and_filters(
     // Store groups, sortents tables, id buffers, layer indices/filters, and spatial filters.
     let mut group_records: Vec<NativeRecord> = Vec::new();
     let mut filter_records: Vec<NativeRecord> = Vec::new();
+    let mut capped_groups = 0_usize;
+    let mut capped_filters = 0_usize;
     for rec in &db.objects {
         if let Some(g) = slice_payload::<GroupData>(rec) {
             if group_records.len() < MAX_NATIVE_STRUCTURE_RECORDS {
@@ -507,6 +518,10 @@ pub(crate) fn map_layers_groups_and_filters(
                         ],
                     ));
                 }
+            } else {
+                capped_groups = capped_groups
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("capped counter overflow".into()))?;
             }
         } else if let Some(st) = slice_payload::<SortEntsTableData>(rec) {
             if filter_records.len() < MAX_NATIVE_STRUCTURE_RECORDS {
@@ -529,6 +544,10 @@ pub(crate) fn map_layers_groups_and_filters(
                         ],
                     ));
                 }
+            } else {
+                capped_filters = capped_filters
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("capped counter overflow".into()))?;
             }
         } else if let Some(li) = slice_payload::<LayerIndexData>(rec) {
             if filter_records.len() < MAX_NATIVE_STRUCTURE_RECORDS {
@@ -545,6 +564,10 @@ pub(crate) fn map_layers_groups_and_filters(
                         ],
                     ));
                 }
+            } else {
+                capped_filters = capped_filters
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("capped counter overflow".into()))?;
             }
         } else if let Some(lf) = slice_payload::<LayerFilterData>(rec) {
             if filter_records.len() < MAX_NATIVE_STRUCTURE_RECORDS {
@@ -560,6 +583,10 @@ pub(crate) fn map_layers_groups_and_filters(
                         ],
                     ));
                 }
+            } else {
+                capped_filters = capped_filters
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("capped counter overflow".into()))?;
             }
         } else if let Some(sf) = slice_payload::<SpatialFilterData>(rec) {
             if filter_records.len() < MAX_NATIVE_STRUCTURE_RECORDS {
@@ -582,6 +609,10 @@ pub(crate) fn map_layers_groups_and_filters(
                         ],
                     ));
                 }
+            } else {
+                capped_filters = capped_filters
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("capped counter overflow".into()))?;
             }
         } else if let Some(si) = slice_payload::<SpatialIndexData>(rec) {
             if filter_records.len() < MAX_NATIVE_STRUCTURE_RECORDS {
@@ -604,6 +635,10 @@ pub(crate) fn map_layers_groups_and_filters(
                         ],
                     ));
                 }
+            } else {
+                capped_filters = capped_filters
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("capped counter overflow".into()))?;
             }
         } else if let Some(buf) = slice_payload::<IdBufferData>(rec) {
             if filter_records.len() < MAX_NATIVE_STRUCTURE_RECORDS {
@@ -619,6 +654,10 @@ pub(crate) fn map_layers_groups_and_filters(
                         ],
                     ));
                 }
+            } else {
+                capped_filters = capped_filters
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("capped counter overflow".into()))?;
             }
         }
     }
@@ -662,16 +701,17 @@ pub(crate) fn map_layers_groups_and_filters(
         }
     }
 
-    // Record explicit viewport layer freeze overrides.
+    // Record explicit viewport layer freeze overrides using resolved layer IDs.
     for rec in &db.objects {
         if let Some(vp) = slice_payload::<super::layouts::ViewportData>(rec) {
-            if !vp.frozen_layers.is_empty() && filter_records.len() < MAX_NATIVE_STRUCTURE_RECORDS {
+            let resolved: Vec<String> = vp
+                .frozen_layers
+                .iter()
+                .filter(|&&h| h != 0)
+                .filter_map(|h| targets.layers.get(h).map(|id| id.as_str().to_owned()))
+                .collect();
+            if !resolved.is_empty() && filter_records.len() < MAX_NATIVE_STRUCTURE_RECORDS {
                 if let Some(nid) = super::native_identity("vp-layer-override", rec.key) {
-                    let handles = vp
-                        .frozen_layers
-                        .iter()
-                        .map(|h| format!("0x{h:x}"))
-                        .collect();
                     filter_records.push(NativeRecord::from_identity(
                         nid,
                         [
@@ -683,7 +723,7 @@ pub(crate) fn map_layers_groups_and_filters(
                                 "viewport_handle".to_owned(),
                                 NativeField::Text(format!("0x{:x}", rec.handle)),
                             ),
-                            ("frozen_layers".to_owned(), NativeField::TextList(handles)),
+                            ("frozen_layers".to_owned(), NativeField::TextList(resolved)),
                         ],
                     ));
                 }
@@ -714,6 +754,21 @@ pub(crate) fn map_layers_groups_and_filters(
             .map_err(|e| {
                 CodecError::Malformed(format!("failed to store layer filter records: {e}"))
             })?;
+    }
+    if capped_layers > 0 {
+        losses.push(crate::loss::DwgLossCode::BodyScanCapped.note(format!(
+            "{capped_layers} native layer record(s) exceeded MAX_NATIVE_STRUCTURE_RECORDS ({MAX_NATIVE_STRUCTURE_RECORDS})"
+        )));
+    }
+    if capped_groups > 0 {
+        losses.push(crate::loss::DwgLossCode::BodyScanCapped.note(format!(
+            "{capped_groups} native group record(s) exceeded MAX_NATIVE_STRUCTURE_RECORDS ({MAX_NATIVE_STRUCTURE_RECORDS})"
+        )));
+    }
+    if capped_filters > 0 {
+        losses.push(crate::loss::DwgLossCode::BodyScanCapped.note(format!(
+            "{capped_filters} native layer filter/state record(s) exceeded MAX_NATIVE_STRUCTURE_RECORDS ({MAX_NATIVE_STRUCTURE_RECORDS})"
+        )));
     }
     Ok(())
 }

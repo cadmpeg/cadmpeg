@@ -115,58 +115,76 @@ fn bspline_basis(i: usize, p: usize, u: f64, knots: &[f64]) -> f64 {
     val
 }
 
-/// Solves a dense linear system `A x = b` with partial pivoting.
-/// Returns `None` if singular or non-finite.
-fn solve_linear(matrix: &mut [Vec<f64>], rhs: &mut [f64]) -> Option<Vec<f64>> {
-    let n = rhs.len();
-    for col in 0..n {
-        let mut pivot = col;
-        let mut best = matrix[col][col].abs();
-        for (row, rvec) in matrix.iter().enumerate().skip(col + 1) {
-            let v = rvec[col].abs();
-            if v > best {
-                best = v;
-                pivot = row;
+/// Factorizes a tridiagonal matrix `(sub, diag, sup)` using banded LU with
+/// partial pivoting (`kl = 1, ku = 1`). Returns `(l, u, swapped)` so multiple
+/// right-hand sides can reuse one `O(n)` factorization.
+type TridiagFactors = (Vec<f64>, Vec<[f64; 3]>, Vec<bool>);
+
+fn factor_tridiagonal(mut rows: Vec<[f64; 3]>) -> Option<TridiagFactors> {
+    let n = rows.len();
+    let mut l: Vec<f64> = std::iter::repeat_n(0.0_f64, n).collect();
+    let mut u: Vec<[f64; 3]> = std::iter::repeat_n([0.0_f64; 3], n).collect();
+    let mut swapped: Vec<bool> = std::iter::repeat_n(false, n).collect();
+    // Maintain active pivot row width `[diag, sup1, sup2]` and next row `[sub, diag, sup1]`.
+    for i in 0..n {
+        let mut cur = if i == 0 {
+            [rows[0][1], rows[0][2], 0.0]
+        } else {
+            u[i]
+        };
+        if i + 1 < n {
+            let next = rows[i + 1];
+            if next[0].abs() > cur[0].abs() {
+                swapped[i] = true;
+                rows[i + 1] = cur;
+                cur = next;
             }
-        }
-        if !best.is_finite() || best <= 1.0e-18 {
+            if !cur[0].is_finite() || cur[0].abs() <= 1.0e-18 {
+                return None;
+            }
+            let mult = rows[i + 1][0] / cur[0];
+            l[i] = mult;
+            u[i + 1] = [
+                rows[i + 1][1] - mult * cur[1],
+                rows[i + 1][2] - mult * cur[2],
+                0.0,
+            ];
+        } else if !cur[0].is_finite() || cur[0].abs() <= 1.0e-18 {
             return None;
         }
-        if pivot != col {
-            matrix.swap(col, pivot);
-            rhs.swap(col, pivot);
-        }
-        let diag = matrix[col][col];
-        for slot in matrix[col].iter_mut().skip(col) {
-            *slot /= diag;
-        }
-        rhs[col] /= diag;
-        for row in 0..n {
-            if row == col {
-                continue;
-            }
-            let factor = matrix[row][col];
-            if factor == 0.0 {
-                continue;
-            }
-            let (pivot_slice, target_slice) = if col < row {
-                let (a, b) = matrix.split_at_mut(row);
-                (&a[col], &mut b[0])
-            } else {
-                let (a, b) = matrix.split_at_mut(col);
-                (&b[0], &mut a[row])
-            };
-            for (dst, &top) in target_slice[col..n].iter_mut().zip(&pivot_slice[col..n]) {
-                *dst -= factor * top;
-            }
-            let top_rhs = rhs[col];
-            rhs[row] -= factor * top_rhs;
-        }
+        u[i] = cur;
     }
-    if rhs.iter().any(|v| !v.is_finite()) {
+    Some((l, u, swapped))
+}
+
+fn solve_tridiagonal(factors: &TridiagFactors, rhs: &mut [f64]) -> Option<Vec<f64>> {
+    let (l, u, swapped) = factors;
+    let n = rhs.len();
+    if n == 0 || l.len() != n || u.len() != n || swapped.len() != n {
         return None;
     }
-    Some(rhs.to_vec())
+    for i in 0..n - 1 {
+        if swapped[i] {
+            rhs.swap(i, i + 1);
+        }
+        rhs[i + 1] -= l[i] * rhs[i];
+    }
+    let mut x: Vec<f64> = std::iter::repeat_n(0.0_f64, n).collect();
+    for i in (0..n).rev() {
+        let mut sum = rhs[i];
+        if i + 1 < n {
+            sum -= u[i][1] * x[i + 1];
+        }
+        if i + 2 < n {
+            sum -= u[i][2] * x[i + 2];
+        }
+        let val = sum / u[i][0];
+        if !val.is_finite() {
+            return None;
+        }
+        x[i] = val;
+    }
+    Some(x)
 }
 
 /// Interpolates fit points into an exact clamped cubic `NurbsCurve` matching
@@ -207,11 +225,6 @@ pub(crate) fn interpolate_fit_spline(
     if k_len < 2 {
         return None;
     }
-    let closed = k_len >= 3 && {
-        let a = pts[0];
-        let b = pts[k_len - 1];
-        a[0] == b[0] && a[1] == b[1] && a[2] == b[2]
-    };
 
     if k_len == 2 {
         let p0 = pts[0];
@@ -292,33 +305,34 @@ pub(crate) fn interpolate_fit_spline(
     knots.extend_from_slice(&[t_end, t_end, t_end, t_end]);
 
     let m = k_len + 2;
-    let mut base_matrix: Vec<Vec<f64>> = (0..m)
-        .map(|_| std::iter::repeat_n(0.0_f64, m).collect())
-        .collect();
-    base_matrix[0][0] = 1.0;
+    // Every row of the clamped cubic B-spline interpolation system is tridiagonal:
+    // row `i` holds `[col i-1, col i, col i+1]`.
+    let mut tri_rows: Vec<[f64; 3]> = std::iter::repeat_n([0.0; 3], m).collect();
+    tri_rows[0][1] = 1.0;
     if has_beg {
         let denom = knots[4] - knots[1];
         if denom == 0.0 {
             return None;
         }
         let c = 3.0 / denom;
-        base_matrix[1][0] = -c;
-        base_matrix[1][1] = c;
+        tri_rows[1][0] = -c;
+        tri_rows[1][1] = c;
     } else {
         let d1 = knots[4] - knots[1];
         let d2 = knots[5] - knots[2];
         if d1 == 0.0 || d2 == 0.0 {
             return None;
         }
-        base_matrix[1][0] = 1.0 / d1;
-        base_matrix[1][1] = -(1.0 / d1 + 1.0 / d2);
-        base_matrix[1][2] = 1.0 / d2;
+        tri_rows[1][0] = 1.0 / d1;
+        tri_rows[1][1] = -(1.0 / d1 + 1.0 / d2);
+        tri_rows[1][2] = 1.0 / d2;
     }
 
     for (row_offset, &u) in params.iter().enumerate().take(k_len - 1).skip(1) {
-        for (col, slot) in base_matrix[row_offset + 1].iter_mut().enumerate() {
-            *slot = bspline_basis(col, 3, u, &knots);
-        }
+        let row = row_offset + 1;
+        tri_rows[row][0] = bspline_basis(row_offset, 3, u, &knots);
+        tri_rows[row][1] = bspline_basis(row_offset + 1, 3, u, &knots);
+        tri_rows[row][2] = bspline_basis(row_offset + 2, 3, u, &knots);
     }
 
     if has_end {
@@ -327,23 +341,23 @@ pub(crate) fn interpolate_fit_spline(
             return None;
         }
         let c = 3.0 / denom;
-        base_matrix[k_len][m - 2] = -c;
-        base_matrix[k_len][m - 1] = c;
+        tri_rows[k_len][1] = -c;
+        tri_rows[k_len][2] = c;
     } else {
         let d1 = knots[m + 1] - knots[m - 2];
         let d2 = knots[m + 2] - knots[m - 1];
         if d1 == 0.0 || d2 == 0.0 {
             return None;
         }
-        base_matrix[k_len][m - 3] = 1.0 / d1;
-        base_matrix[k_len][m - 2] = -(1.0 / d1 + 1.0 / d2);
-        base_matrix[k_len][m - 1] = 1.0 / d2;
+        tri_rows[k_len][0] = 1.0 / d1;
+        tri_rows[k_len][1] = -(1.0 / d1 + 1.0 / d2);
+        tri_rows[k_len][2] = 1.0 / d2;
     }
-    base_matrix[k_len + 1][m - 1] = 1.0;
+    tri_rows[k_len + 1][1] = 1.0;
 
+    let factors = factor_tridiagonal(tri_rows)?;
     let mut coords = [Vec::new(), Vec::new(), Vec::new()];
     for axis in 0..3 {
-        let mut mat = base_matrix.clone();
         let mut rhs = Vec::with_capacity(m);
         rhs.push(pts[0][axis]);
         rhs.push(if has_beg { beg_tan[axis] } else { 0.0 });
@@ -352,15 +366,12 @@ pub(crate) fn interpolate_fit_spline(
         }
         rhs.push(if has_end { end_tan[axis] } else { 0.0 });
         rhs.push(pts[k_len - 1][axis]);
-        coords[axis] = solve_linear(&mut mat, &mut rhs)?;
+        coords[axis] = solve_tridiagonal(&factors, &mut rhs)?;
     }
 
     let poles = (0..m)
         .map(|i| Point3::new(coords[0][i], coords[1][i], coords[2][i]))
         .collect();
-    // Clamped cubic knot vectors are non-periodic even when start equals end.
-    // discarded-value: keep closed detection out of the periodic flag for clamped knots
-    let _ = closed;
     NurbsCurve::from_lanes(3, knots, poles, None, false).ok()
 }
 
@@ -440,5 +451,78 @@ mod tests {
         assert_eq!(nurbs.degree(), 3);
         assert_eq!(nurbs.pole_count(), pts.len() + 2);
         assert_eq!(nurbs.knots().len(), pts.len() + 6);
+    }
+
+    #[test]
+    fn fit_point_banded_solver_interpolates_max_points_accurately() {
+        let n = MAX_INTERP_FIT_POINTS;
+        let pts: Vec<[f64; 3]> = (0..n)
+            .map(|i| {
+                let x = f64::from(u32::try_from(i).expect("idx"));
+                [x, libm::sin(x * 0.05) * 10.0, libm::cos(x * 0.03) * 5.0]
+            })
+            .collect();
+        let nurbs = interpolate_fit_spline(&pts, [0.0; 3], [0.0; 3], 0).expect("max fit spline");
+        assert_eq!(nurbs.pole_count(), n + 2);
+        assert_eq!(nurbs.knots().len(), n + 6);
+        // Clamped endpoints match first and last fit points exactly.
+        let poles = nurbs.control_points();
+        let p0 = poles[0];
+        let pn = poles[n + 1];
+        assert!((p0.x - pts[0][0]).abs() < 1e-9);
+        assert!((p0.y - pts[0][1]).abs() < 1e-9);
+        assert!((pn.x - pts[n - 1][0]).abs() < 1e-9);
+        assert!((pn.y - pts[n - 1][1]).abs() < 1e-9);
+        // Verify interior clamped basis interpolation at sample parameter values.
+        let mid_idx = n / 2;
+        let u = nurbs.knots()[mid_idx + 3];
+        let mut sy = 0.0;
+        for (c, pole) in poles.iter().enumerate().take(mid_idx + 3).skip(mid_idx) {
+            sy += bspline_basis(c, 3, u, nurbs.knots()) * pole.y;
+        }
+        assert!((sy - pts[mid_idx][1]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fit_point_banded_solver_handles_row_swaps_with_small_chords() {
+        // Small chord spacing (< 1.0) makes |1/d1| > 1.0 on row 1, exercising partial pivoting.
+        let pts = [
+            [0.0, 0.0, 0.0],
+            [0.01, 0.005, 0.002],
+            [0.06, -0.02, 0.01],
+            [0.062, -0.018, 0.012],
+            [0.26, 0.08, -0.03],
+            [0.27, 0.09, -0.025],
+        ];
+        let nurbs =
+            interpolate_fit_spline(&pts, [0.0; 3], [0.0; 3], 0).expect("small-chord spline");
+        let poles = nurbs.control_points();
+        let knots = nurbs.knots();
+        let mut params = vec![0.0_f64];
+        for pair in pts.windows(2) {
+            let d = libm::sqrt(
+                (pair[1][0] - pair[0][0]).powi(2)
+                    + (pair[1][1] - pair[0][1]).powi(2)
+                    + (pair[1][2] - pair[0][2]).powi(2),
+            );
+            params.push(params.last().copied().unwrap_or(0.0) + d);
+        }
+        for (idx, &u) in params.iter().enumerate() {
+            let mut eval = [0.0_f64; 3];
+            for (c, pole) in poles.iter().enumerate() {
+                let w = bspline_basis(c, 3, u, knots);
+                eval[0] += w * pole.x;
+                eval[1] += w * pole.y;
+                eval[2] += w * pole.z;
+            }
+            for axis in 0..3 {
+                assert!(
+                    (eval[axis] - pts[idx][axis]).abs() < 1e-9,
+                    "pt {idx} axis {axis}: got {}, want {}",
+                    eval[axis],
+                    pts[idx][axis]
+                );
+            }
+        }
     }
 }

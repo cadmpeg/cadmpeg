@@ -36,6 +36,7 @@ pub(crate) enum DwgLossCode {
     CurveOwnerUnmapped,
     CurveEntityInvalid,
     CurveRayUnbounded,
+    CurveXlineUnbounded,
     CurveThicknessNotExtruded,
     CurveWidthNotTransferred,
     CurveSplineFitToleranceNotReplicated,
@@ -46,6 +47,7 @@ pub(crate) enum DwgLossCode {
     HatchFillNotTransferred,
     XrefUnresolved,
     BlockCycle,
+    ViewportLayerFreezeNotApplied,
     DimensionMeasurementMismatch,
     ProxyGraphicsMalformed,
     ProxyGraphicsUnsupported,
@@ -129,6 +131,7 @@ impl DwgLossCode {
                 ("curves.entity-invalid", LossTaxonomy::SourceTopologyInvalid)
             }
             Self::CurveRayUnbounded => ("curves.ray-unbounded", LossTaxonomy::DecodeDiagnostic),
+            Self::CurveXlineUnbounded => ("curves.xline-unbounded", LossTaxonomy::DecodeDiagnostic),
             Self::CurveThicknessNotExtruded => (
                 "curves.thickness-not-extruded",
                 LossTaxonomy::GeometryNotTransferred,
@@ -162,6 +165,10 @@ impl DwgLossCode {
             ),
             Self::XrefUnresolved => ("xref.unresolved", LossTaxonomy::AssemblyComponentsExternal),
             Self::BlockCycle => ("block.cycle", LossTaxonomy::DecodeDiagnostic),
+            Self::ViewportLayerFreezeNotApplied => (
+                "viewport.layer-freeze-not-applied",
+                LossTaxonomy::AttributesNotTransferred,
+            ),
             Self::DimensionMeasurementMismatch => (
                 "dimension.measurement-mismatch",
                 LossTaxonomy::DecodeDiagnostic,
@@ -251,6 +258,7 @@ mod tests {
             (DwgLossCode::CurveOwnerUnmapped, "curves.owner-unmapped"),
             (DwgLossCode::CurveEntityInvalid, "curves.entity-invalid"),
             (DwgLossCode::CurveRayUnbounded, "curves.ray-unbounded"),
+            (DwgLossCode::CurveXlineUnbounded, "curves.xline-unbounded"),
             (
                 DwgLossCode::CurveThicknessNotExtruded,
                 "curves.thickness-not-extruded",
@@ -285,6 +293,10 @@ mod tests {
             ),
             (DwgLossCode::XrefUnresolved, "xref.unresolved"),
             (DwgLossCode::BlockCycle, "block.cycle"),
+            (
+                DwgLossCode::ViewportLayerFreezeNotApplied,
+                "viewport.layer-freeze-not-applied",
+            ),
             (
                 DwgLossCode::DimensionMeasurementMismatch,
                 "dimension.measurement-mismatch",

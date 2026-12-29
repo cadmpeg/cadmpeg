@@ -132,7 +132,6 @@ fn make_solid_record(
             kind,
             owner_handle: owner,
             acis,
-            wireframe_present: false,
             surface_tail_unparsed: false,
         })),
         unconsumed_bits: 0,

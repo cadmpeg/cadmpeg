@@ -12,7 +12,7 @@
 //! into neutral CADIR with explicit losses for unread or unmapped records.
 //!
 //! <!-- generated: capability dwg -->
-//! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#autocad-dwg)).
+//! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#autocad-dwg)).
 //! <!-- /generated: capability dwg -->
 
 mod acds;
@@ -31,6 +31,7 @@ mod looks;
 mod loss;
 mod metadata;
 mod model;
+mod owners;
 mod proxy;
 mod record;
 mod space;
@@ -55,7 +56,7 @@ impl CodecBackend for DwgCodec {
         _ctx: &DecodeContext<'_>,
         prefix: View<'_>,
     ) -> Result<Confidence, CodecError> {
-        Ok(container::detect(prefix))
+        Ok(decode::detect(prefix))
     }
 
     fn inspect_impl(
@@ -63,7 +64,7 @@ impl CodecBackend for DwgCodec {
         ctx: &DecodeContext<'_>,
         root: View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
-        container::summary(ctx, root)
+        decode::inspect(ctx, root)
     }
 
     fn decode_impl(
@@ -76,6 +77,8 @@ impl CodecBackend for DwgCodec {
     }
 }
 
+#[cfg(test)]
+mod golden_tests;
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]

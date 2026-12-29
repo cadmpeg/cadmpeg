@@ -16,7 +16,7 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::scalar::{Angle, FinitePoint3, FiniteVector, NonNegativeReal};
 
-use crate::bits::{BitError, BitReader, DwgColor};
+use crate::bits::{BitError, DwgColor};
 use crate::ids;
 use crate::model::{ObjectPayload, ObjectRecord};
 use crate::record::RecordStreams;
@@ -124,7 +124,7 @@ pub(crate) fn parse_leader(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload,
     let _unk_b1 = rec.data.read_b()?;
     let annot_type = rec.data.read_bs()?;
     let path_type = rec.data.read_bs()?;
-    let n = BitReader::count_u32(rec.data.read_bl()?);
+    let n = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if n > MAX_LEADER_POINTS {
         return Err(BitError::InvalidLength);
     }
@@ -178,7 +178,7 @@ pub(crate) fn parse_multileader(rec: &mut RecordStreams<'_>) -> Result<ObjectPay
     if rec.version.is_at_least_r2010() {
         let _class_version = rec.data.read_bs()?;
     }
-    let n_leaders = BitReader::count_u32(rec.data.read_bl()?);
+    let n_leaders = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if n_leaders > MAX_MULTILEADERS {
         return Err(BitError::InvalidLength);
     }
@@ -188,7 +188,7 @@ pub(crate) fn parse_multileader(rec: &mut RecordStreams<'_>) -> Result<ObjectPay
         let has_dogleg = rec.data.read_b()?;
         let last_pt = has_last.then(|| rec.data.read_3bd()).transpose()?;
         let dogleg_vec = has_dogleg.then(|| rec.data.read_3bd()).transpose()?;
-        let n_brk = BitReader::count_u32(rec.data.read_bl()?);
+        let n_brk = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
         if n_brk > MAX_LEADER_BREAKS {
             return Err(BitError::InvalidLength);
         }
@@ -198,13 +198,13 @@ pub(crate) fn parse_multileader(rec: &mut RecordStreams<'_>) -> Result<ObjectPay
         }
         let _branch_idx = rec.data.read_bl()?;
         let dogleg_len = rec.data.read_bd()?;
-        let n_lines = BitReader::count_u32(rec.data.read_bl()?);
+        let n_lines = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
         if n_lines > MAX_LEADER_LINES {
             return Err(BitError::InvalidLength);
         }
         let mut lines = Vec::with_capacity(n_lines.min(8));
         for _ in 0..n_lines {
-            let np = BitReader::count_u32(rec.data.read_bl()?);
+            let np = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
             if np > MAX_LEADER_POINTS {
                 return Err(BitError::InvalidLength);
             }
@@ -212,13 +212,13 @@ pub(crate) fn parse_multileader(rec: &mut RecordStreams<'_>) -> Result<ObjectPay
             for _ in 0..np {
                 points.push(rec.data.read_3bd()?);
             }
-            let n_break_info = BitReader::count_u32(rec.data.read_bl()?);
+            let n_break_info = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
             if n_break_info > MAX_LEADER_BREAKS {
                 return Err(BitError::InvalidLength);
             }
             for _ in 0..n_break_info {
                 let _seg_idx = rec.data.read_bl()?;
-                let n_seg_breaks = BitReader::count_u32(rec.data.read_bl()?);
+                let n_seg_breaks = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
                 if n_seg_breaks > MAX_LEADER_BREAKS {
                     return Err(BitError::InvalidLength);
                 }
@@ -296,7 +296,7 @@ pub(crate) fn parse_multileader(rec: &mut RecordStreams<'_>) -> Result<ObjectPay
         let _col_w = rec.data.read_bd()?;
         let _col_g = rec.data.read_bd()?;
         let _is_col_rev = rec.data.read_b()?;
-        let ncs = BitReader::count_u32(rec.data.read_bl()?);
+        let ncs = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
         if ncs > MAX_BLOCK_LABELS {
             return Err(BitError::InvalidLength);
         }
@@ -354,7 +354,7 @@ pub(crate) fn parse_multileader(rec: &mut RecordStreams<'_>) -> Result<ObjectPay
     let _style_attach = rec.data.read_bs()?;
     let _is_annot = rec.data.read_b()?;
     if !rec.version.is_at_least_r2010() {
-        let nah = BitReader::count_u32(rec.data.read_bl()?);
+        let nah = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
         if nah > MAX_BLOCK_LABELS {
             return Err(BitError::InvalidLength);
         }
@@ -363,7 +363,7 @@ pub(crate) fn parse_multileader(rec: &mut RecordStreams<'_>) -> Result<ObjectPay
             rec.read_handle()?;
         }
     }
-    let nbl = BitReader::count_u32(rec.data.read_bl()?);
+    let nbl = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if nbl > MAX_BLOCK_LABELS {
         return Err(BitError::InvalidLength);
     }
@@ -551,7 +551,11 @@ pub(crate) fn emit_leader(
     let mut pres = Presentation::new(None, placement, Vec::new());
     pres.form = Some(PresentationForm::Leader { path });
     let id = ids::pmi_id("leader", rec.key);
-    let mut ann = PmiAnnotation::new(id.clone(), Vec::new(), PmiDefinition::Presentation(pres));
+    let mut ann = PmiAnnotation::new(
+        id.clone(),
+        super::owner_targets(rec, nctx),
+        PmiDefinition::Presentation(pres),
+    );
     ann.name = Some("LEADER".to_owned());
     insert_opt(
         &mut ann.source_settings,
@@ -653,7 +657,11 @@ pub(crate) fn emit_multileader(
     );
 
     let id = ids::pmi_id("mleader", rec.key);
-    let mut ann = PmiAnnotation::new(id.clone(), Vec::new(), PmiDefinition::Presentation(pres));
+    let mut ann = PmiAnnotation::new(
+        id.clone(),
+        super::owner_targets(rec, nctx),
+        PmiDefinition::Presentation(pres),
+    );
     ann.name = Some("MULTILEADER".to_owned());
     if let Some(raw) = raw_text {
         insert_opt(
@@ -900,7 +908,7 @@ pub(crate) fn emit_tolerance(
             let ident = cadmpeg_core::text::NonBlankString::new(d_name);
             let d_ann = PmiAnnotation::new(
                 d_id.clone(),
-                Vec::new(),
+                super::owner_targets(rec, nctx),
                 PmiDefinition::Datum {
                     identification: ident,
                 },
@@ -928,7 +936,7 @@ pub(crate) fn emit_tolerance(
             let ds_id = ids::pmi_id(&format!("tol-r{row_idx}-ds"), rec.key);
             ir.model.pmi.push(PmiAnnotation::new(
                 ds_id.clone(),
-                Vec::new(),
+                super::owner_targets(rec, nctx),
                 PmiDefinition::DatumSystem {
                     references: datum_refs,
                 },
@@ -943,7 +951,7 @@ pub(crate) fn emit_tolerance(
             .map(|(id, _)| id.clone());
         let mut gtol_ann = PmiAnnotation::new(
             gtol_id.clone(),
-            Vec::new(),
+            super::owner_targets(rec, nctx),
             PmiDefinition::GeometricTolerance {
                 tolerance: tol_kind.clone(),
                 magnitude,
@@ -986,7 +994,7 @@ pub(crate) fn emit_tolerance(
     }
     let mut pres_ann = PmiAnnotation::new(
         pres_id.clone(),
-        Vec::new(),
+        super::owner_targets(rec, nctx),
         PmiDefinition::Presentation(pres),
     );
     pres_ann.name = Some("TOLERANCE".to_owned());

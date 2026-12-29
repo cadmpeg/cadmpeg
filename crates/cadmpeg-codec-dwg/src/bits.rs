@@ -2,8 +2,6 @@
 //! Bounds-checked MSB-first bit-stream reader for `AutoCAD` `.dwg` records
 //! (R13 through R2018+).
 
-use cadmpeg_core::decode::index_from_u32;
-
 use crate::dialect::DwgVersion;
 
 /// Maximum single string length (in characters or UTF-16 code units) admitted
@@ -120,12 +118,12 @@ impl DwgColor {
 
     /// Returns the resolved ACI index (`0` = `ByBlock`, `256` = `ByLayer`, `1..=255` = palette),
     /// or `None` when the color encodes true RGB (`0xC2`).
-    pub(crate) const fn resolved_aci(&self) -> Option<u16> {
+    pub(crate) fn resolved_aci(&self) -> Option<u16> {
         match self.method_byte() {
             0xC0 => Some(256),
             0xC1 => Some(0),
             0xC2 => None,
-            0xC3 => Some(u16::from_le_bytes([self.rgb.to_le_bytes()[0], 0])),
+            0xC3 => Some(u16::from(self.rgb.to_le_bytes()[0])),
             _ => Some(self.index),
         }
     }
@@ -685,12 +683,14 @@ impl<'a> BitReader<'a> {
             color.rgb = self.read_bl()?;
             color.flag = self.read_rc()?;
             if color.flag < 4 {
-                if let Some(sr) = str_reader.filter(|_| self.version.is_at_least_r2007()) {
-                    if (color.flag & 1) != 0 {
-                        color.name = Some(sr.read_t()?);
-                    }
-                    if (color.flag & 2) != 0 {
-                        color.book_name = Some(sr.read_t()?);
+                if self.version.is_at_least_r2007() {
+                    if let Some(sr) = str_reader {
+                        if (color.flag & 1) != 0 {
+                            color.name = Some(sr.read_t()?);
+                        }
+                        if (color.flag & 2) != 0 {
+                            color.book_name = Some(sr.read_t()?);
+                        }
                     }
                 } else {
                     if (color.flag & 1) != 0 {
@@ -775,11 +775,6 @@ impl<'a> BitReader<'a> {
             u64::from(self.read_rl()?)
         };
         usize::try_from(raw).map_err(|_| BitError::InvalidLength)
-    }
-
-    /// Converts a `u32` count into `usize` safely.
-    pub(crate) fn count_u32(val: u32) -> usize {
-        index_from_u32(val)
     }
 }
 
@@ -1220,5 +1215,21 @@ mod tests {
         assert_eq!(r.read_be().unwrap(), [0.0, 0.0, 1.0]);
         assert_eq!(r.read_2bd().unwrap(), [2.0, 3.0]);
         assert_eq!(r.read_3rd().unwrap(), [1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn read_cmc_without_string_stream_ignores_r2007_names() {
+        let mut w = BitWriter::new(DwgVersion::Ac1021);
+        w.write_bs(5); // ACI
+        w.write_bl(0xC300_0005); // rgb
+        w.write_rc(0x03); // name + book flags set
+        w.write_rc(0xAB); // sentinel byte in data stream immediately after CMC
+        let bytes = w.finish();
+        let mut r = BitReader::new(&bytes, DwgVersion::Ac1021, 30);
+        let c = r.read_cmc(None).unwrap();
+        assert_eq!(c.index, 5);
+        assert!(c.name.is_none());
+        assert!(c.book_name.is_none());
+        assert_eq!(r.read_rc().unwrap(), 0xAB);
     }
 }

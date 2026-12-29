@@ -1011,3 +1011,39 @@ fn maps_hatch_all_edge_types_islands_and_mpolygon() {
     assert_valid_ir(&ir);
     ctx.finish_session().unwrap();
 }
+
+#[test]
+fn xline_emits_unbounded_loss() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let (mut db, mut ir) = new_db_and_ir();
+    db.push_object(
+        &ctx,
+        entity_record(
+            0x8C,
+            0x15,
+            "XLINE",
+            ObjectPayload::Slice(Box::new(XlineEntity {
+                origin: [1.0, 2.0, 3.0],
+                direction: [1.0, 0.0, 0.0],
+            })),
+        ),
+    )
+    .unwrap();
+    let mut losses = Vec::new();
+    let mapped = map_all(
+        &db,
+        &std::collections::BTreeSet::new(),
+        &mut ir,
+        1.0,
+        &mut losses,
+    )
+    .unwrap();
+    assert_eq!(mapped, 1);
+    assert!(losses
+        .iter()
+        .any(|n| DwgLossCode::CurveXlineUnbounded.matches(n)));
+    assert_valid_ir(&ir);
+    ctx.finish_session().unwrap();
+}

@@ -93,6 +93,18 @@ pub(crate) fn map_solids(
             }
         }
     }
+    let mut layout_by_block: HashMap<u64, u64> = HashMap::new();
+    for &lay_idx in &db.layouts {
+        if let Some(rec) = db.objects.get(lay_idx.index()) {
+            if let ObjectPayload::Layout(lay) = &rec.payload {
+                if !lay.name.eq_ignore_ascii_case("MODEL") {
+                    if let Some(bh) = lay.block_header_handle.filter(|&h| h != 0) {
+                        layout_by_block.insert(bh, rec.handle);
+                    }
+                }
+            }
+        }
+    }
 
     let mut def_index: HashMap<ProductDefinitionId, usize> = ir
         .model
@@ -223,8 +235,13 @@ pub(crate) fn map_solids(
             } else {
                 None
             });
-            let owner_def_id =
-                resolve_owner_definition_id(db, effective_owner, model_space_handle, &block_names);
+            let owner_def_id = resolve_owner_definition_id(
+                db,
+                effective_owner,
+                model_space_handle,
+                &block_names,
+                &layout_by_block,
+            );
             let owner_idx = ensure_owner_definition(
                 ir,
                 &mut def_index,
@@ -302,6 +319,7 @@ fn resolve_owner_definition_id(
     owner_handle: Option<u64>,
     model_space_handle: Option<u64>,
     block_names: &HashMap<u64, (String, Option<u64>)>,
+    layout_by_block: &HashMap<u64, u64>,
 ) -> ProductDefinitionId {
     let Some(owner) = owner_handle.filter(|&h| h != 0) else {
         return ids::root_definition_id();
@@ -309,12 +327,18 @@ fn resolve_owner_definition_id(
     if model_space_handle == Some(owner) {
         return ids::root_definition_id();
     }
+    if let Some(&lh) = layout_by_block.get(&owner) {
+        return ids::layout_definition_id(db.object_key(lh));
+    }
     if let Some((name, layout_handle)) = block_names.get(&owner) {
         if name.eq_ignore_ascii_case("*Model_Space") {
             return ids::root_definition_id();
         }
         if let Some(lh) = layout_handle.filter(|&h| h != 0) {
-            if name.starts_with("*Paper_Space") {
+            if name
+                .get(..12)
+                .is_some_and(|p| p.eq_ignore_ascii_case("*PAPER_SPACE"))
+            {
                 return ids::layout_definition_id(db.object_key(lh));
             }
         }

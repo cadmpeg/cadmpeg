@@ -175,6 +175,8 @@ pub(crate) struct BlockHeaderEntry {
     pub(crate) insert_handles: Vec<u64>,
     pub(crate) block_entity: Option<u64>,
     pub(crate) endblk_entity: Option<u64>,
+    pub(crate) first_entity: Option<u64>,
+    pub(crate) last_entity: Option<u64>,
     pub(crate) insert_units: Option<u16>,
     pub(crate) explodable: Option<bool>,
     pub(crate) block_scaling: Option<u8>,
@@ -864,7 +866,7 @@ impl DwgDatabase {
             }
         }
         if self.refs.duplicate_handles > 0 {
-            losses.push(DwgLossCode::HandleMapUnreadable.note(format!(
+            losses.push(DwgLossCode::ContainerNoncanonical.note(format!(
                 "{} duplicate object handle(s) overwrote earlier index entries",
                 self.refs.duplicate_handles
             )));
@@ -888,15 +890,12 @@ fn mul_u64(a: usize, b: u64) -> Result<u64, CodecError> {
 
 fn estimate_record_bytes(record: &ObjectRecord) -> Result<u64, CodecError> {
     let mut bytes = 128_u64;
-    let (eed, reactors_len, preview_len) = match &record.common {
-        CommonData::Entity(e) => (e.eed.as_slice(), e.reactors.len(), e.preview.len()),
-        CommonData::Object(o) => (o.eed.as_slice(), o.reactors.len(), 0),
+    // `e.preview` is charged against `ctx` in `record::frame_object_record` before allocation.
+    let (eed, reactors_len) = match &record.common {
+        CommonData::Entity(e) => (e.eed.as_slice(), e.reactors.len()),
+        CommonData::Object(o) => (o.eed.as_slice(), o.reactors.len()),
     };
     add_u64(&mut bytes, mul_u64(reactors_len, 8)?)?;
-    add_u64(
-        &mut bytes,
-        cadmpeg_core::decode::u64_from_index(preview_len),
-    )?;
     for chunk in eed {
         add_u64(&mut bytes, 24)?;
         add_u64(

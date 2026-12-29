@@ -13,7 +13,7 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::scalar::{Angle, FiniteReal, FiniteVector, PositiveLength};
 
-use crate::bits::{BitError, BitReader, DwgColor};
+use crate::bits::{BitError, DwgColor};
 use crate::ids::{self, ObjectKey};
 use crate::model::{DwgDatabase, ObjectPayload, ObjectRecord, StyleEntry};
 use crate::record::RecordStreams;
@@ -418,7 +418,7 @@ pub(crate) fn parse_mtext_body(rec: &mut RecordStreams<'_>) -> Result<MtextData,
                 let flow_reversed = rec.data.read_b()?;
                 let mut heights = Vec::new();
                 if column_type == 2 && !auto_height {
-                    let count = BitReader::count_u32(count_or_heights);
+                    let count = cadmpeg_core::decode::index_from_u32(count_or_heights);
                     if count > MAX_COLUMN_HEIGHTS {
                         return Err(BitError::InvalidLength);
                     }
@@ -555,8 +555,8 @@ pub(crate) fn parse_arcalignedtext(rec: &mut RecordStreams<'_>) -> Result<Object
 pub(crate) fn parse_field(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, BitError> {
     let id = rec.read_string()?;
     let code = rec.read_string()?;
-    let num_children = BitReader::count_u32(rec.data.read_bl()?);
-    let num_objects = BitReader::count_u32(rec.data.read_bl()?);
+    let num_children = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
+    let num_objects = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if num_children > MAX_FIELD_REFS || num_objects > MAX_FIELD_REFS {
         return Err(BitError::InvalidLength);
     }
@@ -574,7 +574,7 @@ pub(crate) fn parse_field(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, 
     let value = read_table_value(rec)?;
     let value_string = rec.read_string()?;
     let _value_string_len = rec.data.read_bl()?;
-    let num_child_vals = BitReader::count_u32(rec.data.read_bl()?);
+    let num_child_vals = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if num_child_vals > MAX_FIELD_REFS {
         return Err(BitError::InvalidLength);
     }
@@ -612,7 +612,7 @@ pub(crate) fn parse_field(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, 
 
 /// Parses a `FIELDLIST` object record.
 pub(crate) fn parse_fieldlist(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, BitError> {
-    let count = BitReader::count_u32(rec.data.read_bl()?);
+    let count = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if count > MAX_FIELDLIST_ENTRIES {
         return Err(BitError::InvalidLength);
     }
@@ -660,6 +660,14 @@ pub(crate) fn extract_style_ttf(
     None
 }
 
+/// Maximum distinct `FIELD` nodes visited while evaluating one annotation field.
+// resource-cap: MAX_FIELD_NODES = 1
+const MAX_FIELD_NODES: usize = 1_024;
+
+/// Maximum UTF-8 bytes accumulated while evaluating nested `FIELD` text.
+// resource-cap: MAX_FIELD_TEXT_BYTES = 2
+const MAX_FIELD_TEXT_BYTES: usize = 64 * 1024;
+
 /// Resolves the evaluated text of a `FIELD` attached via `xdic -> ACAD_FIELD -> TEXT`.
 pub(crate) fn resolve_entity_field_text(
     rec: &ObjectRecord,
@@ -683,40 +691,91 @@ pub(crate) fn resolve_entity_field_text(
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("TEXT"))?
         .1;
-    field_evaluated_text(fields.get(&text_field_h)?, fields, 0)
+    let mut active = std::collections::HashSet::new();
+    let mut memo = HashMap::new();
+    let mut budget = MAX_FIELD_NODES;
+    field_evaluated_text(
+        text_field_h,
+        fields.get(&text_field_h)?,
+        fields,
+        0,
+        &mut active,
+        &mut memo,
+        &mut budget,
+    )
 }
 
-/// Returns evaluated text for a `FIELD`, falling back to concatenated child fields.
+/// Returns evaluated text for a `FIELD`, falling back to concatenated child fields
+/// with cycle protection, memoization, node budget, and output byte cap.
 pub(crate) fn field_evaluated_text(
+    handle: u64,
     field: &FieldData,
     fields: &HashMap<u64, &FieldData>,
     depth: usize,
+    active: &mut std::collections::HashSet<u64>,
+    memo: &mut HashMap<u64, Option<String>>,
+    node_budget: &mut usize,
 ) -> Option<String> {
-    if depth > 16 {
+    if depth > 16 || *node_budget == 0 {
         return None;
     }
-    if !field.value_string.is_empty() {
-        return Some(field.value_string.clone());
+    if let Some(cached) = memo.get(&handle) {
+        return cached.clone();
     }
-    if let Some(s) = field.value.display_text() {
-        if !s.is_empty() {
-            return Some(s);
+    if !active.insert(handle) {
+        return None;
+    }
+    *node_budget -= 1;
+    let result = if !field.value_string.is_empty() {
+        let mut s = field.value_string.clone();
+        if s.len() > MAX_FIELD_TEXT_BYTES {
+            let mut cut = MAX_FIELD_TEXT_BYTES;
+            while cut > 0 && !s.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            s.truncate(cut);
         }
-    }
-    if !field.children.is_empty() {
+        Some(s)
+    } else if let Some(mut s) = field.value.display_text().filter(|s| !s.is_empty()) {
+        if s.len() > MAX_FIELD_TEXT_BYTES {
+            let mut cut = MAX_FIELD_TEXT_BYTES;
+            while cut > 0 && !s.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            s.truncate(cut);
+        }
+        Some(s)
+    } else if !field.children.is_empty() {
         let mut combined = String::new();
         for &ch in &field.children {
+            if combined.len() >= MAX_FIELD_TEXT_BYTES || *node_budget == 0 {
+                break;
+            }
             if let Some(child) = fields.get(&ch) {
-                if let Some(s) = field_evaluated_text(child, fields, depth + 1) {
-                    combined.push_str(&s);
+                if let Some(s) =
+                    field_evaluated_text(ch, child, fields, depth + 1, active, memo, node_budget)
+                {
+                    let rem = MAX_FIELD_TEXT_BYTES - combined.len();
+                    if s.len() <= rem {
+                        combined.push_str(&s);
+                    } else {
+                        let mut cut = rem;
+                        while cut > 0 && !s.is_char_boundary(cut) {
+                            cut -= 1;
+                        }
+                        combined.push_str(&s[..cut]);
+                        break;
+                    }
                 }
             }
         }
-        if !combined.is_empty() {
-            return Some(combined);
-        }
-    }
-    None
+        (!combined.is_empty()).then_some(combined)
+    } else {
+        None
+    };
+    active.remove(&handle);
+    memo.insert(handle, result.clone());
+    result
 }
 
 /// Result of cleaning `AutoCAD` `TEXT` / `MTEXT` formatting and control codes.
@@ -1065,7 +1124,11 @@ pub(crate) fn emit_text(
     );
 
     let id = ids::pmi_id("text", rec.key);
-    let mut ann = PmiAnnotation::new(id.clone(), Vec::new(), PmiDefinition::Presentation(pres));
+    let mut ann = PmiAnnotation::new(
+        id.clone(),
+        super::owner_targets(rec, nctx),
+        PmiDefinition::Presentation(pres),
+    );
     ann.name = Some("TEXT".to_owned());
     insert_opt(
         &mut ann.native_options,
@@ -1185,7 +1248,11 @@ pub(crate) fn emit_mtext(
     );
 
     let id = ids::pmi_id("mtext", rec.key);
-    let mut ann = PmiAnnotation::new(id.clone(), Vec::new(), PmiDefinition::Presentation(pres));
+    let mut ann = PmiAnnotation::new(
+        id.clone(),
+        super::owner_targets(rec, nctx),
+        PmiDefinition::Presentation(pres),
+    );
     ann.name = Some("MTEXT".to_owned());
     insert_opt(
         &mut ann.native_options,
@@ -1335,7 +1402,11 @@ pub(crate) fn emit_rtext(
         ttf,
     );
     let id = ids::pmi_id("rtext", rec.key);
-    let mut ann = PmiAnnotation::new(id.clone(), Vec::new(), PmiDefinition::Presentation(pres));
+    let mut ann = PmiAnnotation::new(
+        id.clone(),
+        super::owner_targets(rec, nctx),
+        PmiDefinition::Presentation(pres),
+    );
     ann.name = Some("RTEXT".to_owned());
     insert_opt(
         &mut ann.native_options,
@@ -1383,7 +1454,11 @@ pub(crate) fn emit_arcalignedtext(
         None,
     );
     let id = ids::pmi_id("arcalignedtext", rec.key);
-    let mut ann = PmiAnnotation::new(id.clone(), Vec::new(), PmiDefinition::Presentation(pres));
+    let mut ann = PmiAnnotation::new(
+        id.clone(),
+        super::owner_targets(rec, nctx),
+        PmiDefinition::Presentation(pres),
+    );
     ann.name = Some("ARCALIGNEDTEXT".to_owned());
     insert_opt(
         &mut ann.native_options,
@@ -1413,4 +1488,82 @@ pub(crate) fn emit_arcalignedtext(
     }
     attach_to_layer(rec, &id, nctx, ir);
     ir.model.pmi.push(ann);
+}
+
+#[cfg(test)]
+mod dag_tests {
+    use super::*;
+
+    fn field_with(children: Vec<u64>, value_string: &str) -> FieldData {
+        FieldData {
+            id: String::new(),
+            code: String::new(),
+            format: None,
+            eval_opt: 0,
+            filing_opt: 0,
+            field_state: 0,
+            eval_status: 0,
+            eval_err: 0,
+            eval_err_msg: String::new(),
+            value: TableValue {
+                format_flags: 0,
+                data_type: 0,
+                value: crate::entities::notes::tables::TableValueKind::Empty,
+                unit_type: None,
+                format_string: None,
+                value_string: None,
+            },
+            value_string: value_string.to_owned(),
+            child_values: Vec::new(),
+            children,
+            objects: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn field_evaluated_text_memoizes_diamond_dag_and_breaks_cycles() {
+        let mut owned: Vec<FieldData> = Vec::new();
+        for i in 0..16_usize {
+            let child = u64::try_from(i + 2).unwrap();
+            owned.push(field_with(vec![child, child], ""));
+        }
+        owned.push(field_with(Vec::new(), "x"));
+        let fields: HashMap<u64, &FieldData> = owned
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (u64::try_from(i + 1).unwrap(), f))
+            .collect();
+        let mut active = std::collections::HashSet::new();
+        let mut memo = HashMap::new();
+        let mut budget = 64_usize;
+        let out = field_evaluated_text(
+            1,
+            fields[&1],
+            &fields,
+            0,
+            &mut active,
+            &mut memo,
+            &mut budget,
+        )
+        .expect("diamond DAG evaluates with small memoized budget");
+        assert_eq!(out.len(), MAX_FIELD_TEXT_BYTES);
+        assert!(budget > 0, "expected memoization to visit each node once");
+
+        let cyclic = field_with(vec![1], "");
+        let mut cyc_map = HashMap::new();
+        cyc_map.insert(1_u64, &cyclic);
+        let mut active2 = std::collections::HashSet::new();
+        let mut memo2 = HashMap::new();
+        let mut budget2 = 16_usize;
+        assert!(field_evaluated_text(
+            1,
+            &cyclic,
+            &cyc_map,
+            0,
+            &mut active2,
+            &mut memo2,
+            &mut budget2
+        )
+        .is_none());
+    }
 }

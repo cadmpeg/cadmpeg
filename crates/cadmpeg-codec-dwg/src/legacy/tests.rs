@@ -653,8 +653,17 @@ fn parses_synthetic_ac1009_tables_entities_eed_and_aux_header() {
     assert_eq!(doc.header_crc_ok, Some(true));
     assert_eq!(doc.entities_sentinel_ok, Some(true));
 
-    let aux = doc.aux_header.as_ref().expect("aux header");
+    let parsed_hdr = super::header::parse_header(view, LegacyVersion::Ac1009).expect("header");
+    let mut aux_warnings = Vec::new();
+    let aux = super::header::parse_aux_header(
+        view,
+        &parsed_hdr.header,
+        &parsed_hdr.table_locators,
+        &mut aux_warnings,
+    )
+    .expect("aux header");
     assert!(aux.crc_ok && aux.end_sentinel_ok && aux.table_checks_ok);
+    assert!(aux_warnings.is_empty(), "aux warnings: {aux_warnings:?}");
 
     // Anonymous block "*D" resolves to "*D7" from its BLOCK entity.
     assert_eq!(

@@ -46,7 +46,7 @@ pub(crate) fn check_count_bits(
     min_bits_each: usize,
     rem_bits: usize,
 ) -> Result<usize, BitError> {
-    let count = BitReader::count_u32(count_u32);
+    let count = cadmpeg_core::decode::index_from_u32(count_u32);
     if count > max_cap {
         return Err(BitError::InvalidLength);
     }

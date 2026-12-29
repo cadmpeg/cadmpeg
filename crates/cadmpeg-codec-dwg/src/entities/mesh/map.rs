@@ -287,25 +287,40 @@ fn map_polyline_mesh(
             usize::from(entity.num_n),
         )
     };
-    if rows < 2 || cols < 2 || verts.len() < rows * cols {
+    let Some(grid_len) = rows.checked_mul(cols) else {
+        return false;
+    };
+    if rows < 2 || cols < 2 || verts.len() < grid_len {
         return false;
     }
     let closed_m = (entity.flags & 0x01) != 0;
     let closed_n = (entity.flags & 0x20) != 0;
     let m_segs = if closed_m { rows } else { rows - 1 };
     let n_segs = if closed_n { cols } else { cols - 1 };
-    let mut tris = Vec::with_capacity(m_segs * n_segs * 2);
+    let Some(tri_cap) = m_segs.checked_mul(n_segs).and_then(|v| v.checked_mul(2)) else {
+        return false;
+    };
+    let mut tris = Vec::with_capacity(tri_cap);
     for i in 0..m_segs {
         let i_next = (i + 1) % rows;
         for j in 0..n_segs {
             let j_next = (j + 1) % cols;
-            let Ok(i00) = u32::try_from(i * cols + j) else {
+            let Some(i00_idx) = i.checked_mul(cols).and_then(|v| v.checked_add(j)) else {
                 return false;
             };
-            let Ok(i10) = u32::try_from(i_next * cols + j) else {
+            let Some(i10_idx) = i_next.checked_mul(cols).and_then(|v| v.checked_add(j)) else {
                 return false;
             };
-            let Ok(i11) = u32::try_from(i_next * cols + j_next) else {
+            let Some(i11_idx) = i_next.checked_mul(cols).and_then(|v| v.checked_add(j_next)) else {
+                return false;
+            };
+            let Ok(i00) = u32::try_from(i00_idx) else {
+                return false;
+            };
+            let Ok(i10) = u32::try_from(i10_idx) else {
+                return false;
+            };
+            let Ok(i11) = u32::try_from(i11_idx) else {
                 return false;
             };
             let Ok(i01) = u32::try_from(i * cols + j_next) else {
@@ -481,11 +496,11 @@ fn build_subd_surface(
     }
 
     let mut subd_faces = Vec::with_capacity(face_rings.len());
+    let mut ring_seen: std::collections::HashSet<u32> = std::collections::HashSet::new();
     for ring in face_rings {
-        for i in 0..ring.len() {
-            if ring[i + 1..].contains(&ring[i]) {
-                return None;
-            }
+        ring_seen.clear();
+        if !ring.iter().all(|&v| ring_seen.insert(v)) {
+            return None;
         }
         let mut uses = Vec::with_capacity(ring.len());
         for i in 0..ring.len() {
@@ -548,4 +563,28 @@ fn build_subd_surface(
         source_object: source_assoc(key),
         ..SubdSurface::new(sid, SubdScheme::CatmullClark, cage)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subd_rejects_duplicate_vertices_in_face_ring() {
+        let verts = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let entity = SubdMeshEntity {
+            subdiv_level: 0,
+            is_watertight: false,
+            num_subdiv_vertex: 0,
+            vertices: verts.to_vec(),
+            faces: vec![4, 0, 1, 2, 1],
+            edges: Vec::new(),
+            creases: Vec::new(),
+            num_subent_overrides: 0,
+        };
+        assert!(
+            build_subd_surface(ObjectKey::Handle(1), &verts, &[vec![0, 1, 2, 1]], &entity)
+                .is_none()
+        );
+    }
 }

@@ -1000,7 +1000,7 @@ fn parse_control(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, BitError>
     } else {
         0
     };
-    let count = crate::bits::BitReader::count_u32(num_entries);
+    let count = cadmpeg_core::decode::index_from_u32(num_entries);
     if count > 262_144 {
         return Err(BitError::InvalidLength);
     }
@@ -1020,11 +1020,11 @@ fn parse_control(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, BitError>
     let owner_raw = rec.read_handle()?;
     let (reactors_len, is_xdic_missing) = match &rec.common {
         CommonData::Object(o) => (
-            crate::bits::BitReader::count_u32(o.num_reactors),
+            cadmpeg_core::decode::index_from_u32(o.num_reactors),
             o.is_xdic_missing,
         ),
         CommonData::Entity(e) => (
-            crate::bits::BitReader::count_u32(e.num_reactors),
+            cadmpeg_core::decode::index_from_u32(e.num_reactors),
             e.is_xdic_missing,
         ),
     };
@@ -1088,7 +1088,7 @@ fn parse_dictionary_inner(
     rec: &mut RecordStreams<'_>,
     has_default: bool,
 ) -> Result<ObjectPayload, BitError> {
-    let num_items = crate::bits::BitReader::count_u32(rec.data.read_bl()?);
+    let num_items = cadmpeg_core::decode::index_from_u32(rec.data.read_bl()?);
     if num_items > 262_144 {
         return Err(BitError::InvalidLength);
     }
@@ -1130,6 +1130,74 @@ fn parse_dictionaryvar(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, Bit
     let schema = rec.data.read_rc()?;
     let value = rec.read_string()?;
     Ok(ObjectPayload::DictionaryVar { schema, value })
+}
+
+/// Estimates retained payload bytes for `ObjectPayload::Slice` variants so
+/// `model` avoids importing `entities` or `proxy` directly.
+pub(crate) fn estimate_slice_bytes(
+    any: &dyn std::any::Any,
+) -> Result<u64, cadmpeg_core::CodecError> {
+    let overflow =
+        || cadmpeg_core::CodecError::Malformed("DWG slice byte estimate overflow".into());
+    let mul = |n: usize, w: u64| {
+        cadmpeg_core::decode::u64_from_index(n)
+            .checked_mul(w)
+            .ok_or_else(overflow)
+    };
+    let add = |a: u64, b: u64| a.checked_add(b).ok_or_else(overflow);
+    if let Some(s) = any.downcast_ref::<crate::entities::solids::parser::SolidEntityData>() {
+        let len = match &s.acis {
+            crate::entities::solids::parser::AcisPayload::SatV1(b)
+            | crate::entities::solids::parser::AcisPayload::SabV2(b) => b.len(),
+            crate::entities::solids::parser::AcisPayload::Empty
+            | crate::entities::solids::parser::AcisPayload::ExternalAcDs => 0,
+        };
+        Ok(cadmpeg_core::decode::u64_from_index(len))
+    } else if let Some(p) = any.downcast_ref::<crate::proxy::ProxyRecord>() {
+        add(mul(p.objids.len(), 8)?, mul(p.dxf_groups.len(), 32)?)
+    } else if let Some(lw) = any.downcast_ref::<crate::entities::curves::LwPolylineEntity>() {
+        let a = add(mul(lw.points.len(), 16)?, mul(lw.bulges.len(), 8)?)?;
+        add(a, mul(lw.widths.len(), 16)?)
+    } else if let Some(sp) = any.downcast_ref::<crate::entities::curves::SplineEntity>() {
+        match &sp.data {
+            crate::entities::curves::SplineData::Control {
+                knots,
+                ctrl_pts,
+                weights,
+                ..
+            } => {
+                let a = add(mul(knots.len(), 8)?, mul(ctrl_pts.len(), 24)?)?;
+                let w = weights.as_ref().map_or(0, Vec::len);
+                add(a, mul(w, 8)?)
+            }
+            crate::entities::curves::SplineData::Fit { fit_pts, .. } => mul(fit_pts.len(), 24),
+        }
+    } else if let Some(m) = any.downcast_ref::<crate::entities::mesh::SubdMeshEntity>() {
+        let a = add(mul(m.vertices.len(), 24)?, mul(m.faces.len(), 4)?)?;
+        let b = add(mul(m.edges.len(), 8)?, mul(m.creases.len(), 8)?)?;
+        add(a, b)
+    } else if let Some(h) = any.downcast_ref::<crate::entities::hatch::HatchEntity>() {
+        let mut total = 0_u64;
+        for path in &h.paths {
+            let kind_bytes = match &path.kind {
+                crate::entities::hatch::HatchPathKind::Edges(edges) => mul(edges.len(), 48)?,
+                crate::entities::hatch::HatchPathKind::Polyline { vertices, .. } => {
+                    mul(vertices.len(), 24)?
+                }
+            };
+            let p_bytes = add(add(64, mul(path.boundary_handles.len(), 8)?)?, kind_bytes)?;
+            total = add(total, p_bytes)?;
+        }
+        Ok(total)
+    } else if let Some(t) = any.downcast_ref::<crate::entities::notes::tables::TableData>() {
+        mul(t.content.cells.len(), 64)
+    } else if let Some(mt) = any.downcast_ref::<crate::entities::notes::text::MtextData>() {
+        Ok(cadmpeg_core::decode::u64_from_index(mt.text.len()))
+    } else if let Some(tx) = any.downcast_ref::<crate::entities::notes::text::TextData>() {
+        Ok(cadmpeg_core::decode::u64_from_index(tx.text.len()))
+    } else {
+        Ok(0)
+    }
 }
 
 #[cfg(test)]

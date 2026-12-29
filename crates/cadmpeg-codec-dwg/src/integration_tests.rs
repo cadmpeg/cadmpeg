@@ -53,7 +53,7 @@ fn detects_all_supported_dwg_versions_and_rejects_false_positives() {
         Confidence::No
     );
     assert_eq!(detect_bytes(b"AC1032 text"), Confidence::No);
-    // Pre-R13 version signatures and truncated headers stay outside detection.
+    // Truncated pre-R13 headers stay outside detection.
     assert_eq!(
         detect_bytes(b"AC1009\x00\x00\x00\x00\x00\x00\x01"),
         Confidence::No
@@ -781,4 +781,337 @@ fn class_index_resolves_ten_thousand_classes_accurately() {
         Some("DXF_9999")
     );
     assert!(db.class_by_number(10_500).is_none());
+}
+
+#[test]
+fn block_and_layout_tessellations_media_and_pmi_get_owners_at_birth() {
+    use crate::dialect::DwgVersion;
+    use crate::entities::mesh::Face3dEntity;
+    use crate::entities::notes::text::{MtextData, TextData};
+    use crate::ids::{self, ObjectKey};
+    use crate::looks::parse::LooksObject;
+    use crate::looks::types::RasterImageObject;
+    use crate::model::{BlockHeaderEntry, DwgDatabase, LayoutEntry, ObjectPayload, ObjectRecord};
+    use crate::record::{CommonData, CommonEntityData};
+    use crate::structure::{self, DocumentProperties};
+    use cadmpeg_check::validate::validate_neutral;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::pmi::PmiTarget;
+    use cadmpeg_ir::tessellation::Meshed;
+    use cadmpeg_ir::CadIr;
+    use std::collections::BTreeSet;
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let token = cadmpeg_ir::codec::Codec::native_token(&crate::DwgCodec);
+    let mut db = DwgDatabase::new(DwgVersion::Ac1032, 30);
+    db.header.block_record_mspace = Some(0x10);
+    db.header.block_record_pspace = Some(0x11);
+    db.header.insunits = Some(4);
+
+    for (h, name, lay_h) in [
+        (0x10, "*Model_Space", None),
+        (0x11, "*Paper_Space", Some(0x12)),
+        (0x30, "TitleBlk", None),
+    ] {
+        db.push_object(
+            &ctx,
+            ObjectRecord {
+                key: ObjectKey::Handle(h),
+                handle: h,
+                type_code: 0x31,
+                is_entity: false,
+                common: CommonData::Object(Box::default()),
+                payload: ObjectPayload::BlockHeader(Box::new(BlockHeaderEntry {
+                    key: Some(ObjectKey::Handle(h)),
+                    name: name.to_owned(),
+                    layout_handle: lay_h,
+                    ..BlockHeaderEntry::default()
+                })),
+                unconsumed_bits: 0,
+            },
+        )
+        .unwrap();
+    }
+    db.push_object(
+        &ctx,
+        ObjectRecord {
+            key: ObjectKey::Handle(0x12),
+            handle: 0x12,
+            type_code: 0x52,
+            is_entity: false,
+            common: CommonData::Object(Box::default()),
+            payload: ObjectPayload::Layout(Box::new(LayoutEntry {
+                key: Some(ObjectKey::Handle(0x12)),
+                name: "Sheet1".to_owned(),
+                tab_order: 1,
+                flags: 0,
+                paper_width: Some(297.0),
+                paper_height: Some(210.0),
+                plot_paper_units: Some(1),
+                block_header_handle: Some(0x11),
+                active_viewport_handle: None,
+            })),
+            unconsumed_bits: 0,
+        },
+    )
+    .unwrap();
+
+    let ent_common = |h: u64, owner: u64| {
+        CommonData::Entity(Box::new(CommonEntityData {
+            handle: h,
+            entmode: if owner == 0x10 { 2 } else { 0 },
+            owner: Some(owner),
+            ..CommonEntityData::default()
+        }))
+    };
+
+    // 3DFACE in block (0x40) and layout (0x41)
+    for (h, owner) in [(0x40, 0x30), (0x41, 0x11)] {
+        db.push_object(
+            &ctx,
+            ObjectRecord {
+                key: ObjectKey::Handle(h),
+                handle: h,
+                type_code: 0x1C,
+                is_entity: true,
+                common: ent_common(h, owner),
+                payload: ObjectPayload::Slice(Box::new(Face3dEntity {
+                    corners: [
+                        [0.0, 0.0, 0.0],
+                        [10.0, 0.0, 0.0],
+                        [10.0, 10.0, 0.0],
+                        [0.0, 10.0, 0.0],
+                    ],
+                    invis_flags: 0,
+                })),
+                unconsumed_bits: 0,
+            },
+        )
+        .unwrap();
+    }
+    // IMAGE in block (0x42)
+    db.push_object(
+        &ctx,
+        ObjectRecord {
+            key: ObjectKey::Handle(0x42),
+            handle: 0x42,
+            type_code: 501,
+            is_entity: true,
+            common: ent_common(0x42, 0x30),
+            payload: ObjectPayload::Slice(Box::new(LooksObject::RasterImage(Box::new(
+                RasterImageObject {
+                    origin: [0.0; 3],
+                    uvec: [1.0, 0.0, 0.0],
+                    vvec: [0.0, 1.0, 0.0],
+                    image_size: [10.0, 5.0],
+                    ..RasterImageObject::default()
+                },
+            )))),
+            unconsumed_bits: 0,
+        },
+    )
+    .unwrap();
+    // TEXT in block (0x43) and MTEXT in layout (0x44)
+    db.push_object(
+        &ctx,
+        ObjectRecord {
+            key: ObjectKey::Handle(0x43),
+            handle: 0x43,
+            type_code: 0x01,
+            is_entity: true,
+            common: ent_common(0x43, 0x30),
+            payload: ObjectPayload::Slice(Box::new(TextData {
+                elevation: 0.0,
+                ins_pt: [0.0, 0.0],
+                align_pt: [0.0, 0.0],
+                extrusion: [0.0, 0.0, 1.0],
+                thickness: 0.0,
+                oblique: 0.0,
+                rotation: 0.0,
+                height: 2.5,
+                width_factor: 1.0,
+                text: "BLK".to_owned(),
+                generation: 0,
+                horiz_align: 0,
+                vert_align: 0,
+                style_handle: 0,
+            })),
+            unconsumed_bits: 0,
+        },
+    )
+    .unwrap();
+    db.push_object(
+        &ctx,
+        ObjectRecord {
+            key: ObjectKey::Handle(0x44),
+            handle: 0x44,
+            type_code: 0x2C,
+            is_entity: true,
+            common: ent_common(0x44, 0x11),
+            payload: ObjectPayload::Slice(Box::new(MtextData {
+                ins_pt: [1.0, 2.0, 0.0],
+                extrusion: [0.0, 0.0, 1.0],
+                x_axis_dir: [1.0, 0.0, 0.0],
+                rect_width: 20.0,
+                rect_height: None,
+                text_height: 3.0,
+                attachment: 1,
+                flow_dir: 1,
+                extents_height: 3.0,
+                extents_width: 10.0,
+                text: "LAY".to_owned(),
+                style_handle: 0,
+                linespace_style: None,
+                linespace_factor: None,
+                bg_fill_flag: None,
+                bg_fill_scale: None,
+                bg_fill_color: None,
+                bg_fill_trans: None,
+                columns: None,
+            })),
+            unconsumed_bits: 0,
+        },
+    )
+    .unwrap();
+
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    let display_only = BTreeSet::new();
+    let props = DocumentProperties::default();
+
+    structure::blocks::seed_product_definitions(&db, &props, &display_only, &mut ir);
+    crate::entities::curves::map::map_all(&db, &display_only, &mut ir, 1.0, &mut losses).unwrap();
+    crate::looks::apply_looks(&ctx, token, &db, None, &display_only, &mut ir, &mut losses).unwrap();
+    structure::map_database_structure(
+        &ctx,
+        token,
+        &db,
+        &props,
+        &display_only,
+        &mut ir,
+        &mut losses,
+    )
+    .unwrap();
+    crate::entities::notes::emit_notes(&db, &display_only, &mut ir, &mut losses);
+    crate::looks::bind_all_appearances(&db, &display_only, &mut ir);
+    ir.model
+        .pmi
+        .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+
+    let blk_def_id = ids::block_definition_id(ObjectKey::Handle(0x30));
+    let lay_def_id = ids::layout_definition_id(ObjectKey::Handle(0x12));
+
+    let tess_owner = |h: u64| {
+        let tid = ids::tessellation_id(ObjectKey::Handle(h));
+        let t = ir.model.tessellations.iter().find(|t| t.id == tid).unwrap();
+        match &t.of {
+            Meshed::Definition { definition, .. } => definition.clone(),
+            _ => panic!("expected Meshed::Definition"),
+        }
+    };
+    assert_eq!(tess_owner(0x40), blk_def_id);
+    assert_eq!(tess_owner(0x41), lay_def_id);
+
+    let img_body = ids::body_id(ObjectKey::Handle(0x42));
+    let blk_pd = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|d| d.id == blk_def_id)
+        .unwrap();
+    assert!(blk_pd.bodies.contains(&img_body));
+
+    for (kind, h, expected_owner) in [("text", 0x43, &blk_def_id), ("mtext", 0x44, &lay_def_id)] {
+        let pid = ids::pmi_id(kind, ObjectKey::Handle(h));
+        let ann = ir.model.pmi.iter().find(|p| p.id == pid).unwrap();
+        assert_eq!(
+            ann.targets.iter().map(|t| &t.entity).collect::<Vec<_>>(),
+            vec![&PmiTarget::Product {
+                product: expected_owner.clone()
+            }]
+        );
+    }
+
+    let report = validate_neutral(&ir).unwrap();
+    assert!(
+        report.findings.is_empty(),
+        "unexpected validation findings: {:#?}",
+        report.findings
+    );
+    ctx.finish_session().unwrap();
+}
+
+#[test]
+fn detects_inspects_and_decodes_all_supported_pre_r13_releases_and_refuses_unregistered_tags() {
+    let ac140 = crate::legacy::tests::build_synthetic_ac140();
+    let ac1009 = crate::legacy::tests::build_synthetic_ac1009(false);
+    let make_tabled = |tag: [u8; 6]| -> Vec<u8> {
+        let mut buf = vec![0_u8; 0x900];
+        buf[0..6].copy_from_slice(&tag);
+        buf[0x0C] = 0x01;
+        buf[0x0D..0x0F].copy_from_slice(&3_u16.to_le_bytes()); // nentsec
+        buf[0x0F..0x11].copy_from_slice(&5_u16.to_le_bytes()); // ntblsec
+        buf[0x11..0x13].copy_from_slice(&120_u16.to_le_bytes()); // nvars
+        buf[0x14..0x18].copy_from_slice(&0x800_u32.to_le_bytes()); // ent_start
+        buf[0x18..0x1C].copy_from_slice(&0x800_u32.to_le_bytes()); // ent_end
+        buf[0x1C..0x20].copy_from_slice(&0x800_u32.to_le_bytes()); // blocks_start
+        buf[0x24..0x28].copy_from_slice(&0x800_u32.to_le_bytes()); // extras_start
+        buf
+    };
+    let cases: [(&str, Vec<u8>); 6] = [
+        ("dwg:ac1.40", ac140),
+        ("dwg:ac2.10", make_tabled(*b"AC2.10")),
+        ("dwg:ac1003", make_tabled(*b"AC1003")),
+        ("dwg:ac1004", make_tabled(*b"AC1004")),
+        ("dwg:ac1006", make_tabled(*b"AC1006")),
+        ("dwg:ac1009", ac1009),
+    ];
+    let opts = DecodeOptions::default();
+    for (dialect, bytes) in cases {
+        assert_eq!(detect_bytes(&bytes), Confidence::High, "{dialect}");
+        let summary = DwgCodec
+            .inspect(&mut Cursor::new(&bytes), &InspectOptions::default())
+            .unwrap_or_else(|e| panic!("inspect {dialect} failed: {e}"));
+        assert_eq!(summary.container_kind, ContainerKind::Binary);
+        assert_eq!(
+            summary.dialects().unwrap().primary().dialect().as_str(),
+            dialect
+        );
+        let decoded = DwgCodec
+            .decode(&mut Cursor::new(&bytes), &opts)
+            .unwrap_or_else(|e| panic!("decode {dialect} failed: {e}"));
+        assert_eq!(
+            decoded
+                .ir()
+                .source
+                .as_ref()
+                .unwrap()
+                .dialects()
+                .unwrap()
+                .primary()
+                .dialect()
+                .as_str(),
+            dialect
+        );
+    }
+
+    // Recognized pre-R13 signature without a registered dialect must not fall through to R13+ WrongFormat.
+    let ac1002 = make_tabled(*b"AC1002");
+    assert_eq!(detect_bytes(&ac1002), Confidence::No);
+    let err_inspect = DwgCodec
+        .inspect(&mut Cursor::new(&ac1002), &InspectOptions::default())
+        .unwrap_err();
+    assert!(
+        matches!(err_inspect, CodecError::NotImplemented(ref msg) if msg.contains("AC1002")),
+        "unexpected inspect error: {err_inspect:?}"
+    );
+    let err_decode = DwgCodec
+        .decode(&mut Cursor::new(&ac1002), &opts)
+        .unwrap_err();
+    assert!(
+        matches!(err_decode, DecodeFailure::Codec(CodecError::NotImplemented(ref msg)) if msg.contains("AC1002")),
+        "unexpected decode error: {err_decode:?}"
+    );
 }
