@@ -1314,4 +1314,82 @@ fn spatial_counted_offset_checks_reversed_arc_orientation_and_endpoints() {
     .is_none());
 }
 
+#[test]
+fn spatial_counted_offset_accepts_flipped_ellipse_to_nurbs_both_ways() {
+    use std::f64::consts::{FRAC_PI_2, SQRT_2};
+
+    let profile = SpatialSketchProfile::new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        vec![SpatialSketchEntityUse {
+            entity: SpatialSketchEntityId::mint("synthetic:test:spatial-curve#ellipse-profile")
+                .unwrap(),
+            reversed: false,
+        }],
+    )
+    .unwrap();
+    let flipped_ellipse = |major: f64, minor: f64| {
+        SpatialSketchGeometry::ellipse(
+            Point3::new(0.0, 0.0, 0.0),
+            [Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, -1.0, 0.0)],
+            [
+                Length::new(major).unwrap().try_into().unwrap(),
+                Length::new(minor).unwrap().try_into().unwrap(),
+            ],
+            Some([Angle::new(0.0).unwrap(), Angle::new(FRAC_PI_2).unwrap()]),
+        )
+        .unwrap()
+    };
+    let quad = |a: Point3, b: Point3, c: Point3| {
+        SpatialSketchGeometry::nurbs(
+            cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![a, b, c],
+                Some(vec![1.0, SQRT_2 * 0.5, 1.0]),
+                false,
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let outer = quad(
+        Point3::new(8.0, 0.0, 0.0),
+        Point3::new(8.0, -6.0, 0.0),
+        Point3::new(0.0, -6.0, 0.0),
+    );
+    let outer_rev = quad(
+        Point3::new(0.0, -6.0, 0.0),
+        Point3::new(8.0, -6.0, 0.0),
+        Point3::new(8.0, 0.0, 0.0),
+    );
+    let inner = quad(
+        Point3::new(5.0, 0.0, 0.0),
+        Point3::new(5.0, -3.0, 0.0),
+        Point3::new(0.0, -3.0, 0.0),
+    );
+    let wrong = quad(
+        Point3::new(9.0, 0.0, 0.0),
+        Point3::new(9.0, -6.0, 0.0),
+        Point3::new(0.0, -6.0, 0.0),
+    );
+    let offset = |source, result| {
+        crate::design::curve_offset::spatial_curve_offset(
+            source,
+            result,
+            &profile,
+            TEST_LINEAR_TOLERANCE,
+        )
+    };
+    // Outward (forward and reversed NURBS) and inward anti-parallel offsets of 3.0.
+    let small = flipped_ellipse(5.0, 3.0);
+    let large = flipped_ellipse(8.0, 6.0);
+    assert!(offset(&small, &outer).is_some_and(|d| (d - 3.0).abs() <= TEST_DISTANCE_EPSILON));
+    assert!(offset(&small, &outer_rev).is_some_and(|d| (d - 3.0).abs() <= TEST_DISTANCE_EPSILON));
+    assert!(offset(&large, &inner).is_some_and(|d| (d - 3.0).abs() <= TEST_DISTANCE_EPSILON));
+    // Unequal endpoint offsets (4.0 at major end, 3.0 at minor end): rejected.
+    assert!(offset(&small, &wrong).is_none());
+}
+
 mod counted_role_relation;

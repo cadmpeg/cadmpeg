@@ -258,7 +258,7 @@ fn spatial_to_planar(
             let major = UnitVector2::new([reference.dot(u_axis), reference.dot(v_axis)])?;
             let range = match range {
                 Some([start, end]) if flipped => {
-                    Some([Angle::new(-start.get())?, Angle::new(-end.get())?])
+                    Some([Angle::new(-end.get())?, Angle::new(-start.get())?])
                 }
                 other => *other,
             };
