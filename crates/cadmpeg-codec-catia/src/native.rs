@@ -212,7 +212,9 @@ use crate::object_graph::{
 use crate::relation_signature::{Clause, RelationSignature};
 use crate::storage_property::{self, CatiaStoragePropertyMember};
 use crate::value_block;
-use crate::wire::records::{ConsolidatedFrameFlag, ConsolidatedFrameWidth, ConsolidatedRecord};
+use crate::wire::records::{
+    ConsolidatedFamily, ConsolidatedFrameFlag, ConsolidatedFrameWidth, ConsolidatedRecord,
+};
 use crate::wire::tokens::ordinal_entry;
 
 mod wire_views;
@@ -314,14 +316,11 @@ pub(super) fn derive_e5_records<T>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn derive_consolidated_records<F, T>(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
-    family: ConsolidatedFamily,
-    class: u8,
-    operation: &'static str,
+    (family, class, operation): (ConsolidatedFamily, u8, &'static str),
     record_ok: impl Fn(&ConsolidatedRecord) -> bool,
     parse: impl Fn(&[u8]) -> Option<F>,
     admit: impl Fn(&DecodeContext<'_>, usize, &ConsolidatedRecord, &[u8], F) -> Result<T, CodecError>,
@@ -2292,18 +2291,15 @@ impl From<CatiaEntityReference> for CatiaEntityReferenceWire {
 
 impl From<CatiaEntityReferenceWire> for CatiaEntityReference {
     fn from(wire: CatiaEntityReferenceWire) -> Self {
-        match (wire.is_null, wire.entity) {
-            (true, _) => Self::Null {
-                entity_id: wire.entity_id,
-            },
-            (false, None) => Self::Unresolved {
-                entity_id: wire.entity_id,
-            },
-            (false, Some(entity)) => Self::Resolved {
-                entity_id: wire.entity_id,
-                entity,
-                class_name: wire.class_name,
-            },
+        Self {
+            entity_id: wire.entity_id,
+            state: ReferenceState::from_parts(
+                wire.is_null,
+                wire.entity.map(|entity| ResolvedEntity {
+                    entity,
+                    class_name: wire.class_name,
+                }),
+            ),
         }
     }
 }
@@ -3508,13 +3504,15 @@ fn payload_references(
 fn resolved_payload_references(
     payload: &ObjectPayload,
     records: &[CatiaObjectRecord],
-    record_indices: &HashMap<u32, usize>,
+    record_indices: &HashMap<u32, Option<usize>>,
 ) -> Vec<CatiaObjectRecordReference> {
     let mut references = Vec::new();
     for (entity_id, payload_offset, source) in payload_references(payload) {
         let target = record_indices
             .get(&entity_id)
-            .and_then(|index| records.get(*index));
+            .copied()
+            .flatten()
+            .and_then(|index| records.get(index));
         let record = CatiaObjectRecordReference::from_parts(
             entity_id,
             u64_from_index(payload_offset),
@@ -3535,9 +3533,10 @@ const NULL_ENTITY_ID: u32 = 0;
 fn resolved_storage_link(
     storage_ref: Option<u32>,
     records: &[CatiaObjectRecord],
-    record_indices: &HashMap<u32, usize>,
+    record_indices: &HashMap<u32, Option<usize>>,
 ) -> (Option<String>, Option<String>) {
-    let Some(index) = storage_ref.and_then(|identity| record_indices.get(&identity).copied())
+    let Some(index) =
+        storage_ref.and_then(|identity| record_indices.get(&identity).copied().flatten())
     else {
         return (None, None);
     };
@@ -3682,7 +3681,8 @@ fn relation_expression(
 }
 
 fn relation_type_signature(source: &str) -> Option<CatiaRelationTypeSignature> {
-    let signature = RelationSignature::parse(source).filter(|signature| signature.exact)?;
+    let signature = RelationSignature::parse(source)
+        .filter(|signature| signature.exact && signature.outputs_match_result(true))?;
     let stated = |clauses: Vec<Clause<'_>>| {
         clauses
             .into_iter()
@@ -4995,16 +4995,13 @@ fn legacy_relation_roles(
     Option<CatiaLegacyRelationParameter>,
     String,
 )> {
-    let signature = RelationSignature::parse(source)?;
+    let signature = RelationSignature::parse(source)
+        .filter(|signature| signature.exact && signature.outputs_match_result(false))?;
     let stated = |clause: Clause<'_>| CatiaLegacyRelationParameter {
         parameter: clause.parameter.to_owned(),
         value_type: clause.value_type.to_owned(),
     };
-    let output = match (signature.result_type, signature.outputs.as_slice()) {
-        ("VoidType", [output]) => Some(stated(*output)),
-        ("VoidType", _) | (_, [_, ..]) => return None,
-        (_, []) => None,
-    };
+    let output = signature.outputs.first().copied().map(stated);
     Some((
         signature.inputs.into_iter().map(stated).collect(),
         output,
@@ -5873,23 +5870,17 @@ impl CatiaNative {
             relation_dependencies.bounded_relations,
             MAX_RELATION_DEPENDENCY_BYTES_PER_INPUT_BYTE,
         );
-        let framed = [
-            Extents::new(
-                object_graphs
-                    .iter()
-                    .map(|graph| (graph.byte_offset, graph.byte_len)),
-            ),
-            Extents::new(
-                parsed_value_blocks
-                    .iter()
-                    .map(|block| (u64_from_index(block.pos), u64_from_index(block.total_len()))),
-            ),
-            Extents::new(
-                catalogs
-                    .iter()
-                    .map(|catalog| (catalog.byte_offset, catalog.byte_len)),
-            ),
-        ];
+        let framed = object_graph::framed_inventory_extents(
+            object_graphs
+                .iter()
+                .map(|graph| (graph.byte_offset, graph.byte_len)),
+            parsed_value_blocks
+                .iter()
+                .map(|block| (u64_from_index(block.pos), u64_from_index(block.total_len()))),
+            catalogs
+                .iter()
+                .map(|catalog| (catalog.byte_offset, catalog.byte_len)),
+        );
         alias_rows.retain(|row| {
             let Some(row_start) = row.row_byte_offset() else {
                 return false;

@@ -1673,13 +1673,7 @@ fn freeform_tag_surfaces(
         associate_standard_freeform_e5_surfaces(ctx, records, e5_stream, &file_offset, refusal)?;
     let assumed = carriers.values().filter(|(_, assumed)| *assumed).count();
     if assumed > 0 {
-        refusal.push_counted(
-            crate::loss::CatiaLossCode::GeometryE5NurbsFormAssumed,
-            assumed,
-            format!(
-                "{assumed} standard freeform face(s) use an E5 NURBS surface in an extended or short form; its stored knots and poles are used."
-            ),
-        );
+        push_e5_nurbs_assumed(refusal, assumed);
     }
     surfaces.extend(
         carriers
@@ -1687,6 +1681,16 @@ fn freeform_tag_surfaces(
             .map(|(tag, (geometry, _))| (tag, geometry)),
     );
     Ok(surfaces)
+}
+
+fn push_e5_nurbs_assumed(refusal: &mut crate::nurbs::LaneRefusals, faces: usize) {
+    refusal.push_counted(
+        crate::loss::CatiaLossCode::GeometryE5NurbsFormAssumed,
+        faces,
+        format!(
+            "{faces} standard freeform face(s) use an E5 NURBS surface in an extended or short form; its stored knots and poles are used."
+        ),
+    );
 }
 
 pub(crate) fn try_decode_standard(
@@ -2523,13 +2527,7 @@ fn try_decode_standard_population<'a>(
     };
     let assumed_e5_faces = faces_of(&assumed_e5_tags);
     if assumed_e5_faces > 0 {
-        refusal.push_counted(
-            crate::loss::CatiaLossCode::GeometryE5NurbsFormAssumed,
-            assumed_e5_faces,
-            format!(
-                "{assumed_e5_faces} standard freeform face(s) use an E5 NURBS surface in an extended or short form; its stored knots and poles are used."
-            ),
-        );
+        push_e5_nurbs_assumed(refusal, assumed_e5_faces);
     }
     let assumed_ball_faces = faces_of(&assumed_ball_tags);
     if assumed_ball_faces > 0 {

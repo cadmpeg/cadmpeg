@@ -468,7 +468,7 @@ pub(crate) fn tokenize(payload: &[u8]) -> Vec<ValueField> {
         } else if let Some((value, end)) = compact_atom(payload, at) {
             fields.push(ValueField::Atom {
                 value,
-                width: end - at,
+                width: if end - at == 1 { 1 } else { 2 },
                 offset,
             });
             at = end;

@@ -1315,7 +1315,7 @@ pub(crate) fn canonical_model_curve_range(
         }
         return normalized;
     }
-    (|| match geometry {
+    let resolved = (|| match geometry {
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
             let domain = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?;
             let [lower, upper] = domain.endpoints();
@@ -1343,7 +1343,11 @@ pub(crate) fn canonical_model_curve_range(
             }
         }
         _ => Some(range),
-    })()
+    })();
+    if resolved.is_none() {
+        refusal.push_range(record, range);
+    }
+    resolved
 }
 
 /// The surfaces beside a curve that its definition states.
@@ -1744,7 +1748,14 @@ mod tests {
             canonical_model_curve_range(&geometry, [-1.0e-4, 1.0], &mut refusal, "test curve"),
             None
         );
-        assert!(refusal.take_notes().is_empty());
+        let out_of_domain = refusal.take_notes();
+        assert!(
+            !out_of_domain.is_empty()
+                && out_of_domain
+                    .iter()
+                    .all(|note| note.message.contains("test curve states")),
+            "{out_of_domain:?}"
+        );
 
         assert_eq!(
             canonical_model_curve_range(&geometry, [1.0, 0.0], &mut refusal, "test curve"),

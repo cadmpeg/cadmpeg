@@ -673,6 +673,18 @@ pub(crate) fn canonical_surface_tags<'a>(
     .collect()
 }
 
+pub(crate) fn framed_inventory_extents<T: crate::checked::ByteExtent>(
+    graphs: impl Iterator<Item = (T, T)>,
+    blocks: impl Iterator<Item = (T, T)>,
+    catalogs: impl Iterator<Item = (T, T)>,
+) -> [Extents<T>; 3] {
+    [
+        Extents::new(graphs),
+        Extents::new(blocks),
+        Extents::new(catalogs),
+    ]
+}
+
 pub(crate) fn surface_alias_tag_map(
     data: &[u8],
     segments: &[crate::container::FinjplSegment],
@@ -682,23 +694,17 @@ pub(crate) fn surface_alias_tag_map(
     let mut value_blocks = value_block::parse(data);
     let mut catalogs = catalog::parse(data).catalogs;
     filter_nested_inventory(&mut object_graphs, &mut value_blocks, &mut catalogs);
-    let framed = [
-        Extents::new(
-            object_graphs
-                .iter()
-                .map(|graph| (graph.pos, graph.total_len)),
-        ),
-        Extents::new(
-            value_blocks
-                .iter()
-                .map(|block| (block.pos, block.total_len())),
-        ),
-        Extents::new(
-            catalogs
-                .iter()
-                .map(|catalog| (catalog.pos, catalog.total_len)),
-        ),
-    ];
+    let framed = framed_inventory_extents(
+        object_graphs
+            .iter()
+            .map(|graph| (graph.pos, graph.total_len)),
+        value_blocks
+            .iter()
+            .map(|block| (block.pos, block.total_len())),
+        catalogs
+            .iter()
+            .map(|catalog| (catalog.pos, catalog.total_len)),
+    );
 
     let mut rows = surface_aliases(data, segments);
     rows.retain(|row| {

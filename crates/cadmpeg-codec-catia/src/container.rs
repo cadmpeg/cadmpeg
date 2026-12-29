@@ -1438,6 +1438,10 @@ pub(crate) fn has_main_data_stream_name(data: &[u8]) -> bool {
 ///
 /// Each table is the vertex list of one stored result population.
 pub(crate) fn counted_vertex_tables(data: &[u8]) -> Vec<Vec<FinitePoint3>> {
+    let Some(limit) = data.len().checked_mul(4) else {
+        return Vec::new();
+    };
+    let budget = cadmpeg_core::decode::WorkBudget::new(limit);
     let mut tables = Vec::new();
     let mut search = 0;
     while let Some(relative) = data
@@ -1446,6 +1450,22 @@ pub(crate) fn counted_vertex_tables(data: &[u8]) -> Vec<Vec<FinitePoint3>> {
     {
         let header = search + relative;
         search = header + 1;
+        let mut count_at = header + VERTEX_TABLE.len();
+        let Some(count) = crate::wire::bytes::parse_count(data, &mut count_at) else {
+            continue;
+        };
+        let Some(bytes) = count.checked_mul(crate::wire::records::VERTEX_ROW_BYTES) else {
+            continue;
+        };
+        let Some(remaining) = data.len().checked_sub(count_at) else {
+            continue;
+        };
+        if bytes > remaining {
+            continue;
+        }
+        if !budget.charge_by(bytes.max(1)) {
+            break;
+        }
         if let Some((points, end)) = vertex_table(data, header) {
             if !points.is_empty() {
                 search = end;
@@ -1697,27 +1717,42 @@ fn container_inventory(data: &[u8], outer: Option<&InnerDir>) -> OuterContainerI
     }
 }
 
-fn outer_container_inventory(data: &[u8], outer: &InnerDir) -> OuterContainerInventory {
+fn outer_container_inventory_charged(
+    ctx: Option<&DecodeContext<'_>>,
+    data: &[u8],
+    outer: &InnerDir,
+) -> Result<OuterContainerInventory, CodecError> {
     let mut data_descriptors = outer
         .descriptors
         .iter()
         .filter(|descriptor| descriptor.name == "Data");
     let Some(data_descriptor) = data_descriptors.next() else {
-        return OuterContainerInventory::default();
+        return Ok(OuterContainerInventory::default());
     };
     if data_descriptors.next().is_some() {
-        return OuterContainerInventory::default();
+        return Ok(OuterContainerInventory::default());
     }
     let names = declared_contents::DirectoryNames::new(data, outer);
-    let logical = data_descriptor
-        .logical_extents(outer.inner, data.len())
-        .and_then(|extents| extents.read_all(data))
-        .unwrap_or(Cow::Borrowed(&[]));
-    parse_outer_container_declarations(&logical, |name| {
+    let logical = match (
+        data_descriptor.logical_extents(outer.inner, data.len()),
+        ctx,
+    ) {
+        (Some(extents), Some(ctx)) => {
+            extents.read(ctx, data, "catia_outer_container_declarations")?
+        }
+        (Some(extents), None) => extents.read_all(data).unwrap_or(Cow::Borrowed(&[])),
+        (None, _) => Cow::Borrowed(&[]),
+    };
+    Ok(parse_outer_container_declarations(&logical, |name| {
         names
             .as_ref()
             .and_then(|names| declared_contents::resolve(data, outer, names, name))
-    })
+    }))
+}
+
+fn outer_container_inventory(data: &[u8], outer: &InnerDir) -> OuterContainerInventory {
+    outer_container_inventory_charged(None, data, outer)
+        .expect("uncharged outer container inventory cannot fail")
 }
 
 #[must_use]
@@ -2098,7 +2133,10 @@ pub(crate) fn scan_bytes<'a>(
     let (preview, preview_unreadable) = preview_image_status(&data, outer.as_ref());
     let (summary, summary_ambiguous) = summary_information_status(&data, outer.as_ref());
     let outer_stream_ambiguities = outer_stream_ambiguities(ctx, &data, outer.as_ref())?;
-    let outer_container_inventory = container_inventory(&data, outer.as_ref());
+    let outer_container_inventory = match outer.as_ref() {
+        Some(outer) => outer_container_inventory_charged(Some(ctx), &data, outer)?,
+        None => container_inventory(&data, None),
+    };
 
     let mut census = Census {
         e5_markers: outer_body

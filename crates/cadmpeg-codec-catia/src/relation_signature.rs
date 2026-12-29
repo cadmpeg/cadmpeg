@@ -50,6 +50,15 @@ impl<'a> RelationSignature<'a> {
         }
         Some(signature)
     }
+
+    pub(crate) fn outputs_match_result(&self, allow_multiple: bool) -> bool {
+        match (self.result_type, self.outputs.as_slice()) {
+            ("VoidType", [_]) => true,
+            ("VoidType", [_, ..]) => allow_multiple,
+            ("VoidType", []) | (_, [_, ..]) => false,
+            (_, []) => true,
+        }
+    }
 }
 
 #[cfg(test)]

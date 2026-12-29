@@ -2,7 +2,7 @@
 //! Typed property-set parser for outer `CATPropertySets` streams (§3.3).
 
 use cadmpeg_core::bytes::find;
-use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
+use cadmpeg_core::decode::{bounded_len, index_from_u32};
 
 use crate::layout::property_sets_header as header;
 use crate::wire::tokens::ByteOrder;
@@ -26,18 +26,6 @@ const MIN_LIST_ITEM_BYTES: usize = 5;
 /// Maximum list nesting depth.
 // resource-cap: MAX_LIST_DEPTH = 2
 const MAX_LIST_DEPTH: usize = 4;
-
-fn byte_order_from_marker(bytes: &[u8]) -> Option<ByteOrder> {
-    let marker: [u8; 3] = bytes
-        .get(header::BYTE_ORDER..header::SET_COUNT)?
-        .try_into()
-        .ok()?;
-    match marker {
-        LITTLE_ENDIAN_MARKER => Some(ByteOrder::Little),
-        BIG_ENDIAN_MARKER => Some(ByteOrder::Big),
-        _ => None,
-    }
-}
 
 /// One typed property value inside a `CATPropertySets` stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,7 +203,15 @@ pub(crate) fn parse_property_sets(data: &[u8]) -> Option<Vec<PropertySet<'_>>> {
     if data.len() < header::LEN {
         return None;
     }
-    let endian = byte_order_from_marker(data)?;
+    let marker: [u8; 3] = data
+        .get(header::BYTE_ORDER..header::SET_COUNT)?
+        .try_into()
+        .ok()?;
+    let endian = match marker {
+        LITTLE_ENDIAN_MARKER => ByteOrder::Little,
+        BIG_ENDIAN_MARKER => ByteOrder::Big,
+        _ => return None,
+    };
     let raw_count = endian.u32_at(data, header::SET_COUNT)?;
     let remaining = data.len().checked_sub(header::LEN)?;
     let set_count = bounded_len(u64::from(raw_count), MIN_SET_HEADER_BYTES, remaining)?;

@@ -39,4 +39,7 @@ fn a_frame_has_two_orthogonal_unit_axes() {
     let mut long = STORED;
     long[1] = 2.0;
     assert_eq!(frame_of(&long), None);
+    let mut slightly_long = STORED;
+    slightly_long[1] = 1.0 + 2.0e-7;
+    assert_eq!(frame_of(&slightly_long), None);
 }

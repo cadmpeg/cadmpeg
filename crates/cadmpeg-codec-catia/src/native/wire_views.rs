@@ -5,7 +5,7 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::FiniteVector;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::owner_chart::CatiaOwnerChartRelation;
 use super::{

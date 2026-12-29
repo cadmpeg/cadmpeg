@@ -92,30 +92,25 @@ pub(crate) enum ByteOrder {
 }
 
 impl ByteOrder {
-    pub(crate) fn read_at<const N: usize, T>(
-        self,
-        bytes: &[u8],
-        at: usize,
-        le: fn([u8; N]) -> T,
-        be: fn([u8; N]) -> T,
-    ) -> Option<T> {
-        let raw: [u8; N] = bytes.get(at..at.checked_add(N)?)?.try_into().ok()?;
-        Some(match self {
-            Self::Little => le(raw),
-            Self::Big => be(raw),
-        })
-    }
-
     pub(crate) fn u16_at(self, bytes: &[u8], at: usize) -> Option<u16> {
-        self.read_at(bytes, at, u16::from_le_bytes, u16::from_be_bytes)
+        match self {
+            Self::Little => View::u16_le_at(bytes, at),
+            Self::Big => View::u16_be_at(bytes, at),
+        }
     }
 
     pub(crate) fn u32_at(self, bytes: &[u8], at: usize) -> Option<u32> {
-        self.read_at(bytes, at, u32::from_le_bytes, u32::from_be_bytes)
+        match self {
+            Self::Little => View::u32_le_at(bytes, at),
+            Self::Big => View::u32_be_at(bytes, at),
+        }
     }
 
     pub(crate) fn u64_at(self, bytes: &[u8], at: usize) -> Option<u64> {
-        self.read_at(bytes, at, u64::from_le_bytes, u64::from_be_bytes)
+        match self {
+            Self::Little => View::u64_le_at(bytes, at),
+            Self::Big => View::u64_be_at(bytes, at),
+        }
     }
 
     pub(crate) fn selector(self, bytes: &[u8], at: usize) -> Option<(u32, usize)> {

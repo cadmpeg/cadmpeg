@@ -126,6 +126,7 @@ pub(crate) enum CatiaLossCode {
     TopologyFbbRowsWithheld,
     TopologyGraphNotBuilt,
     TopologySheetComponentsInferred,
+    TopologySheetFillUnread,
     TopologyStandardSearchBounded,
     TopologyPlanarBoundaryBounded,
     TopologyE5GraphUnclosed,
@@ -603,6 +604,7 @@ impl CatiaLossCode {
             Self::TopologyFbbRowsWithheld => "topology.fbb-rows-withheld",
             Self::TopologyGraphNotBuilt => "topology.graph-not-built",
             Self::TopologySheetComponentsInferred => "topology.sheet-components-inferred",
+            Self::TopologySheetFillUnread => "topology.sheet-fill-unread",
             Self::TopologyE5GraphUnclosed => "topology.e5-graph-unclosed",
             Self::TopologyE5StageTie => "topology.e5-stage-tie",
             Self::TopologyE5FaceUnread => "topology.e5-face-unread",
@@ -945,6 +947,7 @@ impl CatiaLossCode {
             | Self::TopologyOwnedPatchSubset
             | Self::TopologyBodySelectionUnresolved
             | Self::TopologySheetPatchSearchBounded
+            | Self::TopologySheetFillUnread
             | Self::TopologyB5FacesWithheld
             | Self::TopologyB5PopulationBounded
             | Self::TopologyB5GraphAmbiguous

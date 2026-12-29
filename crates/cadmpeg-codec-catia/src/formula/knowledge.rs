@@ -323,7 +323,10 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
             return Ok(None);
         };
         charge_text(self.ctx, text, PROGRAM_TEXT_OPERATION)?;
-        let Some(signature) = text.signature() else {
+        let Some(signature) = text
+            .signature()
+            .filter(|signature| signature.result_type == "VoidType")
+        else {
             return Ok(None);
         };
         let inputs = self.operands(record, "paramin", &signature.inputs, candidates)?;

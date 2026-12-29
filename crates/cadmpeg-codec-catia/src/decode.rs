@@ -715,7 +715,7 @@ fn finish_decode(
                 ),
             ));
     }
-    let sheet_count = sketch::outer_sheet::transfer(
+    let (sheet_count, refused_fills) = sketch::outer_sheet::transfer(
         ctx,
         cadmpeg_core::decode::View::over_retained(design.bytes()),
         &mut ir,
@@ -723,6 +723,16 @@ fn finish_decode(
         &native,
         &modeling_graph_scope,
     )?;
+    if refused_fills != 0 {
+        report
+            .losses
+            .push(CatiaLossCode::TopologySheetFillUnread.note_count(
+                refused_fills,
+                format!(
+                    "{refused_fills} GSMFill sheet candidate(s) could not be planned from their source boundary."
+                ),
+            ));
+    }
     if sheet_count != 0 {
         report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
