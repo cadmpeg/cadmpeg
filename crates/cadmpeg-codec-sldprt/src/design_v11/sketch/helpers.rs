@@ -146,7 +146,7 @@ pub(super) fn built_lines(
                 {
                     return None;
                 }
-                renamed(relation, id, kept.id())
+                Some(renamed(relation, id, kept.id()))
             })
             .collect::<Option<Vec<_>>>();
         let Some(moved) = moved else {
@@ -171,14 +171,14 @@ fn renamed(
     relation: &SketchRelation<Planar>,
     from: &SketchEntityId,
     to: &SketchEntityId,
-) -> Option<SketchRelation<Planar>> {
+) -> SketchRelation<Planar> {
     let mut updated = relation.clone();
     for_each_entity_mut(&mut updated, |id| {
         if id == from {
             *id = to.clone();
         }
     });
-    Some(updated)
+    updated
 }
 
 const SOLVER_LINE: &str = ":solver-line:";

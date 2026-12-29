@@ -711,7 +711,7 @@ fn is_sheet_record(record: &records::Feature) -> bool {
         || matches_alnum_ascii(&record.kind, b"surfaceloft")
 }
 
-pub(super) fn by_group<'u, K: PartialEq, V>(
+pub(super) fn by_group<K: PartialEq, V>(
     items: impl IntoIterator<Item = (K, V)>,
 ) -> Vec<(K, Vec<V>)> {
     let mut groups = Vec::<(K, Vec<V>)>::new();

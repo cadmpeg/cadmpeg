@@ -98,11 +98,13 @@ fn length_object<'a>(payload: &'a [u8], bases: &[Base]) -> Option<(&'a [u8], Bas
     Some((fields, base(objects, bases)?))
 }
 
+#[cfg(test)]
 fn configuration_length_unit(payload: &[u8], bases: &[Base]) -> Option<UnitSymbol> {
     let (fields, base) = length_object(payload, bases)?;
     unit(View::u16_le_at(fields, base.unit_code)?)
 }
 
+#[cfg(test)]
 fn configuration_length_places(payload: &[u8], bases: &[Base]) -> Option<u32> {
     let (fields, base) = length_object(payload, bases)?;
     View::u32_le_at(fields, base.display_decimals)

@@ -286,26 +286,9 @@ pub(super) fn project<'a>(
             }
         }
     };
-    fn configure<'c>(
-        context: &mut swept::Context<'c>,
-        stated: &'c DesignRead,
-        id: &ConfigurationId,
-        read: &'c Read<'c>,
-        compare_keywords: bool,
-    ) {
-        context.read = read;
-        context.compare_keywords = compare_keywords;
-        context.sweep_paths = stated
-            .configuration_sweep_paths
-            .get(id)
-            .unwrap_or(&stated.sweep_paths);
-        let nodes = stated.configuration_nodes.get(id).unwrap_or(&stated.nodes);
-        context.stated_profiles = stated_profiles(nodes);
-        context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
-    }
     let mut lanes = scope.configured.iter();
     if let Some((id, read)) = lanes.find(|(id, _)| Some(id) == scope.active) {
-        configure(&mut context, stated, id, read, true);
+        configure_context(&mut context, stated, id, read, true);
         active.clone_from(&untyped);
         let projected = ops::project(&mut active, &context);
         push_unread(projected.table_pattern_unread_operands());
@@ -317,7 +300,7 @@ pub(super) fn project<'a>(
     let mut turns: HashSet<ParameterId> = operations.turns.iter().cloned().collect();
     let mut external = operations.foreign.definitions.clone();
     for (configuration, read) in scope.configured {
-        configure(
+        configure_context(
             &mut context,
             stated,
             configuration,
@@ -475,6 +458,24 @@ pub(super) fn project<'a>(
         corner_breaks,
         external: external.into_values().collect(),
     })
+}
+
+fn configure_context<'c>(
+    context: &mut swept::Context<'c>,
+    stated: &'c DesignRead,
+    id: &ConfigurationId,
+    read: &'c Read<'c>,
+    compare_keywords: bool,
+) {
+    context.read = read;
+    context.compare_keywords = compare_keywords;
+    context.sweep_paths = stated
+        .configuration_sweep_paths
+        .get(id)
+        .unwrap_or(&stated.sweep_paths);
+    let nodes = stated.configuration_nodes.get(id).unwrap_or(&stated.nodes);
+    context.stated_profiles = stated_profiles(nodes);
+    context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
 }
 
 fn sketch_aliases(
