@@ -516,6 +516,7 @@ pub(crate) struct FeatureScan {
     pub(crate) entity_tables: Vec<FeatureEntityTable>,
     pub(crate) legacy_rounds: Vec<crate::legacy_feature::LegacyRoundFeature>,
     pub(crate) dimensions: Vec<ModelDimension>,
+    pub(crate) hole_places: Vec<crate::feature::hole_places::HolePlace>,
 }
 
 /// Whether a byte prefix is a Creo PSB `.prt`: `#UGC:1` and `#UGC:2` are
@@ -3554,6 +3555,14 @@ pub(crate) fn scan_bytes<'a>(
             .and_then(|framing| legacy_geom_depend_value(&framing.persistence, "first_quilt_ptr"))
     });
 
+    let hole_places = crate::uniqueness::exactly_one(
+        sections
+            .iter()
+            .filter(|section| section.section.name() == "FeatDefs"),
+    )
+    .map(|section| crate::feature::hole_places::hole_places(section.region))
+    .unwrap_or_default();
+
     let mut retained_sections = Vec::new();
     for section in all_sections {
         retained_sections.push(section.section);
@@ -3684,6 +3693,7 @@ pub(crate) fn scan_bytes<'a>(
             entity_tables: feature_entity_tables,
             legacy_rounds: legacy_rounds.rounds,
             dimensions: model_dimensions,
+            hole_places,
         },
         plane_candidates: crate::plane::PlaneCandidateMemo::default(),
     })
