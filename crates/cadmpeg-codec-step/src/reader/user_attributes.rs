@@ -23,7 +23,7 @@ use crate::pmi_words;
 use super::pmi::Aspects;
 use super::product::ProductData;
 use super::representation::item_value;
-use super::source_entities::SourceEntity;
+use super::source_entities::impl_from_source_entity;
 use super::{
     decode_text, measures, representation, string_text, RecordExt, StageOutcome, ValueExt,
 };
@@ -116,20 +116,7 @@ pub(super) fn record_name(exchange: &Exchange, id: u64) -> String {
     }
 }
 
-impl From<SourceEntity> for AttributeTarget {
-    fn from(entity: SourceEntity) -> Self {
-        match entity {
-            SourceEntity::Body(body) => Self::Body(body),
-            SourceEntity::Face(face) => Self::Face(face),
-            SourceEntity::Edge(edge) => Self::Edge(edge),
-            SourceEntity::Vertex(vertex) => Self::Vertex(vertex),
-            SourceEntity::Point(point) => Self::Point(point),
-            SourceEntity::Curve(curve) => Self::Curve(curve),
-            SourceEntity::Surface(surface) => Self::Surface(surface),
-            SourceEntity::Mesh(mesh) => Self::Tessellation(mesh),
-        }
-    }
-}
+impl_from_source_entity!(tuple AttributeTarget);
 
 pub(super) fn decode(
     exchange: &Exchange,

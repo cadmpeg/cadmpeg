@@ -398,7 +398,7 @@ impl Carrier<'_> {
                 native_v_upper: Some(upper),
                 chart_end,
                 ..
-            } => Some(upper * chart_end.recip()),
+            } => Some(upper / chart_end),
             _ => None,
         }
     }

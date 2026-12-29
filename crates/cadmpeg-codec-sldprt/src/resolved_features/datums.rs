@@ -65,6 +65,8 @@ pub(crate) enum PlaneDataForm {
     /// The 121-byte matrix form and the 97-byte fixed form read different
     /// frames, and the matrix frame owns the fixed form's bytes.
     MatrixAssumed,
+    /// Frame records were read, but the streams disagreed or could not settle.
+    Disagreed,
 }
 
 #[derive(Clone, Debug, PartialEq)]

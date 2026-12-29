@@ -11,7 +11,7 @@ use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::NonNegativeReal;
 
 use crate::cage::Cage;
-use crate::chunks::{checked_count_bytes, ArchiveVersion, BoundedReader};
+use crate::chunks::{ArchiveVersion, BoundedReader};
 use crate::geometry_error::GeometryError;
 use crate::mesh::MeshExpand;
 use crate::settings::{
@@ -106,18 +106,6 @@ pub(crate) struct MorphSettings {
     pub(crate) preserve_structure: bool,
 }
 
-fn count(
-    reader: &mut BoundedReader<'_>,
-    element_size: usize,
-    cap: usize,
-) -> Result<usize, GeometryError> {
-    let offset = reader.position();
-    let value = reader.i32()?;
-    checked_count_bytes(value, element_size, reader.remaining(), cap, offset)?;
-    usize::try_from(value)
-        .map_err(|_| GeometryError::malformed(offset, "morph-control count overflows"))
-}
-
 fn versioned_list<T>(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
@@ -128,7 +116,7 @@ fn versioned_list<T>(
     mut read_item: impl FnMut(&mut BoundedReader<'_>) -> Result<T, GeometryError>,
 ) -> Result<Vec<T>, GeometryError> {
     versioned_child(data, reader, archive, labels.0, labels.1, |list| {
-        let item_count = count(list, element_size, cap)?;
+        let item_count = list.checked_count(element_size, cap)?;
         let mut values = Vec::new();
         for _ in 0..item_count {
             values.push(read_item(list)?);
