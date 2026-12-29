@@ -1607,15 +1607,12 @@ mod tests {
             }],
         ));
         let coverage = cadmpeg_ir::report::decode::Coverage::default();
-        let clean = || {
-            let diagnostics = BrepTransferDiagnostics {
-                admitted_component_count: 1,
-                candidate_face_count: 1,
-                admitted_face_count: 1,
-                emitted_face_count: 1,
-                ..BrepTransferDiagnostics::default()
-            };
-            diagnostics
+        let clean = || BrepTransferDiagnostics {
+            admitted_component_count: 1,
+            candidate_face_count: 1,
+            admitted_face_count: 1,
+            emitted_face_count: 1,
+            ..BrepTransferDiagnostics::default()
         };
 
         let mut unsolved = clean();
