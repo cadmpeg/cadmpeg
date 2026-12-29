@@ -238,19 +238,19 @@ fn composite_arcs<'a>(
     if total_width <= 0.0 || !rate.is_finite() || rate == 0.0 {
         return Vec::new();
     }
-    let map_param = match rescaled {
+    let (origin, base, scale) = match rescaled {
         Some([[from, until], [start, end]]) => {
             if until == from {
                 return Vec::new();
             }
-            let scale = (end - start) / (until - from);
-            move |value: f64| start + (value - from) * scale
+            (from, start, (end - start) / (until - from))
         }
         None => {
             let start = range.endpoints()[0];
-            move |value: f64| start + (value - start) * rate
+            (start, start, rate)
         }
     };
+    let map_param = |value: f64| base + (value - origin) * scale;
     let tol = SAME_ARC * total_width;
     let mut at = range.endpoints()[0];
     let mut arcs = Vec::new();
@@ -351,22 +351,12 @@ impl ArcChart {
                 .and_then(|curve| curve.geometry.solved())
                 .is_some_and(is_ellipse)
         };
-        let profile = |directrix: &'a CurveId, states: Option<[f64; 2]>| SweptCoordinate {
-            directrix: Some(directrix),
-            runs: construction
-                .directrix_carrier_interval()
-                .map(|interval| interval.map(FiniteReal::get)),
-            states,
-            is_angle: is_conic(directrix),
-        };
-        let operand = |id: &'a CurveId| SweptCoordinate {
-            directrix: Some(id),
-            runs: None,
-            states: None,
-            is_angle: is_conic(id),
-        };
-        let coordinates: [Option<SweptCoordinate<'a>>; 2] = match construction.definition() {
+        let runs = construction
+            .directrix_carrier_interval()
+            .map(|interval| interval.map(FiniteReal::get));
+        let coordinates: [Option<SweptCoordinate<'_>>; 2] = match construction.definition() {
             ProceduralSurfaceDefinition::Revolution(revolution) => {
+                let directrix = revolution.directrix();
                 let turn = SweptCoordinate {
                     directrix: None,
                     runs: revolution
@@ -375,12 +365,14 @@ impl ArcChart {
                     states: Some(revolution.angular_interval().endpoints()),
                     is_angle: true,
                 };
-                let p = profile(
-                    revolution.directrix(),
-                    revolution
+                let p = SweptCoordinate {
+                    directrix: Some(directrix),
+                    runs,
+                    states: revolution
                         .parameter_interval()
                         .map(IncreasingParameterInterval::endpoints),
-                );
+                    is_angle: is_conic(directrix),
+                };
                 if *revolution.transposed() {
                     [Some(turn), Some(p)]
                 } else {
@@ -388,13 +380,36 @@ impl ArcChart {
                 }
             }
             ProceduralSurfaceDefinition::Extrusion(extrusion) => {
-                let states = extrusion
-                    .parameter_interval()
-                    .map(IncreasingParameterInterval::endpoints);
-                [Some(profile(extrusion.directrix(), states)), None]
+                let directrix = extrusion.directrix();
+                [
+                    Some(SweptCoordinate {
+                        directrix: Some(directrix),
+                        runs,
+                        states: extrusion
+                            .parameter_interval()
+                            .map(IncreasingParameterInterval::endpoints),
+                        is_angle: is_conic(directrix),
+                    }),
+                    None,
+                ]
             }
             ProceduralSurfaceDefinition::Sum(sum) => {
-                [Some(operand(sum.first())), Some(operand(sum.second()))]
+                let first = sum.first();
+                let second = sum.second();
+                [
+                    Some(SweptCoordinate {
+                        directrix: Some(first),
+                        runs: None,
+                        states: None,
+                        is_angle: is_conic(first),
+                    }),
+                    Some(SweptCoordinate {
+                        directrix: Some(second),
+                        runs: None,
+                        states: None,
+                        is_angle: is_conic(second),
+                    }),
+                ]
             }
             _ => [None, None],
         };
