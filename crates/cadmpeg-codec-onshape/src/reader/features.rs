@@ -855,9 +855,7 @@ pub(super) fn validate_dependencies(
                             .as_str()
                             .ok_or("the sweep path producer is unresolved")?;
                         push_unique(&mut identities.operation_ids, full);
-                        let native = full
-                            .strip_suffix(".wireOp")
-                            .or_else(|| full.strip_suffix(".opHelix"))
+                        let native = super::sweep::strip_path_operation_suffix(full)
                             .ok_or("the sweep path producer is unresolved")?;
                         reference(native)?;
                         dependencies
