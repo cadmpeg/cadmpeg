@@ -506,74 +506,59 @@ impl DesignHoleConstruction {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignHoleConstructionWire {
-    /// Point-data record selected by the Hole scope.
-    point_record_index: u32,
-    /// Byte offset of the point-data record header.
-    point_record_byte_offset: u64,
-    /// Stored carrier position in centimetres.
-    position: [FiniteReal; 3],
-    /// Byte offset of the first position coordinate.
-    position_offset: u64,
-    /// Stored carrier normal.
-    direction: [FiniteReal; 3],
-    /// Byte offset of the first direction component.
-    direction_offset: u64,
-    /// The frame of `position` and `direction`.
-    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
-    frame: DesignDirectionFrame,
-    /// Two point-construction parameters carried by the point-data base level.
-    point_parameters: [FiniteReal; 2],
-    /// Byte offsets of the two point-construction parameters.
-    point_parameter_offsets: [u64; 2],
-    /// `refType` construction rule carried by the point-data record.
-    reference_type: u32,
-    /// Byte offset of `reference_type`.
-    reference_type_offset: u64,
-    /// Tangent-point data carried by the version-four point-data base level.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_tangent_point_data"
-    )]
-    tangent_point_data: Option<[FiniteReal; 3]>,
-    /// Serialized byte immediately before the version-four tangent-point data.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_tangent_point_data_prefix"
-    )]
-    tangent_point_data_prefix: Option<u8>,
-    /// Byte offset of the first version-four tangent-point component.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_tangent_point_data_offset"
-    )]
-    tangent_point_data_offset: Option<u64>,
-    /// Record indices of the counted input-reference run.
-    input_record_indices: Vec<u32>,
-    /// Byte offsets of the input-reference targets.
-    input_record_offsets: Vec<u64>,
-    /// Direct persistent face selection carried by the Hole scope.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_face_selection"
-    )]
-    face_selection: Option<DesignHoleFaceSelection>,
-    /// Direct persistent selection that the one input of a plane-point
-    /// carrier names.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_plane_selection"
-    )]
-    plane_selection: Option<DesignHoleFaceSelection>,
-    /// Point-data records of the Hole scope, in reference order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    locations: Vec<DesignHoleLocation>,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignHoleConstructionWire;
+    #[derive(Serialize)]
+    struct DesignHoleConstructionWireRef<'a>;
+    {
+        /// Point-data record selected by the Hole scope.
+        point_record_index: u32,
+        /// Byte offset of the point-data record header.
+        point_record_byte_offset: u64,
+        /// Stored carrier position in centimetres.
+        position: [FiniteReal; 3] => &'a [FiniteReal; 3],
+        /// Byte offset of the first position coordinate.
+        position_offset: u64,
+        /// Stored carrier normal.
+        direction: [FiniteReal; 3] => &'a [FiniteReal; 3],
+        /// Byte offset of the first direction component.
+        direction_offset: u64,
+        /// The frame of `position` and `direction`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: DesignDirectionFrame => Option<&'a DesignDirectionFrame>,
+        /// Two point-construction parameters carried by the point-data base level.
+        point_parameters: [FiniteReal; 2] => &'a [FiniteReal; 2],
+        /// Byte offsets of the two point-construction parameters.
+        point_parameter_offsets: [u64; 2] => &'a [u64; 2],
+        /// `refType` construction rule carried by the point-data record.
+        reference_type: u32,
+        /// Byte offset of `reference_type`.
+        reference_type_offset: u64,
+        /// Tangent-point data carried by the version-four point-data base level.
+        #[serde(default, deserialize_with = "deserialize_tangent_point_data", skip_serializing_if = "Option::is_none")]
+        tangent_point_data: Option<[FiniteReal; 3]> => Option<&'a [FiniteReal; 3]>,
+        /// Serialized byte immediately before the version-four tangent-point data.
+        #[serde(default, deserialize_with = "deserialize_tangent_point_data_prefix", skip_serializing_if = "Option::is_none")]
+        tangent_point_data_prefix: Option<u8>,
+        /// Byte offset of the first version-four tangent-point component.
+        #[serde(default, deserialize_with = "deserialize_tangent_point_data_offset", skip_serializing_if = "Option::is_none")]
+        tangent_point_data_offset: Option<u64>,
+        /// Record indices of the counted input-reference run.
+        input_record_indices: Vec<u32> => SliceColumn<'a, Located<u32>, u32>,
+        /// Byte offsets of the input-reference targets.
+        input_record_offsets: Vec<u64> => SliceColumn<'a, Located<u32>, u64>,
+        /// Direct persistent face selection carried by the Hole scope.
+        #[serde(default, deserialize_with = "deserialize_face_selection", skip_serializing_if = "Option::is_none")]
+        face_selection: Option<DesignHoleFaceSelection> => Option<&'a DesignHoleFaceSelection>,
+        /// Direct persistent selection that the one input of a plane-point
+        /// carrier names.
+        #[serde(default, deserialize_with = "deserialize_plane_selection", skip_serializing_if = "Option::is_none")]
+        plane_selection: Option<DesignHoleFaceSelection> => Option<&'a DesignHoleFaceSelection>,
+        /// Point-data records of the Hole scope, in reference order.
+        #[serde(default, skip_serializing_if = "<[DesignHoleLocation]>::is_empty")]
+        locations: Vec<DesignHoleLocation> => &'a [DesignHoleLocation],
+    }
 }
 
 impl TryFrom<DesignHoleConstructionWire> for DesignHoleConstruction {
@@ -617,40 +602,10 @@ impl TryFrom<DesignHoleConstructionWire> for DesignHoleConstruction {
     }
 }
 
-#[derive(Serialize)]
-struct HoleConstructionView<'a> {
-    point_record_index: u32,
-    point_record_byte_offset: u64,
-    position: &'a [FiniteReal; 3],
-    position_offset: u64,
-    direction: &'a [FiniteReal; 3],
-    direction_offset: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    frame: Option<&'a DesignDirectionFrame>,
-    point_parameters: &'a [FiniteReal; 2],
-    point_parameter_offsets: &'a [u64; 2],
-    reference_type: u32,
-    reference_type_offset: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tangent_point_data: Option<&'a [FiniteReal; 3]>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tangent_point_data_prefix: Option<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tangent_point_data_offset: Option<u64>,
-    input_record_indices: SliceColumn<'a, Located<u32>, u32>,
-    input_record_offsets: SliceColumn<'a, Located<u32>, u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    face_selection: Option<&'a DesignHoleFaceSelection>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    plane_selection: Option<&'a DesignHoleFaceSelection>,
-    #[serde(skip_serializing_if = "<[DesignHoleLocation]>::is_empty")]
-    locations: &'a [DesignHoleLocation],
-}
-
 impl Serialize for DesignHoleConstruction {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let tangent = self.tangent_point_data.as_ref();
-        HoleConstructionView {
+        DesignHoleConstructionWireRef {
             point_record_index: self.point_record_index,
             point_record_byte_offset: self.point_record_byte_offset,
             position: &self.position,
@@ -780,17 +735,18 @@ impl DesignHoleFaceSelection {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignHoleFaceSelectionWire {
-    #[serde(flatten)]
-    envelope: crate::records::topology::entity_selection::EntitySelectionEnvelopeWire,
-    /// Face slot that the stored placement selects where the identity binds no face.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_placement_face"
-    )]
-    placement_face: Option<DesignPlacementFace>,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignHoleFaceSelectionWire;
+    #[derive(Serialize)]
+    struct DesignHoleFaceSelectionWireRef<'a>;
+    {
+        #[serde(flatten)]
+        envelope: crate::records::topology::entity_selection::EntitySelectionEnvelopeWire => crate::records::topology::entity_selection::EntitySelectionEnvelopeWireRef<'a>,
+        /// Face slot that the stored placement selects where the identity binds no face.
+        #[serde(default, deserialize_with = "deserialize_placement_face", skip_serializing_if = "Option::is_none")]
+        placement_face: Option<DesignPlacementFace>,
+    }
 }
 
 impl TryFrom<DesignHoleFaceSelectionWire> for DesignHoleFaceSelection {
@@ -819,25 +775,17 @@ impl TryFrom<DesignHoleFaceSelectionWire> for DesignHoleFaceSelection {
     }
 }
 
-#[derive(Serialize)]
-struct HoleFaceSelectionView<'a> {
-    #[serde(flatten)]
-    envelope: crate::records::topology::entity_selection::EntitySelectionEnvelopeView<'a>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    placement_face: Option<DesignPlacementFace>,
-}
-
 impl Serialize for DesignHoleFaceSelection {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use crate::records::topology::entity_selection::EntitySelectionEnvelopeView;
+        use crate::records::topology::entity_selection::EntitySelectionEnvelopeWireRef;
         let (
             secondary_identity,
             secondary_identity_offset,
             curve_secondary_identity,
             curve_secondary_identity_offset,
-        ) = EntitySelectionEnvelopeView::split_secondary(self.secondary);
-        HoleFaceSelectionView {
-            envelope: EntitySelectionEnvelopeView {
+        ) = EntitySelectionEnvelopeWireRef::split_secondary(self.secondary);
+        DesignHoleFaceSelectionWireRef {
+            envelope: EntitySelectionEnvelopeWireRef {
                 record_index: self.record_index,
                 byte_offset: self.byte_offset,
                 class_tag: self.class_tag.as_str(),
