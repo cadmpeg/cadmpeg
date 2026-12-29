@@ -60,21 +60,36 @@ pub(crate) fn zeros_at(payload: &[u8], offset: usize, len: usize) -> bool {
         .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
 }
 
-/// Whether a drafted extrusion tail at `start` has `flag` leading zeros,
-/// a u32 flag word (`flag_value`, or `0` when `allow_zero_flag` is set), and
-/// `len - trailing` trailing zeros starting at `trailing`.
-pub(crate) fn drafted_tail_at(
-    payload: &[u8],
-    start: usize,
-    (len, flag, trailing): (usize, usize, usize),
-    flag_value: u32,
-    allow_zero_flag: bool,
-) -> bool {
-    let Some(flag_word) = View::u32_le_at(payload, start + flag) else {
+pub(crate) type Tail = (usize, usize, usize, u32, bool);
+pub(crate) const DRAFTED_SHORT: Tail = {
+    use crate::layout::extrusion_drafted_short_tail as t;
+    (t::LEN, t::FLAG, t::TRAILING_ZEROS, t::FLAG_VALUE, false)
+};
+pub(crate) const DRAFTED_COMPACT: Tail = {
+    use crate::layout::extrusion_drafted_compact_tail as t;
+    (t::LEN, t::FLAG, t::TRAILING_ZEROS, t::FLAG_VALUE, false)
+};
+pub(crate) const DRAFTED_LONG: Tail = (34, DRAFTED_SHORT.1, DRAFTED_SHORT.2, DRAFTED_SHORT.3, true);
+pub(crate) const DRAFTED_SECOND_SLOT: Tail = {
+    use crate::layout::extrusion_drafted_second_slot_tail as t;
+    (t::LEN, t::FLAG, t::TRAILING_ZEROS, t::FLAG_VALUE, false)
+};
+pub(crate) const DRAFTED_TAILS: [Tail; 4] = [
+    DRAFTED_SHORT,
+    DRAFTED_COMPACT,
+    DRAFTED_LONG,
+    DRAFTED_SECOND_SLOT,
+];
+
+/// Whether a drafted extrusion tail at `start` matches `tail` (`(len, flag, trailing, value, allow_zero)`).
+pub(crate) fn drafted_tail_at(payload: &[u8], start: usize, tail: Tail) -> bool {
+    let (len, flag, trailing, value, allow_zero) = tail;
+    let Some(word) = View::u32_le_at(payload, start + flag) else {
         return false;
     };
-    let flag_ok = flag_word == flag_value || (allow_zero_flag && flag_word == 0);
-    zeros_at(payload, start, flag) && flag_ok && zeros_at(payload, start + trailing, len - trailing)
+    zeros_at(payload, start, flag)
+        && (word == value || (allow_zero && word == 0))
+        && zeros_at(payload, start + trailing, len - trailing)
 }
 
 pub(crate) fn vertex_block(payload: &[u8], block: usize) -> Option<([f64; 3], usize)> {

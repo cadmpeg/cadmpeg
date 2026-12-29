@@ -102,6 +102,7 @@ impl Part {
             std::slice::from_ref(&history),
             std::slice::from_ref(&lane),
             None,
+            &crate::resolved_features::stream_votes::StreamVotes::new(None),
         )
         .unwrap();
         check(&operands["feature-10"], &self.payload);
@@ -224,14 +225,30 @@ fn lined(line: UnitVector3, reversed: Option<bool>) -> PatternDirection {
 
 #[test]
 fn lanes_that_disagree_on_a_segment_leave_it_unread() {
-    let mut known = vec![lined(UnitVector3::X_AXIS, Some(false))];
-    super::merge_directions(&mut known, vec![lined(UnitVector3::X_AXIS, Some(false))]);
-    assert_eq!(known, [lined(UnitVector3::X_AXIS, Some(false))]);
-    super::merge_directions(
-        &mut known,
-        vec![direction(UnitVector3::X_AXIS, Some(false))],
+    use crate::resolved_features::stream_votes::StreamVotes;
+    let first = crate::test_support::history::bare_lane("0");
+    let second = crate::test_support::history::bare_lane("1");
+    let votes = StreamVotes::new(None);
+    assert_eq!(
+        super::settle_directions(
+            &votes,
+            &[
+                (&first, vec![lined(UnitVector3::X_AXIS, Some(false))]),
+                (&second, vec![lined(UnitVector3::X_AXIS, Some(false))]),
+            ]
+        ),
+        [lined(UnitVector3::X_AXIS, Some(false))]
     );
-    assert_eq!(known, [direction(UnitVector3::X_AXIS, Some(false))]);
+    assert_eq!(
+        super::settle_directions(
+            &votes,
+            &[
+                (&first, vec![lined(UnitVector3::X_AXIS, Some(false))]),
+                (&second, vec![direction(UnitVector3::X_AXIS, Some(false))]),
+            ]
+        ),
+        [direction(UnitVector3::X_AXIS, Some(false))]
+    );
 }
 
 #[test]
@@ -252,15 +269,54 @@ fn opposite_directions_on_one_line_stay_two_directions() {
 
 #[test]
 fn lanes_that_disagree_on_a_flag_leave_its_sense_unread() {
+    use crate::resolved_features::stream_votes::StreamVotes;
     let x = |reversed| direction(UnitVector3::X_AXIS, reversed);
-    let mut known = vec![x(Some(false))];
-    super::merge_directions(&mut known, vec![x(Some(true))]);
-    assert_eq!(known, [x(None)]);
-    let mut known = vec![x(Some(false))];
-    super::merge_directions(&mut known, vec![x(None)]);
-    assert_eq!(known, [x(None)]);
-    let mut known = vec![x(Some(false)), x(Some(true))];
-    let lane = known.clone();
-    super::merge_directions(&mut known, lane);
-    assert_eq!(known, [x(Some(false)), x(Some(true))]);
+    let first = crate::test_support::history::bare_lane("0");
+    let second = crate::test_support::history::bare_lane("1");
+    let votes = StreamVotes::new(None);
+    assert_eq!(
+        super::settle_directions(
+            &votes,
+            &[
+                (&first, vec![x(Some(false))]),
+                (&second, vec![x(Some(true))])
+            ]
+        ),
+        [x(None)]
+    );
+    assert_eq!(
+        super::settle_directions(
+            &votes,
+            &[(&first, vec![x(Some(false))]), (&second, vec![x(None)])]
+        ),
+        [x(None)]
+    );
+    let both = vec![x(Some(false)), x(Some(true))];
+    assert_eq!(
+        super::settle_directions(&votes, &[(&first, both.clone()), (&second, both.clone())]),
+        both
+    );
+}
+
+#[test]
+fn lanes_with_different_pattern_lines_do_not_make_a_second_run() {
+    use crate::resolved_features::stream_votes::StreamVotes;
+    let stream = |slot: &str| crate::records::FeatureInputLane {
+        configuration: Some(slot.to_owned()),
+        ..crate::test_support::history::bare_lane(slot)
+    };
+    let (first, second) = (stream("0"), stream("1"));
+    let readings = [
+        (&first, vec![direction(UnitVector3::X_AXIS, Some(false))]),
+        (&second, vec![direction(UnitVector3::Y_AXIS, Some(false))]),
+    ];
+    assert!(super::settle_directions(&StreamVotes::new(None), &readings).is_empty());
+    assert_eq!(
+        super::settle_directions(&StreamVotes::new(Some(0)), &readings),
+        [direction(UnitVector3::X_AXIS, Some(false))]
+    );
+    assert_eq!(
+        super::settle_directions(&StreamVotes::new(Some(1)), &readings),
+        [direction(UnitVector3::Y_AXIS, Some(false))]
+    );
 }

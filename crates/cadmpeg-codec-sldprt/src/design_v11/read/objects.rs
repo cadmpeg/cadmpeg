@@ -207,7 +207,7 @@ impl<'a> Objects<'a> {
             hole_profiles,
             plane_frames,
             helix_fits: crate::resolved_features::helix::fitted(ctx, histories, lanes)?,
-            patterns: pattern_operands(nodes, histories, lanes, part_version)?,
+            patterns: pattern_operands(nodes, histories, lanes, part_version, votes)?,
             end_specs: extrusion_end_specs(
                 histories,
                 lanes,

@@ -232,6 +232,43 @@ pub(super) fn relation_contradicts_geometry(
     )
 }
 
+/// Returns the unique matching pair of line pieces, or the first pair in slice
+/// order when every matching pair lies on the same unordered pair of infinite
+/// lines. The bool is `true` when collinear pieces were collapsed.
+fn only_line_match<K: Copy + PartialEq>(
+    first: &[(K, Straight)],
+    second: &[(K, Straight)],
+    fits: impl Fn(Straight, Straight) -> bool,
+) -> Option<([K; 2], bool)> {
+    let same_line = |a: Straight, b: Straight| {
+        let cross = a.direction.cross(b.direction).norm();
+        let offset = (b.through - a.through).cross(a.direction).norm();
+        cross <= EPS_RELATION_LOCI_SAME_DIMENSION_ANGLE_E9
+            && same_relation_dimension_length(offset, 0.0)
+    };
+    let mut matches = first.iter().flat_map(|&(a, left)| {
+        second
+            .iter()
+            .filter(move |&&(b, right)| a != b && fits(left, right))
+            .map(move |&(b, right)| ([a, b], [left, right]))
+    });
+    let (chosen, chosen_lines) = matches.next()?;
+    let mut collinear = false;
+    for (pair, lines) in matches {
+        if pair == chosen || pair == [chosen[1], chosen[0]] {
+            continue;
+        }
+        let same_pair = (same_line(lines[0], chosen_lines[0])
+            && same_line(lines[1], chosen_lines[1]))
+            || (same_line(lines[0], chosen_lines[1]) && same_line(lines[1], chosen_lines[0]));
+        if !same_pair {
+            return None;
+        }
+        collinear = true;
+    }
+    Some((chosen, collinear))
+}
+
 pub(super) fn typed_relation_definition(
     ctx: &DecodeContext<'_>,
     relation: &FeatureInputRelationInstance,
@@ -252,6 +289,7 @@ pub(super) fn typed_relation_definition(
         markers_by_id,
         loci_by_marker,
         None,
+        &mut Vec::new(),
     )
 }
 
@@ -263,6 +301,7 @@ pub(super) fn typed_relation_definition_with_profile_axis(
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
     loci_by_marker: &MarkerLoci,
     profile_axis: Option<ProfileAxis>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<SketchConstraintDefinitionInput>, CodecError> {
     use FeatureInputRelationFamily::{
         Angle, CircleDiameter, LineLineDistance, PointLineDistance, PointPointDistance,
@@ -287,8 +326,8 @@ pub(super) fn typed_relation_definition_with_profile_axis(
             record.point_distance(parameter, Some(profile_axis.unwrap_or(ProfileAxis::V)))
         }
         PointLineDistance => record.point_line_distance(parameter),
-        LineLineDistance => record.line_distance(parameter),
-        Angle => record.line_angle(parameter),
+        LineLineDistance => record.line_distance(parameter, losses),
+        Angle => record.line_angle(parameter, losses),
         CircleDiameter => record.circle_size(parameter),
     }
 }
@@ -483,9 +522,21 @@ impl<'a> DimensionRecord<'a, '_> {
         (points, lines)
     }
 
+    fn note_collinear_choice(
+        &self,
+        pair: [Place<'_, SketchEntityId>; 2],
+        losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    ) {
+        losses.push(crate::loss::SldprtLossCode::SketchSecondReading.note(format!(
+            "relation {} in sketch {}: multiple collinear line pieces fit; first pair ({}, {}) chosen in file order",
+            self.relation.id, self.profile.sketch, pair[0].0, pair[1].0
+        )));
+    }
+
     fn line_distance(
         &self,
         parameter: &Parameter,
+        losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     ) -> Result<Option<SketchConstraintDefinitionInput>, CodecError> {
         let Some(expected) = parameter.length().map(Length::get) else {
             return Ok(None);
@@ -533,8 +584,13 @@ impl<'a> DimensionRecord<'a, '_> {
             return Ok(pair.map(definition));
         }
         let [first, second] = [self.line_candidates(0)?, self.line_candidates(1)?];
-        if let Some(mut pair) = only_match(&self.lines(&first), &self.lines(&second), fits) {
+        if let Some((mut pair, collinear)) =
+            only_line_match(&self.lines(&first), &self.lines(&second), fits)
+        {
             pair.sort_unstable();
+            if collinear {
+                self.note_collinear_choice(pair, losses);
+            }
             return Ok(Some(definition(pair)));
         }
         let known = [self.curve(0)?, self.curve(1)?];
@@ -559,6 +615,7 @@ impl<'a> DimensionRecord<'a, '_> {
     fn line_angle(
         &self,
         parameter: &Parameter,
+        losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     ) -> Result<Option<SketchConstraintDefinitionInput>, CodecError> {
         let Some(expected) = parameter.angle().map(Angle::get) else {
             return Ok(None);
@@ -589,8 +646,14 @@ impl<'a> DimensionRecord<'a, '_> {
             return Ok(pair.map(definition));
         }
         let [first, second] = [self.line_candidates(0)?, self.line_candidates(1)?];
-        let pair = only_match(&self.lines(&first), &self.lines(&second), fits)
-            .or_else(|| only_operands(lines?, || self.profile.lines(None), fits));
+        let matched = only_line_match(&self.lines(&first), &self.lines(&second), fits);
+        if let Some((pair, collinear)) = matched {
+            if collinear {
+                self.note_collinear_choice(pair, losses);
+            }
+            return Ok(Some(definition(pair)));
+        }
+        let pair = only_operands(lines?, || self.profile.lines(None), fits);
         Ok(pair.map(definition))
     }
 

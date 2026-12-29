@@ -547,7 +547,7 @@ pub(super) fn has_assignment(
     true
 }
 
-pub(crate) fn only_assignments(
+pub(super) fn only_assignments(
     tokens: usize,
     declarations: usize,
     fits: impl Fn(usize, usize) -> bool,

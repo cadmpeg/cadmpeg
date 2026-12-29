@@ -205,15 +205,20 @@ fn piece_owners(targets: &[Picked], boxes: &[PieceBox]) -> Option<Vec<usize>> {
         faces.max().unwrap_or(0)
     };
     let named = |piece: &PieceBox| {
-        let whole = |list: &&[i64]| !list.is_empty() && shared(piece, list) == list.len();
-        only(lists.iter().map(whole))
+        let whole = |(place, list): (usize, &&[i64])| {
+            (!list.is_empty() && shared(piece, list) == list.len()).then_some(place)
+        };
+        crate::sole::sole(lists.iter().enumerate().filter_map(whole))
     };
     let nearest = |piece: &PieceBox| {
         let shared = lists.iter().map(|list| shared(piece, list));
         let shared = shared.collect::<Vec<_>>();
         let most = *shared.iter().max()?;
-        let near = shared.iter().map(|own| *own == most);
-        only(near).filter(|_| most >= NAMED_MAKER)
+        let near = shared
+            .iter()
+            .enumerate()
+            .filter_map(|(place, own)| (*own == most).then_some(place));
+        crate::sole::sole(near).filter(|_| most >= NAMED_MAKER)
     };
     let owner = |piece: &PieceBox| {
         let mut fellows = boxes.iter().filter(|other| other.number == piece.number);
@@ -231,13 +236,6 @@ fn piece_owners(targets: &[Picked], boxes: &[PieceBox]) -> Option<Vec<usize>> {
 /// The leading words of a `FACE_ID_2001` list that name the feature of its first
 /// hop.
 const NAMED_MAKER: usize = 3;
-
-/// The place of the one `true` in `flags`.
-fn only(flags: impl Iterator<Item = bool>) -> Option<usize> {
-    let mut places = flags.enumerate().filter(|(_, flag)| *flag);
-    let (place, _) = places.next()?;
-    places.next().is_none().then_some(place)
-}
 
 pub(super) fn local_ids(ids: &[u32]) -> String {
     let ids = ids.iter().map(u32::to_string).collect::<Vec<_>>();

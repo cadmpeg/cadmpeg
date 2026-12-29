@@ -3262,6 +3262,7 @@ fn build_ir(
             &held_handles.outside_profile,
             &histories,
             sketch_lanes,
+            &mut pmi_losses,
         );
         crate::history::bind::bind_unique_sketch_feature(
             &mut read.nodes,
@@ -3345,6 +3346,7 @@ fn build_ir(
                         exact: Some(&exact_profiles),
                     },
                 },
+                &mut pmi_losses,
             )?;
         read.row_relations.extend(rows);
         crate::resolved_features::relation_geometry::project_spatial_relation_bindings(

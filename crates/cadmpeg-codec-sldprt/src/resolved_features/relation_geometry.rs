@@ -17,8 +17,7 @@ use super::relation_loci::{
     at_angle, marker_transform_candidates_by_feature, profile_axis_for_relation,
     profile_loci_by_marker, profile_locus_point, relation_contradicts_geometry,
     relation_operand_marker, same_dimension_angle, same_dimension_length,
-    same_relation_dimension_length, typed_relation_definition,
-    typed_relation_definition_with_profile_axis,
+    same_relation_dimension_length, typed_relation_definition_with_profile_axis,
 };
 use super::relation_records::{
     relation_uses_dynamic_operands, relation_uses_solver_points, CircleHandleDrivers,
@@ -2210,6 +2209,7 @@ pub(crate) fn project_relation_bindings(
             lanes,
             context: super::lane_cache::CachedLaneContext::default(),
         },
+        &mut Vec::new(),
     )
 }
 
@@ -2221,6 +2221,7 @@ pub(crate) fn project_relation_bindings_with_cache(
     sketch_entities: &[SketchEntity],
     parameters: &[Parameter],
     input_lanes: super::lane_cache::CachedLanes<'_, '_, '_>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<RowRelations, cadmpeg_core::CodecError> {
     let lanes = input_lanes.lanes;
     let cache = input_lanes.context.cache;
@@ -2311,19 +2312,24 @@ pub(crate) fn project_relation_bindings_with_cache(
                             markers_by_id,
                             &loci_by_marker,
                             Some(profile_axis),
+                            losses,
                         )
                     })
                     .transpose()?
                     .flatten()
                 }
-                _ => typed_relation_definition(
+                _ => typed_relation_definition_with_profile_axis(
                     ctx,
                     relation,
                     parameter,
-                    sketch,
-                    sketch_entities,
+                    super::relation_loci::SketchRelationEntities {
+                        sketch,
+                        sketch_entities,
+                    },
                     markers_by_id,
                     &loci_by_marker,
+                    None,
+                    losses,
                 )?,
             };
             let typed_definition = typed_definition

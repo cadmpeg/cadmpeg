@@ -45,6 +45,7 @@ pub(crate) struct Datums {
 pub(crate) struct Plane {
     pub(crate) fixed: bool,
     pub(crate) frame: Option<PlaneFrame>,
+    pub(crate) frame_disagreed: bool,
     pub(crate) constructed: bool,
     pub(crate) head: Option<(Point3, Vector3)>,
     pub(crate) d1: Option<Length>,

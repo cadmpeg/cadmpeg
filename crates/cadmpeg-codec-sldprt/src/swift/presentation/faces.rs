@@ -243,12 +243,7 @@ impl<'a> Reader<'a> {
         if tags.len() != classes.len() {
             return None;
         }
-        let assigned = only_assignments(tags.len(), classes.len(), |_, _| true);
-        let mut classes_of = BTreeMap::new();
-        for (tag, index) in tags.into_iter().zip(assigned) {
-            classes_of.insert(tag, *classes.get(index?)?);
-        }
-        Some(classes_of)
+        Some(tags.into_iter().zip(classes).collect())
     }
 
     fn identity_classes(&self) -> impl Iterator<Item = &Declaration<'a>> {
@@ -270,12 +265,11 @@ impl<'a> Reader<'a> {
             .filter(|tag| Self::is_tag(*tag))
             .collect::<BTreeSet<_>>();
         if tags.len() == declared.len() {
-            let assigned = only_assignments(tags.len(), declared.len(), |_, _| true);
             return tags
                 .into_iter()
-                .zip(assigned)
-                .filter_map(|(tag, index)| {
-                    (declared.get(index?)?.name == FACE_REFERENCE_CLASS).then_some(tag)
+                .zip(declared)
+                .filter_map(|(tag, declared)| {
+                    (declared.name == FACE_REFERENCE_CLASS).then_some(tag)
                 })
                 .collect();
         }

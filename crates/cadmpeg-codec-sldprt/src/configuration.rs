@@ -560,6 +560,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             &held_handles.outside_profile,
             histories,
             scoped_lanes,
+            &mut losses,
         );
         bind_unique_sketch_feature(&mut nodes, &read.sketches, histories);
         crate::resolved_features::component_paths::project_dissected_sketches(
@@ -625,6 +626,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
                 &read.sketch_entities,
                 &parameters,
                 scoped_cached_lanes,
+                &mut losses,
             )?;
         read.row_relations.extend(rows);
         let sweep_paths = crate::resolved_features::sweeps::sweeps(

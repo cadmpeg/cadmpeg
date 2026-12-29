@@ -373,12 +373,14 @@ pub(super) fn reference_planes(
             {
                 own.retain(|(_, reading)| reading.tagged.is_none());
             }
+            let had_readings = !own.is_empty();
             let read = own
                 .iter()
                 .map(|(lane, reading)| (*lane, Some(reading.frame)));
             plane.frame = votes
                 .settle(id, &read.collect::<Vec<_>>())
                 .filter(|(_, normal, u_axis)| valid_plane_frame(*normal, *u_axis));
+            plane.frame_disagreed = plane.frame.is_none() && had_readings;
             own.retain(|(_, reading)| Some(reading.frame) == plane.frame);
             plane.constructed = !own.is_empty()
                 && own.iter().all(|(_, reading)| {

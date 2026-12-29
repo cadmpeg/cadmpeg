@@ -328,3 +328,116 @@ fn an_angle_between_two_lines_holds_for_either_supplement() {
         );
     }
 }
+
+#[test]
+fn collinear_pieces_pick_the_first_line_pair_and_charge_a_loss() {
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
+    let piece_a = line_entity(
+        "synthetic:test:id#piece-a",
+        &sketch,
+        Point2::new(0.0, 0.0),
+        Point2::new(5.0, 0.0),
+    );
+    let piece_b = line_entity(
+        "synthetic:test:id#piece-b",
+        &sketch,
+        Point2::new(10.0, 0.0),
+        Point2::new(15.0, 0.0),
+    );
+    let parallel = line_entity(
+        "synthetic:test:id#parallel",
+        &sketch,
+        Point2::new(0.0, 10.0),
+        Point2::new(10.0, 10.0),
+    );
+    let line = |id: &str, start: Point2, end: Point2| {
+        (
+            id,
+            cadmpeg_ir::design::sketch_measure::Straight::segment(
+                cadmpeg_ir::math::Vector3::new(start.u, start.v, 0.0),
+                cadmpeg_ir::math::Vector3::new(end.u, end.v, 0.0),
+            )
+            .unwrap(),
+        )
+    };
+    let first = [
+        line("piece-a", Point2::new(0.0, 0.0), Point2::new(5.0, 0.0)),
+        line("piece-b", Point2::new(10.0, 0.0), Point2::new(15.0, 0.0)),
+    ];
+    let second = [line(
+        "parallel",
+        Point2::new(0.0, 10.0),
+        Point2::new(10.0, 10.0),
+    )];
+    let distance = |a: cadmpeg_ir::design::sketch_measure::Straight,
+                    b: cadmpeg_ir::design::sketch_measure::Straight| {
+        crate::resolved_features::measure::line_distance(a, b)
+            .is_some_and(|measured| (measured - 10.0).abs() < 1.0e-6)
+    };
+    assert_eq!(
+        super::only_line_match(&first, &second, distance),
+        Some((["piece-a", "parallel"], true))
+    );
+    let m1 = marker("m1", 0, 0, SketchInputKind::LineOrCircle, None);
+    let m2 = marker("m2", 1, 1, SketchInputKind::LineOrCircle, None);
+    let mut relation = dynamic_relation(FeatureInputRelationFamily::LineLineDistance, [1, 2]);
+    relation.operands[0].entity_ref = Some("m1".into());
+    relation.operands[1].entity_ref = Some("m2".into());
+    let mut loci = HashMap::new();
+    loci.insert(
+        "m1".into(),
+        vec![
+            SketchLocus::entity(piece_a.id().clone()),
+            SketchLocus::entity(piece_b.id().clone()),
+        ],
+    );
+    loci.insert(
+        "m2".into(),
+        vec![SketchLocus::entity(parallel.id().clone())],
+    );
+    let markers = [m1, m2];
+    let markers_by_id = markers.iter().map(|m| (m.id(), m)).collect();
+    let parameter = length_parameter(10.0);
+    let mut losses = Vec::new();
+    let found = super::typed_relation_definition_with_profile_axis(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &relation,
+        Some(&parameter),
+        super::SketchRelationEntities {
+            sketch: &sketch,
+            sketch_entities: &[piece_a, piece_b, parallel],
+        },
+        &markers_by_id,
+        &MarkerLoci::new(loci, &markers_by_id),
+        None,
+        &mut losses,
+    )
+    .unwrap();
+    assert!(matches!(
+        found,
+        Some(SketchConstraintDefinitionInput::Distance { .. })
+    ));
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::SldprtLossCode::SketchSecondReading.kind()),
+        "{losses:?}"
+    );
+}
+
+#[test]
+fn ambiguous_point_pairs_still_stay_refused() {
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
+    let entities = [
+        point_entity("synthetic:test:id#p0", &sketch, Point2::new(0.0, 0.0)),
+        point_entity("synthetic:test:id#p1", &sketch, Point2::new(10.0, 0.0)),
+        point_entity("synthetic:test:id#p2", &sketch, Point2::new(0.0, 10.0)),
+        point_entity("synthetic:test:id#p3", &sketch, Point2::new(10.0, 10.0)),
+    ];
+    let relation = dynamic_relation(FeatureInputRelationFamily::PointPointDistance, [1, 2]);
+    let parameter = length_parameter(10.0);
+    assert_eq!(
+        unmarked_definition(&relation, &parameter, &sketch, &entities),
+        None
+    );
+}
