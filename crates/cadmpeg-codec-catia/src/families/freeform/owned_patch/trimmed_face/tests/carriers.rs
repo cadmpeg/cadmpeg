@@ -646,14 +646,20 @@ fn extrusion_ring_carrier_accepts_b_family_08_and_wide_18_counts() {
         directrix.push(0x05);
         directrix.extend(numbers(&[0.5, 0.0, 0.0, 1.0, 1.0, 3.0]));
         frame(&mut bytes, 0x14, &directrix);
-        // Record 3: class 0x23 identity parameter map (target/source -> 4).
-        let mut map = vec![0x82, fwd(0), fwd(0), 0x0a];
+        // Record 3: class 0x23 identity parameter map (target/source -> 5).
+        let mut map = vec![0x82, fwd(1), fwd(1), 0x0a];
         map.extend(0x0003_u16.to_le_bytes());
         // target_range=[1,3], signed=0, source_range=[1,3], scale=1, offset=0, sites=[1,3], fit=0.
         map.extend(numbers(&[1.0, 3.0, 0.0, 1.0, 3.0, 1.0, 0.0, 1.0, 3.0, 0.0]));
         frame(&mut bytes, 0x23, &map);
-        // Record 4: A-family class 0x20 owned pcurve jet (support -> 5, knots/range = [1.0, 3.0]).
-        let mut jet = vec![fwd(0), 0x15, 0x09, 0x0c];
+        // Record 4: class 0x30 base bridge (result/support -> 6, class B:0x31, bounds contain jet u=[0.5, 1.5]).
+        let mut base = vec![fwd(1), fwd(1)];
+        base.extend(numbers(&[0.0]));
+        base.extend(0_u16.to_le_bytes());
+        base.extend(numbers(&[0.0, 4.0, -2.0, 4.0]));
+        frame(&mut bytes, 0x30, &base);
+        // Record 5: A-family class 0x20 owned pcurve jet (0x05 = compact 1 and BackwardDistance(1) -> 4).
+        let mut jet = vec![0x05, 0x15, 0x09, 0x0c];
         jet.extend(numbers(&[1.0, 3.0]));
         jet.extend([0x09, 0]);
         jet.extend(numbers(&[0.5, 1.5, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0]));
@@ -664,12 +670,6 @@ fn extrusion_ring_carrier_accepts_b_family_08_and_wide_18_counts() {
         bytes.extend(u32::try_from(jet.len()).expect("jet len").to_le_bytes());
         bytes.push(5);
         bytes.extend(jet);
-        // Record 5: class 0x30 base bridge (result/support -> 6, class B:0x31, bounds contain jet u=[0.5, 1.5]).
-        let mut base = vec![fwd(0), fwd(0)];
-        base.extend(numbers(&[0.0]));
-        base.extend(0_u16.to_le_bytes());
-        base.extend(numbers(&[0.0, 4.0, -2.0, 4.0]));
-        frame(&mut bytes, 0x30, &base);
         // Record 6: class 0x28 cylinder support.
         frame(&mut bytes, 0x28, &cylinder_payload());
         // Record 7: class 0x62 ring owner with 5 refs using 0x08 or 0x18 count form.
