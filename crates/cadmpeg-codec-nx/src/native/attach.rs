@@ -77,7 +77,7 @@ use crate::container::EntryContent;
 use crate::ids::{extended_id, native_entity_key, IdScope};
 use crate::native::history::BodyWriterHistory;
 use crate::native::om::display_color::RmDisplayColorAssignment;
-use crate::native::om::ARRANGEMENTS_ENTRY;
+use crate::native::om::{ARRANGEMENTS_ENTRY, ASSET_CATALOG_ENTRY, PART_ATTRIBUTES_ENTRY};
 use crate::native::operation::{
     ArrangementRecord, Block, BlockSize, BodyOperand, ChamferRecord, Cylinder, Definition,
     DraftRecord, EdgeBlend, Extrude, ExtrudeForm, History, MirrorFeatureRecord, Operation,
@@ -220,10 +220,49 @@ pub(super) fn attach(
     let snapshot = AttachSnapshot::capture(ir, annotations, unknowns, losses);
     match attach_records(ctx, token, ir, (model, scan), annotations, unknowns, losses) {
         Ok(history) => {
-            let given_up = match model.om.arrangements_refusal {
-                Some(why) => give_up_arrangements(ctx, &scan.container, why, losses)?,
-                None => Vec::new(),
-            };
+            let mut given_up = Vec::new();
+            for (entry, kind, refusal, label) in [
+                (
+                    ARRANGEMENTS_ENTRY,
+                    "arrangements",
+                    model.om.arrangements_refusal,
+                    "arrangement",
+                ),
+                (
+                    PART_ATTRIBUTES_ENTRY,
+                    "part-attributes",
+                    model.om.part_attributes_refusal,
+                    "attributes",
+                ),
+                (
+                    ASSET_CATALOG_ENTRY,
+                    "asset-catalog",
+                    model.om.material_texture_catalog_refusal,
+                    "material texture catalog",
+                ),
+            ] {
+                if let Some(why) = refusal {
+                    let prefix = if entry == ARRANGEMENTS_ENTRY {
+                        format!("The part states no {label}: {why}.")
+                    } else {
+                        format!("The part states no {label} ({entry}): {why}.")
+                    };
+                    for e in scan.container.entries.iter().filter(|e| e.name == entry) {
+                        let Some((offset, bytes)) = e.payload_in(&scan.container.data) else {
+                            losses.push(Cause::Unreadable.note(prefix.clone()));
+                            continue;
+                        };
+                        let part = Part::at("nx", kind, offset, bytes, [ArenaClass::Design])
+                            .named(e.name.clone())
+                            .in_stream(cadmpeg_ir::stream_name!("nx:container"));
+                        given_up.push(ctx.give_up_part(
+                            crate::container::within_retained_ceiling(ctx, part, bytes.len()),
+                            Cause::Unreadable,
+                            CodecError::Malformed(prefix.clone()),
+                        )?);
+                    }
+                }
+            }
             Ok((history, given_up))
         }
         Err(error @ CodecError::ResourceLimit(_)) => Err(error),
@@ -262,33 +301,25 @@ pub(super) fn attach(
     }
 }
 
-fn give_up_arrangements(
+fn retain_unreadable_asset(
     ctx: &DecodeContext<'_>,
-    container: &crate::container::Container,
-    why: &str,
+    annotations: &mut AnnotationBuilder,
+    unknowns: &mut Vec<UnknownRecord>,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<GivenUpPart>, CodecError> {
-    let mut parts = Vec::new();
-    for entry in container
-        .entries
-        .iter()
-        .filter(|entry| entry.name == ARRANGEMENTS_ENTRY)
-    {
-        let why = format!("The part states no arrangement: {why}.");
-        let Some((offset, bytes)) = entry.payload_in(&container.data) else {
-            losses.push(Cause::Unreadable.note(why));
-            continue;
-        };
-        let part = Part::at("nx", "arrangements", offset, bytes, [ArenaClass::Design])
-            .named(entry.name.clone())
-            .in_stream(cadmpeg_ir::stream_name!("nx:container"));
-        parts.push(ctx.give_up_part(
-            crate::container::within_retained_ceiling(ctx, part, bytes.len()),
-            Cause::Unreadable,
-            CodecError::Malformed(why),
-        )?);
-    }
-    Ok(parts)
+    stream: &StreamHandle,
+    (id, note, label): (UnknownId, &str, &'static str),
+    (source_offset, bytes, message): (u64, &[u8], String),
+) -> Result<(), CodecError> {
+    annotations.note(&id, stream, source_offset, Some(note));
+    annotations.exactness(&id, Exactness::ByteExact);
+    ctx.retain_bytes(cadmpeg_core::decode::u64_from_index(bytes.len()), label)?;
+    push_native_unknown(
+        ctx,
+        unknowns,
+        UnknownRecord::retained(id, source_offset, bytes.to_vec(), Vec::new()),
+    )?;
+    losses.push(NxLossCode::ContainerNoncanonical.note(message));
+    Ok(())
 }
 
 struct GeometryArenas {
@@ -485,8 +516,13 @@ fn attach_records(
         )));
     }
     let has_object_sections = !scan.container.indexed_om_sections().is_empty();
+    let has_material_textures = scan.container.entries.iter().any(|entry| {
+        entry
+            .name
+            .starts_with(crate::native::om::material_texture::TEXTURE_PREFIX)
+    });
     let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
-    if model.is_empty() && !has_object_sections {
+    if model.is_empty() && !has_object_sections && !has_material_textures {
         return Ok(History::default());
     }
     attach_rm_appearances(
@@ -545,6 +581,8 @@ fn attach_records(
         &model.om.material_texture_assets,
         scan,
         annotations,
+        unknowns,
+        losses,
     )?;
     attach_part_attributes(
         ir,
@@ -1032,21 +1070,11 @@ fn attach_jpeg_family(
         };
         let preview = family.id(ordinal);
         if cadmpeg_core::image::JpegFrame::read(bytes).is_none() {
-            annotations.note(&preview, &stream, source_offset, Some(invalid_note));
-            annotations.exactness(&preview, Exactness::ByteExact);
-            ctx.retain_bytes(
-                cadmpeg_core::decode::u64_from_index(bytes.len()),
-                invalid_label,
+            retain_unreadable_asset(
+                ctx, annotations, unknowns, losses, &stream,
+                (preview, invalid_note, invalid_label),
+                (source_offset, bytes, format!("JPEG preview/model-view image '{}' could not be decoded and was retained as an unknown record.", entry.name)),
             )?;
-            push_native_unknown(
-                ctx,
-                unknowns,
-                UnknownRecord::retained(preview, source_offset, bytes.to_vec(), Vec::new()),
-            )?;
-            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
-                "JPEG preview/model-view image '{}' could not be decoded and was retained as an unknown record.",
-                entry.name
-            )));
             continue;
         }
         let id: AssetId = extended_id(preview.as_str(), &cadmpeg_ir::identity_key!("asset"))
@@ -1080,7 +1108,46 @@ fn attach_material_texture_assets(
     textures: &[crate::native::om::material_texture::MaterialTextureAsset],
     scan: &Scan,
     annotations: &mut AnnotationBuilder,
+    unknowns: &mut Vec<UnknownRecord>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
+    for (ordinal, entry) in scan
+        .container
+        .entries
+        .iter()
+        .filter(|entry| {
+            entry
+                .name
+                .starts_with(crate::native::om::material_texture::TEXTURE_PREFIX)
+        })
+        .enumerate()
+    {
+        let Some((source_offset, bytes)) = entry.payload_in(&scan.container.data) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "TIFF material texture '{}' has no readable payload.",
+                entry.name
+            )));
+            continue;
+        };
+        if crate::native::om::material_texture::parse_material_texture_header(&entry.name, bytes)
+            .is_some()
+        {
+            continue;
+        }
+        retain_unreadable_asset(
+            ctx, annotations, unknowns, losses, &stream,
+            (
+                IdScope::container().id(
+                    &cadmpeg_ir::identity_component!("unreadable-material-texture"),
+                    ordinal,
+                ),
+                "INVALID_MATERIAL_TEXTURE_ASSET",
+                "retain unreadable NX TIFF material texture",
+            ),
+            (source_offset, bytes, format!("TIFF material texture '{}' could not be decoded and was retained as an unknown record.", entry.name)),
+        )?;
+    }
     let mut sources = Vec::new();
     for texture in textures {
         let Some(start) = usize::try_from(texture.source_offset).ok() else {
@@ -1120,7 +1187,6 @@ fn attach_material_texture_assets(
         asset.native_ref = native_record_id(texture.id.clone());
         assets.push(asset);
     }
-    let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     for (texture, asset) in textures.iter().zip(&assets) {
         annotations.note(
             &asset.id,
@@ -1410,6 +1476,23 @@ fn attach_feature_operations(
             .or_insert_with(Vec::new)
             .push(write);
     }
+    let body_ids = super::parasolid::body_id::BodyIdIndex::new(
+        &model.parasolid.attribute_definitions,
+        &model.parasolid.entity_51_records,
+        &model.parasolid.entity_52_integer_records,
+    );
+    let bodies_by_stream_xmt =
+        cadmpeg_core::decode::unique_index(ir.geometry.bodies.iter().filter_map(|body| {
+            let stream = u32::try_from(crate::parasolid::body_stream_index(&body.id)?).ok()?;
+            let xmt = body
+                .id
+                .as_str()
+                .rsplit_once(":body#")?
+                .1
+                .parse::<u32>()
+                .ok()?;
+            Some(((stream, xmt), &body.id))
+        }));
     for record in operation_records {
         let Some(encoding) = super::parasolid::body_id::encoding(record, &body_id_labels) else {
             continue;
@@ -1418,26 +1501,13 @@ fn attach_feature_operations(
             continue;
         }
         for write in writes.get(record.id.as_str()).into_iter().flatten() {
-            let Some(matched) = super::parasolid::body_id::resolve(
-                write.frame.body_identity(),
-                encoding,
-                &model.parasolid.attribute_definitions,
-                &model.parasolid.entity_51_records,
-                &model.parasolid.entity_52_integer_records,
-            ) else {
+            let Some(matched) = body_ids.resolve(write.frame.body_identity(), encoding) else {
                 continue;
             };
-            let (prefix, prefix_len) = stream_prefix(matched.stream, true)?;
-            let bodies = ir.geometry.bodies.iter().filter(|b| {
-                let id = b.id.as_str().as_bytes();
-                id.strip_prefix(&prefix[..prefix_len])
-                    .and_then(|s| std::str::from_utf8(s).ok())
-                    .and_then(|s| s.parse::<u32>().ok())
-                    == Some(matched.body_xmt)
-            });
-            if let Some(body) = crate::om::unique_candidate(bodies) {
-                let owned = body.id.clone();
-                body_id_candidates.insert(write.id.as_str(), owned);
+            if let Some(Some(body_id)) =
+                bodies_by_stream_xmt.get(&(matched.stream, matched.body_xmt))
+            {
+                body_id_candidates.insert(write.id.as_str(), (*body_id).clone());
             }
         }
     }

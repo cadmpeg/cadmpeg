@@ -151,7 +151,13 @@ pub(crate) fn decoded_with(
                 scan,
                 std::slice::from_ref(&scope),
                 std::slice::from_ref(&group),
-                (std::slice::from_ref(&header), &[]),
+                (
+                    std::slice::from_ref(&header),
+                    &crate::design::decode::operands::face_sources::indexed_operand_headers(
+                        std::slice::from_ref(&header),
+                    ),
+                    &[],
+                ),
                 std::slice::from_ref(&recipe),
                 &mut Vec::new(),
             )
