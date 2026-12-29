@@ -7,6 +7,11 @@ use super::compact::CompactIndexAtom;
 use super::operation_record::OperationPayload;
 use super::reference_index::PayloadIndexToken;
 
+const TRAILER_22: [u8; 22] = [
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x0d,
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SingleForm {
     CountTwo(NonZeroU8),
@@ -21,33 +26,32 @@ impl SingleForm {
             _ => None,
         }
     }
-
+    fn header(self) -> (u8, u8) {
+        match self {
+            Self::CountTwo(tag) => (2, tag.get()),
+            Self::Tag28 => (3, 0x28),
+        }
+    }
     fn separator(self) -> &'static [u8] {
         match self {
             Self::CountTwo(_) => &[0x01],
             Self::Tag28 => &[0x01, 0x29, 0x01, 0x02],
         }
     }
-
-    fn suffix(self) -> &'static [u8] {
-        const COUNT_TWO_SUFFIX: [u8; 12] = [
-            0x00, 0x14, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00,
-        ];
-        const SUFFIX: [u8; 35] = [
-            0x01, 0x01, 0x07, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00, 0xff,
-            0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0d,
-        ];
+    fn suffix_parts(self) -> (&'static [u8], &'static [u8]) {
         match self {
-            Self::CountTwo(_) => &COUNT_TWO_SUFFIX,
-            Self::Tag28 => &SUFFIX,
-        }
-    }
-
-    fn header(self) -> (u8, u8) {
-        match self {
-            Self::CountTwo(tag) => (2, tag.get()),
-            Self::Tag28 => (3, 0x28),
+            Self::CountTwo(_) => (
+                &[
+                    0x00, 0x14, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00,
+                ],
+                &[],
+            ),
+            Self::Tag28 => (
+                &[
+                    0x01, 0x01, 0x07, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00,
+                ],
+                &TRAILER_22,
+            ),
         }
     }
 }
@@ -66,38 +70,29 @@ impl DoubleForm {
             _ => None,
         }
     }
-
-    fn separator(self) -> &'static [u8] {
-        const COUNT_TWO_MIDDLE: [u8; 11] = [
-            0x01, 0x01, 0x18, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0xff,
-        ];
-        const COUNT_THREE_MIDDLE: [u8; 5] = [0x01, 0x01, 0x3a, 0x01, 0x02];
-        match self {
-            Self::CountTwo => &COUNT_TWO_MIDDLE,
-            Self::CountThree => &COUNT_THREE_MIDDLE,
-        }
-    }
-
-    fn suffix(self) -> &'static [u8] {
-        const COUNT_TWO_SUFFIX: [u8; 23] = [
-            0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0d,
-        ];
-        const COUNT_THREE_SUFFIX: [u8; 34] = [
-            0x01, 0x17, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00, 0xff, 0xff,
-            0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x0d,
-        ];
-        match self {
-            Self::CountTwo => &COUNT_TWO_SUFFIX,
-            Self::CountThree => &COUNT_THREE_SUFFIX,
-        }
-    }
-
     fn count(self) -> u8 {
         match self {
             Self::CountTwo => 2,
             Self::CountThree => 3,
+        }
+    }
+    fn separator(self) -> &'static [u8] {
+        match self {
+            Self::CountTwo => &[
+                0x01, 0x01, 0x18, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0xff,
+            ],
+            Self::CountThree => &[0x01, 0x01, 0x3a, 0x01, 0x02],
+        }
+    }
+    fn suffix_parts(self) -> (&'static [u8], &'static [u8]) {
+        match self {
+            Self::CountTwo => (&[0x01], &TRAILER_22),
+            Self::CountThree => (
+                &[
+                    0x01, 0x17, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00,
+                ],
+                &TRAILER_22,
+            ),
         }
     }
 }
@@ -133,7 +128,8 @@ impl<B> DatumPlaneBranch<B> {
                 descriptor.0.raw().len()
                     + form.separator().len()
                     + object.0.raw().len()
-                    + form.suffix().len()
+                    + form.suffix_parts().0.len()
+                    + form.suffix_parts().1.len()
             }
             Self::Double {
                 form,
@@ -142,7 +138,8 @@ impl<B> DatumPlaneBranch<B> {
                 first.0.raw().len()
                     + form.separator().len()
                     + second.0.raw().len()
-                    + form.suffix().len()
+                    + form.suffix_parts().0.len()
+                    + form.suffix_parts().1.len()
             }
         };
         10 + cadmpeg_core::decode::u64_from_index(length)
@@ -272,27 +269,41 @@ pub(crate) fn datum_plane_payload_header(
     })
 }
 
+fn read_datum_plane_branch<A>(
+    record: OperationPayload<'_>,
+    separator: &[u8],
+    suffix: (&[u8], &[u8]),
+    read_first: impl FnOnce(&[u8]) -> Option<(A, usize)>,
+    build: impl FnOnce(A, PayloadIndexToken) -> DatumPlaneBranch<()>,
+) -> Option<DatumPlaneFrame<()>> {
+    let payload = record.payload();
+    let (first, first_width) = read_first(payload.get(10..)?)?;
+    let mut at = 10 + first_width;
+    (payload.get(at..at + separator.len()) == Some(separator)).then_some(())?;
+    at += separator.len();
+    let second = PayloadIndexToken::read(payload.get(at..)?)?;
+    let rest = payload.get(at + second.raw().len()..)?;
+    rest.strip_prefix(suffix.0)?.strip_prefix(suffix.1)?;
+    DatumPlaneFrame::new(
+        cadmpeg_core::decode::u64_from_index(record.payload_offset()),
+        build(first, second),
+    )
+}
+
 pub(crate) fn datum_plane_descriptor_reference_branch(
     record: OperationPayload<'_>,
 ) -> Option<DatumPlaneFrame<()>> {
     let header = datum_plane_payload_header(record)?;
     let form = SingleForm::from_header(header.declared_count, header.branch_tag)?;
-    let separator = form.separator();
-    let suffix = form.suffix();
-    let mut at = 10;
-    let descriptor = CompactIndexAtom::read(record.payload().get(at..)?)?;
-    at += descriptor.raw().len();
-    (record.payload().get(at..at + separator.len()) == Some(separator)).then_some(())?;
-    at += separator.len();
-    let object_index = PayloadIndexToken::read(record.payload().get(at..)?)?;
-    at += object_index.raw().len();
-    (record.payload().get(at..at + suffix.len()) == Some(suffix)).then_some(())?;
-    DatumPlaneFrame::new(
-        cadmpeg_core::decode::u64_from_index(record.payload_offset()),
-        DatumPlaneBranch::Single {
+    read_datum_plane_branch(
+        record,
+        form.separator(),
+        form.suffix_parts(),
+        |b| CompactIndexAtom::read(b).map(|a| (a, a.raw().len())),
+        |descriptor, object| DatumPlaneBranch::Single {
             form,
             descriptor: (descriptor, ()),
-            object: (object_index, ()),
+            object: (object, ()),
         },
     )
 }
@@ -302,21 +313,14 @@ pub(crate) fn datum_plane_double_reference_branch(
 ) -> Option<DatumPlaneFrame<()>> {
     let header = datum_plane_payload_header(record)?;
     let form = DoubleForm::from_header(header.declared_count, header.branch_tag)?;
-    let mut at = 10;
-    let first_index = PayloadIndexToken::read(record.payload().get(at..)?)?;
-    at += first_index.raw().len();
-    let middle = form.separator();
-    (record.payload().get(at..at + middle.len()) == Some(middle)).then_some(())?;
-    at += middle.len();
-    let second_index = PayloadIndexToken::read(record.payload().get(at..)?)?;
-    at += second_index.raw().len();
-    let suffix = form.suffix();
-    (record.payload().get(at..at + suffix.len()) == Some(suffix)).then_some(())?;
-    DatumPlaneFrame::new(
-        cadmpeg_core::decode::u64_from_index(record.payload_offset()),
-        DatumPlaneBranch::Double {
+    read_datum_plane_branch(
+        record,
+        form.separator(),
+        form.suffix_parts(),
+        |b| PayloadIndexToken::read(b).map(|t| (t, t.raw().len())),
+        |first, second| DatumPlaneBranch::Double {
             form,
-            objects: [(first_index, ()), (second_index, ())],
+            objects: [(first, ()), (second, ())],
         },
     )
 }
