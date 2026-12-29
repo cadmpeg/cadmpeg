@@ -15,6 +15,8 @@ use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId};
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::Sense;
 
 use super::expression;
@@ -271,16 +273,6 @@ impl<'a, 'p> Faces<'a, 'p> {
         }
     }
 
-    fn parallel(&self, left: [f64; 3], right: [f64; 3]) -> Option<cadmpeg_ir::topology::Sense> {
-        use cadmpeg_ir::math::Vector3;
-        use cadmpeg_ir::scalar::UnitVector3;
-        let left = UnitVector3::normalized(Vector3::new(left[0], left[1], left[2]))?;
-        let right = UnitVector3::normalized(Vector3::new(right[0], right[1], right[2]))?;
-        // Convert cosine bound `self.angular` to sine: `sqrt(eps * (2 - eps))`.
-        let sine = (self.angular * (2.0 - self.angular)).max(0.0).sqrt();
-        cadmpeg_ir::topology::parallel::directions(left, right, sine)
-    }
-
     fn matched(
         &self,
         sketch: &PlannedSketch<'_>,
@@ -298,12 +290,12 @@ impl<'a, 'p> Faces<'a, 'p> {
                 scale(v_axis, v * MM_PER_CM),
             ))
         };
-        let parallel = |a: [f64; 3], b: [f64; 3]| self.parallel(a, b) == Some(Sense::Forward);
+        let along = |a: [f64; 3], b: [f64; 3]| parallel(a, b, self.angular) == Some(Sense::Forward);
         let across = |a: [f64; 3], b: [f64; 3]| dot(a, b).abs() <= self.angular;
         let cap = |outward: [f64; 3], offset: f64| {
             self.one(|shape| match shape {
                 Shape::Plane { origin, normal: n } => {
-                    parallel(n, outward) && (dot(origin, normal) - offset).abs() <= self.linear
+                    along(n, outward) && (dot(origin, normal) - offset).abs() <= self.linear
                 }
                 Shape::Cylinder { .. } | Shape::Other => false,
             })
@@ -444,13 +436,21 @@ impl<'a, 'p> Faces<'a, 'p> {
                 axis,
                 radius: r,
             } => {
-                self.parallel(axis, normal).is_some()
+                parallel(axis, normal, self.angular).is_some()
                     && distance_to_axis(center, origin, axis) <= self.linear
                     && (r - radius).abs() <= self.linear
             }
             Shape::Plane { .. } | Shape::Other => false,
         })
     }
+}
+
+/// The sense of two parallel directions. `cosine` limits how far the cosine of
+/// their angle is from one.
+pub(super) fn parallel(left: [f64; 3], right: [f64; 3], cosine: f64) -> Option<Sense> {
+    let unit = |[x, y, z]: [f64; 3]| UnitVector3::normalized(Vector3::new(x, y, z));
+    let sine = (cosine * (2.0 - cosine)).max(0.0).sqrt();
+    cadmpeg_ir::topology::parallel::directions(unit(left)?, unit(right)?, sine)
 }
 
 pub(super) fn one_face_each(named: &[&FaceId], stored: usize) -> bool {
