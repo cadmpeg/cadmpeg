@@ -272,6 +272,7 @@ fn summary_information_status(
 struct StorageProperties {
     external_references: Vec<ExternalReference>,
     document_name: Option<String>,
+    document_name_ambiguous: bool,
 }
 
 enum StorageProperty {
@@ -323,6 +324,7 @@ fn storage_properties_in_segments(data: &[u8], segments: &[FinjplSegment]) -> St
     StorageProperties {
         external_references,
         document_name,
+        document_name_ambiguous: identities.len() > 1,
     }
 }
 
@@ -817,6 +819,7 @@ pub(crate) struct Census {
 pub(crate) enum ScanNote {
     PreviewUnreadable,
     SummaryAmbiguous,
+    DocumentNameAmbiguous,
     NestedStoreBounded,
     OuterStreamAmbiguous(usize),
 }
@@ -1248,10 +1251,16 @@ const KIND_BY_CLASS: [(&str, V5DocumentKind); 8] = [
     ("CATSmaCont", V5DocumentKind::CatShape),
 ];
 
-fn kind_of(present: impl Fn(&str) -> bool) -> Option<V5DocumentKind> {
-    KIND_BY_CLASS
-        .iter()
-        .find_map(|(class, kind)| present(class).then_some(*kind))
+const DATA_KIND_ORDER: [usize; 8] = [0, 4, 5, 1, 2, 3, 6, 7];
+
+fn kind_of(
+    order: impl IntoIterator<Item = usize>,
+    present: impl Fn(&str) -> bool,
+) -> Option<V5DocumentKind> {
+    order.into_iter().find_map(|index| {
+        let (class, kind) = KIND_BY_CLASS[index];
+        present(class).then_some(kind)
+    })
 }
 
 fn catalogs_part_stream(directory: &InnerDir) -> bool {
@@ -1281,7 +1290,9 @@ fn classify_v5_with_outer<S: AsRef<str>>(
 ) -> V5DocumentKind {
     const UTF16_SURFACIC_REPS: &[u8] = b"S\0u\0r\0f\0a\0c\0i\0c\0R\0e\0p\0s\0";
 
-    if let Some(kind) = kind_of(|class| declared_classes.iter().any(|c| c.as_ref() == class)) {
+    if let Some(kind) = kind_of(0..KIND_BY_CLASS.len(), |class| {
+        declared_classes.iter().any(|c| c.as_ref() == class)
+    }) {
         return kind;
     }
 
@@ -1296,7 +1307,9 @@ fn classify_v5_with_outer<S: AsRef<str>>(
         }
         if let Some(data_stream) = stream_bytes_from_outer(data, dir, "Data") {
             let ds = data_stream.as_ref();
-            if let Some(kind) = kind_of(|class| find(ds, class.as_bytes()).is_some()) {
+            if let Some(kind) = kind_of(DATA_KIND_ORDER, |class| {
+                find(ds, class.as_bytes()).is_some()
+            }) {
                 return kind;
             }
             if find(ds, b"ASMPRODUCT").is_some()
@@ -2016,6 +2029,9 @@ pub(crate) fn scan_bytes<'a>(
     }
     if summary_ambiguous {
         scan_notes.push(ScanNote::SummaryAmbiguous);
+    }
+    if storage.document_name_ambiguous {
+        scan_notes.push(ScanNote::DocumentNameAmbiguous);
     }
     if nested_store_bounded {
         scan_notes.push(ScanNote::NestedStoreBounded);

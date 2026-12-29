@@ -38,7 +38,7 @@ pub(crate) enum Contact {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Supported {
     pub(crate) support: Target,
-    pub(crate) contact: Option<Contact>,
+    pub(crate) contact: Contact,
     pub(crate) tension: Option<ParameterId>,
 }
 

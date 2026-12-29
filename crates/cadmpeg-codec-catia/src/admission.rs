@@ -47,7 +47,10 @@ impl<'a, 'b> FamilyEntityAdmission<'a, 'b> {
         } else {
             self.ctx.charge_entities(count, operation)?;
         }
-        self.admitted += count;
+        self.admitted = self
+            .admitted
+            .checked_add(count)
+            .ok_or_else(|| CodecError::malformed("CATIA family entity count overflows u64"))?;
         Ok(())
     }
 
@@ -56,8 +59,13 @@ impl<'a, 'b> FamilyEntityAdmission<'a, 'b> {
         &mut self,
         transfer: impl FnOnce(&mut Self) -> Result<Option<T>, CodecError>,
     ) -> Result<Option<T>, CodecError> {
+        let trial_base = self
+            .trial_base
+            .unwrap_or(0)
+            .checked_add(self.admitted)
+            .ok_or_else(|| CodecError::malformed("CATIA trial entity count overflows u64"))?;
         let mut trial = Self {
-            trial_base: Some(self.trial_base.unwrap_or(0) + self.admitted),
+            trial_base: Some(trial_base),
             ..Self::new(self.ctx)
         };
         let kept = transfer(&mut trial)?;

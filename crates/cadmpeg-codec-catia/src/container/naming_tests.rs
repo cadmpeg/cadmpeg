@@ -153,8 +153,7 @@ fn multiple_document_identity_blocks_report_ambiguity() {
             .report()
             .losses
             .iter()
-            .any(|loss| loss.code.local_code().contains("document-name")
-                && loss.code.local_code().contains("ambiguous")),
+            .any(|loss| loss.code == crate::loss::CatiaLossCode::SourceDocumentNameAmbiguous.kind()),
         "{:?}",
         decoded.report().losses
     );

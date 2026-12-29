@@ -349,12 +349,12 @@ fn parse_runs(bytes: &[u8]) -> (Vec<ParsedRun>, usize) {
         let Some(spine) = point_run::display_run(bytes, range.start, face_count) else {
             continue;
         };
-        let Some(trims) = parse_trim_chain(bytes, range.start, face_count, 1) else {
+        let Some(trims) = parse_trim_chain(bytes, range.start, face_count, 1)
+            .filter(|trims| trims.len() == face_count)
+        else {
+            omitted = omitted.checked_add(face_count).unwrap_or(omitted);
             continue;
         };
-        if trims.len() != face_count {
-            continue;
-        }
         let vertex_at = vertex_table_at(bytes, range.end, &spine.vertices)
             .or_else(|| vertex_table_at(bytes, 0, &spine.vertices))
             .unwrap_or(range.end);

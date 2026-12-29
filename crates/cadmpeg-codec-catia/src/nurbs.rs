@@ -974,6 +974,17 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_b5_implicit_pcurves_ambiguous(&mut self, count: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyB5GraphAmbiguous.note_count(
+                count,
+                format!(
+                    "{count} implicit B5 pcurve(s) bind to more than one surface and were dropped."
+                ),
+            ),
+        );
+    }
+
     pub(crate) fn push_b5_population_bounded(
         &mut self,
         bounded_runs: usize,

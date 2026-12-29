@@ -178,6 +178,7 @@ pub(super) struct Open {
     pub(super) unplaced: Vec<String>,
     surface_sides: Vec<String>,
     surface_readings: Vec<String>,
+    continuity_assumed: Vec<String>,
     unread_profiles: Vec<String>,
     profile_identities: Vec<String>,
     profile_marks: Vec<String>,
@@ -186,7 +187,7 @@ pub(super) struct Open {
 }
 
 impl Open {
-    fn marks(&self) -> [usize; 18] {
+    fn marks(&self) -> [usize; 19] {
         let Self {
             unread,
             limits,
@@ -202,6 +203,7 @@ impl Open {
             unplaced,
             surface_sides,
             surface_readings,
+            continuity_assumed,
             unread_profiles,
             sheet_readings,
             profile_identities,
@@ -227,10 +229,11 @@ impl Open {
             sheet_readings.len(),
             profile_identities.len(),
             profile_marks.len(),
+            continuity_assumed.len(),
         ]
     }
 
-    fn truncate(&mut self, marks: [usize; 18]) {
+    fn truncate(&mut self, marks: [usize; 19]) {
         let Self {
             unread,
             limits,
@@ -246,6 +249,7 @@ impl Open {
             unplaced,
             surface_sides,
             surface_readings,
+            continuity_assumed,
             unread_profiles,
             sheet_readings,
             profile_identities,
@@ -270,6 +274,7 @@ impl Open {
         sheet_readings.truncate(marks[15]);
         profile_identities.truncate(marks[16]);
         profile_marks.truncate(marks[17]);
+        continuity_assumed.truncate(marks[18]);
     }
 
     /// Removes the sense charges of the records that `stated` names.
@@ -349,6 +354,11 @@ impl Open {
                 self.surface_readings,
                 CatiaLossCode::DesignSurfaceReadingAssumed,
                 "feature(s) are stated under an assumed reading of a stored mode number or of an element's role",
+            ),
+            (
+                self.continuity_assumed,
+                CatiaLossCode::DesignContinuityAssumed,
+                "feature(s) state a supported blend limit or fill boundary whose continuity is absent or unknown, read as point contact",
             ),
             (
                 self.unread_profiles,

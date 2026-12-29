@@ -599,7 +599,7 @@ fn support(target: &Target, reach: Reach<'_>) -> Result<Option<Support>, CodecEr
 fn condition(border: &Border, reach: Reach<'_>) -> Result<Option<SectionCondition>, CodecError> {
     let Some(Supported {
         support: target,
-        contact: Some(contact),
+        contact,
         tension,
     }) = &border.supported
     else {

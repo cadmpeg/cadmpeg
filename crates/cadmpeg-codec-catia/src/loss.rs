@@ -40,6 +40,8 @@ pub(crate) enum CatiaLossCode {
     SourceOuterStreamAmbiguous,
     /// Conflicting `CATPropertySets` summary records leave no governing summary.
     SourceSummaryAmbiguous,
+    /// Multiple `CATStorageProperty` identity blocks disagree on the document name.
+    SourceDocumentNameAmbiguous,
     /// A `MainDataStream` scene tree after `A3 FF` stopped at an unreadable node or limit.
     SourceSceneTreeUnread,
     /// A solid body has multiple single-shell regions and a shell lacks display triangles.
@@ -245,6 +247,8 @@ pub(crate) enum CatiaLossCode {
     DesignDatumUnplaced,
     DesignSurfaceSideAssumed,
     DesignSurfaceReadingAssumed,
+    /// A supported blend limit or fill boundary has absent or unknown continuity, read as point contact.
+    DesignContinuityAssumed,
     AttributesMaterialUntransferred,
     AttributesPmiToleranceUntransferred,
     AttributesPmiSecondaryToleranceUntransferred,
@@ -475,6 +479,7 @@ impl CatiaLossCode {
             Self::MetadataPreviewUnreadable => "metadata.preview-unreadable",
             Self::SourceOuterStreamAmbiguous => "source.outer-stream-ambiguous",
             Self::SourceSummaryAmbiguous => "source.summary-ambiguous",
+            Self::SourceDocumentNameAmbiguous => "source.document-name-ambiguous",
             Self::SourceSceneTreeUnread => "source.scene-tree-unread",
             Self::TopologyShellSideUnresolved => "topology.shell-side-unresolved",
             Self::DesignProducersBounded => "design.producers-bounded",
@@ -712,6 +717,7 @@ impl CatiaLossCode {
             Self::DesignDatumUnplaced => "design.datum-unplaced",
             Self::DesignSurfaceSideAssumed => "design.surface-side-assumed",
             Self::DesignSurfaceReadingAssumed => "design.surface-reading-assumed",
+            Self::DesignContinuityAssumed => "design.continuity-assumed",
             Self::AttributesMaterialUntransferred => "attributes.material-untransferred",
             Self::AttributesPmiToleranceUntransferred => "attributes.pmi-tolerance-untransferred",
             Self::AttributesPmiSecondaryToleranceUntransferred => {
@@ -805,6 +811,7 @@ impl CatiaLossCode {
             | Self::SourceObjectGraphScanBounded
             | Self::SourceOuterStreamAmbiguous
             | Self::SourceSummaryAmbiguous
+            | Self::SourceDocumentNameAmbiguous
             | Self::SourceSceneTreeUnread
             | Self::DesignProducersBounded
             | Self::SourceNestedStoreBounded
@@ -836,6 +843,7 @@ impl CatiaLossCode {
             | Self::DesignDatumDefinitionAssumed
             | Self::DesignSurfaceSideAssumed
             | Self::DesignSurfaceReadingAssumed
+            | Self::DesignContinuityAssumed
             | Self::HistoryLegacyInlineQuantityUnread
             | Self::GeometryRollingResultWindowInferred
             | Self::GeometryRollingTailFlagInferred
@@ -1347,6 +1355,7 @@ mod tests {
             CatiaLossCode::DesignDatumDefinitionAssumed,
             CatiaLossCode::DesignSurfaceSideAssumed,
             CatiaLossCode::DesignSurfaceReadingAssumed,
+            CatiaLossCode::DesignContinuityAssumed,
         ] {
             assert_eq!(
                 code.kind().taxonomy(),

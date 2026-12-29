@@ -830,11 +830,7 @@ fn a_fill_boundary_with_an_unknown_continuity_keeps_point_contact_support_tensio
         .expect("tension values preserved when continuity falls back to free");
     assert_eq!(tensions.len(), 3, "{op}");
     assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code.local_code().contains("continuity")),
+        has_loss(&result, CatiaLossCode::DesignContinuityAssumed, ""),
         "{:?}",
         result.report().losses
     );
@@ -882,11 +878,7 @@ fn a_blend_limit_with_an_unknown_continuity_keeps_point_contact_support_tension_
         .expect("tension values preserved when continuity falls back to free");
     assert_eq!(tensions.len(), 2, "{op}");
     assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code.local_code().contains("continuity")),
+        has_loss(&result, CatiaLossCode::DesignContinuityAssumed, ""),
         "{:?}",
         result.report().losses
     );

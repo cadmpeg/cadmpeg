@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::pole_box::EPS_HULL_ROUNDING;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -341,15 +342,25 @@ fn emit_node(file: &[u8], node: &CompactNode, hi: usize, index: usize) -> NodeEm
     let mut omitted = 0u64;
     let mut form = node.assumed;
     let mut event_index = 0;
+    let mut record_ordinal = 0usize;
     while let Some(&start) = events.get(event_index) {
-        let decoded = (event_index + 1..=events.len()).find_map(|next| {
+        let mut decoded = None;
+        for next in event_index + 1..=events.len() {
             let mut rend = events.get(next).copied().unwrap_or(hi);
             if let Some(term) = terminator(file, start, rend) {
                 rend = term;
             }
-            let triangles = decode_record(file, start, rend, width, node)?;
-            oriented(&triangles).then_some((next, triangles))
-        });
+            match decode_record(file, start, rend, width, node) {
+                None => break,
+                Some(None) => continue,
+                Some(Some(triangles)) => {
+                    if oriented(&triangles) {
+                        decoded = Some((next, triangles));
+                        break;
+                    }
+                }
+            }
+        }
         match decoded {
             Some((next, triangles)) => {
                 if !triangles.is_empty() {
@@ -359,8 +370,9 @@ fn emit_node(file: &[u8], node: &CompactNode, hi: usize, index: usize) -> NodeEm
                     {
                         form = true;
                     }
-                    groups.push((event_index, triangles));
+                    groups.push((record_ordinal, triangles));
                 }
+                record_ordinal += 1;
                 event_index = next;
             }
             None => {
@@ -490,7 +502,7 @@ fn decode_record(
     rend: usize,
     width: usize,
     node: &CompactNode,
-) -> Option<Vec<[u32; 3]>> {
+) -> Option<Option<Vec<[u32; 3]>>> {
     let (flag_at, color_record) = if file.get(start) == Some(&0x51) {
         (start, false)
     } else {
@@ -536,9 +548,15 @@ fn decode_record(
     let mut pos = kind_at.checked_add(5)?.checked_add(trailer)?;
     let mut triangles = Vec::new();
     for _ in 0..n_tris {
-        let a = read_ref(file, &mut pos, width, rend, node)?;
-        let b = read_ref(file, &mut pos, width, rend, node)?;
-        let c = read_ref(file, &mut pos, width, rend, node)?;
+        let Some(a) = read_ref(file, &mut pos, width, rend, node) else {
+            return Some(None);
+        };
+        let Some(b) = read_ref(file, &mut pos, width, rend, node) else {
+            return Some(None);
+        };
+        let Some(c) = read_ref(file, &mut pos, width, rend, node) else {
+            return Some(None);
+        };
         if a != b && b != c && a != c {
             triangles.push([a, b, c]);
         }
@@ -546,7 +564,12 @@ fn decode_record(
     for (count, fan) in [(n_strips, false), (n_fans, true)] {
         let mut lengths = Vec::new();
         for _ in 0..count {
-            lengths.push(usize::try_from(read_width(file, &mut pos, width, rend)?).ok()?);
+            let Some(length) = read_width(file, &mut pos, width, rend)
+                .and_then(|value| usize::try_from(value).ok())
+            else {
+                return Some(None);
+            };
+            lengths.push(length);
         }
         for length in lengths {
             if !(3..=MAX_PRIMITIVES).contains(&length) {
@@ -554,7 +577,10 @@ fn decode_record(
             }
             let mut refs = Vec::new();
             for _ in 0..length {
-                refs.push(read_ref(file, &mut pos, width, rend, node)?);
+                let Some(index) = read_ref(file, &mut pos, width, rend, node) else {
+                    return Some(None);
+                };
+                refs.push(index);
             }
             for (step, corners) in refs.windows(3).enumerate() {
                 let [a, b, c] = match (fan, step % 2) {
@@ -569,7 +595,7 @@ fn decode_record(
         }
     }
     let closed = pos == rend || pos.checked_add(1)? == rend;
-    closed.then_some(triangles)
+    Some(closed.then_some(triangles))
 }
 
 fn read_ref(
@@ -697,8 +723,6 @@ struct BoundedCarrier {
     prefix_high: f64,
 }
 
-const HULL_ROUNDING: f64 = 1.0e-9;
-
 struct ModelSurfaces<'a> {
     carriers: Vec<FaceCarrier<'a>>,
     unbounded: Vec<usize>,
@@ -748,7 +772,7 @@ impl<'a> ModelSurfaces<'a> {
             if let Some((mut bounds, extra)) = carrier.bounds() {
                 for [low, high] in &mut bounds {
                     let scale = low.abs().max(high.abs()).max(1.0);
-                    let pad = extra + HULL_ROUNDING * scale;
+                    let pad = extra + EPS_HULL_ROUNDING * scale;
                     *low -= pad;
                     *high += pad;
                 }
@@ -823,7 +847,7 @@ impl<'a> ModelSurfaces<'a> {
             }
         }
         let coords = [point.x, point.y, point.z];
-        let query_slack = |ax: usize| allowance + HULL_ROUNDING * coords[ax].abs().max(1.0);
+        let query_slack = |ax: usize| allowance + EPS_HULL_ROUNDING * coords[ax].abs().max(1.0);
         let axis_slack = query_slack(self.axis);
         let low_q = coords[self.axis] - axis_slack;
         let high_q = coords[self.axis] + axis_slack;

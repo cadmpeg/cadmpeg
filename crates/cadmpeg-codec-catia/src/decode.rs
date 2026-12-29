@@ -1390,95 +1390,24 @@ legacy_named_value_count = legacy.named_values,
 }
 
 fn tolerance_losses(
-    transfer: &crate::pmi::geometric_tolerance::Transfer,
+    t: &crate::pmi::geometric_tolerance::Transfer,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let mut losses = Vec::new();
-    let mut charge = |count: usize, code: CatiaLossCode, message: String| {
-        if count != 0 {
-            losses.push(code.note_count(count, message));
-        }
-    };
-    charge(
-        transfer.unresolved_identity_collisions,
-        CatiaLossCode::SourceAnnotationCollision,
-        format!(
-            "Retained {} PMI candidates with conflicting neutral identities",
-            transfer.unresolved_identity_collisions
-        ),
-    );
-    charge(
-        transfer.unresolved_candidates,
-        CatiaLossCode::AttributesPmiToleranceUntransferred,
-        format!(
-            "Retained {} untransferred source geometric tolerances",
-            transfer.unresolved_candidates
-        ),
-    );
-    charge(
-        transfer.unresolved_secondaries,
-        CatiaLossCode::AttributesPmiSecondaryToleranceUntransferred,
-        format!(
-            "Retained {} untransferred secondary geometric tolerance values",
-            transfer.unresolved_secondaries
-        ),
-    );
-    charge(
-        transfer.unresolved_magnitudes,
-        CatiaLossCode::AttributesPmiMagnitudeUnresolved,
-        format!(
-            "Retained {} unread magnitudes of transferred geometric tolerances",
-            transfer.unresolved_magnitudes
-        ),
-    );
-    charge(
-        transfer.unresolved_target_bindings,
-        CatiaLossCode::AttributesPmiTargetRosterUnresolved,
-        format!(
-            "Retained {} unresolved PMI target-roster members in source records",
-            transfer.unresolved_target_bindings
-        ),
-    );
-    charge(
-        transfer.unresolved_bindings,
-        CatiaLossCode::AttributesPmiTopologyTargetUnresolved,
-        format!(
-            "Retained {} source shape-aspect components without neutral face, edge, or plane bindings",
-            transfer.unresolved_bindings
-        ),
-    );
-    charge(
-        transfer.unresolved_datum_systems,
-        CatiaLossCode::AttributesPmiDatumSystemUnresolved,
-        format!(
-            "Retained {} unresolved PMI datum systems in source records",
-            transfer.unresolved_datum_systems
-        ),
-    );
-    charge(
-        transfer.unresolved_semantics,
-        CatiaLossCode::AttributesPmiSemanticsUnresolved,
-        format!(
-            "Retained unassigned fields for {} source geometric tolerances",
-            transfer.unresolved_semantics
-        ),
-    );
-    charge(
-        transfer.unresolved_field_keys,
-        CatiaLossCode::AttributesPmiFieldKeyUnresolved,
-        format!(
-            "Retained unbound source field keys for {} geometric tolerances",
-            transfer.unresolved_field_keys
-        ),
-    );
-    charge(
-        transfer.unresolved_composite_links,
-        CatiaLossCode::AttributesPmiCompositeLinkUntransferred,
-        format!(
-            "Retained {} composite tolerance relationships without neutral links",
-            transfer.unresolved_composite_links
-        ),
-    );
-    losses
+    [
+        (t.unresolved_identity_collisions, CatiaLossCode::SourceAnnotationCollision, "Retained {} PMI candidates with conflicting neutral identities"),
+        (t.unresolved_candidates, CatiaLossCode::AttributesPmiToleranceUntransferred, "Retained {} untransferred source geometric tolerances"),
+        (t.unresolved_secondaries, CatiaLossCode::AttributesPmiSecondaryToleranceUntransferred, "Retained {} untransferred secondary geometric tolerance values"),
+        (t.unresolved_magnitudes, CatiaLossCode::AttributesPmiMagnitudeUnresolved, "Retained {} unread magnitudes of transferred geometric tolerances"),
+        (t.unresolved_target_bindings, CatiaLossCode::AttributesPmiTargetRosterUnresolved, "Retained {} unresolved PMI target-roster members in source records"),
+        (t.unresolved_bindings, CatiaLossCode::AttributesPmiTopologyTargetUnresolved, "Retained {} source shape-aspect components without neutral face, edge, or plane bindings"),
+        (t.unresolved_datum_systems, CatiaLossCode::AttributesPmiDatumSystemUnresolved, "Retained {} unresolved PMI datum systems in source records"),
+        (t.unresolved_semantics, CatiaLossCode::AttributesPmiSemanticsUnresolved, "Retained unassigned fields for {} source geometric tolerances"),
+        (t.unresolved_field_keys, CatiaLossCode::AttributesPmiFieldKeyUnresolved, "Retained unbound source field keys for {} geometric tolerances"),
+        (t.unresolved_composite_links, CatiaLossCode::AttributesPmiCompositeLinkUntransferred, "Retained {} composite tolerance relationships without neutral links"),
+    ]
+    .into_iter()
+    .filter(|(count, _, _)| *count != 0)
+    .map(|(count, code, template)| code.note_count(count, template.replacen("{}", &count.to_string(), 1)))
+    .collect()
 }
 
 fn knowledge_losses(
@@ -1637,6 +1566,11 @@ fn decode_result(
             crate::container::ScanNote::SummaryAmbiguous => {
                 body.losses.push(CatiaLossCode::SourceSummaryAmbiguous.note(
                     "outer CATPropertySets streams store conflicting document summaries; none was kept",
+                ));
+            }
+            crate::container::ScanNote::DocumentNameAmbiguous => {
+                body.losses.push(CatiaLossCode::SourceDocumentNameAmbiguous.note(
+                    "multiple CATStorageProperty identity blocks disagree on the document name; none was kept",
                 ));
             }
             crate::container::ScanNote::NestedStoreBounded => {
