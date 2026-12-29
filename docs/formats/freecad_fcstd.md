@@ -3542,22 +3542,29 @@ presence alone does not establish that target or precedence association.
 
 ### Neutral drawing sheets, curves, and dimensions
 
-A template's `PageResult` property identifies its embedded SVG through a
-`FileIncluded` file attribute. If `PageResult` is absent, the `Template` property
-can identify the embedded SVG. External file paths do not select archive members.
-The SVG root `width` and `height` attributes give sheet size. Each attribute has
+A template's `PageResult` property, whose type is `App::PropertyFileIncluded`,
+identifies its embedded SVG through a `FileIncluded` file attribute. If
+`PageResult` is absent, the `Template` property of that type can identify the
+embedded SVG. A property of another type does not. External file paths do not
+select archive members.
+The SVG root is an `svg` element in the namespace `http://www.w3.org/2000/svg`.
+Its `width` and `height` attributes give sheet size. Each attribute has
 a positive finite decimal number and an explicit, case-sensitive unit suffix.
 Leading and trailing whitespace and whitespace before the suffix are permitted.
 The admitted suffixes and millimetre factors are `mm` = 1, `cm` = 10,
 `in` = 25.4, `pt` = 25.4/72, `pc` = 25.4/6, and `px` = 25.4/96.
-A unitless number, percentage, unknown suffix, nonpositive number, or nonfinite
-number has no neutral sheet size. `viewBox` does not supply physical dimensions.
+A root in another namespace, a unitless number, a percentage, an unknown suffix,
+a nonpositive number, or a nonfinite number has no neutral sheet size.
+`viewBox` does not supply physical dimensions.
 A `drawing.sheet-not-transferred` loss identifies an SVG carrier without an
 admitted size. `EditableTexts`, an `App::PropertyMap`, contains a counted `Map`
 of `Item` elements. Each `key` names a title-block field and each `value` gives
-its text. Neutral sheet fields retain this order and empty values; names must be
-nonblank and unique. A blank or repeated field name has a `drawing.title-block-not-transferred`
-loss, and the first field of a name stays. A sheet obtains its size through its template. A template with no admitted SVG size has
+its text. Neutral sheet fields retain this order and `value=""` as empty text; names must be
+nonblank and unique. An `Item` with no `value` attribute is omitted with a
+`drawing.title-block-not-transferred` loss that names the property and the text's name.
+A later `Item` of that name with a `value` attribute can supply the field.
+A blank or repeated field name has the same loss, and the first admitted field of a name stays.
+A sheet obtains its size through its template. A template with no admitted SVG size has
 the size its `Width` and `Height` state; where both state one and they differ, the properties are
 source settings.
 
@@ -3595,12 +3602,12 @@ neutral curve, has these changes in the view frame:
 - It is turned about its middle by `Rotate` degrees, counterclockwise.
 - It is moved by `HShift` along X and by `VShift` along Y, before the view's scale.
 - Each end moves outward by `Extend`, a length on the sheet: the view frame has
-  `Extend` over the view's scale.
+  `Extend` over the scale in force.
 - `Flip` swaps the ends of a line through two vertices (`Type` 2), and `Extend` then
   moves each end inward. A line of faces or edges does not depend on `Flip`. FreeCAD
   changes the stored `Flip` of every line when it opens and saves a document.
 
-A line with an `Extend` other than zero in a view that states no scale, and a line that its
+A line with an `Extend` other than zero where no scale is in force, and a line that its
 `Extend` leaves no length, are not transferred. Other forms emit `drawing.center-line-not-transferred`. Cosmetic vertices remain
 native and emit `drawing.cosmetic-vertex-not-transferred` per record. Geometry
 format overrides remain native and emit `drawing.geometry-format-not-transferred`
@@ -3657,8 +3664,10 @@ Template curves reuse the line, circle, and three-point arc geometry types. They
 have no hidden-line or view-source classification. Each template states
 its size; pages link to that template.
 
-The normalized SVG viewport has explicit `width` and `height` in `mm` and a
-matching `viewBox="0 0 width height"`. Coordinates are `(svg_x, height-svg_y)`.
+The normalized SVG viewport has explicit `width` and `height` with the same unit
+suffixes as the sheet size, converted to millimetres, and a
+`viewBox="0 0 width height"` in those millimetres. A view box within 1e-9 mm of
+the converted width and height is that viewport. Coordinates are `(svg_x, height-svg_y)`.
 Ordered line segments represent `rect` without corner radii, `line`, `polyline`,
 and `polygon`. A closed chain includes its last-to-first segment. `circle`
 represents a complete circle. A path contains M/m, L/l, H/h, V/v, Z/z, and
