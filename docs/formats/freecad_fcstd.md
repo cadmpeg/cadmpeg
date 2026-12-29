@@ -1580,6 +1580,16 @@ axis tolerances. The layout names the path sketch, `Spacing::Span` with `Count` 
 and `InstanceOrientation::Fixed`. Any other `PathArray` keeps its placed copies and emits
 `feature.array-layout-unstated` with the reason.
 
+When another object takes a `PathArray`'s stored `Shape` as an operand (such as a `Part::Cut`
+tool), it is not stated as a `ComponentPattern`. Instead, where `Shape` holds a
+readable compound of copies agreeing with the line-path rule above (with `Count` at least 1,
+`ExpandArray` absent or false, `Fuse` readable, and a single local `Base` link to a design
+object), it projects as a design `Pattern` feature with `WholeShape` seed (`join` from `Fuse`),
+`PatternLayout::Path`, `Spacing::Span` (`Count` bound when driven by an expression; span `0`
+when `Count` is `1`, and `length − StartOffset − EndOffset` when `Count` is at least `2`), and
+`InstanceOrientation::Fixed`, without emitting `feature.array-copies-unstated`. When any of
+those checks fails, the array continues to emit `feature.array-copies-unstated`.
+
 An array whose copies the file does not prove emits `feature.array-copies-unstated`, which names
 the reason. Its stored shape stays where it has one. The reasons are: `Fuse` or `ExpandArray` is
 true; `Base` is absent, in another document, a link, a datum, or a member of a `PartDesign::Body`;

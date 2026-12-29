@@ -530,6 +530,17 @@ pub trait EdgeAdmission {
     fn admit_entity(&mut self) -> Result<(), CodecError>;
 }
 
+/// [`EdgeAdmission`] that charges one entity to a [`DecodeContext`] under a
+/// host-supplied operation label.
+pub struct ContextEdgeAdmission<'a, 'ctx>(pub &'a DecodeContext<'ctx>, pub &'static str);
+
+impl EdgeAdmission for ContextEdgeAdmission<'_, '_> {
+    fn admit_entity(&mut self) -> Result<(), CodecError> {
+        self.0.charge_entities(1, self.1)?;
+        Ok(())
+    }
+}
+
 /// The B-rep arenas that one derived pass reads.
 #[derive(Clone, Copy)]
 pub struct BrepArenas<'a> {

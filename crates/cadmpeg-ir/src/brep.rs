@@ -804,4 +804,48 @@ impl Topology {
     pub fn child_lists(&self) -> ChildLists<'_> {
         ChildLists::of(&self.bodies, &self.regions, &self.shells, &self.faces)
     }
+
+    /// Returns whether any transferred geometric carrier is populated: points,
+    /// vertices, edges, coedges, loops, faces, subds, pcurves, or a known
+    /// solved or procedural surface or curve. Empty container records
+    /// (`bodies`, `regions`, `shells`) alone do not count.
+    #[must_use]
+    pub fn has_transferred_geometry(&self) -> bool {
+        use crate::geometry::procedural_curves::ProceduralCurveDefinition;
+        use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+
+        !self.points.is_empty()
+            || !self.vertices.is_empty()
+            || !self.edges.is_empty()
+            || !self.coedges.is_empty()
+            || !self.loops.is_empty()
+            || !self.faces.is_empty()
+            || !self.subds.is_empty()
+            || !self.pcurves.is_empty()
+            || self.surfaces.iter().any(|surface| {
+                surface
+                    .geometry
+                    .solved()
+                    .is_some_and(|solved| !matches!(solved, SolvedSurfaceGeometry::Unknown { .. }))
+            })
+            || self.curves.iter().any(|curve| {
+                curve
+                    .geometry
+                    .solved()
+                    .is_some_and(|solved| !matches!(solved, SolvedCurveGeometry::Unknown { .. }))
+            })
+            || self.procedural_surfaces.iter().any(|surface| {
+                !matches!(
+                    surface.definition(),
+                    ProceduralSurfaceDefinition::Unknown { .. }
+                )
+            })
+            || self.procedural_curves.iter().any(|curve| {
+                !matches!(
+                    curve.definition(),
+                    ProceduralCurveDefinition::Unknown { .. }
+                )
+            })
+    }
 }
