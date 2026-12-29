@@ -5,7 +5,7 @@
 reader!(
     THREE_DXML,
     cadmpeg_ir::format_id!("3dxml"),
-    &["3dxml"],
+    &["3dxml", "3dxc"],
     || Box::new(cadmpeg_codec_3dxml::ThreeDxmlCodec)
 );
 #[cfg(feature = "alibre")]
@@ -15,6 +15,14 @@ reader!(
     &["ad_prt", "ad_asm", "ad_drw"],
     || Box::new(cadmpeg_codec_alibre::AlibreCodec)
 );
+#[cfg(feature = "brlcad")]
+reader!(BRLCAD, cadmpeg_ir::format_id!("brlcad"), &["g"], || {
+    Box::new(cadmpeg_codec_brlcad::BrlcadCodec)
+});
+#[cfg(feature = "c3d")]
+reader!(C3D, cadmpeg_ir::format_id!("c3d"), &["c3d"], || Box::new(
+    cadmpeg_codec_c3d::C3dCodec
+));
 #[cfg(feature = "catia")]
 reader!(
     CATIA,
@@ -33,6 +41,17 @@ reader!(
 reader!(CGR, cadmpeg_ir::format_id!("cgr"), &["cgr"], || Box::new(
     cadmpeg_codec_cgr::CgrCodec
 ));
+#[cfg(feature = "ckd")]
+reader!(CKD, cadmpeg_ir::format_id!("ckd"), &["ckd"], || Box::new(
+    cadmpeg_codec_ckd::CkdCodec
+));
+#[cfg(feature = "cocreate")]
+reader!(
+    COCREATE,
+    cadmpeg_ir::format_id!("cocreate"),
+    &["pkg", "bdl", "sdpc", "sdac"],
+    || Box::new(cadmpeg_codec_cocreate::CoCreateCodec)
+);
 #[cfg(feature = "creo")]
 reader!(
     CREO,
@@ -74,6 +93,10 @@ writable!(
     super::OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_f3d::F3dCodec)
 );
+#[cfg(feature = "fbx")]
+reader!(FBX, cadmpeg_ir::format_id!("fbx"), &["fbx"], || Box::new(
+    cadmpeg_codec_fbx::FbxCodec
+));
 #[cfg(feature = "fcstd")]
 writable!(
     FCSTD,
@@ -115,7 +138,7 @@ writable!(
 reader!(
     INVENTOR,
     cadmpeg_ir::format_id!("inventor"),
-    &["ipt", "iam"],
+    &["ipt", "iam", "idw", "ipn"],
     || Box::new(cadmpeg_codec_inventor::InventorCodec)
 );
 #[cfg(feature = "ironcad")]
@@ -129,6 +152,13 @@ reader!(
 reader!(JT, cadmpeg_ir::format_id!("jt"), &["jt"], || Box::new(
     cadmpeg_codec_jt::JtCodec
 ));
+#[cfg(feature = "kompas")]
+reader!(
+    KOMPAS,
+    cadmpeg_ir::format_id!("kompas"),
+    &["m3d", "a3d", "cdw"],
+    || Box::new(cadmpeg_codec_kompas::KompasCodec)
+);
 #[cfg(feature = "nwd")]
 reader!(NWD, cadmpeg_ir::format_id!("nwd"), &["nwd", "nwc"], || {
     Box::new(cadmpeg_codec_nwd::NwdCodec)
@@ -236,6 +266,13 @@ reader!(
 reader!(SVG, cadmpeg_ir::format_id!("svg"), &["svg"], || Box::new(
     cadmpeg_codec_svg::SvgCodec
 ));
+#[cfg(feature = "topsolid")]
+reader!(
+    TOPSOLID,
+    cadmpeg_ir::format_id!("topsolid"),
+    &["topprt", "topasm", "top"],
+    || Box::new(cadmpeg_codec_topsolid::TopSolidCodec)
+);
 #[cfg(feature = "u3d")]
 reader!(U3D, cadmpeg_ir::format_id!("u3d"), &["u3d", "pdf"], || {
     Box::new(cadmpeg_codec_u3d::U3dCodec)
@@ -282,12 +319,20 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &ALIBRE,
     #[cfg(feature = "brep")]
     &super::BREP,
+    #[cfg(feature = "brlcad")]
+    &BRLCAD,
+    #[cfg(feature = "c3d")]
+    &C3D,
     #[cfg(feature = "catia")]
     &CATIA,
     #[cfg(feature = "catiav4")]
     &CATIAV4,
     #[cfg(feature = "cgr")]
     &CGR,
+    #[cfg(feature = "ckd")]
+    &CKD,
+    #[cfg(feature = "cocreate")]
+    &COCREATE,
     #[cfg(feature = "creo")]
     &CREO,
     #[cfg(feature = "dgn")]
@@ -302,6 +347,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &EDRAWINGS,
     #[cfg(feature = "f3d")]
     &F3D,
+    #[cfg(feature = "fbx")]
+    &FBX,
     #[cfg(feature = "fcstd")]
     &FCSTD,
     #[cfg(feature = "idf")]
@@ -318,6 +365,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &IRONCAD,
     #[cfg(feature = "jt")]
     &JT,
+    #[cfg(feature = "kompas")]
+    &KOMPAS,
     #[cfg(feature = "nwd")]
     &NWD,
     #[cfg(feature = "nx")]
@@ -360,6 +409,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &super::STEP,
     #[cfg(feature = "svg")]
     &SVG,
+    #[cfg(feature = "topsolid")]
+    &TOPSOLID,
     #[cfg(feature = "u3d")]
     &U3D,
     #[cfg(feature = "usd")]

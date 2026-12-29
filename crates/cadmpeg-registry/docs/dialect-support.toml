@@ -950,6 +950,26 @@ built: no .ipt or .iam file exists in the repository, so the profile's L1
 has no fixture"""
 
 [[support]]
+dialect = "inventor:idw"
+read = "detected"
+write = "none"
+reason = """
+content detection, CFB container inspection, RSe segment and drawing-record
+inventory, OLE summary/design-tracking metadata and referenced-model
+extraction, and explicit losses for unmodeled 2D drawing views, sheets, and
+annotations; no real .idw fixture is committed"""
+
+[[support]]
+dialect = "inventor:ipn"
+read = "detected"
+write = "none"
+reason = """
+content detection, CFB container inspection, RSe segment inventory, OLE
+summary/design-tracking metadata and referenced-model extraction, and explicit
+losses for unmodeled exploded-view tweaks, trails, and storyboard timelines; no
+real .ipn fixture is committed"""
+
+[[support]]
 dialect = "inventor:unknown"
 read = "unclassified-recovered"
 write = "none"
@@ -1632,19 +1652,31 @@ Detection returns Confidence::No and the forced codec path returns WrongFormat""
 
 [format.3dxml]
 level = 0
-scored = ["3dxml:archive", "3dxml:xml"]
+scored = ["3dxml:archive", "3dxml:authored", "3dxml:3dxc", "3dxml:xml"]
 
 [[support]]
 dialect = "3dxml:archive"
 read = "detected"
 write = "none"
-reason = "Content detection, ZIP container inspection, bounded `Manifest.xml` and root `<Model_3dxml>` header and product-structure inventory extraction, and explicit pending losses for representations, assembly structure, and materials."
+reason = "Content detection, ZIP container inspection, bounded `Manifest.xml` and root `<Model_3dxml>` header/product-structure extraction into CADIR, representation payload classification, and explicit pending/opaque losses."
+
+[[support]]
+dialect = "3dxml:authored"
+read = "detected"
+write = "none"
+reason = "Content detection, ZIP/flat inspection, authored v4.x/v5.x `Manifest.xml` and V6/3DEXPERIENCE product-structure extraction (`VPMReference`, `VPMInstance`, `VPMRepReference`, `VPMRepInstance`, `CAT3DRepReference`, `Product3D`, relative transforms), embedded `.3drep`/`.cgr`/`.CATPart`/`.CATShape`/binary authoring payload classification, and explicit typed losses for opaque authored B-rep, feature, and tessellation streams."
+
+[[support]]
+dialect = "3dxml:3dxc"
+read = "detected"
+write = "none"
+reason = "Content detection, `.3dxc` ZIP exchange package inspection, manifest/descriptor metadata and V6/3DEXPERIENCE product-structure extraction into CADIR, embedded representation payload classification (`.3drep`, `.cgr`, `.CATPart`, `.CATShape`, `.3dxml`, binary authoring streams), and explicit typed losses for opaque authored B-rep, feature, and tessellation streams."
 
 [[support]]
 dialect = "3dxml:xml"
 read = "detected"
 write = "none"
-reason = "Content detection, flat container inspection, bounded `<Model_3dxml>` header and product-structure inventory extraction, and explicit pending losses for representations, assembly structure, and materials."
+reason = "Content detection, flat container inspection, bounded `<Model_3dxml>` header and product-structure extraction into CADIR, and explicit pending losses for representations, assembly bindings, and materials."
 
 [[support]]
 dialect = "3dxml:unknown"
@@ -1652,9 +1684,10 @@ read = "refused"
 write = "none"
 refusal = "no-framing-grammar"
 reason = """
-`3dxml:unknown` means no 3DXML ZIP archive (`Manifest.xml`) or standalone
-`<Model_3dxml>` XML identity matched. Detection returns Confidence::No and the
-forced codec path returns WrongFormat"""
+`3dxml:unknown` means no 3DXML ZIP archive (`Manifest.xml`), 3DEXPERIENCE `.3dxc`
+exchange package, authored 3DXML package/document, or standalone `<Model_3dxml>`
+XML identity matched. Detection returns Confidence::No and the forced codec path
+returns WrongFormat"""
 
 # --------------------------------------------------------------------------
 # skp
@@ -2768,4 +2801,282 @@ A truncated or noncanonical `#LcUStream` or `NavisWorks` prefix that fails
 canonical detection is recovered under `nwd:unknown` with explicit
 `nwd/container.noncanonical` and `nwd/header.unreadable` losses when opened
 with forced codec selection.
+"""
+
+
+
+# --------------------------------------------------------------------------
+# fbx
+# --------------------------------------------------------------------------
+
+[format.fbx]
+level = 0
+scored = ["fbx:binary-7100", "fbx:binary-7500", "fbx:ascii"]
+
+[[support]]
+dialect = "fbx:binary-7100"
+read = "detected"
+write = "none"
+reason = "Content detection, 32-bit binary node-tree inspection and decode (primitives, uncompressed and zlib-compressed arrays), UnitScaleFactor conversion to mm, polygon mesh triangulation, Model hierarchy/transform lowering, and explicit typed fbx/* losses for unlowered domains."
+
+[[support]]
+dialect = "fbx:binary-7500"
+read = "detected"
+write = "none"
+reason = "Content detection, 64-bit binary node-tree inspection and decode (primitives, uncompressed and zlib-compressed arrays), UnitScaleFactor conversion to mm, polygon mesh triangulation, Model hierarchy/transform lowering, and explicit typed fbx/* losses for unlowered domains."
+
+[[support]]
+dialect = "fbx:ascii"
+read = "detected"
+write = "none"
+reason = "Content detection, ASCII node-tree inspection and decode (v6/v7 FBXHeaderExtension, GlobalSettings, Objects, Connections), UnitScaleFactor conversion to mm, polygon mesh triangulation, Model hierarchy/transform lowering, and explicit typed fbx/* losses for unlowered domains."
+
+[[support]]
+dialect = "fbx:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`fbx:unknown` means neither the binary Kaydara FBX header nor the FBX ASCII
+node-tree grammar matched. Detection returns Confidence::No and the decoder
+refuses the input with WrongFormat.
+"""
+
+
+
+# --------------------------------------------------------------------------
+# cocreate
+# --------------------------------------------------------------------------
+
+[format.cocreate]
+level = 0
+scored = [
+  "cocreate:pkg",
+  "cocreate:bdl",
+  "cocreate:sdpc",
+  "cocreate:sdac",
+]
+
+[[support]]
+dialect = "cocreate:pkg"
+read = "detected"
+write = "none"
+reason = "Content detection across plain, GZIP, Unix compress LZW, and ZIP envelopes, header/version/directory/hierarchy metadata extraction under WorkBudget, container summary, and explicit typed cocreate/* pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cocreate:bdl"
+read = "detected"
+write = "none"
+reason = "Content detection across plain, GZIP, Unix compress LZW, and ZIP bundle envelopes, contents manifest and multi-member inspection/metadata extraction under WorkBudget, and explicit typed cocreate/* pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cocreate:sdpc"
+read = "detected"
+write = "none"
+reason = "Content detection across plain, GZIP, Unix compress LZW, and ZIP envelopes, SolidDesigner part-content header/member metadata extraction under WorkBudget, and explicit typed cocreate/* pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cocreate:sdac"
+read = "detected"
+write = "none"
+reason = "Content detection across plain, GZIP, Unix compress LZW, and ZIP envelopes, SolidDesigner assembly-content hierarchy/transform metadata extraction under WorkBudget, and explicit typed cocreate/* pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cocreate:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`cocreate:unknown` means no PTC Creo Elements/Direct (CoCreate / SolidDesigner)
+package, bundle, SDPC, or SDAC framing identity matched. Detection returns
+Confidence::No (or Confidence::Low for markerless ZIP prefixes and No on
+whole-input detection) and the decoder refuses the input with WrongFormat.
+"""
+
+
+
+# --------------------------------------------------------------------------
+# brlcad
+# --------------------------------------------------------------------------
+
+[format.brlcad]
+level = 0
+scored = [
+  "brlcad:v5",
+  "brlcad:v4",
+]
+
+[[support]]
+dialect = "brlcad:v5"
+read = "detected"
+write = "none"
+reason = "Content detection, bounded 8-byte-aligned object walking, _GLOBAL metadata/units extraction, v5 minor-type classification, ID_BOT mesh lowering (f64/f32, CW/CCW, optional surface normals), pure-union ID_COMBINATION hierarchy/matrix lowering, and typed losses for CSG primitives, non-union booleans, ID_BREP, and opaque attributes. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brlcad:v4"
+read = "detected"
+write = "none"
+reason = "Content detection, 128-byte ID_IDENT header metadata and unit extraction, bounded granule inventory scanning, and explicit pending losses for v4 body granules. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brlcad:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = "`brlcad:unknown` means neither a BRL-CAD v5 Header Object nor a BRL-CAD v4 ID_IDENT granule matched. Detection returns Confidence::No and the forced codec path returns WrongFormat."
+
+
+
+# --------------------------------------------------------------------------
+# ckd
+# --------------------------------------------------------------------------
+
+[format.ckd]
+level = 0
+scored = ["ckd:cfb", "ckd:binary"]
+
+[[support]]
+dialect = "ckd:cfb"
+read = "detected"
+write = "none"
+reason = "Content detection, OLE2 CFBF container/stream inventory, SummaryInformation and header metadata extraction, bounded embedded ACIS SAT/SAB segment probing under WorkBudget, and explicit pending losses for opaque KeyCreator entity tables, ACIS B-rep body lowering, layers/levels, layouts/drawings, and notes."
+
+[[support]]
+dialect = "ckd:binary"
+read = "detected"
+write = "none"
+reason = "Content detection, explicit KeyCreator/CADKEY binary header metadata extraction, bounded embedded ACIS SAT/SAB segment probing under WorkBudget, and explicit pending losses for opaque KeyCreator entity tables, ACIS B-rep body lowering, layers/levels, layouts/drawings, and notes."
+
+[[support]]
+dialect = "ckd:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`ckd:unknown` means no Kubotek KeyCreator / CADKEY OLE2 compound signature or
+explicit binary `.ckd` framing signature matched. Detection returns
+`Confidence::No` and the forced codec path returns `WrongFormat`.
+"""
+
+
+
+# --------------------------------------------------------------------------
+# kompas
+# --------------------------------------------------------------------------
+
+[format.kompas]
+level = 0
+scored = ["kompas:m3d-zip", "kompas:a3d-zip", "kompas:cdw-zip", "kompas:ole2"]
+
+[[support]]
+dialect = "kompas:m3d-zip"
+read = "detected"
+write = "none"
+reason = "Content detection and ZIP package disambiguation, `MetaInfo`/`MetaProductInfo` XML metadata and physical property extraction, C3D/model/preview stream classification and probing, and explicit pending losses for opaque C3D B-rep geometry, parametric feature tree, and sketches."
+
+[[support]]
+dialect = "kompas:a3d-zip"
+read = "detected"
+write = "none"
+reason = "Content detection and ZIP package disambiguation, `MetaInfo`/`MetaProductInfo` XML metadata and external assembly component reference projection into CADIR v11, C3D/model/preview stream inventory, and explicit pending losses for opaque C3D geometry, feature tree, sketches, and unresolved external components."
+
+[[support]]
+dialect = "kompas:cdw-zip"
+read = "detected"
+write = "none"
+reason = "Content detection and ZIP package disambiguation, `MetaInfo` XML metadata, sheet stub and referenced source-model projection into CADIR v11, `Graphic`/`Stamp`/preview stream inventory, and explicit pending losses for 2D drawing views, annotations, and unresolved source models."
+
+[[support]]
+dialect = "kompas:ole2"
+read = "detected"
+write = "none"
+reason = "Content detection and OLE2 CFBF cross-CAD disambiguation, `\u0005SummaryInformation` / `\u0005DocumentSummaryInformation` property set and bounded `FileHeader`/`MetaInfo` metadata and external reference extraction, C3D/model/drawing stream inventory, and explicit pending losses for opaque geometry, feature tree, sketches, and 2D drawing content."
+
+[[support]]
+dialect = "kompas:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`kompas:unknown` means neither a KOMPAS-3D v17+ ZIP package nor a legacy
+KOMPAS-3D OLE2 CFBF container matched. Detection returns Confidence::No and the
+decoder refuses the input with WrongFormat.
+"""
+
+
+# --------------------------------------------------------------------------
+# c3d
+# --------------------------------------------------------------------------
+
+[format.c3d]
+level = 0
+scored = ["c3d:binary", "c3d:ascii", "c3d:zip"]
+
+[[support]]
+dialect = "c3d:binary"
+read = "detected"
+write = "none"
+reason = "Content detection separating C3D Labs binary streams from biomechanics `.c3d`, OLE2/CFB, STEP, Parasolid, ACIS, OCCT, and ZIP containers, header/version/endianness/flag parsing, bounded `C3DS` section and RFC 1950 zlib stream inventory under WorkBudget, model metadata extraction, and explicit typed `c3d/*` losses for opaque B-rep, curves, meshes, assemblies, and attributes."
+
+[[support]]
+dialect = "c3d:ascii"
+read = "detected"
+write = "none"
+reason = "Content detection for structured C3D Labs ASCII streams, header/version/build parsing, bounded ASCII section and kernel class marker inventory under WorkBudget, model metadata extraction, and explicit typed `c3d/*` losses for opaque B-rep, curves, meshes, assemblies, and attributes."
+
+[[support]]
+dialect = "c3d:zip"
+read = "detected"
+write = "none"
+reason = "Content detection for ZIP-wrapped C3D Labs containers verifying an inner `.c3d` kernel stream while rejecting generic and foreign CAD ZIPs, bounded archive and stream inspection under WorkBudget, model metadata extraction, and explicit typed `c3d/*` losses."
+
+[[support]]
+dialect = "c3d:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`c3d:unknown` marks an input carrying a C3D header prefix (`C3D\\0`, `C3DB`,
+`c3d:`, `#C3D-`, or a ZIP wrapping one) whose encoding mode, reserved flag
+bits, or header framing is unsupported; detection returns `Confidence::No`
+and decode refuses with `UnsupportedDialect`.
+"""
+
+
+
+# --------------------------------------------------------------------------
+# topsolid
+# --------------------------------------------------------------------------
+
+[format.topsolid]
+level = 0
+scored = ["topsolid:v7-part", "topsolid:v7-asm", "topsolid:v6"]
+
+[[support]]
+dialect = "topsolid:v7-part"
+read = "detected"
+write = "none"
+reason = "Content detection, strict ZIP/stream disambiguation, archive/stream inventory, XML/header/PDM metadata extraction, bounded embedded Parasolid transmit boundary scanning under WorkBudget, and explicit pending losses for feature trees, B-rep/Parasolid body lowering, and PDM properties."
+
+[[support]]
+dialect = "topsolid:v7-asm"
+read = "detected"
+write = "none"
+reason = "Content detection, strict ZIP/stream disambiguation, archive/stream inventory, XML/header/PDM metadata extraction, bounded embedded Parasolid transmit boundary scanning under WorkBudget, and explicit pending losses for assembly constraints, feature trees, B-rep/Parasolid body lowering, and PDM properties."
+
+[[support]]
+dialect = "topsolid:v6"
+read = "detected"
+write = "none"
+reason = "Content detection, strict OLE2 CFBF and legacy binary stream disambiguation, CFB stream and OLE2 SummaryInformation metadata extraction, bounded embedded Parasolid transmit boundary scanning under WorkBudget, and explicit pending losses for opaque feature trees and B-rep/Parasolid bodies."
+
+[[support]]
+dialect = "topsolid:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`topsolid:unknown` means no TopSolid 7 ZIP/binary stream or legacy TopSolid 6
+OLE2 CFB/binary stream container matched. Detection returns Confidence::No on
+whole inputs and the decoder refuses the input with WrongFormat.
 """

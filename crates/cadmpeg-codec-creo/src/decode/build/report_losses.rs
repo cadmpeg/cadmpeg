@@ -11,15 +11,6 @@ use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 use cadmpeg_ir::SourceProvenance;
 use std::collections::BTreeSet;
 
-pub(super) fn push_report_loss(
-    losses: &mut Vec<LossNote>,
-    code: CreoLossCode,
-    message: impl std::fmt::Display,
-) {
-    let message = format!("{message}");
-    losses.push(code.note(message));
-}
-
 /// Names the active curve equations that keep their source without values.
 pub(super) fn push_unevaluated_expression_losses(losses: &mut Vec<LossNote>, scan: &ContainerScan) {
     let [mut prohibited, mut constructs, mut unsolved, mut controls, mut replaced] =
@@ -356,16 +347,11 @@ fn coverage_count(coverage: &cadmpeg_ir::report::decode::Coverage, key: &str) ->
 
 /// Names the legacy records and the triangle strips that keep their bytes without a full reading.
 pub(super) fn push_partial_record_losses(losses: &mut Vec<LossNote>, scan: &ContainerScan) {
-    use crate::legacy::{serialized_object_node_id, LegacyCode, ObjectRecord, ValueRecord};
+    use crate::legacy::{LegacyCode, ValueRecord};
     fn ids<'a, K: LegacyCode + 'a>(
         records: impl Iterator<Item = &'a ValueRecord<K>>,
     ) -> Vec<String> {
         records.map(|record| record.id().to_string()).collect()
-    }
-    fn object_ids<'a>(records: impl Iterator<Item = &'a ObjectRecord>) -> Vec<String> {
-        records
-            .map(|record| serialized_object_node_id(record.offset).to_string())
-            .collect()
     }
     if let Some(legacy) = scan.framing.layout.legacy_ascii() {
         let values = &legacy.persistence;
@@ -390,12 +376,12 @@ pub(super) fn push_partial_record_losses(losses: &mut Vec<LossNote>, scan: &Cont
                 CreoLossCode::LegacyObjectArrayIncomplete,
                 "Legacy object arrays have a direct element count that differs from their \
                  declared extents",
-                object_ids(values.incomplete_object_arrays()),
+                ids(values.incomplete_object_arrays()),
             ),
             (
                 CreoLossCode::LegacyObjectPayloadUndefined,
                 "Legacy object rows use an undefined payload form",
-                object_ids(values.unresolved_objects()),
+                ids(values.unresolved_objects()),
             ),
             (
                 CreoLossCode::LegacyStringArrayIncomplete,
@@ -424,19 +410,25 @@ pub(super) fn push_partial_record_losses(losses: &mut Vec<LossNote>, scan: &Cont
             losses.extend(code.notes_naming(text, &names));
         }
     }
-    let strips = scan
-        .primitives
-        .conflicting_triangle_strips
-        .iter()
-        .map(|offset| format!("SolidPrimdata byte {offset}"))
-        .collect::<Vec<_>>();
-    losses.extend(
-        CreoLossCode::TriangleStripRepresentationConflict.notes_naming(
+    for (code, text, offsets) in [
+        (
+            CreoLossCode::TriangleStripRepresentationConflict,
             "Primitive triangle-strip records contain complete position representations that \
              disagree",
-            &strips,
+            &scan.primitives.conflicting_triangle_strips,
         ),
-    );
+        (
+            CreoLossCode::TriangleStripUnread,
+            "Primitive triangle-strip records whose strip lengths or positions do not read",
+            &scan.primitives.unread_triangle_strips,
+        ),
+    ] {
+        let strips = offsets
+            .iter()
+            .map(|offset| format!("SolidPrimdata byte {offset}"))
+            .collect::<Vec<_>>();
+        losses.extend(code.notes_naming(text, &strips));
+    }
 }
 
 /// One give-up per legacy value row that forms no record. Rows kept with a
@@ -639,7 +631,7 @@ pub(super) fn push_brep_transfer_note(
     carrier_rejection_evidence,
     two_chart_mapping_evidence);
 
-    push_report_loss(losses, CreoLossCode::BrepTransferIncomplete, format_args!(
+    CreoLossCode::BrepTransferIncomplete.push(losses, format_args!(
         "General model B-rep transfer remains incomplete. Native face components transfer \
          when every boundary edge has solved vertex orbits, face orientation is unique, and \
          every loop is complete; a multi-loop face additionally requires strict parameter-space \
@@ -745,9 +737,8 @@ pub(super) fn push_carrier_transfer_notes(
         crate::coverage::TRANSFERRED_VISIBLE_PLANE_SURFACE_ROW_COUNT.as_str(),
     );
     if !container_only && transferred_plane_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierVisibGeomPlanes.push(
             losses,
-            CreoLossCode::CarrierVisibGeomPlanes,
             format_args!(
                 "Transferred {transferred_plane_count} model-space plane carrier(s) from admitted \
              VisibGeom plane rows."
@@ -756,9 +747,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && topology_bound_plane_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierTopologyBoundPlanes.push(
             losses,
-            CreoLossCode::CarrierTopologyBoundPlanes,
             format_args!(
                 "Transferred {topology_bound_plane_count} model-space plane carrier(s) from \
              circle, ellipse, or line boundary carriers, coplanar NURBS control nets, or \
@@ -768,9 +758,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && topology_bound_cylinder_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierTopologyBoundCylinders.push(
             losses,
-            CreoLossCode::CarrierTopologyBoundCylinders,
             format_args!(
                 "Transferred {topology_bound_cylinder_count} model-space cylinder carrier(s) from \
              coaxial equal-radius circle and parallel line boundary carriers of a native face."
@@ -779,9 +768,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && first_instance_prototype_surface_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierFirstInstancePrototypes.push(
             losses,
-            CreoLossCode::CarrierFirstInstancePrototypes,
             format_args!(
                 "Transferred {first_instance_prototype_surface_count} first-instance ND plane, \
              cylinder, cone, torus, or interpolation-spline carrier(s) from complete named \
@@ -791,9 +779,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && paired_envelope_sphere_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierPairedEnvelopeSpheres.push(
             losses,
-            CreoLossCode::CarrierPairedEnvelopeSpheres,
             format_args!(
                 "Transferred {paired_envelope_sphere_count} sphere carrier(s) from complementary \
              five-coordinate type-26 hemisphere envelopes and their shared zero-major-radius \
@@ -803,9 +790,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && positional_torus_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierPositionalTori.push(
             losses,
-            CreoLossCode::CarrierPositionalTori,
             format_args!(
                 "Transferred {positional_torus_count} exact positional torus carrier(s) from \
              complete local-system, radius, and five-coordinate envelope bodies."
@@ -814,9 +800,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && positional_cylinder_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierPositionalCylinders.push(
             losses,
-            CreoLossCode::CarrierPositionalCylinders,
             format_args!(
                 "Transferred {positional_cylinder_count} exact positional cylinder carrier(s) \
              from complete per-instance parameter bodies."
@@ -825,9 +810,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && positional_cone_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierPositionalCones.push(
             losses,
-            CreoLossCode::CarrierPositionalCones,
             format_args!(
                 "Transferred {positional_cone_count} exact positional cone carrier(s) from \
              complete local-system or planar-envelope bodies."
@@ -836,9 +820,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && positional_line_extrusion_plane_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierLineExtrusionPlanes.push(
             losses,
-            CreoLossCode::CarrierLineExtrusionPlanes,
             format_args!(
                 "Transferred {positional_line_extrusion_plane_count} unbound straight positional \
              surface-of-extrusion carrier(s) from complete sweep-direction and directrix \
@@ -848,9 +831,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && tabulated_cylinder_spline_extrusion_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierTabulatedCylinderExtrusions.push(
             losses,
-            CreoLossCode::CarrierTabulatedCylinderExtrusions,
             format_args!(
                 "Transferred {tabulated_cylinder_spline_extrusion_count} tabulated-cylinder \
              cubic spline extrusion carrier(s) from uniquely matched directrix and frame spans."
@@ -859,9 +841,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && !scan.planes.datums.is_empty() {
-        push_report_loss(
+        CreoLossCode::CarrierDatumPlanes.push(
             losses,
-            CreoLossCode::CarrierDatumPlanes,
             format_args!(
             "Transferred {} exact model-space construction datum plane carrier(s) from ActDatums; \
              these are unbounded reference planes, not model B-rep faces.",
@@ -871,9 +852,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && !scan.references.lines.is_empty() {
-        push_report_loss(
+        CreoLossCode::CarrierReferenceLines.push(
             losses,
-            CreoLossCode::CarrierReferenceLines,
             format_args!(
                 "Transferred {} finite model-space reference line carrier(s) from MdlRefInfo; \
              their byte-exact endpoints remain attached as native line records.",
@@ -883,9 +863,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && !scan.references.circles.is_empty() {
-        push_report_loss(
+        CreoLossCode::CarrierReferenceCircles.push(
             losses,
-            CreoLossCode::CarrierReferenceCircles,
             format_args!(
                 "Transferred {} circular reference carrier(s) from MdlRefInfo rows whose \
              stored center, radius, and endpoints satisfy the circle equation; \
@@ -896,9 +875,8 @@ pub(super) fn push_carrier_transfer_notes(
     }
 
     if !container_only && !scan.references.ellipses.is_empty() {
-        push_report_loss(
+        CreoLossCode::CarrierReferenceEllipses.push(
             losses,
-            CreoLossCode::CarrierReferenceEllipses,
             format_args!(
                 "Transferred {} elliptical reference carrier(s) from MdlRefInfo conic rows \
              whose frame, coefficient radii, and antipodal endpoints satisfy one \
@@ -908,11 +886,24 @@ pub(super) fn push_carrier_transfer_notes(
         );
     }
 
+    let conics_without_curve = scan
+        .references
+        .conics
+        .len()
+        .abs_diff(scan.references.ellipses.len());
+    if !container_only && conics_without_curve != 0 {
+        CreoLossCode::ReferenceConicWithoutCurve.push(
+            losses,
+            format_args!(
+                "{conics_without_curve} MdlRefInfo conic row(s) give no curve: only an ellipse              whose frame, coefficients and end points agree transfers. The rows remain native records."
+            ),
+        );
+    }
+
     let topological_point_count = coverage_count(coverage, "transferred_topological_point_count");
     if !container_only && topological_point_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierTopologicalPoints.push(
             losses,
-            CreoLossCode::CarrierTopologicalPoints,
             format_args!(
                 "Transferred {topological_point_count} exact model-space point(s) for native \
              topological vertex orbits from unique placed-carrier intersections or \
@@ -925,7 +916,7 @@ pub(super) fn push_carrier_transfer_notes(
     let native_topological_edge_count =
         coverage_count(coverage, "transferred_native_topological_edge_count");
     if !container_only && native_topological_edge_count != 0 {
-        push_report_loss(losses, CreoLossCode::CarrierTopologicalEdges, format_args!(
+        CreoLossCode::CarrierTopologicalEdges.push(losses, format_args!(
             "Transferred {native_topological_edge_count} native topological edge(s) whose endpoint vertex orbits have exact model-space points."
         ));
     }
@@ -933,9 +924,8 @@ pub(super) fn push_carrier_transfer_notes(
     let analytic_pcurve_carrier_count =
         coverage_count(coverage, "transferred_analytic_pcurve_carrier_count");
     if !container_only && analytic_pcurve_carrier_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierAnalyticPcurves.push(
             losses,
-            CreoLossCode::CarrierAnalyticPcurves,
             format_args!(
                 "Transferred {analytic_pcurve_carrier_count} exact analytic carrier(s) by \
              mapping native linear pcurves through placed planar, cylindrical, conical, \
@@ -947,9 +937,8 @@ pub(super) fn push_carrier_transfer_notes(
     let extrusion_plane_boundary_curve_count =
         coverage_count(coverage, "transferred_extrusion_plane_boundary_curve_count");
     if !container_only && extrusion_plane_boundary_curve_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierExtrusionBoundaryCurves.push(
             losses,
-            CreoLossCode::CarrierExtrusionBoundaryCurves,
             format_args!(
                 "Transferred {extrusion_plane_boundary_curve_count} exact NURBS boundary \
              carrier(s) where one tabulated-extrusion boundary lies in an adjacent plane \
@@ -963,9 +952,8 @@ pub(super) fn push_carrier_transfer_notes(
         "transferred_extrusion_plane_section_generator_curve_count",
     );
     if !container_only && extrusion_plane_section_generator_curve_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierExtrusionSectionGenerators.push(
             losses,
-            CreoLossCode::CarrierExtrusionSectionGenerators,
             format_args!(
                 "Transferred {extrusion_plane_section_generator_curve_count} exact NURBS \
              generator carrier(s) where an adjacent plane contains the sweep direction and \
@@ -979,9 +967,8 @@ pub(super) fn push_carrier_transfer_notes(
         "transferred_shared_extrusion_generator_curve_count",
     );
     if !container_only && shared_extrusion_generator_curve_count != 0 {
-        push_report_loss(
+        CreoLossCode::CarrierSharedExtrusionGenerators.push(
             losses,
-            CreoLossCode::CarrierSharedExtrusionGenerators,
             format_args!(
                 "Transferred {shared_extrusion_generator_curve_count} exact shared NURBS \
              generator carrier(s) whose two tabulated-extrusion control nets meet on the \
@@ -997,9 +984,8 @@ pub(super) fn push_carrier_transfer_notes(
         || torus_coverage.five_coordinate_envelopes != 0
         || torus_coverage.split_coordinate_envelopes != 0
     {
-        push_report_loss(
+        CreoLossCode::CarrierTorusParameterRetention.push(
             losses,
-            CreoLossCode::CarrierTorusParameterRetention,
             format_args!(
                 "Retained {} tagged type-26 radius override(s), {} prototype-minor-radius \
              replay(s), {} terminal outline extent(s), {} five-coordinate envelope(s), and \
@@ -1064,12 +1050,11 @@ pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &Con
         } else {
             CreoLossCode::SurfacePrototypeFieldRetained
         };
-        push_report_loss(losses, code, refusal);
+        code.push(losses, refusal);
     }
 
-    push_report_loss(
+    CreoLossCode::GeometryInstanceCarriersGated.push(
         losses,
-        CreoLossCode::GeometryInstanceCarriersGated,
         "Additional model-space carriers are gated by unresolved lane-specific scalar \
          prefixes, feature-local transform bindings, placement-incomplete or untagged \
          `0x26` torus/sphere variants, and the round/fillet feature evaluator. These gaps \
@@ -1077,9 +1062,8 @@ pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &Con
          vertices.",
     );
 
-    push_report_loss(
+    CreoLossCode::TopologyIncompleteComponents.push(
         losses,
-        CreoLossCode::TopologyIncompleteComponents,
         "Native curve half-edges and closed loops were decoded. Components with complete \
          solved boundaries and unique face orientations transfer as \
          body/region/shell/face/loop/coedge/edge/vertex graphs; multi-loop faces use \
@@ -1115,9 +1099,8 @@ pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &Con
     let curve_expression_transfer =
         CurveExpressionTransfer(unevaluated_curve_expression_record_count);
 
-    push_report_loss(
+    CreoLossCode::FeatureNeutralSemanticsIncomplete.push(
         losses,
-        CreoLossCode::FeatureNeutralSemanticsIncomplete,
         format_args!(
             "Named feature operations and their decoded dependency/input tables transfer as typed \
          or native design records. {curve_expression_transfer} \

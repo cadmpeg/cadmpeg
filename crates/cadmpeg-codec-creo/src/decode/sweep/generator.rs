@@ -59,8 +59,8 @@ impl CylinderPatch {
 
 pub(in crate::decode) fn chart_paths(body: &[u8]) -> Option<[[[f64; 2]; 2]; 2]> {
     let body = if body.first() == Some(&0xfc) {
-        let (count, start) = crate::psb::compact_int(body, 1);
-        (count == 2 && start > 1).then_some(())?;
+        let (count, start) = crate::psb::compact_int(body, 1)?;
+        (count == 2).then_some(())?;
         body.get(start..)?
     } else {
         body

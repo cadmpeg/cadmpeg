@@ -314,4 +314,122 @@ fn curve_streams_read_one_quarter_with_replaced_low_bytes() {
         Some((expected, 1, 4))
     );
     assert_eq!(two_chart_constant_literal(&two, 0), Some((expected, 4)));
+
+    let tenth = [0x00, 0x0c, 0x9a];
+    let expected_tenth = 0.1_f64;
+    for kind in [
+        StatefulScalarKind::CylinderRotation,
+        StatefulScalarKind::Pcurve,
+        StatefulScalarKind::LegacyTwoChart,
+    ] {
+        assert_eq!(
+            decode_stateful_scalar_run(&tenth, 0, None, &cache, kind),
+            Some((expected_tenth, 1, 3))
+        );
+        assert_eq!(
+            decode_stateful_scalar_run(&tenth[..2], 0, None, &cache, kind),
+            None
+        );
+    }
+    assert_eq!(
+        sweep::run(&tenth, 0, None, &cache),
+        Some((expected_tenth, 1, 3))
+    );
+    assert_eq!(
+        two_chart_constant_literal(&tenth, 0),
+        Some((expected_tenth, 3))
+    );
+    let tenth_tweaked = [0x01, 0x0c, 0x95, 0xf0];
+    let expected_tweaked = f64::from_bits(0x3fb9_9999_9999_95f0);
+    assert_eq!(
+        two_chart_constant_literal(&tenth_tweaked, 0),
+        Some((expected_tweaked, 4))
+    );
+    assert_eq!(
+        decode_stateful_scalar_run(&tenth_tweaked, 0, None, &cache, StatefulScalarKind::Pcurve),
+        Some((expected_tweaked, 1, 4))
+    );
+
+    let four_byte = [0xeb, 0x3f, 0xf0, 0x00, 0x00];
+    for kind in [
+        StatefulScalarKind::Pcurve,
+        StatefulScalarKind::LegacyTwoChart,
+    ] {
+        assert_eq!(
+            decode_stateful_scalar_run(&four_byte, 0, None, &cache, kind),
+            Some((1.0, 1, 5))
+        );
+        assert_eq!(
+            decode_stateful_scalar_run(&four_byte[..4], 0, None, &cache, kind),
+            None
+        );
+    }
+    assert_eq!(
+        decode_stateful_scalar_run(
+            &[0xeb, 0x7f, 0xf0, 0x00, 0x00],
+            0,
+            None,
+            &cache,
+            StatefulScalarKind::LegacyTwoChart
+        ),
+        None
+    );
+    assert_eq!(sweep::run(&four_byte, 0, None, &cache), Some((1.0, 1, 5)));
+    assert_eq!(sweep::run(&four_byte[..4], 0, None, &cache), None);
+    assert_eq!(
+        sweep::run(&[0xeb, 0x7f, 0xf0, 0x00, 0x00], 0, None, &cache),
+        None
+    );
+
+    let eighth = [0x00, 0x03, 0xb0];
+    let expected_eighth = f64::from_bits(0x3fc0_0000_0000_00b0);
+    for kind in [
+        StatefulScalarKind::CylinderRotation,
+        StatefulScalarKind::Pcurve,
+        StatefulScalarKind::LegacyTwoChart,
+    ] {
+        assert_eq!(
+            decode_stateful_scalar_run(&eighth, 0, None, &cache, kind),
+            Some((expected_eighth, 1, 3))
+        );
+        assert_eq!(
+            decode_stateful_scalar_run(&eighth[..2], 0, None, &cache, kind),
+            None
+        );
+    }
+    assert_eq!(
+        sweep::run(&eighth, 0, None, &cache),
+        Some((expected_eighth, 1, 3))
+    );
+    assert_eq!(
+        two_chart_constant_literal(&eighth, 0),
+        Some((expected_eighth, 3))
+    );
+}
+
+#[test]
+fn a_high_cache_index_stays_a_section_scalar() {
+    // `0x46` only as each image's opener, so the scan index is the loop index.
+    let mut section = Vec::new();
+    let tag = |index: u8| if index < 0x46 { index } else { index + 1 };
+    for index in 0u8..=0xe5 {
+        section.extend([0x46, tag(index), 0x10, 0x20, 0x30, 0x40, 0x50, 0x60]);
+    }
+    let cache = ScalarCache::from_section(&section);
+    let at = |index: u8| f64::from_be_bytes([0x40, tag(index), 0x10, 0x20, 0x30, 0x40, 0x50, 0x60]);
+    assert_eq!(cache.value(0xe5), Some(at(0xe5)));
+    assert_eq!(cache.value(0xc0), Some(at(0xc0)));
+    let body = [0x18, 0xe5, 0x0f];
+    for decode in [
+        decode_in_lane,
+        decode_in_row_lane,
+        decode_in_surface_row_lane,
+    ] {
+        assert_eq!(decode(&body, 0, &cache), Some((at(0xe5), 2)));
+        assert_eq!(decode(&[0x18, 0xc0], 0, &cache), Some((at(0xc0), 2)));
+        assert_eq!(decode(&[0x18, 0xe4], 0, &cache), Some((0.0, 1)));
+        assert_eq!(decode(&[0x18, 0xe6], 0, &cache), Some((0.0, 1)));
+        assert_eq!(decode(&[0x18, 0x80], 0, &cache), None);
+    }
+    assert_eq!(crate::psb::compact_int(&[0xe5, 0x0f], 0), None);
 }

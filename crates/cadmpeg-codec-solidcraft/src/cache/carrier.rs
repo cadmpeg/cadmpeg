@@ -29,6 +29,7 @@ use cadmpeg_ir::geometry::nurbs::{
     index_knots, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
 };
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
+use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -670,31 +671,29 @@ pub(super) fn analytic_pcurve(
             let eval = |t: f64| [lo[0] + t * ld[0], lo[1] + t * ld[1], lo[2] + t * ld[2]];
             Some([eval(t0), eval(0.5 * (t0 + t1)), eval(t1)])
         }
-        SolvedCurveGeometry::Nurbs(_) => {
-            let Curve::Spline { knots, points } = native_edge_curve else {
-                return None;
-            };
-            if points.len() != 2
-                || knots.len() != 4
-                || knots[0] != knots[1]
-                || knots[2] != knots[3]
-                || knots[2] <= knots[0]
+        SolvedCurveGeometry::Nurbs(_) => match native_edge_curve {
+            Curve::Spline { knots, points }
+                if points.len() == 2
+                    && knots.len() == 4
+                    && knots[0] == knots[1]
+                    && knots[2] == knots[3]
+                    && knots[2] > knots[0] =>
             {
-                return None;
+                let [k0, k1] = [knots[0], knots[2]];
+                let span = k1 - k0;
+                let [start, end] = [points[0], points[1]];
+                let eval = |param: f64| {
+                    let frac = (param - k0) / span;
+                    [
+                        start[0] + frac * (end[0] - start[0]),
+                        start[1] + frac * (end[1] - start[1]),
+                        start[2] + frac * (end[2] - start[2]),
+                    ]
+                };
+                Some([eval(t0), eval(0.5 * (t0 + t1)), eval(t1)])
             }
-            let [k0, k1] = [knots[0], knots[2]];
-            let span = k1 - k0;
-            let [start, end] = [points[0], points[1]];
-            let eval = |param: f64| {
-                let frac = (param - k0) / span;
-                [
-                    start[0] + frac * (end[0] - start[0]),
-                    start[1] + frac * (end[1] - start[1]),
-                    start[2] + frac * (end[2] - start[2]),
-                ]
-            };
-            Some([eval(t0), eval(0.5 * (t0 + t1)), eval(t1)])
-        }
+            _ => None,
+        },
         _ => None,
     };
     if let Some([p0, pm, p1]) = eval_edge {
@@ -712,49 +711,115 @@ pub(super) fn analytic_pcurve(
         }
         return linear_pcurve(Point2::new(u0, v0), Point2::new(u0, v1));
     }
-    let SolvedCurveGeometry::Circle(circle) = curve else {
-        return None;
-    };
-    let c_origin: V3 = circle.center().get().into();
-    let c_z: V3 = (*circle.frame().axis().as_raw()).into();
-    let c_x: V3 = (*circle.frame().reference().as_raw()).into();
-    let c_y = cross(c_z, c_x);
-    let c_r = circle.radius().get();
-    let axis_dot = dot(c_z, axis);
-    if axis_dot.abs() <= 1.0 - ANALYTIC_PCURVE_AXIS_EPSILON {
-        return None;
-    }
-    let sign = if axis_dot >= 0.0 { 1.0 } else { -1.0 };
-    let delta = sub(c_origin, origin);
-    let v0 = dot(delta, axis);
-    let perp = sub(delta, scale(axis, v0));
-    if norm(perp) >= ANALYTIC_PCURVE_FIT_TOLERANCE {
-        return None;
-    }
-    let expected_r = radius_at(v0);
-    if expected_r <= ANALYTIC_PCURVE_RADIAL_FLOOR
-        || (c_r - expected_r).abs() >= ANALYTIC_PCURVE_FIT_TOLERANCE
-    {
-        return None;
-    }
-    let eval_edge = |param: f64| -> V3 {
-        let (ct, st) = (param.portable_cos(), param.portable_sin());
-        [
-            c_origin[0] + c_r * (ct * c_x[0] + st * c_y[0]),
-            c_origin[1] + c_r * (ct * c_x[1] + st * c_y[1]),
-            c_origin[2] + c_r * (ct * c_x[2] + st * c_y[2]),
-        ]
-    };
-    let (u0, _) = angle_of(eval_edge(t0))?;
-    let u1 = u0 + sign * (t1 - t0);
-    for frac in [0.0, 0.25, 0.5, 0.75, 1.0] {
-        let param = t0 + frac * (t1 - t0);
-        let angle = u0 + sign * (param - t0);
-        if norm(sub(eval_surface(angle, v0), eval_edge(param))) >= ANALYTIC_PCURVE_FIT_TOLERANCE {
-            return None;
+    if let SolvedCurveGeometry::Circle(circle) = curve {
+        let c_origin: V3 = circle.center().get().into();
+        let c_z: V3 = (*circle.frame().axis().as_raw()).into();
+        let c_x: V3 = (*circle.frame().reference().as_raw()).into();
+        let c_y = cross(c_z, c_x);
+        let c_r = circle.radius().get();
+        let axis_dot = dot(c_z, axis);
+        if axis_dot.abs() > 1.0 - ANALYTIC_PCURVE_AXIS_EPSILON {
+            let sign = if axis_dot >= 0.0 { 1.0 } else { -1.0 };
+            let delta = sub(c_origin, origin);
+            let v0 = dot(delta, axis);
+            let perp = sub(delta, scale(axis, v0));
+            let expected_r = radius_at(v0);
+            if norm(perp) < ANALYTIC_PCURVE_FIT_TOLERANCE
+                && expected_r > ANALYTIC_PCURVE_RADIAL_FLOOR
+                && (c_r - expected_r).abs() < ANALYTIC_PCURVE_FIT_TOLERANCE
+            {
+                let eval_edge = |param: f64| -> V3 {
+                    let (ct, st) = (param.portable_cos(), param.portable_sin());
+                    [
+                        c_origin[0] + c_r * (ct * c_x[0] + st * c_y[0]),
+                        c_origin[1] + c_r * (ct * c_x[1] + st * c_y[1]),
+                        c_origin[2] + c_r * (ct * c_x[2] + st * c_y[2]),
+                    ]
+                };
+                let (u0, _) = angle_of(eval_edge(t0))?;
+                let u1 = u0 + sign * (t1 - t0);
+                let fits = [0.0, 0.25, 0.5, 0.75, 1.0].into_iter().all(|frac| {
+                    let param = t0 + frac * (t1 - t0);
+                    let angle = u0 + sign * (param - t0);
+                    norm(sub(eval_surface(angle, v0), eval_edge(param)))
+                        < ANALYTIC_PCURVE_FIT_TOLERANCE
+                });
+                if fits {
+                    return linear_pcurve(Point2::new(u0, v0), Point2::new(u1, v0));
+                }
+            }
         }
+        return None;
     }
-    linear_pcurve(Point2::new(u0, v0), Point2::new(u1, v0))
+    let form = RevolvedForm::of(surface)?;
+    match curve {
+        SolvedCurveGeometry::Ellipse(ellipse) => {
+            let image = form.image(curve, t0)?;
+            if image.departure.offset >= ANALYTIC_PCURVE_FIT_TOLERANCE
+                || image.departure.radius >= ANALYTIC_PCURVE_FIT_TOLERANCE
+                || image.departure.tilt >= ANALYTIC_PCURVE_FIT_TOLERANCE
+            {
+                return None;
+            }
+            let PcurveGeometry::PolarHarmonic(harmonic) = &image.pcurve else {
+                return None;
+            };
+            let rc = harmonic.radial_center().get();
+            let rcos = harmonic.radial_cos().get();
+            let rsin = harmonic.radial_sin().get();
+            let ao = harmonic.axial_origin().get();
+            let acos = harmonic.axial_cos().get();
+            let asin = harmonic.axial_sin().get();
+            let e_origin: V3 = ellipse.center().get().into();
+            let e_x: V3 = (*ellipse.frame().reference().as_raw()).into();
+            let e_y = cross((*ellipse.frame().axis().as_raw()).into(), e_x);
+            let e_a = ellipse.major_radius().get();
+            let e_b = ellipse.minor_radius().get();
+            for frac in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let param = t0 + frac * (t1 - t0);
+                let (ct, st) = (param.portable_cos(), param.portable_sin());
+                let rx = rc.u + rcos.u * ct + rsin.u * st;
+                let ry = rc.v + rcos.v * ct + rsin.v * st;
+                if rx.portable_hypot(ry) <= ANALYTIC_PCURVE_RADIAL_FLOOR {
+                    return None;
+                }
+                let u = ry.portable_atan2(rx);
+                let v = ao + acos * ct + asin * st;
+                let pt = [
+                    e_origin[0] + e_a * ct * e_x[0] + e_b * st * e_y[0],
+                    e_origin[1] + e_a * ct * e_x[1] + e_b * st * e_y[1],
+                    e_origin[2] + e_a * ct * e_x[2] + e_b * st * e_y[2],
+                ];
+                if norm(sub(eval_surface(u, v), pt)) >= ANALYTIC_PCURVE_FIT_TOLERANCE {
+                    return None;
+                }
+            }
+            Some(image.pcurve)
+        }
+        SolvedCurveGeometry::Nurbs(nurbs) => {
+            let convex = nurbs
+                .weights()
+                .is_none_or(|weights| weights.into_iter().all(|w| w.get() > 0.0));
+            if !convex {
+                return None;
+            }
+            let polar = form.spline_image(nurbs).ok()??;
+            if polar.meets_half_turn() {
+                return None;
+            }
+            for frac in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let param = t0 + frac * (t1 - t0);
+                let pt = curve_point(native_edge_curve, param)?;
+                let (u, _) = angle_of(pt)?;
+                let v = dot(sub(pt, origin), axis);
+                if norm(sub(eval_surface(u, v), pt)) >= ANALYTIC_PCURVE_FIT_TOLERANCE {
+                    return None;
+                }
+            }
+            Some(PcurveGeometry::PolarNurbs { nurbs: polar })
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn pcurve(
@@ -1106,8 +1171,35 @@ mod tests {
         assert!((p1.get().u + std::f64::consts::FRAC_PI_2).abs() < 1e-12);
         assert!((p0.get().v - 3.0).abs() < 1e-12);
 
-        // Non-coaxial ellipse on cylinder has no linear analytic pcurve and is refused.
+        // Non-coaxial ellipse lying on cylinder (major axis along the tilted
+        // meridian direction, minor axis perpendicular to cylinder axis)
+        // projects to a polar harmonic pcurve.
         let ellipse = SolvedCurveGeometry::Ellipse(
+            EllipseCurve::try_new(
+                Point3::new(0.0, 0.0, 3.0),
+                Vector3::new(
+                    0.0,
+                    std::f64::consts::FRAC_1_SQRT_2,
+                    std::f64::consts::FRAC_1_SQRT_2,
+                ),
+                Vector3::new(
+                    0.0,
+                    -std::f64::consts::FRAC_1_SQRT_2,
+                    std::f64::consts::FRAC_1_SQRT_2,
+                ),
+                5.0 * std::f64::consts::SQRT_2,
+                5.0,
+            )
+            .unwrap(),
+        );
+        assert!(matches!(
+            analytic_pcurve(&cylinder, &ellipse, [0.0, 1.0], &native_line),
+            Some(PcurveGeometry::PolarHarmonic(_))
+        ));
+
+        // Tilted ellipse whose major axis lies perpendicular to the cylinder
+        // axis protrudes outside the cylinder and is refused.
+        let bad_ellipse = SolvedCurveGeometry::Ellipse(
             EllipseCurve::try_new(
                 Point3::new(0.0, 0.0, 3.0),
                 Vector3::new(
@@ -1121,7 +1213,48 @@ mod tests {
             )
             .unwrap(),
         );
-        assert!(analytic_pcurve(&cylinder, &ellipse, [0.0, 1.0], &native_line).is_none());
+        assert!(analytic_pcurve(&cylinder, &bad_ellipse, [0.0, 1.0], &native_line).is_none());
+
+        // Rational quadratic quarter-circle arc on cylinder (not crossing -X seam)
+        // projects to an exact polar NURBS pcurve.
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let qarc = Curve::RationalSpline {
+            knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            homogeneous: vec![
+                [5.0, 0.0, 2.0, 1.0],
+                [5.0 * w, 5.0 * w, 2.0 * w, w],
+                [0.0, 5.0, 2.0, 1.0],
+            ],
+        };
+        let qarc_curve = nurbs_curve(&qarc).unwrap();
+        assert!(matches!(
+            analytic_pcurve(&cylinder, &qarc_curve, [0.0, 1.0], &qarc),
+            Some(PcurveGeometry::PolarNurbs { .. })
+        ));
+
+        // Rational quadratic arc crossing the -X half-turn seam is refused.
+        let seam_arc = Curve::RationalSpline {
+            knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            homogeneous: vec![
+                [-5.0 * w, 5.0 * w, 2.0, 1.0],
+                [-5.0 * w, 0.0, 2.0 * w, w],
+                [-5.0 * w, -5.0 * w, 2.0, 1.0],
+            ],
+        };
+        let seam_curve = nurbs_curve(&seam_arc).unwrap();
+        assert!(analytic_pcurve(&cylinder, &seam_curve, [0.0, 1.0], &seam_arc).is_none());
+
+        // Rational quadratic curve off the cylinder surface is refused.
+        let off_arc = Curve::RationalSpline {
+            knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            homogeneous: vec![
+                [6.0, 0.0, 2.0, 1.0],
+                [6.0 * w, 6.0 * w, 2.0 * w, w],
+                [0.0, 6.0, 2.0, 1.0],
+            ],
+        };
+        let off_curve = nurbs_curve(&off_arc).unwrap();
+        assert!(analytic_pcurve(&cylinder, &off_curve, [0.0, 1.0], &off_arc).is_none());
 
         // Degree-1 2-point spline ruling on a 45-degree cone.
         let cone = SolvedSurfaceGeometry::Cone(
