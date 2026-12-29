@@ -27,8 +27,6 @@ pub(crate) const LOFT_SECTION_ROLES: [DesignOperandRole; 4] = [
 pub(crate) const LOFT_RAIL_ROLES: [DesignOperandRole; 2] =
     [DesignOperandRole::ROLE_0X5, DesignOperandRole::ROLE_0X7];
 
-const EPS_PROFILE_NORMAL_PARALLEL: f64 = 1.0e-9;
-
 pub(crate) struct LoftGroups<'a> {
     pub(crate) sections: Vec<&'a DesignConstructionOperandGroup>,
     pub(crate) rails: Vec<&'a DesignConstructionOperandGroup>,
@@ -145,36 +143,10 @@ fn spatial_curve_point(
     geometry: &SpatialSketchGeometry,
     at: f64,
 ) -> Result<Option<Point3>, CodecError> {
+    if let Some(point) = geometry.conic_point(at) {
+        return Ok(Some(point));
+    }
     match geometry {
-        SpatialSketchGeometry::Arc {
-            center,
-            normal,
-            reference_direction,
-            radius,
-            ..
-        } => {
-            let reference_direction = reference_direction.as_raw();
-            let transverse = normal.as_raw().cross(*reference_direction);
-            Ok(Some(center.translated(
-                reference_direction.scale(at.cos()) + transverse.scale(at.sin()),
-                radius.get(),
-            )))
-        }
-        SpatialSketchGeometry::Ellipse {
-            center,
-            normal,
-            reference_direction,
-            radii,
-            ..
-        } => {
-            let major = *reference_direction.as_raw();
-            let minor = normal.as_raw().cross(major);
-            Ok(Some(center.translated(
-                major.scale(radii.major().get() * at.cos())
-                    + minor.scale(radii.minor().get() * at.sin()),
-                1.0,
-            )))
-        }
         SpatialSketchGeometry::Nurbs { curve } => Ok(cadmpeg_ir::eval::finite_or_refusal(
             cadmpeg_ir::eval::decode::outer_refusal(
                 cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, curve, at),
@@ -307,7 +279,8 @@ pub(in crate::design) fn closed_spatial_sketch_profiles(
                 center, normal: n, ..
             } => {
                 on_plane(center.get())
-                    && n.as_raw().cross(normal).norm() <= EPS_PROFILE_NORMAL_PARALLEL
+                    && n.as_raw().cross(normal).norm()
+                        <= crate::design::curve_offset::EPS_PARALLEL_LINE
             }
             SpatialSketchGeometry::Nurbs { curve } => curve
                 .control_points()

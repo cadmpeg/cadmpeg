@@ -1669,7 +1669,6 @@ fn store_bodyless_design(
     let inactive_outputs = std::mem::take(&mut design.inactive_outputs);
     design.store(native);
     attach_design(
-        ctx,
         scan,
         native,
         &crate::history::owners::AttachInputs {
@@ -1690,7 +1689,6 @@ fn store_bodyless_design(
 }
 
 pub(crate) fn attach_design(
-    _ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     native: &mut F3dNative,
     inputs: &crate::history::owners::AttachInputs<'_>,
@@ -2859,7 +2857,6 @@ impl<'a> F3dDecodeSession<'a> {
                     let roots_unbound = std::mem::take(&mut design.configuration_roots_unbound);
                     design.store(&mut self.native);
                     attach_design(
-                        ctx,
                         scan,
                         &mut self.native,
                         &crate::history::owners::AttachInputs {

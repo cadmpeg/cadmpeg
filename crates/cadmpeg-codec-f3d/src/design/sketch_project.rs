@@ -1163,19 +1163,12 @@ pub(crate) fn project_spatial_sketch_constraints(
                             (start.z + end.z) * 0.5,
                         ),
                         SpatialSketchGeometry::Arc {
-                            center,
-                            normal,
-                            reference_direction,
-                            radius,
                             start_angle,
                             end_angle,
-                        } => {
-                            let mid = 0.5 * (start_angle.get() + end_angle.get());
-                            let bitangent = normal.as_raw().cross(*reference_direction.as_raw());
-                            let direction = reference_direction.as_raw().scale(mid.cos())
-                                + bitangent.scale(mid.sin());
-                            center.get().translated(direction, radius.get())
-                        }
+                            ..
+                        } => curve
+                            .geometry
+                            .conic_point(0.5 * (start_angle.get() + end_angle.get()))?,
                         _ => return None,
                     };
                     if !spatial_points_close(position.get(), midpoint, linear_tolerance) {

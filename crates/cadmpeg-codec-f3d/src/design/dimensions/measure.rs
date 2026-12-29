@@ -64,16 +64,20 @@ pub(super) fn angle_matches(
     expected: f64,
     linear_tolerance: f64,
 ) -> bool {
-    use std::f64::consts::{PI, TAU};
+    struct AngleLimit(f64);
+    impl cadmpeg_ir::design::sketch_measure::Tolerance for AngleLimit {
+        fn length(&self, _: f64) -> f64 {
+            0.0
+        }
 
-    let angle = first.angle(second);
+        fn angle(&self, _: f64) -> f64 {
+            self.0
+        }
+    }
     let tolerance = angle_tolerance(first, second, expected, linear_tolerance);
-    [angle, PI - angle, PI + angle, TAU - angle]
-        .into_iter()
-        .any(|sector| {
-            let difference = (expected - sector).rem_euclid(TAU);
-            difference.min(TAU - difference) <= tolerance
-        })
+    first
+        .at_angle(second, expected, &AngleLimit(tolerance))
+        .holds()
 }
 
 /// The largest difference of the angle of two solved lines from `expected`
@@ -102,19 +106,6 @@ pub(super) struct SketchShapes<T> {
 }
 
 impl<T: Copy> SketchShapes<T> {
-    pub(super) fn from_shapes(shapes: impl Iterator<Item = (T, Shape)>) -> Self {
-        let mut points = Vec::new();
-        let mut lines = Vec::new();
-        for (item, shape) in shapes {
-            match shape {
-                Shape::Point(point) => points.push((item, point)),
-                Shape::Line(line) => lines.push((item, line)),
-                _ => {}
-            }
-        }
-        Self { points, lines }
-    }
-
     pub(super) fn lines_of_length(&self, expected: f64, linear_tolerance: f64) -> Vec<T> {
         lines_of_length(&self.lines, |measured| {
             linear_measurement_matches(measured, expected, linear_tolerance)

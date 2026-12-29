@@ -3168,12 +3168,16 @@ fn sketch_shapes<'a, E: SketchShapeEntity>(
     entities: &'a [E],
     sketch: &E::SketchId,
 ) -> measure::SketchShapes<&'a E::Id> {
-    measure::SketchShapes::from_shapes(
-        entities
-            .iter()
-            .filter(|entity| entity.sketch() == sketch)
-            .filter_map(|entity| Some((entity.id(), entity.point_or_line()?))),
-    )
+    let mut points = Vec::new();
+    let mut lines = Vec::new();
+    for entity in entities.iter().filter(|entity| entity.sketch() == sketch) {
+        match entity.point_or_line() {
+            Some(Shape::Point(point)) => points.push((entity.id(), point)),
+            Some(Shape::Line(line)) => lines.push((entity.id(), line)),
+            _ => {}
+        }
+    }
+    measure::SketchShapes { points, lines }
 }
 
 fn unique_point_line_dimension_definition(
@@ -4627,71 +4631,6 @@ fn spatial_reflection_symmetry(
     })
 }
 
-fn spatial_curve_offset(
-    source: &SpatialSketchGeometry,
-    result: &SpatialSketchGeometry,
-    linear_tolerance: f64,
-) -> Option<f64> {
-    use cadmpeg_ir::numeric::planar::segment::sweeps_share_an_angle;
-
-    const EPS_SPATIAL_OFFSET_PARALLEL: f64 = 1.0e-9;
-    const EPS_SPATIAL_OFFSET_SHARED_ANGLE: f64 = 1.0e-9;
-
-    let round = |geometry: &SpatialSketchGeometry| match geometry {
-        SpatialSketchGeometry::Circle {
-            center,
-            normal,
-            reference_direction,
-            radius,
-        } => Some((
-            center.get(),
-            *normal.as_raw(),
-            *reference_direction.as_raw(),
-            radius.get(),
-            None,
-        )),
-        SpatialSketchGeometry::Arc {
-            center,
-            normal,
-            reference_direction,
-            radius,
-            start_angle,
-            end_angle,
-        } => Some((
-            center.get(),
-            *normal.as_raw(),
-            *reference_direction.as_raw(),
-            radius.get(),
-            Some([start_angle.get(), end_angle.get()]),
-        )),
-        _ => None,
-    };
-    if let (Some(source), Some(result)) = (round(source), round(result)) {
-        let (s_center, s_normal, s_ref, s_radius, s_range) = source;
-        let (r_center, r_normal, r_ref, r_radius, r_range) = result;
-        if s_normal.cross(r_normal).norm() > EPS_SPATIAL_OFFSET_PARALLEL
-            || !spatial_points_close(s_center, r_center, linear_tolerance)
-        {
-            return None;
-        }
-        if let (Some(s_range), Some([start, end])) = (s_range, r_range) {
-            let s_y = s_normal.cross(s_ref);
-            let shift = r_ref.dot(s_y).atan2(r_ref.dot(s_ref));
-            let r_in_s = if s_normal.dot(r_normal) < 0.0 {
-                [shift - end, shift - start]
-            } else {
-                [shift + start, shift + end]
-            };
-            if !sweeps_share_an_angle(Some(s_range), Some(r_in_s), EPS_SPATIAL_OFFSET_SHARED_ANGLE)
-            {
-                return None;
-            }
-        }
-        return Some((s_radius - r_radius).abs());
-    }
-    separation(source.point_or_line()?, result.point_or_line()?)
-}
-
 fn spatial_counted_offset_dimension_definition(
     native: (
         &str,
@@ -4790,7 +4729,8 @@ fn spatial_counted_offset_dimension_definition(
                 .iter()
                 .all(|id| profile.boundary.iter().any(|use_| &use_.entity == *id))
     });
-    let normal = matching_profiles.next()?.normal;
+    let profile = matching_profiles.next()?;
+    let normal = profile.normal;
     if matching_profiles.next().is_some() {
         return None;
     }
@@ -4818,7 +4758,12 @@ fn spatial_counted_offset_dimension_definition(
         {
             return None;
         }
-        let measured = spatial_curve_offset(&source.geometry, &result.geometry, linear_tolerance)?;
+        let measured = crate::design::curve_offset::spatial_curve_offset(
+            &source.geometry,
+            &result.geometry,
+            profile,
+            linear_tolerance,
+        )?;
         if measured <= EPS_DIMENSIONS_SPATIAL_COUNTED_OFFSET_DIMENSION_DEFINITION_E9
             || !linear_measurement_matches(measured, distance, linear_tolerance)
         {
