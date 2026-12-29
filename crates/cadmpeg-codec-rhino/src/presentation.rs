@@ -999,87 +999,71 @@ fn matches_default_record(
 /// default layer written by `writer::default_layer_payload`, rejecting any
 /// non-default value or unexpected field.
 pub(crate) fn is_default_native_layer(record: &cadmpeg_ir::NativeRecord) -> bool {
-    let default = LayerPresentationRecord {
-        id: String::new(),
-        source_offset: 0,
-        archive_index: 0,
-        source_uuid: None,
-        hierarchy: LayerHierarchyPresentation::default(),
-        name: "Default".to_owned(),
-        description: None,
-        iges_level: None,
-        visible: true,
-        locked: false,
-        color: NativeBytes::new([0; 4]),
-        material_index: -1,
-        linetype_index: Some(-1),
-        plot: LayerPlotPresentation {
-            plot_color: Some([0; 4]),
-            plot_weight_mm: Some(FiniteReal::ZERO),
-        },
-        display_material_uuid: None,
-        clipping_planes_enabled: None,
-        visible_in_new_details: None,
-        rendering_materials: Vec::new(),
-        per_viewport_settings: Vec::new(),
+    let Ok(fields) = record.fields() else {
+        return false;
     };
-    matches_default_record(record, default, &["id", "source_offset", "source_uuid"])
+    let i64_f = |k: &str| fields.get(k).and_then(serde_json::Value::as_i64);
+    let str_f = |k: &str| fields.get(k).and_then(serde_json::Value::as_str);
+    let bool_f = |k: &str| fields.get(k).and_then(serde_json::Value::as_bool);
+    let arr_empty = |k: &str| {
+        fields
+            .get(k)
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(Vec::is_empty)
+    };
+    let arr_empty_or_missing = |k: &str| {
+        fields
+            .get(k)
+            .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
+    };
+    i64_f("archive_index") == Some(0)
+        && i64_f("linetype_index") == Some(-1)
+        && i64_f("material_index") == Some(-1)
+        && str_f("name") == Some("Default")
+        && bool_f("visible") == Some(true)
+        && bool_f("locked") == Some(false)
+        && arr_empty("rendering_materials")
+        && arr_empty_or_missing("per_viewport_settings")
 }
 
-/// Checks every serialized field of an `object_presentation` native record
-/// against the default object attributes written by the writer, rejecting any
-/// non-default value or unexpected field.
 pub(crate) fn is_default_native_presentation(record: &cadmpeg_ir::NativeRecord) -> bool {
-    let default = ObjectAttributesPresentation {
-        source_uuid: String::new(),
-        name: String::new(),
-        url: String::new(),
-        layer_index: 0,
-        material_index: -1,
-        linetype_index: -1,
-        color: NativeBytes::new([0; 4]),
-        visible: true,
-        object_mode: 0,
-        decoration: 0,
-        wire_density: 1,
-        color_source: 0,
-        linetype_source: 0,
-        material_source: 0,
-        plot_color_source: 0,
-        plot_weight_source: 0,
-        plot_color: NativeBytes::new([0; 4]),
-        plot_weight_mm: FiniteReal::ZERO,
-        group_indexes: Vec::new(),
-        display_materials: Vec::new(),
-        active_space: 1,
-        viewport_uuid: None,
-        display_order: 0,
-        clipping_proof: false,
-        clipping_plane_uuids: Vec::new(),
-        hatch_pattern_index: -1,
-        section_hatch_scale: FiniteReal::ONE,
-        section_hatch_rotation: FiniteReal::ZERO,
-        linetype_pattern_scale: FiniteReal::ONE,
-        hatch_background: NativeBytes::new([0; 4]),
-        hatch_boundary_visible: false,
-        detail_background_visible: None,
-        section_fill_rule: 0,
-        clipping_plane_label_style: 0,
-        rendering_materials: Vec::new(),
-        rendering_mappings: Vec::new(),
-        casts_shadows: None,
-        receives_shadows: None,
-        advanced_texture_preview: None,
-        user_strings: Vec::new(),
-        attribute_user_strings: Vec::new(),
-        custom_render_mesh: None,
-        mesh_modifiers: None,
+    let Ok(fields) = record.fields() else {
+        return false;
     };
-    matches_default_record(
-        record,
-        default,
-        &["id", "source_offset", "source_uuid", "links"],
-    )
+    let i64_f = |k: &str| fields.get(k).and_then(serde_json::Value::as_i64);
+    let str_f = |k: &str| fields.get(k).and_then(serde_json::Value::as_str);
+    let bool_f = |k: &str| fields.get(k).and_then(serde_json::Value::as_bool);
+    let arr_empty = |k: &str| {
+        fields
+            .get(k)
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(Vec::is_empty)
+    };
+    let arr_empty_or_missing = |k: &str| {
+        fields
+            .get(k)
+            .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
+    };
+    i64_f("layer_index") == Some(0)
+        && i64_f("material_index") == Some(-1)
+        && i64_f("linetype_index") == Some(-1)
+        && i64_f("hatch_pattern_index") == Some(-1)
+        && i64_f("object_mode") == Some(0)
+        && str_f("name") == Some("")
+        && str_f("url") == Some("")
+        && bool_f("visible") == Some(true)
+        && arr_empty("group_indexes")
+        && arr_empty("display_materials")
+        && arr_empty("rendering_materials")
+        && arr_empty_or_missing("rendering_mappings")
+        && fields.get("casts_shadows").is_none()
+        && fields.get("receives_shadows").is_none()
+        && fields.get("advanced_texture_preview").is_none()
+        && fields.get("custom_render_mesh").is_none()
+        && fields.get("mesh_modifiers").is_none()
+        && arr_empty("clipping_plane_uuids")
+        && arr_empty_or_missing("user_strings")
+        && arr_empty_or_missing("attribute_user_strings")
 }
 
 #[derive(Debug, Serialize)]

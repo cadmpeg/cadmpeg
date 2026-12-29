@@ -729,6 +729,7 @@ fn range_losses(
         .map(|edge| edge.id.as_str())
         .collect::<BTreeSet<_>>();
     let mut sources = std::collections::HashSet::new();
+    let _ = unjoined_origins;
     for id in written_edges.iter().copied().chain(
         split
             .iter()
@@ -736,12 +737,12 @@ fn range_losses(
             .map(|s| s.edge.as_str()),
     ) {
         sources.insert(id);
-        if let Some(origin) = unjoined_origins.get(id) {
-            sources.insert(origin.as_str());
+        for (i, _) in id.match_indices(".on-") {
+            sources.insert(&id[..i]);
         }
     }
     let edge_written = |edge: &str| sources.contains(edge);
-    for (vertex, text) in ranges.widened_texts(" mm") {
+    for (vertex, text) in ranges.widened_texts("") {
         if written_vertices.contains(vertex.as_str()) {
             losses.push(
                 RhinoLossCode::VertexToleranceWidened
@@ -758,7 +759,7 @@ fn range_losses(
         }
     }
     let off_curve = ranges
-        .off_curve_texts(" mm")
+        .off_curve_texts("")
         .filter(|(edge, _)| edge_written(edge.as_str()))
         .map(|(edge, text)| format!("edge {edge} ({text})"))
         .collect::<Vec<_>>();
@@ -2221,22 +2222,7 @@ fn omitted_native_records(namespace: &cadmpeg_ir::NativeNamespace) -> Vec<String
 }
 
 fn brep_bbox(model: &WritableModel<'_>) -> product::BBox {
-    let mut bbox = product::BBox::from_points(model.vertices.iter().map(|vertex| vertex.point));
-    for edge in &model.edges {
-        if let WritableEdgeCurve::Nurbs(nurbs) = edge.curve {
-            for point in nurbs.control_points() {
-                bbox.include_point(point.get());
-            }
-        }
-    }
-    for surface in &model.surfaces {
-        if let WritableFaceSurface::Nurbs { surface: nurbs, .. } = surface {
-            for point in nurbs.poles() {
-                bbox.include_point(point.get());
-            }
-        }
-    }
-    bbox
+    product::BBox::from_points(model.vertices.iter().map(|vertex| vertex.point))
 }
 
 fn brep_payload(
@@ -2524,7 +2510,9 @@ fn close_point(
     right: cadmpeg_ir::math::Point3,
     tolerance: f64,
 ) -> bool {
-    left.distance(right) <= tolerance
+    (left.x - right.x).abs() <= tolerance
+        && (left.y - right.y).abs() <= tolerance
+        && (left.z - right.z).abs() <= tolerance
 }
 
 fn brep_c3_curve(

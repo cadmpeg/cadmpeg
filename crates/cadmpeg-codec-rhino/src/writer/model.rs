@@ -751,7 +751,7 @@ impl<'a> WritableModel<'a> {
         }
         if layout == Layout::MultiFace && used_curves.len() != geometry.curves.len() {
             return Err(CodecError::NotImplemented(
-                "Brep requires one distinct curve per edge".into(),
+                "multi-face planar sheet requires one distinct line curve per edge".into(),
             ));
         }
         let surfaces = geometry
@@ -1210,7 +1210,7 @@ impl<'a> WritableModel<'a> {
                                 }
                                 TrimEdge::Singular(_) => true,
                             });
-                    if polygonal {
+                    if layout == Layout::MultiFace && polygonal {
                         let twice_area = cadmpeg_ir::numeric::planar::polygon_area_twice(&boundary)
                             .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get);
                         if !twice_area.is_finite() || twice_area.abs() <= tolerance * tolerance {
