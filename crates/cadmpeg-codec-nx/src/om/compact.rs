@@ -60,12 +60,9 @@ impl CompactIndexAtom {
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        super::decode_slice_wire(
-            &value,
-            raw,
-            Self::read,
-            |t| t.raw().len(),
-            |t| t.value(),
+        super::check_wire(
+            Self::read(raw),
+            |t| t.raw().len() == raw.len() && t.value() == value,
             "index raw token: invalid non-null compact encoding",
             "index/raw token: value or width mismatch",
         )
@@ -169,11 +166,9 @@ impl ExtendedCompactIndex {
     }
 
     pub(crate) fn from_wire(value: u32, raw: [u8; 2]) -> Result<Self, &'static str> {
-        super::decode_fixed_wire(
-            &value,
-            raw.as_slice(),
-            Self::read,
-            |i| i.value(),
+        super::check_wire(
+            Self::read(&raw),
+            |i| i.value() == value,
             "invalid two-byte compact index",
             "index/raw token: value mismatch",
         )
@@ -199,11 +194,9 @@ impl WrappedCompactIndex {
     }
 
     pub(crate) fn from_wire(value: u32, raw: u32) -> Result<Self, &'static str> {
-        super::decode_fixed_wire(
-            &value,
-            raw,
-            Self::read,
-            |a| a.value(),
+        super::check_wire(
+            Self::read(raw),
+            |a| a.value() == value,
             "invalid wrapped compact index",
             "index/raw word: value mismatch",
         )

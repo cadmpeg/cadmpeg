@@ -42,13 +42,12 @@ impl ReferenceIndexToken {
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        let r = |b: &[u8]| Self::read_payload(b).or_else(|| Self::read_feature(b));
-        super::decode_slice_wire(
-            &value,
-            raw,
-            r,
-            |t| t.raw().len(),
-            |t| t.value(),
+        let tok = Self::read_payload(raw)
+            .or_else(|| Self::read_feature(raw))
+            .filter(|t| t.raw().len() == raw.len());
+        super::check_wire(
+            tok,
+            |t| t.value() == value,
             "raw_object_index: invalid required reference token",
             "object_index disagrees with raw_object_index",
         )
@@ -108,12 +107,9 @@ impl FeatureReferenceToken {
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        super::decode_slice_wire(
-            &value,
-            raw,
-            Self::read,
-            |t| t.raw().len(),
-            |t| t.value(),
+        super::check_wire(
+            Self::read(raw),
+            |t| t.raw().len() == raw.len() && t.value() == value,
             "raw_object_index: invalid feature reference token",
             "object_index/raw_object_index: value or width mismatch",
         )
@@ -154,12 +150,9 @@ impl CanonicalFeatureReferenceToken {
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        super::decode_slice_wire(
-            &value,
-            raw,
-            Self::read,
-            |t| t.raw().len(),
-            |t| t.value(),
+        super::check_wire(
+            Self::read(raw),
+            |t| t.raw().len() == raw.len() && t.value() == value,
             "invalid canonical feature reference token",
             "object_index/raw_object_index: value or width mismatch",
         )
@@ -188,12 +181,9 @@ impl PayloadIndexToken {
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        super::decode_slice_wire(
-            &value,
-            raw,
-            Self::read,
-            |t| t.raw().len(),
-            |t| t.value(),
+        super::check_wire(
+            Self::read(raw),
+            |t| t.raw().len() == raw.len() && t.value() == value,
             "raw_object_index: invalid payload reference token",
             "object_index/raw_object_index: value or width mismatch",
         )

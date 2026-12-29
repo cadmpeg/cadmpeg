@@ -33,11 +33,9 @@ impl ShiftedBinary64 {
     }
 
     pub(crate) fn from_wire(value: f64, raw: [u8; 8]) -> Result<Self, &'static str> {
-        super::decode_fixed_wire(
-            &value,
-            raw,
-            |b| Self::try_from(b).ok(),
-            |a| a.value().get(),
+        super::check_wire(
+            Self::try_from(raw).ok(),
+            |a| a.value().get() == value,
             "raw_scalars must contain shifted binary64 markers",
             "scalars must match raw_scalars",
         )
@@ -92,11 +90,9 @@ impl Eq for ShiftedBinary32 {}
 
 impl ShiftedBinary32 {
     pub(crate) fn from_wire(value: f64, raw: [u8; 4]) -> Result<Self, &'static str> {
-        super::decode_fixed_wire(
-            &value,
-            raw.as_slice(),
-            Self::read,
-            |s| s.value().get(),
+        super::check_wire(
+            Self::read(&raw),
+            |s| s.value().get() == value,
             "raw_values must contain shifted binary32 atoms",
             "values must match raw_values atoms",
         )
@@ -130,12 +126,9 @@ pub(crate) enum ShiftedScalar {
 
 impl ShiftedScalar {
     pub(crate) fn from_wire(value: f64, raw: &[u8]) -> Result<Self, &'static str> {
-        super::decode_slice_wire(
-            &value,
-            raw,
-            Self::read,
-            |s| s.raw().len(),
-            |s| s.value().get(),
+        super::check_wire(
+            Self::read(raw),
+            |s| s.raw().len() == raw.len() && s.value().get() == value,
             "raw_values must contain shifted scalar atoms",
             "values must match exact raw_values atoms",
         )
@@ -220,18 +213,20 @@ impl PayloadScalarAtom {
 
     pub(crate) fn from_wire(
         value: f64,
-        enc: PayloadScalarEncoding,
+        encoding: PayloadScalarEncoding,
         raw: &[u8],
     ) -> Result<Self, &'static str> {
-        super::decode_slice_wire(
-            &(value, enc),
-            raw,
-            Self::read,
-            |a| a.raw().len(),
-            |a| (a.value().get(), a.encoding()),
-            "raw_values must contain complete scalar atoms",
-            "values must match raw_values",
-        )
+        let atom = Self::read(raw).ok_or("raw_values must contain complete scalar atoms")?;
+        if atom.raw().len() != raw.len() {
+            return Err("raw_values must contain exactly one scalar atom per entry");
+        }
+        if atom.encoding() != encoding {
+            return Err("encodings must match raw_values");
+        }
+        if atom.value().get() != value {
+            return Err("values must match raw_values");
+        }
+        Ok(atom)
     }
 }
 

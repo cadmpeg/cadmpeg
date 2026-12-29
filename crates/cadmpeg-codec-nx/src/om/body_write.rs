@@ -23,12 +23,9 @@ impl BodyWriteIndex {
         canonical.then_some(Self(token))
     }
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        super::decode_slice_wire(
-            &value,
-            raw,
-            Self::read,
-            |t| t.raw().len(),
-            |t| t.value(),
+        super::check_wire(
+            Self::read(raw),
+            |t| t.raw().len() == raw.len() && t.value() == value,
             "invalid body-write reference token",
             "body-write index/raw token: value or width mismatch",
         )

@@ -119,15 +119,14 @@ impl ColorComponent {
     }
 
     pub(crate) fn from_wire(value: f32, raw: &[u8]) -> Result<Self, &'static str> {
-        super::decode_slice_wire(
-            &value,
-            raw,
-            Self::read,
-            |c| c.raw().len(),
-            |c| c.value(),
-            "raw_components: invalid normalized color atom",
-            "rgb: differs from raw_components",
-        )
+        let component = Self::read(raw).ok_or("raw_components: invalid normalized color atom")?;
+        if component.raw().len() != raw.len() {
+            return Err("raw_components: trailing bytes after color atom");
+        }
+        if value != component.value() {
+            return Err("rgb: differs from raw_components");
+        }
+        Ok(component)
     }
 }
 

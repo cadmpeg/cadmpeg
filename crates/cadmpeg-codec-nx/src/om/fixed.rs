@@ -36,11 +36,9 @@ impl Q155 {
     }
 
     pub(crate) fn from_wire(value: f64, raw: [u8; 7]) -> Result<Self, &'static str> {
-        super::decode_fixed_wire(
-            &value,
-            raw,
-            Self::from_raw,
-            |s| s.value(),
+        super::check_wire(
+            Self::from_raw(raw),
+            |s| s.value() == value,
             "signed Q1.55 raw_values must form a valid signed atom",
             "values must match signed Q1.55 raw_values",
         )
@@ -48,22 +46,10 @@ impl Q155 {
 }
 
 pub(crate) trait Fixed7Scalar: Copy {
-    #[cfg(test)]
-    fn raw(self) -> [u8; 7];
-    #[cfg(test)]
-    fn value(self) -> f64;
     fn from_wire(value: f64, raw: [u8; 7]) -> Result<Self, &'static str>;
 }
 
 impl Fixed7Scalar for Q155 {
-    #[cfg(test)]
-    fn raw(self) -> [u8; 7] {
-        self.raw()
-    }
-    #[cfg(test)]
-    fn value(self) -> f64 {
-        self.value()
-    }
     fn from_wire(value: f64, raw: [u8; 7]) -> Result<Self, &'static str> {
         Self::from_wire(value, raw)
     }
@@ -71,6 +57,8 @@ impl Fixed7Scalar for Q155 {
 
 pub(crate) mod pair_wire {
     use super::Fixed7Scalar;
+    #[cfg(test)]
+    use super::Q155;
     use serde::{Deserialize, Deserializer};
     #[cfg(test)]
     use serde::{Serialize, Serializer};
@@ -83,13 +71,13 @@ pub(crate) mod pair_wire {
     }
 
     #[cfg(test)]
-    pub(crate) fn serialize<T: Fixed7Scalar, S: Serializer>(
-        values: &[T; 2],
+    pub(crate) fn serialize<S: Serializer>(
+        values: &[Q155; 2],
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         Wire {
-            values: values.map(T::value),
-            raw_values: values.map(T::raw).map(Into::into),
+            values: values.map(Q155::value),
+            raw_values: values.map(Q155::raw).map(Into::into),
         }
         .serialize(serializer)
     }
