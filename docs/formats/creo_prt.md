@@ -503,7 +503,7 @@ Reference identifiers use a narrower grammar in `crv_array` suffixes, DEPDB suff
 | `80..bf XX` | Canonical two-byte identifier with value at least `128`. |
 | `c0..ff`    | Invalid reference-identifier start byte.                 |
 
-`srf_array` row fields use the compact integers of the first table, and a `c0..df` head starts the packed tier of §3.
+`srf_array` row fields use the compact integers of the first table, and a `c0..df` head starts the packed tier of §3. The two value bytes of a packed `c0..df XX YY` field are raw big-endian integer bytes and may equal `e3` (the compound-close token byte).
 
 In `crv_array` positional row headers and topology suffixes, the curve and generator identifiers and the face, successor-edge, and reference-geometry fields also accept the packed tier `c0..df XX YY` for values at least `0x4000`; a packed value below `0x4000` is not a canonical identifier.
 
@@ -2141,14 +2141,19 @@ Prefixes `2c`, `4e..4f`, `52`, `54`, and `58..5a` reconstruct
 `3F <tail6> 00`; `45` reconstructs `BF <tail6> 00`.
 The fixed-width forms are `28 <tail7> → 3F <tail7>`,
 `2d <tail7> → 40 <tail7>`, `31 <tail6> → 40 <tail6> 00`,
-`41 <tail7> → 3F <tail7>`, `46 <tail7> → C0 <tail7>`, and
+`41 <tail7> → 3F <tail7>` in the shared lane (negated to `BF <tail7>` during
+tabulated-cylinder placement), `46 <tail7> → C0 <tail7>`, and
 `4a <tail6> → C0 <tail6> 00`.
 In the second-coordinate lane, prefixes `5c` and `5e..a3` use the positive DICT mapping.
 Negative prefixes `a4..a6`, `a7..b2`, and `b3..c7` add to `BF2B`, `BF2C`, and
 `BF2D`. Prefixes `c8..cf`, `d0..dc`, `dd`, and `de..df` add to `BF2D`,
 `BF2E`, `BF2F`, and `BF32`, respectively. Prefixes `2c`, `4c..4d`, `50`, and `54` reconstruct
 `3F <tail6> 00`; `45` reconstructs `BF <tail6> 00`; `28` and `41`
-reconstruct `3F <tail7>`.
+reconstruct `3F <tail7>`. During tabulated-cylinder placement, directrix point
+bodies and envelope frames apply the symmetric sign-pair table (`41 → BF`,
+`2d → 40`, and `46 → C0`), while shared surface-row scalar callers and the
+paired-short partner lookup continue reading `41 <byte1> <tail6>` with high
+byte `3F`.
 A second-coordinate `4d <tail6>`, `50 <tail6>`, or `54 <tail6>` point token
 omits IEEE byte one when the owning row's six-scalar frame contains exactly one
 `41 <byte1> <tail6>` slot with the same six-byte tail. The token then
@@ -2157,13 +2162,19 @@ unique frame partner, the token uses the `3F <tail6> 00` form.
 
 A replay-bound six-scalar frame stores two opposite corners of the directrix
 and extrusion bounds. Slots zero and three use the first directrix-coordinate
-lane, slots two and five use the second directrix-coordinate lane, and slots one
-and four store the sweep bounds. In a first-coordinate frame slot,
-`4a <tail6>` reconstructs as the positive `40 <tail6> 00` exception. When exactly two
+lane (with `41 <tail7> → BF <tail7>` and `4a <tail6> → C0 <tail6> 00` applied
+during tabulated-cylinder placement), slots two and five use the
+second directrix-coordinate lane (with `41 <tail7> → BF <tail7>`,
+`2d <tail7> → 40 <tail7>`, and `46 <tail7> → C0 <tail7>` applied during
+placement), and slots one and four store the sweep bounds (with
+`41 <tail7> → BF <tail7>` and `46 <tail7> → C0 <tail7>` applied during
+placement, while `2d` already uses the first frame lane). When exactly two
 frame-axis spans equal the first-to-last control-point spans of the two
 directrix coordinates, those axes define the directrix chart. Interior control
-points do not widen these spans. Each directrix axis is a signed unit-slope
-affine map. A layout whose second and fifth scalar prefixes are `46` uses the
+points do not widen these spans. Each directrix axis is a single unit-slope
+affine map `target = slope * local + intercept` (`slope` in `{+1, -1}`) matching
+the stored frame pair in either order without flipping individual frame-endpoint
+signs. A layout whose second and fifth scalar prefixes are `46` uses the
 magnitude of the joined prototype chart-origin component on the first
 directrix axis and zero on the second axis. The `_ 42 _ _ 18 _` layout uses zero
 intercepts on both axes. Every other complete frame selects exactly one of a
@@ -5981,9 +5992,68 @@ the other radial coordinate. The first axial coordinate and the common signed
 axial delta supply the entry coordinate and direction. This cross-record form
 does not make other cone terminal triples model-space origins.
 
+A keyed class-911 definition array begins
+`e0 00 feat_defs_911 00 [f2 | f4 <int>] f8 <count> f7 <class> fb e3 f7 03`.
+It ends at the next `e0 00 feat_defs_` field. Its distinct keys are feature
+identifiers, and the number of entries equals `count`. The first entry starts
+with its head; each later entry starts with `e3` and its head. A head is
+`<key> f6 02 <group> [f7 <class>] e3`. The group is `e1`, or
+`e3 [f7 <class>] <id> <kind> <header> e1`.
+
+The head is followed by twelve scalar slots in model units. The first nine
+are a matrix by rows whose columns are the axes x, y and z. The last three
+are the origin. Slots use the member-frame scalar lane of §9.1 and its bounded
+repeat tokens. The three axes are unit vectors perpendicular to each other.
+`f6 00` follows the frame. The placement-instruction array is
+`[f7 <class>] f8 <count> f7 <class> fb e3 [f7 <member>]`.
+
+Each instruction starts with `type value dim_id ref_id geometry1 geometry2`,
+then two member operands, three or four integer attributes, and a null (`f6`)
+or array-valued line-information field. The attribute count is constant in an
+entry. A line-information array begins
+`f8 <count> f7 <class> fb e3 [f7 <member>]`; its class is constant across the
+instructions that have one. Later instructions start after `e3`. Identifiers,
+counts and types use compact integers, including `c0..df XX YY`. An identifier
+operand is an integer, `f6` for null, or `f5 <int>` for a reserved value.
+Instruction values use the frame scalar lane with `0d` for 0.25 and `0e` for
+0.5. A following `f2 f7 <class> f8 <count> f7 <same-class> fb e3` array bounds
+the instruction list. Its contents remain unread for placement. All declared
+instructions must be read, including those whose values do not place the hole.
+An incomplete instruction list or repeated placement instruction leaves the
+entry unread. Duplicate entry keys leave the array unread.
+
+| Placement instruction | Value read for placement |
+|---|---|
+| 5104 | Bore diameter; zero for a sketched hole. |
+| 5528 | Presence of a drill point. |
+| 5538 | Positive profile length. |
+
+Without instruction 5538, the origin is the start and +z is the drilling
+direction. An entry with instruction 5528 and without 5538 is
+unread. With instruction 5538, +y points out of the bore and the origin
+lies at the profile end. With instruction 5528, that origin is one bore radius
+along +x from the axis; subtract half the positive diameter along x to reach
+the axis. Without 5528, the origin is already on the axis. Add the profile
+length along +y to obtain the start. The drilling direction is −y. The profile
+length is a placement input here; it supplies no hole depth by itself.
+
+A stored placement fills a missing position. It replaces a generated placement
+only when both axes are the same line, independent of sense. It then supplies
+the stored drilling sense without `feature.hole-direction-assumed`. A different
+axis keeps the generated placement and records `feature.hole-placement-conflict`.
+When the generated placement is directed and has another start, its entry face is
+not the start face and is left out. The depth of that bore then goes from the
+stored start to the far end of the generated bore, along the stored sense. A
+bore that lies behind the stored start leaves no depth. An operand that is left
+out records `feature.hole-start-operands-unread`. A depth, an entry face or a
+counterbore without a generated start stays as it is.
+Apply this placement only to a feature in the model with current visible
+surface rows and an admitted feature state. Geometry carriers and bodies keep
+their existing construction.
+
 The current class-911 outer-entry key selects the dimensional table. The
 admitted array header is `e0 00 feat_defs_911 00 f4 06 f8 <stored-value>
-f7 <class> fb e3 f7 03 <current-key> f6 02`. The stored array value is not an
+f7 <class> fb e3 f7 03 <current-key> f6 02`. In this dimensional-table form, the stored array value is not an
 explicit count of ordinary keyed entries. An ordinary entry begins
 `e3 <current-key> f6 02` after the complete footer
 `e3 00 00 e2 00 18 e5 e2 18 18 18`, with optional `f4 05` between the footer
@@ -6176,10 +6246,9 @@ states. In both forms, the ordered table identifiers equal the entry
 identifiers. This structure establishes the simple cylindrical form
 independently of whether the cylinder parameters are evaluable. A complete
 positional cylinder frame supplies the stored hole-axis position, axis, blind
-length, and diameter. The table does not identify a placement face, and no
-record read so far ties the stored axis sign to the drilling sense. The design
-projection states the stored axis as the drilling direction and records
-`feature.hole-direction-assumed`.
+length, and diameter. The table does not identify a placement face. When no agreeing keyed
+definition placement is read, the design projection assumes that the cylinder
+axis sign is the drilling sense and records `feature.hole-direction-assumed`.
 
 A class-917 circular section sweep uses the same four-entry order: first cap
 plane, second cap plane, first cylinder use, and second cylinder use. The cap
