@@ -37,7 +37,7 @@ pub(crate) struct Facts {
     pub(super) face_payloads: Vec<(u32, Vec<u32>)>,
     pub(super) body_payloads: Vec<(u32, Vec<u32>)>,
     pub(super) face_keys: Vec<(u32, Vec<u32>)>,
-    pub(super) body_modifiers: Vec<super::attrib::BodyModifier>,
+    pub(super) body_modifiers: Vec<(u32, Option<super::feature_source::FeatureSourceId>)>,
 }
 
 /// The `00 53` record of three unit-interval components at `offset`: its

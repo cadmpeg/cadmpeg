@@ -265,6 +265,17 @@ impl ExactProfiles {
         moves.next().filter(|_| moves.next().is_none())
     }
 
+    /// The one cut by a surface in `span` of the lane `lane`.
+    pub(crate) fn surface_cut(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::surface_cuts::SurfaceCut> {
+        let cuts = self.walks.get(lane)?.surfaces.cuts.iter();
+        let mut cuts = cuts.filter(|cut| span.start < cut.end && cut.end <= span.end);
+        cuts.next().filter(|_| cuts.next().is_none())
+    }
+
     /// The boxes of pieces in `span` of the lane `lane`, in stream order.
     pub(crate) fn piece_boxes(
         &self,
@@ -795,6 +806,20 @@ impl ExactProfiles {
     ) -> Option<&[Option<crate::carchive::reader::GuideContour>]> {
         sole::sole_in(&self.walks.get(lane)?.guides, |held| held.name == name)
             .map(|held| &held.guides[..])
+    }
+
+    /// The parts of its sketch that the one profile feature named `name` that the walk of the
+    /// lane `lane` read takes.
+    pub(crate) fn selection(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedSelection> {
+        sole::unanimous(
+            self.slice(lane, |walk| &walk.selections)
+                .iter()
+                .filter(|held| held.name == name),
+        )
     }
 
     pub(crate) fn thread_values(

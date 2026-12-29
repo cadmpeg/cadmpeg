@@ -1317,3 +1317,105 @@ fn an_origin_of_a_component_placed_twice_stands_in_the_placement_that_holds_the_
     );
     assert!(losses.is_empty(), "{losses:?}");
 }
+
+#[test]
+fn a_group_uses_no_member_that_only_a_yielding_key_names() {
+    const KEY: &str = "66666666-7777-8888-9999-aaaaaaaaaaaa";
+    let still = translate(0.0, 0.0, 0.0);
+    for (yields, own, a, moved) in [
+        (false, still, translate(10.0, 0.0, 0.0), [10.0, 6.0]),
+        (true, still, translate(10.0, 0.0, 0.0), [10.0, 0.0]),
+        (false, translate(5.0, 0.0, 0.0), still, [9.0, 5.0]),
+        (true, translate(5.0, 0.0, 0.0), still, [0.0, 5.0]),
+    ] {
+        let (mut ir, scope_id) = linked_group(def_id("holder"), translate(4.0, 0.0, 0.0));
+        ir.model.occurrences[0].transform = Some(a);
+        ir.model.occurrences[3].transform = Some(own);
+        let insert = crate::test_support::keyed_insert(STREAM, (200, 201), KEY, yields);
+        ir.model.occurrences[3].native_ref =
+            cadmpeg_ir::native::native_record_id(insert.id.clone());
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+            &service_decode_context(),
+            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+            &[rigid_scope(&scope_id, None), insert],
+        )
+        .unwrap();
+        let named = connector(
+            Operand::occurrence(occ_id("holder"), "holder".into(), vec![KEY.to_owned()]),
+            Transform::identity(),
+        );
+        let joints = group(&scope_id, &member("a", Transform::identity()), &[named]);
+        state(&mut ir, &joints, &mut Vec::new());
+        for (at, x) in [0, 3].into_iter().zip(moved) {
+            assert_transform_close(
+                ir.model.occurrences[at].transform.unwrap(),
+                translate(x, 0.0, 0.0),
+            );
+        }
+    }
+}
+
+#[test]
+fn a_group_binds_no_linked_member_by_a_yielding_key() {
+    use cadmpeg_f3d_native::records::feature::scope_joint::OperandContainer;
+    const KEYS: [&str; 2] = [
+        "66666666-7777-8888-9999-aaaaaaaaaaaa",
+        "66666666-7777-8888-9999-bbbbbbbbbbbb",
+    ];
+    const ASSET: &str = "33333333-4444-4555-8666-777777777777";
+    for (rigid, yields, binds) in [
+        (true, true, false),
+        (true, false, true),
+        (false, true, true),
+    ] {
+        let (mut ir, scope_id) = linked_group(def_id("holder"), Transform::identity());
+        let [first, second] = [(200, KEYS[0]), (300, KEYS[1])]
+            .map(|(at, key)| crate::test_support::keyed_insert(STREAM, (at, at + 1), key, yields));
+        for (at, insert) in [&first, &second].into_iter().enumerate() {
+            ir.model.occurrences[at].native_ref =
+                cadmpeg_ir::native::native_record_id(insert.id.clone());
+        }
+        let scope = if rigid {
+            rigid_scope(&scope_id, None)
+        } else {
+            non_rigid_scope(&scope_id)
+        };
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+            &service_decode_context(),
+            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+            &[scope, first, second],
+        )
+        .unwrap();
+        let named = connector(
+            Operand::external(
+                cadmpeg_core::text::NonBlankString::new(ASSET),
+                KEYS[0].to_owned(),
+                Vec::new(),
+            ),
+            Transform::identity(),
+        );
+        let mut joints = group(&scope_id, &member("b", Transform::identity()), &[named]);
+        crate::decode::joint_descent::rebind_joint_descent(
+            &service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &mut ir,
+            &mut joints,
+            (
+                &BTreeMap::new(),
+                &["a", "b"]
+                    .map(|name| (occ_id(name), ASSET.to_owned()))
+                    .into(),
+            ),
+            crate::decode::joint_descent::JointRebind::All,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            matches!(
+                &joints[0].connectors[1].operand.container,
+                OperandContainer::Occurrence { occurrence, .. } if *occurrence == occ_id("a")
+            ),
+            binds
+        );
+    }
+}

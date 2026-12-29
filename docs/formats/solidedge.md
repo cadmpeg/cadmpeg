@@ -1999,6 +1999,13 @@ The 410-byte dimension form stores marker `1` at offset 116, target `T` at
 120, repeated target `T` at 170, and the `f64` value at 174.
 The 358-byte dimension form stores marker `1` at offset 104, target `T` at
 108, repeated target `T` at 158, and the `f64` value at 162.
+The 348-byte dimension form stores marker `1` at offset 100, target `T` at
+104, repeated target `T` at 154, and the `f64` value at 158. The 341-byte and
+263-byte forms use the same offsets.
+The 317-byte dimension form stores marker `1` at offset 92, target `T` at
+96, repeated target `T` at 130, and the `f64` value at 134. A 317-byte object
+can also hold the fields of the 402-byte layout; the decoder tries those
+offsets first.
 The 325-byte dimension form stores marker `1` at offset 92, target `T`
 at 96, repeated target `T` at 138, and the `f64` value at 142.
 The 289-byte form stores marker `1` at 88, target `T` at 92, repeated
@@ -2739,6 +2746,78 @@ the selector is at offset 441, the three parent slots are at offsets 469, 497
 and 525, the dimension or `Double Value Object` parameter is at offset 553,
 and optional side and mode scalar slots lie at offsets 581 and 609.
 
+A constructed reference plane stores the counted ASCII function name
+`JMCreateReferencePlane` with its zero byte. The count includes the zero byte.
+The function-name position can vary. The operand offsets below are relative
+to the end of the name, including its zero byte. Each operand slot has a
+`u32` identifier, with the typed single-object header (§6.1) eight bytes before
+it. Identifier `0` states an empty operand.
+
+| Offset after name | Field |
+| ---: | --- |
+| 40 | identifier of a `Double Value Object`, the construction type |
+| 68 | first parent |
+| 96 | second parent |
+| 124 | edge or third point |
+| 152 | distance or angle scalar, or curve-end scalar |
+| 180 | identifier of a `Double Value Object`, the side |
+| 208 | identifier of a `Double Value Object`, the edge sense |
+| 264 | key point |
+
+Type `11` states a plane parallel to its first parent, which is a reference
+plane or a planar-face topology proxy (§7.6). Its normal is the stored normal
+of the parent, or the outward normal of the face. With a distance scalar,
+side `2` measures along that normal and side `1` measures against it. With
+an empty distance slot and a vertex proxy in the key-point slot, the plane
+contains that point. With both slots empty, it coincides with the parent.
+A straight edge in slot +124 directs the x axis: edge sense `3` uses the
+edge direction and `4` reverses it. A second parent in slot +96 supplies
+an alternative direction: the first parent normal crossed with the second
+parent normal. The decoder states it as the axis where the two parents meet.
+
+Type `12` states an angled plane. With an empty edge slot, two reference
+planes supply the axis at their intersection, directed by the first normal
+crossed with the second. Side `2` and edge sense `3` turn the first normal
+about this axis by the stored angle in the right-handed sense. With an edge
+in slot +124 and an empty second-parent slot, the first parent is a planar
+face that contains that straight edge. Side `2` puts the stored point on the
+outward side of the face, and side `1` puts it on the inward side. The angle
+is greater than zero and less than pi. The stored point and normal select
+the rotation sense. Edge sense `3` or `4` directs the x axis as for type `11`.
+
+Type `18` states a plane through three vertex proxies in slots +68, +96
+and +124, with side `2`. The first point is the origin. The direction from
+the first point to the second is the x axis. The normal is the unit vector
+of (second minus first) crossed with (third minus first).
+
+Type `13`, with the same profile in slots +68 and +124 and its reference
+plane in slot +96, states a plane normal to the profile curve at an end.
+The scalar in slot +152 is `14` or `15`. The stored origin selects the
+endpoint when the scalar-to-end mapping is ambiguous. For a single stated
+arc, the normal points away from the arc at that end. The construction uses
+the sketch entity and a normalized parameter of `0` at the start or `1` at
+the end. The endpoint assumption is reported with
+`feature.plane-origin-assumed`.
+
+The decoder states these parent relations when the calculated normal agrees
+with the stored normal within `1e-6` and the stored point lies on the
+calculated plane within `1e-4` mm. A directed x axis must also agree within
+`1e-6`. Type `18` additionally requires its calculated origin to agree within
+`1e-4` mm. A reference-plane parent must be a principal plane or an earlier
+listed datum. A profile must be an earlier stated sketch with one arc.
+Coincident points, collinear triples and parallel intersection planes do
+not define the required construction. Unread operands, unsupported controls,
+and disagreement with the stored frame keep the stored placement and report
+`feature.plane-construction-assumed`, with the reason. Readable native values
+remain in native options. An object without one readable function name uses
+the fixed slot offsets below. A parallel offset from a reference plane uses the distance tolerance
+and normal-flip rule below for both operand layouts. It does not require a
+typed key-point slot; a key point that is present excludes it. Unread construction
+slots keep the stored frame. For types `11` and `12`, the origin within the
+plane and any undirected x axis use the stored frame. For type `13`, the x
+axis uses its stored direction. These assumptions report
+`feature.plane-origin-assumed`. Type `18` states the full frame.
+
 A reference plane also stores a unit local X-axis vector as three `f64` at
 offset 61, and a five-point closed coplanar orthogonal display rectangle at
 offsets 102, 126, 150, 174 and 198 (stride 24 bytes, in metres). The decoder
@@ -2777,14 +2856,12 @@ parent, scalars, and mode in native options and charges
 `feature.csys-construction-assumed` (DR-4528). An absent or invalid transform
 keeps the feature native with `feature.csys-unread`.
 
-A navigator entry of this class reads as a CADIR v11 datum plane at the
-stored placement when the point is finite and the normal has unit length
-within `1e-6`. The construction method, parent identifiers, parameter value,
-side, and option stay in native options.
-`feature.plane-construction-assumed` states that the plane is frozen at its
-stored position and orientation and does not follow its parents or construction
-parameters. A missing point or normal, a non-finite point, or a normal
-outside this tolerance leaves the entry native with `feature.plane-unread`;
+A navigator entry of this class has a stored placement when the point is
+finite and the normal has unit length within `1e-6`. The construction method,
+parent identifiers, parameter value, side and option stay in native options.
+When no parent construction reads, `feature.plane-construction-assumed` states
+that the datum uses this stored placement and gives the refusal reason.
+A missing point or normal, a non-finite point, or a normal outside this tolerance leaves the entry native with `feature.plane-unread`;
 the diagnostic names the unread slot. A missing construction slot header at
 offset 433 or 430, a selector or parent slot that lies outside the object, or
 a selector object with no finite value keeps the datum and adds
@@ -3558,7 +3635,8 @@ pattern, and the decoder reports it with `assembly.pattern-unread`.
 A mirrored component is an occurrence (§9.2) whose rotation has determinant
 `+1`; the stored placement is not a reflection. A `CLSID_JAsmGroup` object
 stores the identifier of that occurrence as a `u32` at object offset 17.
-The copy names the same document site as its seed. Its placement stores the
+A rotated copy names the seed document site. A mirrored part names a different
+document site (§9.16). Its placement stores the
 proper rotation and translation of the copy independently of the seed.
 A change of mirror plane changes the copy placement. The group link
 continues to name the copy occurrence.
@@ -3581,29 +3659,71 @@ or `0`. For a mirror copy, the `u32` at `T` + 8 names the mirror plane
 (`JAsmRefPlane` or `ReferencePlaneObject`). A plane change changes this link.
 The name length determines both link positions.
 
-In the assembly-mirror form (`kind = 3` with a readable `ReferencePlaneObject`
-at `T` + 8), 16 zero bytes follow the plane identifier, followed by a counted
-list of `cnt1` 36-byte reference blocks (`u32 2`, `u32 20`, UTF-16LE
-`"References"`, `u32 4`, `u32 object_id`) and a counted list of `cnt2` 80-byte
-mirror entries. Each mirror entry holds a 36-byte reference block naming the
-seed `CLSID_JAsmReference`, a `u32` copy `CLSID_JAsmReference` identifier, a
-`u32` `CLSID_JExtRefObject` identifier, and a 36-byte reference block repeating
-the copy identifier.
+The local mirror form has kind `3`. Kind `2` names seeds in the document
+linked by its `CLSID_JAssemblyCopyReference`. A mirror plane can be a
+`ReferencePlaneObject` (§5.1) or a `JAsmRefPlane` (§9.7). After the plane
+identifier, 16 zero bytes precede a counted list of 36-byte reference values
+at `T` + 28. It names the excluded seeds. Each reference value has `u32 2`,
+`u32 20`, UTF-16LE `"References"`, `u32 4` and a `u32` object identifier.
+An excluded seed has no result. The list is followed by a counted list of
+80-byte mirror entries. Each entry holds a reference value naming the seed
+`CLSID_JAsmReference`, a `u32` result `CLSID_JAsmReference` identifier, a
+`u32` `CLSID_JExtRefObject` identifier, and a reference value that repeats the
+result identifier. In kind `2`, a seed identifier belongs to the linked
+document and a result identifier belongs to the assembly.
 
-Each referenced `CLSID_JExtRefObject` stores a `u32` mirror mode at offset 56
-(`5` for a rotated copy referencing the same `CLSID_JSite`, `1` for an
-opposite-hand mirrored part referencing a different `CLSID_JSite`), the seed
-occurrence's row-major rotation at offset 68 (nine `f64`), translation at
-offset 140 (three `f64` in metres), unit `f64` `1` at offset 164, copy-mode
-byte `1` at offset 172, the `u32` local axis reversal selector at offset 175
-(`0` for Z, `1` for X, `2` for Y), and the corresponding unit basis vector
-(`three f64`) at offset 203. When every seed-to-copy pair agrees with its
-mode's site relationship and matches the mirror plane reflection composed with
-the stated axis reversal about the seed origin, the decoder orders the mirror
-features topologically by seed dependency and emits typed `MirrorComponents`
-features in an ordered timeline container (with `SeedAxes` orientation for mode
-`5` and opposite-hand `None` orientation for mode `1`). Unmatched copy features
-remain native operations with `assembly.copy-operands-pending`.
+The `JAsmRefPlane` header has `u32 0x4101` at offset 8 and a `u32` UTF-16LE
+name code-unit count at offset 12. At the end of the name, its 80-byte plane
+frame has this layout:
+
+| Offset after name | Field |
+| ---: | --- |
+| 0 | header bytes `01 19 00 07 00 00 00 0E` |
+| 8 | three `f64`: a point on the assembly plane, in metres |
+| 32 | three `f64`: the unit normal of the assembly plane |
+| 56 | three `f64`: an orthogonal unit X-axis of the assembly plane |
+
+The `CLSID_JExtRefObject` object of an item states how the copy makes the result:
+
+| Offset | Field |
+| ---: | --- |
+| 56 | `u32` flags; bit `0x4` is set for a rotated part and clear for a mirrored part |
+| 68 | nine `f64`: the rotation of the seed, row-major as in §9.2 |
+| 140 | three `f64`: the translation of the seed, in metres |
+| 164 | `f64` `1` |
+| 172 | copy-mode byte `1` |
+| 175 | `u32` kind of the part plane |
+| 179 | three `f64`: a point on the part plane, in metres |
+| 203 | three `f64`: the unit normal of the part plane |
+| 227 | three `f64`: a unit direction of the part plane |
+
+Flags `5` state a rotated copy that uses the seed document. Flags `1` state
+a mirrored part that uses a different document. Other flag bits retain their
+stored values. The part plane is in the part frame. Kind `0` names the XY
+plane, `1` the YZ plane, and `2` the XZ plane. Kinds `3` and `4` can have a
+plane away from the part origin. The plane point and normal determine the
+reflection. A point of the result document goes to the assembly through a
+reflection in the part plane, the seed placement, and a reflection in the
+mirror plane. The two reflections give a proper rotation.
+
+The decoder checks the result position and rotation against this construction
+and the mode against the document sites for local seeds. It retains the excluded seed
+identifiers, flags, mode, plane kind, plane point and plane normal in native
+options. It states the rotated result with `SeedAxes` and the mirrored result
+with `None` orientation. A plane away from the part origin leaves the pivot
+unstated and charges `assembly.copy-operands-pending`. An absent or truncated
+external reference uses the seed and result placements to infer the reversed
+axis and charges `assembly.copy-assumed`. The pivot is the part origin when
+that reversal gives the result position. Otherwise a displacement along the
+reversed axis leaves the pivot unstated. An invalid complete reference leaves
+its result native. A result that disagrees with a readable
+external reference keeps its stored placement and native result identifier.
+The other readable results of the definition keep their typed seed-to-result
+pairs. The feature states unstated members and charges
+`assembly.copy-operands-pending`. Mirror features follow seed
+dependency order. Each placed occurrence stays placed once. Linked seeds keep their native
+identifiers and charge `assembly.copy-operands-pending`. Their external
+references supply the seed placements and result modes.
 
 ### 9.17 Embedded document of the assembly features
 
@@ -5891,7 +6011,7 @@ offset `12` with no padding:
 | object identifier | `u32` |
 | name code-unit count `c` | `u32` |
 | variable name | `c` UTF-16LE code units |
-| owner tag | `u32` (`0`, `1`, `2`, or `3`) |
+| owner tag | `u32` (`0`, `1`, `2`, `3`, or `5`) |
 | owner payload | depends on owner tag |
 
 The owner payload layout is:
@@ -5902,12 +6022,20 @@ The owner payload layout is:
 | 1 | `u32` group, `u32` slot, `u8` flag |
 | 2 | `u32` ref count `r`, `r` × `u32` owner ids, `u32` `x`, `u32` `y`, `u8` flag |
 | 3 | `u32` ref count `r1`, `r1` × `u32` owner ids, `u32` sub count `r2`, `r2` × `u32` sub ids, `u32` `z`, `u8` flag |
+| 5 | `u32` ref count `r`, `r` × `u32` owner ids, eight unread `u32` words, `u8` flag |
+
+An older table has the same header, and its entries end after the variable
+name: they hold no owner tag and no owner payload. No field states which form a
+table has. The decoder reads the form with owners first. If that form does not
+end at the end of the object and the form without owners does, the decoder uses
+the form without owners. If neither form ends there, the decoder transfers the
+entries before the first unread entry and charges `parameters.unread`.
 
 Owner-tag `1` groups are: `2` (flat-pattern cut sizes), `3`
 (physical-property density and accuracy), `4` (sheet-metal rule variables),
 `5` (weld-bead density), `7` (mass and inertia properties), and `8`
-(material thermal and mechanical properties). Owner tags `2` and `3` name the
-owning feature object in `refs[0]`.
+(material thermal and mechanical properties). Owner tags `2`, `3`, and `5` name
+the owning feature object in `refs[0]`.
 
 When a feature's input slot names an emitted variable object and both
 canonical values agree within tolerance, the decoder links that feature field
@@ -6008,7 +6136,11 @@ owner-tag `1` groups `3`, `5`, `7`, and `8`, owner-tag `0` `Double Value
 Object` shadow copies (flag `0x0100`), group-`4` dimensionless option codes
 without flag `0x0200`, and unnamed `Double Value Object` records. Relation
 formulas whose outputs are omitted `Name Manager object` entries or unnamed
-copies of omitted group-`4` option codes are omitted with no loss.
+copies of omitted group-`4` option codes are omitted with no loss. In a table
+without owners, the decoder omits `PhysicalProperties_Density`,
+`PhysicalProperties_Accuracy`, their `_` copies, and each entry whose name is
+the name of another entry followed by `_` and whose value and unit are equal to
+those of that entry.
 
 A relation whose output is an emitted sketch dimension follows §5.5:
 

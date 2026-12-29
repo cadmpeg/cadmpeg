@@ -4,6 +4,7 @@
 //! Helpers hand-build `.prt` byte images. They construct raw bytes only;
 //! decode and owner tests own the assertions.
 
+pub(crate) mod appearance;
 pub(crate) mod general_tolerance;
 pub(crate) mod legacy_assembly;
 pub(crate) mod revolved_rows;

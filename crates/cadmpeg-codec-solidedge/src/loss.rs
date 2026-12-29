@@ -66,6 +66,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureLegacyOperandsAssumed,
     AssemblyCopyHeaderUnread,
     AssemblyCopyOperandsPending,
+    AssemblyCopyAssumed,
     FeatureTypeRelationUnread,
     FeatureNavigatorAbsent,
     FeatureNavigatorTailUnread,
@@ -125,6 +126,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureLimitBodyAssumed,
     FeatureProfileCombinationAssumed,
     FeaturePlaneConstructionAssumed,
+    FeaturePlaneOriginAssumed,
     FeaturePlaneUnread,
     FeatureCsysConstructionAssumed,
     FeatureCsysUnread,
@@ -452,6 +454,7 @@ impl SolidEdgeLossCode {
                 "assembly.copy-operands-pending",
                 LossTaxonomy::RecordNotTyped,
             ),
+            Self::AssemblyCopyAssumed => ("assembly.copy-assumed", LossTaxonomy::DecodeDiagnostic),
             Self::FeatureLegacyOperandsAssumed => (
                 "feature.legacy-operands-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -699,6 +702,10 @@ impl SolidEdgeLossCode {
             ),
             Self::FeaturePlaneConstructionAssumed => (
                 "feature.plane-construction-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeaturePlaneOriginAssumed => (
+                "feature.plane-origin-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FeaturePlaneUnread => ("feature.plane-unread", LossTaxonomy::RecordNotTyped),

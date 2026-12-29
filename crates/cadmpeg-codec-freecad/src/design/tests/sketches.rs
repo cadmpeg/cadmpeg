@@ -1748,3 +1748,68 @@ fn sketches_attached_to_each_other_are_sketches() {
     let ir = decoded.ir();
     assert_eq!(ir.design.sketches.len(), 2);
 }
+
+#[test]
+fn curve_index_past_own_geometry_does_not_resolve_to_external_or_reference() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="PartDesign::Feature" name="Source" id="1"/>
+ <Object type="Sketcher::SketchObject" name="Sketch" id="2"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Source"><Properties Count="0"/></Object>
+ <Object name="Sketch"><Properties Count="3">
+  <Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="1">
+   <Geometry type="Part::GeomLineSegment"><LineSegment StartX="0" StartY="0" EndX="10" EndY="0"/></Geometry>
+  </GeometryList></Property>
+  <Property name="ExternalGeometry" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Source" sub="Edge1"/></LinkSubList></Property>
+  <Property name="Constraints" type="Sketcher::PropertyConstraintList"><ConstraintList count="1">
+   <Constrain Type="1" First="1" FirstPos="1" Second="0" SecondPos="1"/>
+  </ConstraintList></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode");
+    let constraint = &result.ir().design.sketch_constraints[0];
+    let serialized = cadmpeg_core::serde_erase::json::to_value(&constraint.relation)
+        .expect("constraint json")
+        .to_string();
+    assert!(
+        !serialized.contains(":external:"),
+        "out-of-range curve index resolved to external entity: {serialized}"
+    );
+    assert!(
+        !serialized.contains(":reference-"),
+        "out-of-range curve index resolved to reference entity: {serialized}"
+    );
+}
+
+#[test]
+fn sketch_nurbs_rejects_mismatched_counts_and_zero_multiplicity() {
+    for (label, xml) in [
+        (
+            "poles mismatch",
+            r#"<BSplineCurve PolesCount="3" KnotsCount="2" Degree="1" IsPeriodic="0"><Pole X="0" Y="0" Z="0" Weight="1"/><Pole X="1" Y="0" Z="0" Weight="1"/><Knot Value="0" Mult="2"/><Knot Value="1" Mult="2"/></BSplineCurve>"#,
+        ),
+        (
+            "knots mismatch",
+            r#"<BSplineCurve PolesCount="2" KnotsCount="3" Degree="1" IsPeriodic="0"><Pole X="0" Y="0" Z="0" Weight="1"/><Pole X="1" Y="0" Z="0" Weight="1"/><Knot Value="0" Mult="2"/><Knot Value="1" Mult="2"/></BSplineCurve>"#,
+        ),
+        (
+            "zero mult",
+            r#"<BSplineCurve PolesCount="2" KnotsCount="2" Degree="1" IsPeriodic="0"><Pole X="0" Y="0" Z="0" Weight="1"/><Pole X="1" Y="0" Z="0" Weight="1"/><Knot Value="0" Mult="0"/><Knot Value="1" Mult="2"/></BSplineCurve>"#,
+        ),
+    ] {
+        let document = roxmltree::Document::parse(xml).expect("xml");
+        let error = super::super::sketch_nurbs("Part::GeomBSplineCurve", document.root_element())
+            .expect_err(label);
+        assert!(
+            matches!(error, cadmpeg_core::CodecError::Malformed(_)),
+            "{label}: expected Malformed, got {error:?}"
+        );
+    }
+}

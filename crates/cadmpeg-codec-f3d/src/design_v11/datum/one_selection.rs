@@ -230,10 +230,7 @@ fn checked_table(
         return Err("its placement has no checked solved frame");
     }
     if fields.plane_references.count.value != 0
-        || fields
-            .edge_references
-            .as_ref()
-            .is_none_or(|edges| edges.count.value != 0)
+        || fields.names_edges()
         || source.scope.work_plane_reference().is_some()
     {
         return Err("its placement names references that the rule does not read");

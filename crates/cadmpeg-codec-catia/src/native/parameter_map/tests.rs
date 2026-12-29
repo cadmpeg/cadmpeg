@@ -141,3 +141,19 @@ fn native_a8_peer_map_survives_consolidated_header_bytes_in_previous_samples() {
         u64::try_from(second_offset).expect("small offset")
     );
 }
+
+#[test]
+fn parameter_map_scan_charges_retained_bytes() {
+    let bytes = frame();
+    let source = [vec![crate::wire::records::SourceExtent::whole(&bytes)]];
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+    policy.limits.max_retained_bytes = 1;
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("ctx");
+    let err = super::derive(&ctx, &bytes, &source, &[]).expect_err("retained budget exceeded");
+    assert!(
+        matches!(err, cadmpeg_core::CodecError::ResourceLimit(_)),
+        "expected ResourceLimit, got {err:?}"
+    );
+}
