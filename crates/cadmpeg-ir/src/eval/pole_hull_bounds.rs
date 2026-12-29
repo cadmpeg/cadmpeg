@@ -32,7 +32,7 @@ pub(super) fn visit_spans_near<E>(
     ) else {
         return Ok(None);
     };
-    let far = |boxes: &[PoleBox]| {
+    let far = |boxes: &[PoleBox], reach: f64| {
         boxes
             .iter()
             .copied()
@@ -49,7 +49,7 @@ pub(super) fn visit_spans_near<E>(
             };
             columns.push(pole_box);
         }
-        if far(&columns) {
+        if far(&columns, reach) {
             continue;
         }
         charge(v_spans.len())?;
@@ -57,7 +57,7 @@ pub(super) fn visit_spans_near<E>(
             let Some(patch) = columns.get(v..=v + v_degree) else {
                 return Ok(None);
             };
-            if !far(patch) {
+            if !far(patch, reach) {
                 visit([u, v], &mut reach)?;
             }
         }
