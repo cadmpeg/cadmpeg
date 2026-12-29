@@ -853,3 +853,49 @@ fn rolling_extended_and_prev_contiguous_checks_on_journal_route() {
     assert!(prev_contiguous_record(&recs, 2, back1, Some(&recs[0])).is_none());
     assert!(prev_contiguous_record(&recs, 2, back1, None).is_none());
 }
+
+#[test]
+fn stated_carriers_propagates_resource_limit_for_spanning_a5_surface() {
+    let mut bytes = vec![0xb2, 0x03, 0x20, 0x01, 0x05, 0xaa];
+    let payload = [1_u8; 16];
+    let spanning_start = bytes.len();
+    bytes.extend_from_slice(&[0xa5, 0x03, 0x34]);
+    bytes.extend_from_slice(
+        &u32::try_from(payload.len())
+            .expect("payload len")
+            .to_le_bytes(),
+    );
+    bytes.push(0x05);
+    bytes.extend_from_slice(&payload);
+    let split = spanning_start + 10;
+    let sources = vec![vec![
+        crate::wire::records::SourceExtent::within(&bytes, 0, split).expect("ext 0"),
+        crate::wire::records::SourceExtent::within(&bytes, split, bytes.len()).expect("ext 1"),
+    ]];
+    let records =
+        crate::wire::records::consolidated_records_in_sources(&bytes, &sources).expect("records");
+    assert_eq!(records.len(), 2);
+    let a5_by_pos = HashMap::new();
+    let tables = CarrierTables {
+        b2_cones: HashMap::new(),
+        b2_spheres: HashMap::new(),
+        b2_tori: HashMap::new(),
+        compact_jets: HashMap::new(),
+    };
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let refused = crate::test_support::with_retained_limit(7, |ctx| {
+        let carriers = StatedCarriers {
+            ctx,
+            data: &bytes,
+            sources: &sources,
+            a5_by_pos: &a5_by_pos,
+            decoded_a5: std::cell::RefCell::new(HashMap::new()),
+            tables: &tables,
+        };
+        carriers.resolve(&records[1], &mut refusal)
+    });
+    assert!(matches!(
+        refused,
+        Err(cadmpeg_core::CodecError::ResourceLimit(_))
+    ));
+}

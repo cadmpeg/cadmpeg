@@ -77,8 +77,7 @@ struct Plan {
     face_pcurves: Vec<FacePcurve>,
     curve_cache: SolvedCurveGeometry,
     curve_range: ParameterInterval,
-    plane_pcurve: Option<(usize, PcurveGeometry, ParameterInterval, usize)>,
-    plane_fit_tolerance: Option<FitTolerance>,
+    plane_pcurve: Option<FacePcurve>,
     plane_projection_gap: Option<f64>,
 }
 
@@ -821,7 +820,6 @@ fn build_general_lifted_plan(
                         curve_cache: SolvedCurveGeometry::Nurbs(lifted),
                         curve_range,
                         plane_pcurve: None,
-                        plane_fit_tolerance: None,
                         plane_projection_gap: None,
                     });
                     break;
@@ -1259,7 +1257,8 @@ pub(in crate::families) fn attach_with_journal(
         else {
             continue;
         };
-        let map_payload = map_record.payload_bytes(data, sources);
+        let map_payload =
+            map_record.payload_bytes_charged(ctx, data, sources, "catia_weighted_map_payload")?;
         let parsed_map = map_payload
             .as_deref()
             .filter(|_| map_record.class() == 0x25)
@@ -1425,8 +1424,7 @@ pub(in crate::families) fn attach_with_journal(
                 }
                 let mut curve_cache = cache;
                 let mut curve_range = interval;
-                let mut plane_pcurve = None;
-                let mut plane_fit_tolerance = None;
+                let mut plane_pcurve: Option<FacePcurve> = None;
                 let mut plane_projection_gap = None;
                 for ((other, other_range), other_occurrence) in [reps.target, reps.source]
                     .into_iter()
@@ -1456,7 +1454,12 @@ pub(in crate::families) fn attach_with_journal(
                         continue;
                     }
                     let Some((plane, _)) = support
-                        .payload_bytes(data, sources)
+                        .payload_bytes_charged(
+                            ctx,
+                            data,
+                            sources,
+                            "catia_weighted_support_payload",
+                        )?
                         .and_then(|payload| plane_record(&payload))
                     else {
                         continue;
@@ -1581,47 +1584,59 @@ pub(in crate::families) fn attach_with_journal(
                     if compatible {
                         if ir.geometry.coedges[plane_coedges[0]].pcurves.is_empty() {
                             plane_pcurve = pcurve
-                                .map(|pcurve| {
-                                    (plane_coedges[0], pcurve, source_range, other.byte_offset())
+                                .map(|geometry| FacePcurve {
+                                    coedge: plane_coedges[0],
+                                    geometry,
+                                    range: source_range,
+                                    source_pos: other.byte_offset(),
+                                    source_family: source_family(other),
+                                    isoparametric: None,
+                                    terminal_inferred: false,
+                                    fit_tolerance: match &map.accuracy {
+                                        class25::Class25Accuracy::Fitted {
+                                            fit_tolerance, ..
+                                        } => FitTolerance::try_new(fit_tolerance.get()).ok(),
+                                        _ => None,
+                                    },
                                 })
                                 .or_else(|| {
-                                    let (projected, bound) = super::weighted_plane::project_curve(
+                                    let (geometry, bound) = super::weighted_plane::project_curve(
                                         &curve_cache,
                                         face_plane,
                                         refusal,
                                     )?;
                                     plane_projection_gap = Some(bound.get());
-                                    plane_fit_tolerance = Some(bound);
-                                    Some((
-                                        plane_coedges[0],
-                                        projected,
-                                        curve_range,
-                                        line.byte_offset(),
-                                    ))
+                                    Some(FacePcurve {
+                                        coedge: plane_coedges[0],
+                                        geometry,
+                                        range: curve_range,
+                                        source_pos: line.byte_offset(),
+                                        source_family: "consolidated_b18",
+                                        isoparametric: None,
+                                        terminal_inferred: false,
+                                        fit_tolerance: Some(bound),
+                                    })
                                 });
-                            if let (None, class25::Class25Accuracy::Fitted { fit_tolerance, .. }) =
-                                (plane_projection_gap, &map.accuracy)
-                            {
-                                plane_fit_tolerance =
-                                    FitTolerance::try_new(fit_tolerance.get()).ok();
-                            }
                         }
                         break;
                     }
                     curve_cache = lifted;
                     curve_range = source_range;
                     if ir.geometry.coedges[plane_coedges[0]].pcurves.is_empty() {
-                        if let Some((projected, bound)) =
+                        if let Some((geometry, bound)) =
                             super::weighted_plane::project_curve(&curve_cache, face_plane, refusal)
                         {
                             plane_projection_gap = Some(bound.get());
-                            plane_fit_tolerance = Some(bound);
-                            plane_pcurve = Some((
-                                plane_coedges[0],
-                                projected,
-                                curve_range,
-                                other.byte_offset(),
-                            ));
+                            plane_pcurve = Some(FacePcurve {
+                                coedge: plane_coedges[0],
+                                geometry,
+                                range: curve_range,
+                                source_pos: other.byte_offset(),
+                                source_family: source_family(other),
+                                isoparametric: None,
+                                terminal_inferred: false,
+                                fit_tolerance: Some(bound),
+                            });
                         }
                     }
                     break;
@@ -1683,7 +1698,6 @@ pub(in crate::families) fn attach_with_journal(
                     curve_cache: SolvedCurveGeometry::Nurbs(curve_cache),
                     curve_range,
                     plane_pcurve,
-                    plane_fit_tolerance,
                     plane_projection_gap,
                 });
             }
@@ -1704,6 +1718,16 @@ pub(in crate::families) fn attach_with_journal(
             plans.push(plan);
         }
     }
+    emit_plans(ir, annotations, plans, refusal, admission)
+}
+
+fn emit_plans(
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder<impl AnnotationStorage>,
+    plans: Vec<Plan>,
+    refusal: &mut crate::nurbs::LaneRefusals,
+    admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
+) -> Result<AttachResult, CodecError> {
     let count = plans.len();
     let pcurve_count = plans
         .iter()
@@ -1726,48 +1750,19 @@ pub(in crate::families) fn attach_with_journal(
                 refusal.push_pcurve_terminal_reading(pcurve.source_pos, 2);
             }
         }
-        let face_pcurves = plan.face_pcurves.into_iter().map(|pcurve| {
-            (
-                (
-                    pcurve.coedge,
-                    pcurve.geometry,
-                    pcurve.range,
-                    pcurve.source_pos,
-                ),
-                pcurve.source_family,
-                "weighted_surface_curve",
-                pcurve.isoparametric,
-                pcurve.fit_tolerance,
-                None,
-            )
-        });
+        let face_pcurves = plan
+            .face_pcurves
+            .into_iter()
+            .map(|pcurve| (pcurve, "weighted_surface_curve", None));
         let plane_pcurves = plan.plane_pcurve.into_iter().map(|pcurve| {
-            (
-                pcurve,
-                if plan.plane_projection_gap.is_some() {
-                    "consolidated_b18"
-                } else {
-                    "consolidated_b20"
-                },
-                if plan.plane_projection_gap.is_some() {
-                    "projected_plane_curve"
-                } else {
-                    "weighted_plane_curve"
-                },
-                None,
-                plan.plane_fit_tolerance,
-                plan.plane_projection_gap,
-            )
+            let role = if plan.plane_projection_gap.is_some() {
+                "projected_plane_curve"
+            } else {
+                "weighted_plane_curve"
+            };
+            (pcurve, role, plan.plane_projection_gap)
         });
-        for (
-            (coedge_index, geometry, range, source_pos),
-            family,
-            role,
-            isoparametric,
-            fit_tolerance,
-            projection_gap,
-        ) in face_pcurves.chain(plane_pcurves)
-        {
+        for (pcurve, role, projection_gap) in face_pcurves.chain(plane_pcurves) {
             let id = crate::resource::compose_index_id(
                 &cadmpeg_ir::identity_namespace!("catia", "consolidated", "weighted-pcurve"),
                 ir.geometry.pcurves.len(),
@@ -1776,31 +1771,34 @@ pub(in crate::families) fn attach_with_journal(
             crate::assemble::annotate(
                 annotations,
                 &id,
-                family,
-                cadmpeg_core::decode::u64_from_index(source_pos),
+                pcurve.source_family,
+                cadmpeg_core::decode::u64_from_index(pcurve.source_pos),
                 role,
                 cadmpeg_ir::Exactness::Derived,
             )?;
             if let Some(gap) = projection_gap {
-                refusal.push_plane_pcurve_projected(source_pos, gap);
-            } else if let Some(tolerance) = fit_tolerance {
-                refusal.push_parameter_map_pcurve_accuracy(source_pos, tolerance.get());
+                refusal.push_plane_pcurve_projected(pcurve.source_pos, gap);
+            } else if role == "weighted_plane_curve" {
+                if let Some(tolerance) = pcurve.fit_tolerance {
+                    refusal.push_parameter_map_pcurve_accuracy(pcurve.source_pos, tolerance.get());
+                }
             }
             admission.charge()?;
             ir.geometry.pcurves.push(Pcurve {
                 id: id.clone(),
-                geometry,
+                geometry: pcurve.geometry,
                 metadata: PcurveMetadata::general(
                     None,
-                    cadmpeg_ir::scalar::FiniteVector::new(range.endpoints()),
-                    fit_tolerance,
+                    cadmpeg_ir::scalar::FiniteVector::new(pcurve.range.endpoints()),
+                    pcurve.fit_tolerance,
                 ),
             });
-            let coedge = &mut ir.geometry.coedges[coedge_index];
+            let coedge = &mut ir.geometry.coedges[pcurve.coedge];
             let against = coedge.sense == Sense::Reversed;
             coedge.pcurves.push(PcurveUse {
-                isoparametric,
-                ..PcurveUse::over(id, range.endpoints(), against).map_err(CodecError::malformed)?
+                isoparametric: pcurve.isoparametric,
+                ..PcurveUse::over(id, pcurve.range.endpoints(), against)
+                    .map_err(CodecError::malformed)?
             });
             annotations.derived(&coedge.id, "pcurves")?;
         }
@@ -2421,5 +2419,116 @@ mod tests {
             None,
         );
         assert!(plan.face_pcurves.is_empty());
+    }
+
+    #[test]
+    fn weighted_surface_fit_tolerance_and_projected_plane_family_are_recorded() {
+        use cadmpeg_ir::geometry::curves::LineCurve;
+        use cadmpeg_ir::geometry::pcurves::LinePcurve;
+        use cadmpeg_ir::geometry::procedural_curves::{
+            IntcurveSupportContext, ProceduralCurveDefinition, SurfaceCurveFamily,
+        };
+        use cadmpeg_ir::geometry::{Curve, ProceduralCurve};
+        use cadmpeg_ir::math::{Point2, Vector2, Vector3};
+        use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier};
+
+        let make_ir = || {
+            let mut ir = CadIr::empty();
+            let curve_id = cadmpeg_ir::ids::CurveId::mint("catia:test:curve#0").expect("id");
+            let proc_id =
+                cadmpeg_ir::ids::ProceduralCurveId::mint("catia:test:proc#0").expect("id");
+            let edge_id = cadmpeg_ir::ids::EdgeId::mint("catia:test:edge#0").expect("id");
+            let loop_id = cadmpeg_ir::ids::LoopId::mint("catia:test:loop#0").expect("id");
+            let coedge_id = cadmpeg_ir::ids::CoedgeId::mint("catia:test:coedge#0").expect("id");
+            let context = IntcurveSupportContext::without_discontinuities(Vec::new(), [0.0, 1.0])
+                .expect("context");
+            ir.geometry.curves.push(Curve::new(
+                curve_id.clone(),
+                CurveGeometry::Procedural {
+                    definition: proc_id.clone(),
+                    cache: None,
+                },
+            ));
+            ir.geometry.procedural_curves.push(ProceduralCurve::new(
+                proc_id,
+                ProceduralCurveDefinition::SurfaceCurve {
+                    family: SurfaceCurveFamily::Parametric {
+                        context,
+                        tail: None,
+                    },
+                    fit_tolerance: None,
+                },
+            ));
+            ir.geometry
+                .edges
+                .push(Edge::new(edge_id.clone(), EdgeCarrier::Curve(curve_id)));
+            ir.geometry.coedges.push(Coedge::new(
+                coedge_id.clone(),
+                loop_id,
+                edge_id,
+                coedge_id,
+                Sense::Forward,
+            ));
+            ir
+        };
+        let line = SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
+                .expect("line"),
+        );
+        let pcurve = |source_family, source_pos, fit_tolerance| FacePcurve {
+            coedge: 0,
+            geometry: PcurveGeometry::Line(
+                LinePcurve::try_new(Point2::new(0.0, 0.0), Vector2::new(1.0, 0.0))
+                    .expect("uv line"),
+            ),
+            range: ParameterInterval::new([0.0, 1.0]).expect("interval"),
+            source_pos,
+            source_family,
+            isoparametric: Some(true),
+            terminal_inferred: false,
+            fit_tolerance: FitTolerance::try_new(fit_tolerance).ok(),
+        };
+        let mut ir = make_ir();
+        let mut annotations = AnnotationBuilder::new();
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let plans = vec![Plan {
+            edge: 0,
+            curve: 0,
+            procedure: 0,
+            face_pcurves: vec![pcurve("consolidated_b20", 100, 1.0e-5)],
+            curve_cache: line,
+            curve_range: ParameterInterval::new([0.0, 1.0]).expect("interval"),
+            plane_pcurve: Some(pcurve("consolidated_b20", 200, 2.0e-5)),
+            plane_projection_gap: Some(2.0e-5),
+        }];
+        crate::test_support::with_service_context(|ctx| {
+            let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
+            emit_plans(
+                &mut ir,
+                &mut annotations,
+                plans,
+                &mut refusal,
+                &mut admission,
+            )
+        })
+        .expect("emit plans");
+        assert_eq!(ir.geometry.pcurves.len(), 2);
+        assert_eq!(
+            ir.geometry.pcurves[0]
+                .metadata
+                .fit_tolerance()
+                .map(FitTolerance::get),
+            Some(1.0e-5)
+        );
+        let notes = refusal.take_notes();
+        assert!(!notes.iter().any(|n| {
+            n.code == crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred.kind()
+        }));
+        let prov = annotations
+            .annotations()
+            .provenance
+            .get(ir.geometry.pcurves[1].id.as_str())
+            .expect("projected plane annotation");
+        assert_eq!(prov.stream(), "consolidated_b20");
     }
 }

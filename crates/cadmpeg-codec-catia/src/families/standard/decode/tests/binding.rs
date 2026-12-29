@@ -790,6 +790,28 @@ fn merge_e5_freeform_geometries_withholds_conflicts_and_prefers_exact() {
 }
 
 #[test]
+fn merge_e5_freeform_geometries_withholds_conflicting_exact_and_charges_assumed() {
+    let exact = xy_plane(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0));
+    let other = xy_plane(cadmpeg_ir::math::Point3::new(0.0, 0.0, 2.0));
+    let mut geometries = HashMap::from([(7, exact.clone()), (9, exact)]);
+    let mut e5_tags = std::collections::HashSet::new();
+    let mut assumed_tags = std::collections::HashSet::new();
+    merge_e5_freeform_geometries(
+        &mut geometries,
+        &mut e5_tags,
+        &mut assumed_tags,
+        HashMap::from([(7, (other.clone(), false)), (9, (other, true))]),
+    );
+    assert!(!geometries.contains_key(&7));
+    assert!(assumed_tags.contains(&9));
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    super::super::push_e5_nurbs_assumed(&mut refusal, assumed_tags.len());
+    assert!(refusal.take_notes().iter().any(|note| {
+        note.code == crate::loss::CatiaLossCode::GeometryE5NurbsFormAssumed.kind()
+    }));
+}
+
+#[test]
 fn select_journal_or_trim_plane_flags_perpendicular_disagreement() {
     let approx = xy_plane(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0));
     let journal = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(

@@ -2280,7 +2280,7 @@ fn try_decode_standard_population<'a>(
     }
     macro_rules! try_pass {
         ($value:expr) => {
-            match crate::families::pass_or_limit($value)? {
+            match crate::families::pass_or_limit($value, refusal, stringify!($value))? {
                 Ok(value) => value,
                 Err(error) => return Some(Err(error)),
             }
@@ -5348,23 +5348,13 @@ fn emit_standard_topology(
         edge_endpoints,
         vertex_position,
     )?;
-    let set_directed_range = |edge: &mut Edge,
-                              reversed: &mut bool,
-                              range: [f64; 2],
-                              keep_flag: bool|
-     -> Result<bool, CodecError> {
-        let want_reversed = range[0] > range[1];
-        let need_swap = if keep_flag {
-            want_reversed != *reversed
-        } else {
-            want_reversed
-        };
-        let derive = !apply_edge_range(edge, ordered_range(range), need_swap)? || !keep_flag;
-        if keep_flag || want_reversed {
+    let set_directed_range =
+        |edge: &mut Edge, reversed: &mut bool, range: [f64; 2]| -> Result<bool, CodecError> {
+            let want_reversed = range[0] > range[1];
+            let derive = !apply_edge_range(edge, ordered_range(range), want_reversed != *reversed)?;
             *reversed = want_reversed;
-        }
-        Ok(derive)
-    };
+            Ok(derive)
+        };
     for (&row, &arc) in &cylindrical_arc_ranges {
         let Some(arc) = arc else {
             let edge = &mut ir.geometry.edges[row];
@@ -5384,7 +5374,6 @@ fn emit_standard_topology(
             &mut ir.geometry.edges[row],
             &mut edge_reversed[row],
             arc.range,
-            true,
         )? {
             annotations.derived(&ir.geometry.edges[row].id, "carrier.param_range")?;
         }
@@ -5402,7 +5391,6 @@ fn emit_standard_topology(
             &mut ir.geometry.edges[row],
             &mut edge_reversed[row],
             fallback.range,
-            false,
         )? {
             annotations.derived(&ir.geometry.edges[row].id, "carrier.param_range")?;
         }

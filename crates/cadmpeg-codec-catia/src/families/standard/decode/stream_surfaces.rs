@@ -360,4 +360,56 @@ mod tests {
         let start = curve.control_points()[0].get();
         assert!(start.distance(Point3::new(10.0, 22.0, 30.0)) <= 1.0e-12);
     }
+
+    #[test]
+    fn add_bound_surfaces_collects_direct_and_copy_bindings_for_same_tag() {
+        let mut copy = vec![0x81, 0xee];
+        for bound in [0.0_f64, 0.0, 1.0, 1.0] {
+            copy.extend_from_slice(&bound.to_le_bytes());
+        }
+        copy.extend_from_slice(&[0x05; 4]);
+        for value in [
+            0.0_f64, 2.0, 0.0, -2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 10.0, 20.0, 30.0,
+        ] {
+            copy.extend_from_slice(&value.to_le_bytes());
+        }
+        let mut records = Vec::new();
+        append_b5_record(&mut records, 0x3d, 102, &copy);
+        let mut stream = b5_closed_triangle_stream();
+        let vertices = stream
+            .windows(3)
+            .position(|bytes| bytes == [0x05, 0x08, 0x01])
+            .expect("vertex run");
+        stream.splice(vertices..vertices, records);
+        stream.extend_from_slice(&[0; 20]);
+        let mut base = a8_freeform_curve_stream();
+        base[7..11].copy_from_slice(&110_u32.to_le_bytes());
+        stream.extend_from_slice(&base);
+        let frames =
+            crate::families::object_frames::object_stream_frames(&stream).collect::<Vec<_>>();
+        let mut store = super::super::StandardEvidenceStore::default();
+        store.add(
+            501,
+            StandardSurfaceEvidence::Geometry(plane(
+                Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+            )),
+        );
+        let mut copied = HashSet::new();
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        crate::test_support::with_service_context(|ctx| {
+            super::add_bound_surfaces(
+                ctx,
+                (&mut store, &mut copied),
+                &stream,
+                &frames,
+                &[(501, 102)],
+                &mut refusal,
+            )
+        })
+        .expect("add bound surfaces");
+        assert!(store.surfaces.get(&501).is_some_and(|list| list.len() == 2));
+        assert!(copied.contains(&501));
+    }
 }

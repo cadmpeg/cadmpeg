@@ -983,15 +983,19 @@ pub(in crate::families) fn try_decode_zero_entity(
     let wire_counts = if topology_counts.is_some() {
         WireTransferCounts::default()
     } else {
-        match crate::families::pass_or_limit(transfer_closed_wire_loops(
-            &mut admission,
-            &mut ir,
-            &mut annotations,
-            &support_runs,
-            &support_curve_ids,
-            ownership_root.as_ref(),
+        match crate::families::pass_or_limit(
+            transfer_closed_wire_loops(
+                &mut admission,
+                &mut ir,
+                &mut annotations,
+                &support_runs,
+                &support_curve_ids,
+                ownership_root.as_ref(),
+                refusal,
+            ),
             refusal,
-        ))? {
+            "zero_entity transfer_closed_wire_loops",
+        )? {
             Ok(counts) => counts,
             Err(error) => return Some(Err(error)),
         }
