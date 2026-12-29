@@ -44,6 +44,7 @@ use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::Tolerances;
 
 use crate::design::clone::ReadClone;
 use crate::design::curve::ReadCurve;
@@ -564,7 +565,13 @@ fn places(
                                 .any(|occurrence| occurrence.id.as_str() == own)
                         })
                     });
-                FeatureOperation::Place(Box::new(place(link, occurrence, own, losses)))
+                FeatureOperation::Place(Box::new(place(
+                    link,
+                    occurrence,
+                    own,
+                    ir.tolerances,
+                    losses,
+                )))
             }
             several => FeatureOperation::PlaceSet(Box::new(PlaceSet {
                 occurrences: several
@@ -620,28 +627,35 @@ fn unresolved_places(source: &Source<'_>, unresolved: &[UnresolvedLink]) -> Vec<
 /// occurrence where it is true and the scope holds that occurrence (`own`).
 /// Where it is true and the scope holds no such occurrence, the `Place`
 /// states neither, with a design loss where the product occurrence
-/// already states a transform. The identity is absent under `Parent` with no
-/// scale (§2.4).
+/// already states a transform. The same holds where it is false and the linked
+/// object is a link whose scale or content placement still applies. The identity
+/// is absent under `Parent` with no scale (§2.4).
 fn place(
     link: &ProductNodeRecord,
     occurrence: &Occurrence,
     own: bool,
+    tolerances: Tolerances,
     losses: &mut Vec<LossNote>,
 ) -> Place {
     let scalar = link.element_count().unwrap_or(0) == 0
         && link.element_objects().is_empty()
         && link.element_transforms().is_empty()
         && link.element_scales().is_empty();
-    let base = if link.link_transform() == Some(true) {
+    let follows = link.link_transform() == Some(true);
+    let base = if follows {
         own.then_some(PlacementBase::OwnOccurrence)
     } else {
-        Some(PlacementBase::Parent)
+        (!scalar || places_alone(link, occurrence, tolerances)).then_some(PlacementBase::Parent)
     };
     if scalar && base.is_none() && occurrence.transform.is_some() {
+        let before = if follows {
+            "the linked object's own placement, which the scope holds no occurrence of"
+        } else {
+            "the scale or the content placement of the link it targets"
+        };
         losses.push(
             FreecadLossCode::FeatureLinkPlacementUnresolved.note(format!(
-                "link {} composes its Placement after the linked object's own placement, \
-             which the scope holds no occurrence of; its Place states no placement, and \
+                "link {} composes its Placement after {before}; its Place states no placement, and \
              its Placement and LinkTransform stay in its native record",
                 link.object
             )),
@@ -664,6 +678,24 @@ fn place(
         placement,
         ..Place::new(occurrence.id.clone())
     }
+}
+
+/// Whether the placement and scale of `link` are the whole transform of its
+/// `occurrence`.
+fn places_alone(link: &ProductNodeRecord, occurrence: &Occurrence, tolerances: Tolerances) -> bool {
+    let Some(transform) = occurrence.transform else {
+        return true;
+    };
+    let placement = link
+        .local_transform()
+        .map(FiniteFrame::transform)
+        .unwrap_or_default();
+    let [x, y, z] = link.scale().unwrap_or([1.0; 3]);
+    Transform::affine([[x, 0.0, 0.0, 0.0], [0.0, y, 0.0, 0.0], [0.0, 0.0, z, 0.0]])
+        .and_then(|scale| placement.compose(scale).ok())
+        .is_some_and(|own| {
+            transform.agrees_with(own, tolerances.linear.get(), tolerances.angular.get())
+        })
 }
 
 /// The scale of factors `factors`: `None` at one on every axis or with a
