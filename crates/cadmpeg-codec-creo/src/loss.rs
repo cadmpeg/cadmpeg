@@ -29,8 +29,6 @@ pub(crate) enum CreoLossCode {
     SurfaceArrayOverfull => ("container.surface-array-overfull", Warning, RecordNotTyped),
     /// A counted `lo_array` frame holds more rows than it declares, so its rows are withheld.
     LoopArrayOverfull => ("container.loop-array-overfull", Warning, RecordNotTyped),
-    /// A surface contour chain failed mid-chain; prior contours are retained.
-    SurfaceContourTruncated => ("geometry.surface-contour-truncated", Warning, GeometryNotTransferred),
     /// A `dim_array` table could not be read completely, so its rows are withheld.
     DimensionTableUnread => ("feature.dimension-table-unread", Warning, FeatureHistoryRetained),
     ConstructionPlaneUnread => ("geometry.construction-plane-unread", Warning, RecordNotTyped),
@@ -293,7 +291,6 @@ mod tests {
                 "container.surface-row-repeated",
                 "container.surface-array-overfull",
                 "container.loop-array-overfull",
-                "geometry.surface-contour-truncated",
                 "feature.dimension-table-unread",
                 "geometry.construction-plane-unread",
                 "geometry.construction-plane-envelope-assumed",

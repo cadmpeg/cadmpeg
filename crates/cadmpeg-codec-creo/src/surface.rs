@@ -5987,8 +5987,7 @@ pub(crate) fn contour_records_for_rows_cached(
         let Some(contour_start) = contour_start else {
             continue;
         };
-        let Some(chain) =
-            parse_surface_contour_chain(payload, contour_start, row_end, row, cache, losses)?
+        let Some(chain) = parse_surface_contour_chain(payload, contour_start, row_end, row, cache)?
         else {
             continue;
         };
@@ -6004,39 +6003,24 @@ fn parse_surface_contour_chain(
     end: usize,
     row: &SurfaceRow,
     cache: &scalar::ScalarCache,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<Vec<SurfaceContourRecord>>, CodecError> {
     let mut cursor = start;
     let mut chain = Vec::new();
-    let truncate = |chain: Vec<SurfaceContourRecord>,
-                    at: usize,
-                    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>| {
-        if chain.is_empty() {
-            return Ok(None);
-        }
-        losses.push(crate::loss::CreoLossCode::SurfaceContourTruncated.note(format!(
-            "Surface {} contour chain stopped at byte {} after {} contour(s); prior contours are retained",
-            row.id,
-            at,
-            chain.len()
-        )));
-        Ok(Some(chain))
-    };
     loop {
         let contour_start = cursor;
         if cursor.checked_add(2).is_none_or(|next| next > end) {
-            return truncate(chain, contour_start, losses);
+            return Ok(None);
         }
         let Some((curve_header_id, after_head)) =
             compact_int(payload, cursor).filter(|&(id, after)| after == cursor + 2 && id != 0)
         else {
-            return truncate(chain, contour_start, losses);
+            return Ok(None);
         };
         let Some(&trv) = payload.get(after_head) else {
-            return truncate(chain, contour_start, losses);
+            return Ok(None);
         };
         if !matches!(trv, 0x00..=0x03 | 0xf6) {
-            return truncate(chain, contour_start, losses);
+            return Ok(None);
         }
         let envelope_offset = after_head + 1;
         let mut parameter_envelope = [None; 4];
@@ -6045,19 +6029,19 @@ fn parse_surface_contour_chain(
             let Some((decoded, next)) =
                 decode_surface_contour_envelope_scalar(payload, cursor, cache)
             else {
-                return truncate(chain, contour_start, losses);
+                return Ok(None);
             };
             if next > end || decoded.is_some_and(|value| !value.is_finite()) {
-                return truncate(chain, contour_start, losses);
+                return Ok(None);
             }
             *value = decoded;
             cursor = next;
         }
         let Some(&close) = payload.get(cursor) else {
-            return truncate(chain, contour_start, losses);
+            return Ok(None);
         };
         if !matches!(close, psb::token::COMPOUND_CLOSE | 0xe1) {
-            return truncate(chain, contour_start, losses);
+            return Ok(None);
         }
         cursor += 1;
         let contour_end = cursor;
@@ -6065,10 +6049,10 @@ fn parse_surface_contour_chain(
         let separator_reference =
             if !terminal && payload.get(cursor) == Some(&psb::token::ENTITY_REF) {
                 let Ok((reference, next)) = psb::reference_id(payload, cursor + 1) else {
-                    return truncate(chain, contour_start, losses);
+                    return Ok(None);
                 };
                 if next > end {
-                    return truncate(chain, contour_start, losses);
+                    return Ok(None);
                 }
                 cursor = next;
                 Some(reference)
@@ -6092,7 +6076,7 @@ fn parse_surface_contour_chain(
             return Ok(Some(chain));
         }
         if cursor >= end {
-            return truncate(chain, contour_start, losses);
+            return Ok(None);
         }
     }
 }
