@@ -711,11 +711,11 @@ fn selection_words(cursor: &mut Cursor<'_>) -> Option<[u32; 2]> {
     for _ in 0..2 {
         let (guid, end) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(
             cursor.view.window(),
-            cursor.view.position(),
+            cursor.view.position() - cursor.view.start(),
             36..=36,
         )?;
         cadmpeg_core::text::is_guid_hyphenated(&guid).then_some(())?;
-        cursor.view.seek(end)?;
+        cursor.view.seek(cursor.view.start() + end)?;
     }
     Some([first, cursor.u32("source member selection word").ok()?])
 }

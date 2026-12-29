@@ -192,6 +192,9 @@ fn a_broken_sibling_mesh_stream_reports_a_loss_without_dropping_siblings() {
             out.start_file(name, opts).unwrap();
             out.write_all(&content).unwrap();
         }
+        let mut broken_bulk = Vec::new();
+        crate::test_support::indexed_header(&mut broken_bulk, *b"256", 100);
+        broken_bulk.extend_from_slice(&[0; 16]);
         let broken_meta = design_metastream_with_records(
             &[(
                 MESH_COLLECTION_TYPE_GUID,
@@ -207,7 +210,7 @@ fn a_broken_sibling_mesh_stream_reports_a_loss_without_dropping_siblings() {
             opts,
         )
         .unwrap();
-        out.write_all(&[0; 16]).unwrap();
+        out.write_all(&broken_bulk).unwrap();
         out.start_file(
             "FusionAssetName[Active]/FusionDesignSegmentType1/MetaStream.dat",
             opts,
