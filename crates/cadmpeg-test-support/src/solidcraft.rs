@@ -254,6 +254,7 @@ pub fn dependency_cut_ir(mut source: Value, decode: impl FnOnce(&Value) -> CadIr
     ir.design.features[0].definition.operation = FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("solidcraft:unsupported"),
         marker: None,
+        geometry: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     };

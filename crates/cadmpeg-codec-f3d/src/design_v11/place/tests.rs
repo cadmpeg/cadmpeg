@@ -112,6 +112,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
     let native = |kind| FeatureOperation::Native {
         kind,
         marker: None,
+        geometry: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     };
@@ -490,7 +491,7 @@ fn a_wide_cut_paste_retains_the_earlier_world_frame_without_a_placement_loss() {
 #[test]
 fn an_insert_of_a_linked_design_is_named_after_its_occurrence() {
     use cadmpeg_f3d_native::records::xref::{XrefPlacementSource, XrefReference};
-    use cadmpeg_ir::products::ExternalDocument;
+    use cadmpeg_ir::ExternalDocument;
 
     const ROLE: &str = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
     const PATH: &str = "wheel.f3d";
@@ -690,6 +691,7 @@ fn reparent_pass_two_does_not_override_pass_one_ambiguity() {
     let native = |kind| FeatureOperation::Native {
         kind,
         marker: None,
+        geometry: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     };

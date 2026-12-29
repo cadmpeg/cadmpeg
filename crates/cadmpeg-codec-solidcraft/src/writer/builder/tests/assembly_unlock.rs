@@ -19,7 +19,7 @@ use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
 use std::process::Command;
 
-fn assembly_cube(nested: bool) -> (CadIr, cadmpeg_ir::ids::ProductDefinitionId) {
+pub(super) fn assembly_cube(nested: bool) -> (CadIr, cadmpeg_ir::ids::ProductDefinitionId) {
     let mut ir = design::cube();
     let body = ir.geometry.bodies[0].id.clone();
     let part_id: cadmpeg_ir::ids::ProductDefinitionId =
@@ -131,6 +131,7 @@ pub(super) fn add_native(ir: &mut CadIr, name: &str, marker: impl Into<Option<Ti
         FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("test:opaque"),
             marker: marker.into(),
+            geometry: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         },
@@ -328,11 +329,9 @@ fn hidden_top_level_and_nested_occurrences_survive_save_and_reopen() {
     }
 
     let mut overridden = ir;
-    overridden.model.occurrences[0]
-        .overrides
-        .push(cadmpeg_ir::products::NestedOverride::new(OccurrencePath(
-            Vec::new(),
-        )));
+    overridden.model.occurrences[0].overrides.push(
+        cadmpeg_ir::design::nested_override::NestedOverride::new(OccurrencePath(Vec::new())),
+    );
     assert!(matches!(
         document(&overridden, Encoding::Json, None),
         Err(CodecError::NotImplemented(reason)) if reason.contains("unsupported occurrence state")
@@ -1345,7 +1344,7 @@ fn two_picks(first: PickTarget, second: PickTarget) -> SetSelection {
     Selection::new(Anchor::Input, Picks::Named(Members::new(picks).unwrap()))
 }
 
-fn hole(start: Option<SetSelection>, targets: Option<Targets>) -> FeatureOperation {
+pub(super) fn hole(start: Option<SetSelection>, targets: Option<Targets>) -> FeatureOperation {
     use cadmpeg_ir::design::ops::dressup::{Bore, Hole, HolePositions, HoleShape};
     let position = Construction::<kinds::Point> {
         inputs: Vec::new(),

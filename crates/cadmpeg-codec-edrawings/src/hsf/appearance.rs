@@ -20,10 +20,11 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{
-    decompose_uv_linear, Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget,
-    BumpMap, TextureAssetId, TextureMap2d, TextureRef,
+    decompose_uv_linear, Appearance, AppearanceBinding, AppearanceTarget, BumpMap, TextureAssetId,
+    TextureMap2d, TextureRef,
 };
 use cadmpeg_ir::assets::{Asset, AssetId};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::configuration::{ArrangementAppearance, InstanceAppearance};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;

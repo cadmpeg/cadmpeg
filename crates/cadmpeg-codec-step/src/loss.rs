@@ -43,6 +43,7 @@ pub(crate) enum StepLossCode {
     DecodeWarning,
     ByteAccountingUnclassified,
     OpaqueRecordPreserved,
+    AnchorNameNotTransferred,
     MetadataStringInvalid,
     SchemaObjectIdentifierOutOfRange,
     /// The declared Part 21 implementation level has no implemented grammar.
@@ -150,6 +151,7 @@ pub(crate) enum StepLossCode {
     PcurveCarrierUnwritable,
     PcurveOnFittedHelixSurface,
     PcurveOnEllipticalConeNet,
+    PcurveOnRevolvedSphere,
     PcurveBeyondTwo,
     AssemblyOccurrenceOmittedNoParentProduct,
     RegionNoShellList,
@@ -265,6 +267,7 @@ pub(crate) enum StepLossCode {
     OccurrencePlacementInferred,
     CompositeOmitted,
     CsgPlantOrientationAmbiguous,
+    CsgPlantOrientationUnresolved,
     CsgSolidUnsynthesized,
     CsgBooleanUnevaluated,
     CsgProfileGapClosed,
@@ -322,6 +325,7 @@ impl StepLossCode {
             }
             Self::DecodeWarning => "decode.warning",
             Self::ByteAccountingUnclassified => "decode.byte-accounting-unclassified",
+            Self::AnchorNameNotTransferred => "metadata.anchor-name-not-transferred",
             Self::OpaqueRecordPreserved => "decode.opaque-record-preserved",
             Self::MetadataStringInvalid => "metadata.string-invalid",
             Self::SchemaObjectIdentifierOutOfRange => {
@@ -436,6 +440,7 @@ impl StepLossCode {
             Self::PcurveCarrierUnwritable => "pcurve.carrier-unwritable",
             Self::PcurveOnFittedHelixSurface => "pcurve.on-fitted-helix-surface",
             Self::PcurveOnEllipticalConeNet => "pcurve.on-elliptical-cone-net",
+            Self::PcurveOnRevolvedSphere => "pcurve.on-revolved-sphere",
             Self::PcurveBeyondTwo => "pcurve.beyond-two",
             Self::AssemblyOccurrenceOmittedNoParentProduct => {
                 "assembly.occurrence-omitted-no-parent-product"
@@ -542,6 +547,7 @@ impl StepLossCode {
             Self::OccurrencePlacementInferred => "product.occurrence-placement-inferred",
             Self::CompositeOmitted => "product.composite-omitted",
             Self::CsgPlantOrientationAmbiguous => "csg.plant-orientation-ambiguous",
+            Self::CsgPlantOrientationUnresolved => "csg.plant-orientation-unresolved",
             Self::CsgSolidUnsynthesized => "csg.solid-unsynthesized",
             Self::CsgBooleanUnevaluated => "csg.boolean-unevaluated",
             Self::CsgProfileGapClosed => "csg.profile-gap-closed",
@@ -665,7 +671,8 @@ impl StepLossCode {
             Self::ImplementationLevelUnverified
             | Self::SourceDialectUnverified
             | Self::SourceSchemaEditionAssumed => LossTaxonomy::SourceDialectUnverified,
-            Self::MetadataStringInvalid
+            Self::AnchorNameNotTransferred
+            | Self::MetadataStringInvalid
             | Self::UserAttributeUnread
             | Self::UserAttributeCountDiffers
             | Self::UserAttributeCountUnread
@@ -794,6 +801,7 @@ impl StepLossCode {
             | Self::PcurveCarrierUnwritable
             | Self::PcurveOnFittedHelixSurface
             | Self::PcurveOnEllipticalConeNet
+            | Self::PcurveOnRevolvedSphere
             | Self::PcurveBeyondTwo
             | Self::CoedgePcurveNoGeometry
             | Self::CoedgePcurveNativeMetadata
@@ -801,7 +809,9 @@ impl StepLossCode {
             Self::FaceMultipleOuterBounds
             | Self::ShellDisconnectedFaces
             | Self::EdgeVertexOffCarrier => LossTaxonomy::SourceTopologyInvalid,
-            Self::CsgPlantOrientationAmbiguous => LossTaxonomy::BodyTransformNotApplied,
+            Self::CsgPlantOrientationAmbiguous | Self::CsgPlantOrientationUnresolved => {
+                LossTaxonomy::BodyTransformNotApplied
+            }
             Self::CsgSolidUnsynthesized | Self::CsgBooleanUnevaluated => {
                 LossTaxonomy::GeometryNotTransferred
             }
@@ -987,6 +997,7 @@ mod tests {
                 "decode.warning",
                 "decode.byte-accounting-unclassified",
                 "decode.opaque-record-preserved",
+                "metadata.anchor-name-not-transferred",
                 "metadata.string-invalid",
                 "metadata.schema-object-identifier-out-of-range",
                 "parse.implementation-level-unverified",
@@ -1086,6 +1097,7 @@ mod tests {
                 "pcurve.carrier-unwritable",
                 "pcurve.on-fitted-helix-surface",
                 "pcurve.on-elliptical-cone-net",
+                "pcurve.on-revolved-sphere",
                 "pcurve.beyond-two",
                 "assembly.occurrence-omitted-no-parent-product",
                 "topology.region-no-shell-list",
@@ -1186,6 +1198,7 @@ mod tests {
                 "product.occurrence-placement-inferred",
                 "product.composite-omitted",
                 "csg.plant-orientation-ambiguous",
+                "csg.plant-orientation-unresolved",
                 "csg.solid-unsynthesized",
                 "csg.boolean-unevaluated",
                 "csg.profile-gap-closed",

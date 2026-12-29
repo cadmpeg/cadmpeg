@@ -1,7 +1,7 @@
 //! Where a sketch's record list, a dimension's parameter and a plane's trailer end.
 
 use super::super::{dimension_groups, list_trailer, planetrailer, pntpntdist};
-use crate::carchive::reader::V;
+use crate::carchive::reader::{WalkedSketch, V};
 use crate::test_support::carchive::{inline_declaration, read_with, read_with_classes};
 use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
@@ -105,8 +105,35 @@ fn a_dimension_group_reads_a_dimension_whose_class_took_a_later_index() {
     read_with_classes(&bytes, HashMap::new(), 9, Some(9000), |reader| {
         reader.objs.insert(5, "moLengthParameter_c".into());
         reader.objs.insert(6, "sgPointHandle".into());
-        assert_eq!(dimension_groups(reader), Ok(2));
+        let mut walked = WalkedSketch::default();
+        assert_eq!(dimension_groups(reader, &mut walked), Ok(2));
         assert_eq!(reader.p, bytes.len());
         assert_eq!(reader.layout_assumptions.len(), 1);
     });
+}
+
+/// `docs/formats/sldprt.md`, "Sketch objects": the count `0` of an empty relation group can stand
+/// between the short tail of the last dimension and the first group with a relation.
+#[test]
+fn a_short_dimension_tail_ends_before_empty_relation_groups() {
+    use super::super::relations_after_short_tail;
+
+    let relations = "00*8 ff ff ff ff";
+    let classes = || HashMap::from([(1, "sgPointHandle".into())]);
+    let ends = |tail: &str| {
+        let mut bytes = Vec::new();
+        push_fields(&mut bytes, tail);
+        read_with_classes(&bytes, classes(), 9, Some(9000), |reader| {
+            relations_after_short_tail(reader)
+        })
+    };
+    let handle = "01 80 u16:3 i32:-1 u32:0";
+    assert!(ends(&format!("{handle} u16:1 u16:0 u16:2 {relations}")));
+    assert!(ends(&format!(
+        "{handle} u16:1 u16:0 u16:0 u16:9 {relations}"
+    )));
+    assert!(!ends(&format!(
+        "{handle} u16:0 u16:0 u16:0 u16:9 {relations}"
+    )));
+    assert!(!ends(&format!("{handle} u16:1 u16:0 00*32")));
 }

@@ -58,10 +58,9 @@ pub(in crate::native) fn resolve<'a>(
             (super::AttributeField::Integer, u32::from(value))
         }
     };
-    let mut found = None;
-    for definition in definitions {
+    crate::om::unique_candidate(definitions.iter().filter_map(|definition| {
         if definition.name.as_str() != "body_id" {
-            continue;
+            return None;
         }
         let stream = definition.stream_ordinal;
         if definitions
@@ -75,59 +74,45 @@ pub(in crate::native) fn resolve<'a>(
             || definition.field_codes.as_slice() != [field]
             || (matches!(encoding, BodyIdEncoding::BrepInteger) && definition.type_id.get() != 9000)
         {
-            continue;
+            return None;
         }
-        let mut instances = entities.iter().filter(|e| {
+        let entity = crate::om::unique_candidate(entities.iter().filter(|e| {
             e.stream_ordinal == stream && e.definition_xmt == u32::from(definition.xmt)
-        });
-        let Some(entity) = instances.next() else {
-            continue;
-        };
-        if instances.next().is_some() {
-            continue;
-        }
+        }))?;
         if entities
             .iter()
             .filter(|e| e.stream_ordinal == stream && e.xmt == entity.xmt)
             .count()
             != 1
         {
-            continue;
+            return None;
         }
         let [target] = entity.trailing_references.values() else {
-            continue;
+            return None;
         };
-        let mut storage = integers
-            .iter()
-            .filter(|r| r.stream_ordinal == stream && u32::from(r.xmt) == *target);
-        let Some(integer) = storage.next() else {
-            continue;
-        };
-        if storage.next().is_some() {
-            continue;
-        }
+        let integer = crate::om::unique_candidate(
+            integers
+                .iter()
+                .filter(|r| r.stream_ordinal == stream && u32::from(r.xmt) == *target),
+        )?;
         let [stored] = integer.values.as_slice() else {
-            continue;
+            return None;
         };
         if *stored != value {
-            continue;
+            return None;
         }
         let body_xmt = entity.leading_references[0];
         if body_xmt <= 1 {
-            continue;
-        }
-        if found.is_some() {
             return None;
         }
-        found = Some(BodyIdMatch {
+        Some(BodyIdMatch {
             stream,
             body_xmt,
             definition: &definition.id,
             entity: &entity.id,
             value_record: &integer.id,
-        });
-    }
-    found
+        })
+    }))
 }
 
 #[cfg(test)]

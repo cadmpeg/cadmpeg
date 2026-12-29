@@ -9,7 +9,8 @@ use cadmpeg_ir::design::selection::{
     OccurrencePath, PickContext, PickTarget, Picked, Picks, StepRef,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind, Storage};
+use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind, Storage};
+use cadmpeg_ir::ExternalDocument;
 
 use super::structure::Structure;
 use super::{application_data_loss, apply, record_losses, ProductAdmission};

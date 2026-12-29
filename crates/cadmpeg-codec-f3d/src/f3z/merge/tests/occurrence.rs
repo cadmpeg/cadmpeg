@@ -17,7 +17,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::Native;
 
 use super::member_source;
-use crate::f3z::merge::{extend_native, occurrence_key, OccurrenceScope};
+use crate::f3z::merge::{extend_native, occurrence_key, rescope, MemberRewrite};
 use crate::test_support::unplaced_xref_reference;
 use crate::tree::operand_keys::KeyedChildren;
 use cadmpeg_f3d_native::records::feature::scope_joint::{Operand, OperandContainer, ScopeJoint};
@@ -36,10 +36,11 @@ fn merged_member_in(
     occurrence: &str,
 ) -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::CadIr::empty();
-    let mut scope = OccurrenceScope {
+    let map = |id: &str| rescope(id, occurrence);
+    let mut scope = MemberRewrite {
         native_text: &TextReplacements::default(),
         ctx,
-        occurrence,
+        map: &map,
     };
     ir.geometry
         .extend_rewritten(member.geometry, &mut scope)
@@ -156,10 +157,11 @@ fn repeated_occurrence_merge_remaps_typed_graphs_disjointly() {
     };
     for ordinal in 0..2 {
         let occurrence = format!("role/occurrence-{ordinal}");
-        let mut scope = OccurrenceScope {
+        let map = |id: &str| rescope(id, &occurrence);
+        let mut scope = MemberRewrite {
             native_text: &TextReplacements::default(),
             ctx: &ctx,
-            occurrence: &occurrence,
+            map: &map,
         };
         merged
             .extend_rewritten(component.clone(), &mut scope)
@@ -182,10 +184,11 @@ fn occurrence_merge_preserves_a_body_name_that_spells_its_identity() {
         name: Some(source_id.into()),
         ..Body::new(BodyId::mint(source_id).unwrap(), BodyKind::Solid)
     };
-    let scoped = OccurrenceScope {
+    let map = |id: &str| rescope(id, "component-0");
+    let scoped = MemberRewrite {
         native_text: &TextReplacements::default(),
         ctx: &ctx,
-        occurrence: "component-0",
+        map: &map,
     }
     .rewrite(body)
     .unwrap();
@@ -429,7 +432,7 @@ fn a_joint_one_placement_of_a_repeated_member_binds_names_the_others() {
             ProductDefinition::new(
                 definition.clone(),
                 Storage::File {
-                    document: cadmpeg_ir::products::ExternalDocument::path("first.f3d"),
+                    document: cadmpeg_ir::ExternalDocument::path("first.f3d"),
                     source: Some(member_source()),
                 },
             ),
@@ -471,8 +474,9 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
         DesignComponentOccurrencePlacement,
     };
     use cadmpeg_ir::ids::OccurrenceId;
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence};
+    use cadmpeg_ir::products::Occurrence;
     use cadmpeg_ir::report::decode::DecodeTransfer;
+    use cadmpeg_ir::ExternalDocument;
 
     const FIRST: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
     const SECOND: &str = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -645,10 +649,10 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             definition: ir.model.product_definitions[0].id.clone(),
             scope: member_scope.clone(),
             occurrences: std::mem::take(&mut ir.model.occurrences),
-            joints: vec![OccurrenceScope {
+            joints: vec![MemberRewrite {
                 native_text: &TextReplacements::default(),
                 ctx: &ctx,
-                occurrence: &member_scope,
+                map: &|id: &str| rescope(id, &member_scope),
             }
             .rewrite(member_joint)
             .unwrap()],
@@ -784,7 +788,7 @@ fn standalone_joint_model(
         cadmpeg_ir::ids::ProductDefinitionId::mint(format!("{insertion}/unresolved")).unwrap();
     model.product_definitions = vec![ProductDefinition::new(
         unresolved.clone(),
-        Storage::External(cadmpeg_ir::products::ExternalDocument::default()),
+        Storage::External(cadmpeg_ir::ExternalDocument::default()),
     )];
     model.occurrences = vec![Occurrence::new(
         insertion.clone(),

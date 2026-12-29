@@ -12,7 +12,8 @@ use cadmpeg_ir::pmi::{
     MeasuredAlong, MeasuredIn, Placement, PmiDefinition, PmiDimensionKind, PmiQuantity, PmiTarget,
     PresentationForm,
 };
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::ExternalDocument;
 
 use crate::dialect::Grammar;
 use crate::hsf::structure::Structure;
@@ -1952,3 +1953,7 @@ fn dim_annot_non_uniform_circle_stays_unclaimed() {
     assert!(ir.geometry.curves.is_empty());
     assert_eq!(tree.annotation_object_count(&claimed.objects), 1);
 }
+
+mod perimeter_curves;
+mod styles_and_strokes;
+mod views;

@@ -18,10 +18,12 @@
 //!   explicit per-kind loss notes.
 
 mod attachments;
+mod views;
 
 pub(crate) use attachments::apply_package_extras;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
@@ -49,7 +51,7 @@ use cadmpeg_ir::numeric::planar::circle;
 use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget, PrincipalInertia};
 use cadmpeg_ir::pmi::{
     MeasuredAlong, MeasuredIn, Placement, PmiAnnotation, PmiDefinition, PmiDimension,
-    PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm,
+    PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm, TextAnchor,
 };
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::references::InstanceTarget;
@@ -59,19 +61,23 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, NonNegativeReal, Positiv
 use cadmpeg_ir::transform::ProperRigidTransform;
 use cadmpeg_ir::transform::Transform;
 
+use super::drawings::{
+    apply_colour, decode_alignment, decode_poly_polyline_points_3d, ATTR_TEXT_COLOUR,
+};
 use super::images::ImageTable;
 use super::shape::MILLIMETRES_PER_METRE;
 use super::structure::{
-    column_transform, first_segment_matrix, is_identity_matrix, is_numbered, unit_to_mm, Structure,
-    RIGID_MATRIX_TOL,
+    column_transform, first_segment_matrix, is_identity_matrix, is_numbered, unit_to_mm,
+    NodeMatrix, Structure, RIGID_MATRIX_TOL,
 };
 use super::tree::{
-    apply_text_font, decode_text, for_each_option, latin1, slot_segment, ClaimedSide, DecodedFont,
-    RecordKind, Segment, SegmentId, SegmentTree, SlotKind,
+    apply_text_font, decode_colour_map, decode_text, for_each_option, latin1, slot_segment,
+    ClaimedSide, DecodedFont, RecordKind, Segment, SegmentId, SegmentTree, SlotKind,
 };
 use super::walk::Record;
 use crate::loss::EdrawingsLossCode;
 
+const SEG_PERIMETER: &str = "a_perim";
 const ADMIT_ANNOTATIONS: &str = "edrawings_annotations";
 const RETAIN_IMAGE: &str = "edrawings_sketch_image";
 const RETAIN_ANNOT_CURVE: &str = "edrawings_annotation_curve";
@@ -156,6 +162,10 @@ struct Projector<'a, 'r> {
     next_asset: usize,
     next_attr: usize,
     next_curve: usize,
+    next_camera: usize,
+    next_annot_view: usize,
+    pending_annot_views: Vec<(usize, String)>,
+    absorbed_pz: BTreeSet<SegmentId>,
     admitted: u64,
     pending_entities: usize,
     counters: Counters,
@@ -173,7 +183,7 @@ pub(super) fn apply<'a>(
         ir.state_root_definition(
             ctx,
             crate::ids::definition(0),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         )?;
     }
     let root_def = ir
@@ -215,6 +225,10 @@ pub(super) fn apply<'a>(
         next_asset: ir.model.assets.len(),
         next_attr: ir.model.attributes.len(),
         next_curve: ir.geometry.curves.len(),
+        next_camera: 0,
+        next_annot_view: 0,
+        pending_annot_views: Vec::new(),
+        absorbed_pz: BTreeSet::new(),
         admitted: u64_from_index(ir.entity_count()),
         pending_entities: 0,
         counters: Counters {
@@ -222,7 +236,9 @@ pub(super) fn apply<'a>(
             ..Counters::default()
         },
     };
-    projector.visit(tree, structure, ir, claimed, tree.root(), false)?;
+    projector.visit(tree, structure, ir, claimed, tree.root(), VisitScope::Other)?;
+    projector.emit_body_perimeter_curves(tree, structure, ir, claimed)?;
+    views::link_annot_view_pmi(ir, &projector.pending_annot_views);
     projector.emit_losses(tree, claimed, losses);
     projector.ctx.admit_entities(
         u64_from_index(ir.entity_count()),
@@ -230,6 +246,23 @@ pub(super) fn apply<'a>(
         ADMIT_ANNOTATIONS,
     )?;
     Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VisitScope {
+    Other,
+    Root,
+    ActiveConfig,
+}
+
+impl VisitScope {
+    const fn is_primary(self) -> bool {
+        !matches!(self, Self::Other)
+    }
+
+    const fn is_active_config(self) -> bool {
+        matches!(self, Self::ActiveConfig)
+    }
 }
 
 impl Projector<'_, '_> {
@@ -284,7 +317,7 @@ impl Projector<'_, '_> {
         ir: &mut CadIr,
         claimed: &mut ClaimedSide,
         seg_id: SegmentId,
-        in_primary_or_root: bool,
+        parent_scope: VisitScope,
     ) -> Result<(), CodecError> {
         let Some(segment) = tree.segment(seg_id) else {
             return Ok(());
@@ -293,18 +326,44 @@ impl Projector<'_, '_> {
             .parent
             .and_then(|pid| tree.segment(pid))
             .map(|s| s.name.as_str());
-        let here_primary = if seg_id == tree.root() {
-            self.active_config.is_none()
+        let scope = if seg_id == tree.root() {
+            if self.active_config.is_none() {
+                VisitScope::Root
+            } else {
+                VisitScope::Other
+            }
         } else if is_numbered(&segment.name, "config") && segment.parent == Some(tree.root()) {
-            self.active_config == Some(seg_id)
+            if self.active_config == Some(seg_id) {
+                VisitScope::ActiveConfig
+            } else {
+                VisitScope::Other
+            }
         } else {
-            in_primary_or_root
+            parent_scope
         };
+        let here_primary = scope.is_primary();
+        let here_active_config = scope.is_active_config();
         let name = segment.name.as_str();
 
         for record in &segment.records {
             match record.kind {
-                RecordKind::ViewCamera => self.counters.cameras += 1,
+                RecordKind::ViewCamera(span) => {
+                    let in_scope = seg_id == tree.root() || here_primary;
+                    if in_scope {
+                        if let Some(projected) =
+                            views::camera_from_record(tree, span).and_then(|cam| {
+                                views::project_camera(&cam, self.unit_scale, self.next_camera)
+                            })
+                        {
+                            self.next_camera += 1;
+                            self.counters.assumed_encoding += projected.assumed_encoding;
+                            ir.model.drawings.push(projected.drawing);
+                            self.maybe_admit(ir)?;
+                            continue;
+                        }
+                    }
+                    self.counters.cameras += 1;
+                }
                 RecordKind::Slot {
                     id,
                     kind: SlotKind::Text,
@@ -340,9 +399,36 @@ impl Projector<'_, '_> {
         if parent_name == Some("namedviews") && name.starts_with("nmvw_") {
             self.counters.named_views += 1;
         } else if parent_name == Some("annotviews") && name.starts_with("anvw_") {
-            self.counters.annot_views += 1;
+            let root_annot_views = segment
+                .parent
+                .and_then(|pid| tree.segment(pid))
+                .is_some_and(|p| p.parent == Some(tree.root()));
+            if here_primary || root_annot_views {
+                if let Some(projected) =
+                    views::project_annot_view(tree, segment, self.unit_scale, self.next_annot_view)
+                {
+                    self.next_annot_view += 1;
+                    self.counters.assumed_encoding += projected.assumed_encoding;
+                    self.counters.extra_matrices += projected.extra_matrices;
+                    if let Some(pz) = projected.absorbed_pz {
+                        self.absorbed_pz.insert(pz);
+                    }
+                    let idx = ir.model.drawings.len();
+                    ir.model.drawings.push(projected.drawing);
+                    if let Some(id) = projected.annot_view_id {
+                        self.pending_annot_views.push((idx, id));
+                    }
+                    self.maybe_admit(ir)?;
+                } else {
+                    self.counters.annot_views += 1;
+                }
+            } else {
+                self.counters.annot_views += 1;
+            }
         } else if name == "pzmatrix" {
-            self.counters.pz_matrices += 1;
+            if !self.absorbed_pz.contains(&seg_id) {
+                self.counters.pz_matrices += 1;
+            }
         } else if name == "sectionplanedata" {
             self.counters.section_planes += 1;
         } else if name == "reviews" {
@@ -449,8 +535,27 @@ impl Projector<'_, '_> {
             return Ok(());
         }
 
+        if name == "2dmodel" && here_active_config {
+            let layer_children: Vec<SegmentId> = segment
+                .children
+                .iter()
+                .copied()
+                .filter(|&child| {
+                    tree.segment(child)
+                        .is_some_and(|s| s.name.starts_with("layer"))
+                })
+                .collect();
+            if !layer_children.is_empty() {
+                let (root_matrix, extra_mats) = first_segment_matrix(tree, segment);
+                self.counters.extra_matrices += extra_mats;
+                for child in layer_children {
+                    self.emit_view_layer_curves(tree, ir, claimed, child, root_matrix)?;
+                }
+            }
+        }
+
         for &child in &segment.children {
-            self.visit(tree, structure, ir, claimed, child, here_primary)?;
+            self.visit(tree, structure, ir, claimed, child, scope)?;
         }
         Ok(())
     }
@@ -662,14 +767,21 @@ impl Projector<'_, '_> {
 
         let mut collected = DimCollect::default();
         collect_dim_subtree(
+            self.ctx,
             tree,
             claimed,
             seg_id,
-            None,
-            None,
+            DimInherit {
+                matrix: None,
+                layer: None,
+                text_align: None,
+                text_rgb: None,
+                colour_map: None,
+                collect_texts: true,
+            },
             self.unit_scale,
             &mut collected,
-        );
+        )?;
         self.counters.undecoded_texts += collected.undecoded_texts;
         self.counters.non_rigid_text_matrices += collected.non_rigid_matrices;
         self.counters.extra_matrices += collected.extra_matrices;
@@ -681,22 +793,240 @@ impl Projector<'_, '_> {
             .filter(|s| !s.is_empty())
             .collect();
         let joined = (!text_lines.is_empty()).then(|| text_lines.join("\n"));
-        let anchor_mm = collected.texts.first().and_then(|t| t.anchor_mm);
-        let matrix = collected
-            .texts
-            .first()
+        let first_text = collected.texts.first();
+        let anchor_mm = first_text.and_then(|t| t.anchor_mm);
+        let matrix = first_text
             .and_then(|t| t.matrix)
             .or(collected.fallback_matrix);
         let placement =
             anchor_mm.map(|anchor| build_placement(anchor, collected.r_u, plane_normal, matrix));
+        let text_anchor = joined
+            .is_some()
+            .then(|| first_text.and_then(|t| t.anchor))
+            .flatten();
+        let text_rgb = joined
+            .is_some()
+            .then(|| first_text.and_then(|t| t.rgb))
+            .flatten();
 
         if joined.is_none() && placement.is_none() && collected.curves.is_empty() {
             self.counters.empty_annotations += 1;
             return Ok(());
         }
 
+        let curve_ids = self.push_layer_curves(ir, claimed, collected.curves)?;
+
+        let targets = self.root_targets();
+        let is_stated_dimension = is_numbered(&segment.name, "dim")
+            && entity_type.as_deref() == Some("0:")
+            && matches!(dim_category.as_deref(), Some("1:" | "2:"));
+        let line_refs: Vec<&str> = text_lines.iter().map(String::as_str).collect();
+        let classified = if is_stated_dimension {
+            classify_dimension_text(&line_refs, self.length_to_mm, self.angle_is_degrees)
+        } else {
+            None
+        };
+        let mut semantics = Vec::new();
+
+        if let Some((kind, value)) = classified {
+            let dim_id = self.next_pmi_id("dim");
+            let mut dim = PmiDimension::new(kind);
+            dim.nominal = Some(Dimension::Literal(value));
+            dim.measured = Some(MeasuredIn::Model);
+            let mut dim_ann = PmiAnnotation::new(
+                dim_id.clone(),
+                targets.clone(),
+                PmiDefinition::Dimension(dim),
+            );
+            dim_ann.name = Some(segment.name.clone());
+            dim_ann.native_options = native_options.clone();
+            dim_ann.source_settings = source_settings.clone();
+            ir.model.pmi.push(dim_ann);
+            semantics.push(dim_id);
+            self.maybe_admit(ir)?;
+        }
+
+        let pres_id = self.next_pmi_id("pres");
+        let form = if semantics.is_empty() {
+            Some(PresentationForm::Note)
+        } else {
+            None
+        };
+        let mut presentation = Presentation::new(joined, placement, semantics);
+        presentation.form = form;
+        presentation.anchor = text_anchor;
+        presentation.text_style = collected.text_font.to_text_style();
+        presentation.curves = curve_ids;
+        let mut pres_ann = PmiAnnotation::new(
+            pres_id.clone(),
+            targets,
+            PmiDefinition::Presentation(presentation),
+        );
+        pres_ann.name = Some(segment.name.clone());
+        pres_ann.native_options = native_options;
+        pres_ann.source_settings = source_settings;
+        ir.model.pmi.push(pres_ann);
+        if let Some([r, g, b]) = text_rgb {
+            ir.model.attributes.push(SourceAttribute {
+                values: vec![Some(AttributeValue::String(format!(
+                    "#{r:02x}{g:02x}{b:02x}"
+                )))],
+                ..SourceAttribute::new(
+                    self.next_attr_id("pmi-colour"),
+                    AttributeTarget::Pmi(pres_id).into(),
+                    ATTR_TEXT_COLOUR.to_owned(),
+                )
+            });
+        }
+        self.maybe_admit(ir)?;
+        Ok(())
+    }
+
+    fn emit_view_layer_curves(
+        &mut self,
+        tree: &SegmentTree<'_>,
+        ir: &mut CadIr,
+        claimed: &mut ClaimedSide,
+        layer_seg: SegmentId,
+        root_matrix: Option<[f32; 12]>,
+    ) -> Result<(), CodecError> {
+        let mut collected = DimCollect::default();
+        let root_matrix = root_matrix.and_then(|m| collected.composed(m, None));
+        collect_dim_subtree(
+            self.ctx,
+            tree,
+            claimed,
+            layer_seg,
+            DimInherit {
+                matrix: root_matrix,
+                layer: None,
+                text_align: None,
+                text_rgb: None,
+                colour_map: None,
+                collect_texts: false,
+            },
+            self.unit_scale,
+            &mut collected,
+        )?;
+        self.counters.extra_matrices += collected.extra_matrices;
+        if !collected.curves.is_empty() {
+            // discarded-value: standalone active-view layer strokes belong to PresentationLayer with no owning PMI presentation.
+            let _ = self.push_layer_curves(ir, claimed, collected.curves)?;
+        }
+        Ok(())
+    }
+
+    fn emit_body_perimeter_curves(
+        &mut self,
+        tree: &SegmentTree<'_>,
+        structure: &Structure,
+        ir: &mut CadIr,
+        claimed: &mut ClaimedSide,
+    ) -> Result<(), CodecError> {
+        let mut body_transforms: BTreeMap<u32, Vec<Transform>> = BTreeMap::new();
+        if let Some(node_idx) = self.single_part_node {
+            let Some(node) = structure.nodes.get(node_idx) else {
+                return Ok(());
+            };
+            let world_mm = match node.matrix {
+                None => Some(Transform::identity()),
+                Some(NodeMatrix::NotFinite) => None,
+                Some(NodeMatrix::Finite(matrix)) => PositiveReal::new(self.unit_scale)
+                    .and_then(|scale| matrix.scaled_translation(scale))
+                    .map(|stored| {
+                        stored
+                            .nearest_rigid(RIGID_MATRIX_TOL)
+                            .map_or(stored, Transform::from)
+                    }),
+            };
+            if let Some(transform) = world_mm {
+                let mut seen_bodies = BTreeSet::new();
+                for &path_id in &node.body_path_ids {
+                    if seen_bodies.insert(path_id) {
+                        body_transforms.entry(path_id).or_default().push(transform);
+                    }
+                }
+            }
+        } else if !self.emitted_occurrences.is_empty() {
+            let occ_transforms: BTreeMap<&OccurrenceId, Transform> = ir
+                .model
+                .occurrences
+                .iter()
+                .map(|occ| (&occ.id, occ.transform.unwrap_or_else(Transform::identity)))
+                .collect();
+            let mut blocked_bodies = BTreeSet::new();
+            for (node_idx, node) in structure.nodes.iter().enumerate() {
+                if !node.is_instance {
+                    continue;
+                }
+                let occ_id = crate::ids::occurrence(node_idx);
+                let Some(&transform) = occ_transforms.get(&occ_id) else {
+                    continue;
+                };
+                if matches!(node.matrix, Some(NodeMatrix::NotFinite)) {
+                    blocked_bodies.extend(node.body_path_ids.iter().copied());
+                    continue;
+                }
+                let mut seen_bodies = BTreeSet::new();
+                for &path_id in &node.body_path_ids {
+                    if seen_bodies.insert(path_id) {
+                        body_transforms.entry(path_id).or_default().push(transform);
+                    }
+                }
+            }
+            body_transforms.retain(|path_id, _| !blocked_bodies.contains(path_id));
+        }
+        if body_transforms.is_empty() {
+            return Ok(());
+        }
+        let mut batch = Vec::new();
+        for body in &structure.bodies {
+            let Some(transforms) = body_transforms.get(&body.path_id) else {
+                continue;
+            };
+            let mut slots = Vec::new();
+            collect_perimeter_slots(tree, body.seg_id, claimed, &mut slots);
+            for slot_id in slots {
+                if !has_dim_curve_record(tree, slot_id) {
+                    continue;
+                }
+                let mut slot_geoms = Vec::new();
+                let mut all_ok = true;
+                for &transform in transforms {
+                    match read_dim_curves(
+                        self.ctx,
+                        tree,
+                        slot_id,
+                        CurveFrame::WorldMm(transform),
+                        self.unit_scale,
+                    )? {
+                        Some(geoms) => slot_geoms.extend(geoms),
+                        None => {
+                            all_ok = false;
+                            break;
+                        }
+                    }
+                }
+                if all_ok && !slot_geoms.is_empty() {
+                    batch.push((slot_id, SEG_PERIMETER.to_owned(), slot_geoms));
+                }
+            }
+        }
+        if !batch.is_empty() {
+            // discarded-value: body perimeter curves belong to PresentationLayer("a_perim").
+            let _ = self.push_layer_curves(ir, claimed, batch)?;
+        }
+        Ok(())
+    }
+
+    fn push_layer_curves(
+        &mut self,
+        ir: &mut CadIr,
+        claimed: &mut ClaimedSide,
+        curves: Vec<(u32, String, Vec<SolvedCurveGeometry>)>,
+    ) -> Result<Vec<CurveId>, CodecError> {
         let mut curve_ids = Vec::new();
-        for (slot_id, layer_name, geoms) in collected.curves {
+        for (slot_id, layer_name, geoms) in curves {
             let layer_pos = if let Some(pos) = ir
                 .model
                 .presentation_layers
@@ -747,55 +1077,7 @@ impl Projector<'_, '_> {
             }
             claimed.objects.insert(slot_id);
         }
-
-        let targets = self.root_targets();
-        let is_stated_dimension = is_numbered(&segment.name, "dim")
-            && entity_type.as_deref() == Some("0:")
-            && matches!(dim_category.as_deref(), Some("1:" | "2:"));
-        let line_refs: Vec<&str> = text_lines.iter().map(String::as_str).collect();
-        let classified = if is_stated_dimension {
-            classify_dimension_text(&line_refs, self.length_to_mm, self.angle_is_degrees)
-        } else {
-            None
-        };
-        let mut semantics = Vec::new();
-
-        if let Some((kind, value)) = classified {
-            let dim_id = self.next_pmi_id("dim");
-            let mut dim = PmiDimension::new(kind);
-            dim.nominal = Some(Dimension::Literal(value));
-            dim.measured = Some(MeasuredIn::Model);
-            let mut dim_ann = PmiAnnotation::new(
-                dim_id.clone(),
-                targets.clone(),
-                PmiDefinition::Dimension(dim),
-            );
-            dim_ann.name = Some(segment.name.clone());
-            dim_ann.native_options = native_options.clone();
-            dim_ann.source_settings = source_settings.clone();
-            ir.model.pmi.push(dim_ann);
-            semantics.push(dim_id);
-            self.maybe_admit(ir)?;
-        }
-
-        let pres_id = self.next_pmi_id("pres");
-        let form = if semantics.is_empty() {
-            Some(PresentationForm::Note)
-        } else {
-            None
-        };
-        let mut presentation = Presentation::new(joined, placement, semantics);
-        presentation.form = form;
-        presentation.text_style = collected.text_font.to_text_style();
-        presentation.curves = curve_ids;
-        let mut pres_ann =
-            PmiAnnotation::new(pres_id, targets, PmiDefinition::Presentation(presentation));
-        pres_ann.name = Some(segment.name.clone());
-        pres_ann.native_options = native_options;
-        pres_ann.source_settings = source_settings;
-        ir.model.pmi.push(pres_ann);
-        self.maybe_admit(ir)?;
-        Ok(())
+        Ok(curve_ids)
     }
 
     fn emit_hole_marker(
@@ -1248,13 +1530,13 @@ impl Projector<'_, '_> {
                 parts.push(format!("{} zoom matrices", c.pz_matrices));
             }
             losses.push(EdrawingsLossCode::SavedViewsDropped.note(format!(
-                "{} have no neutral IR type and were not transferred",
+                "{} could not be projected to a neutral view and were not transferred",
                 parts.join(", ")
             )));
         }
         if c.cameras > 0 {
             losses.push(EdrawingsLossCode::CamerasDropped.note(format!(
-                "{} cameras have no neutral IR type and were not transferred",
+                "{} cameras could not be projected to a neutral view and were not transferred",
                 c.cameras
             )));
         }
@@ -1539,26 +1821,86 @@ fn animation_has_explode(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
     false
 }
 
+#[derive(Clone)]
+struct DimInherit<'t> {
+    matrix: Option<Transform>,
+    layer: Option<&'t str>,
+    text_align: Option<TextAnchor>,
+    text_rgb: Option<[u8; 3]>,
+    colour_map: Option<Rc<[[u8; 3]]>>,
+    collect_texts: bool,
+}
+
+fn apply_dim_style(
+    tree: &SegmentTree<'_>,
+    kind: RecordKind<'_>,
+    version: (u16, u16),
+    unit_scale: f64,
+    state: &mut DimInherit<'_>,
+    text_font: &mut DecodedFont,
+) -> bool {
+    let mut dummy_line_rgb = None;
+    match kind {
+        RecordKind::TextFont(span) => {
+            if let Some(Record::TextFont(font)) = tree.parse_record(span) {
+                apply_text_font(&font, version, unit_scale, text_font);
+            }
+            true
+        }
+        RecordKind::TextAlignment(byte) => {
+            state.text_align = decode_alignment(byte);
+            true
+        }
+        RecordKind::Colour { mask, rgb } => {
+            apply_colour(mask, rgb, &mut dummy_line_rgb, &mut state.text_rgb);
+            true
+        }
+        RecordKind::ColourMap(span) => {
+            if let Some(Record::ColourMap {
+                format,
+                count,
+                colours,
+            }) = tree.parse_record(span)
+            {
+                if let Some(table) = decode_colour_map(format, count, colours) {
+                    state.colour_map = Some(Rc::from(table));
+                }
+            }
+            true
+        }
+        RecordKind::ColourByIndex { mask, index } => {
+            if let Some(table) = state.colour_map.as_deref() {
+                if let Some(&rgb) = table.get(usize::from(index)) {
+                    apply_colour(mask, rgb, &mut dummy_line_rgb, &mut state.text_rgb);
+                }
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
 fn collect_dim_subtree<'t>(
+    ctx: &DecodeContext<'_>,
     tree: &'t SegmentTree<'_>,
     claimed: &mut ClaimedSide,
     seg_id: SegmentId,
-    inherited_matrix: Option<Transform>,
-    inherited_layer: Option<&'t str>,
+    mut state: DimInherit<'t>,
     unit_scale: f64,
     out: &mut DimCollect,
-) {
+) -> Result<(), CodecError> {
     let Some(segment) = tree.segment(seg_id) else {
-        return;
+        return Ok(());
     };
     let name = segment.name.as_str();
-    let local_layer = if name.starts_with("layer") {
-        Some(name)
-    } else {
-        inherited_layer
-    };
+    if !state.collect_texts && name == "dim_annot" {
+        return Ok(());
+    }
+    let parent_matrix = state.matrix;
+    if name.starts_with("layer") {
+        state.layer = Some(name);
+    }
     let mut saw_local_matrix = false;
-    let mut local_matrix = inherited_matrix;
     let version = tree.grammar.version();
     for record in &segment.records {
         if name == "r"
@@ -1567,6 +1909,18 @@ fn collect_dim_subtree<'t>(
                 "u" => out.r_u = parse_vec3(v).or(out.r_u),
                 _ => {}
             })
+        {
+            continue;
+        }
+        if state.collect_texts
+            && apply_dim_style(
+                tree,
+                record.kind,
+                version,
+                unit_scale,
+                &mut state,
+                &mut out.text_font,
+            )
         {
             continue;
         }
@@ -1580,15 +1934,10 @@ fn collect_dim_subtree<'t>(
                         continue;
                     }
                     saw_local_matrix = true;
-                    local_matrix = out.composed(m, inherited_matrix);
+                    state.matrix = out.composed(m, parent_matrix);
                     if name.starts_with("textseg") && out.fallback_matrix.is_none() {
-                        out.fallback_matrix = local_matrix;
+                        out.fallback_matrix = state.matrix;
                     }
-                }
-            }
-            RecordKind::TextFont(span) => {
-                if let Some(Record::TextFont(font)) = tree.parse_record(span) {
-                    apply_text_font(&font, version, unit_scale, &mut out.text_font);
                 }
             }
             RecordKind::Slot {
@@ -1596,17 +1945,20 @@ fn collect_dim_subtree<'t>(
             } => {
                 let closed_seg = slot_segment(closed_segment).and_then(|cid| tree.segment(cid));
                 let closed_is_text = closed_seg.is_some_and(|s| s.name.starts_with("textseg"));
-                if closed_is_text || name.starts_with("textseg") || name.starts_with("text") {
+                if state.collect_texts
+                    && (closed_is_text || name.starts_with("textseg") || name.starts_with("text"))
+                {
                     let child_matrix =
                         closed_seg.and_then(|child_seg| first_segment_matrix(tree, child_seg).0);
                     let mat = match child_matrix {
-                        Some(inner) => out.composed(inner, local_matrix),
-                        None => local_matrix,
+                        Some(inner) => out.composed(inner, state.matrix),
+                        None => state.matrix,
                     };
                     if mat.is_some_and(|m| rigid_matrix(m).is_none()) {
                         out.non_rigid_matrices += 1;
                     }
-                    let (entry, undecoded) = read_text_slot(tree, id, mat, unit_scale);
+                    let (entry, undecoded) =
+                        read_text_slot(tree, id, mat, state.text_align, state.text_rgb, unit_scale);
                     out.undecoded_texts += undecoded;
                     if let Some(entry) = entry {
                         claimed.texts.insert(id);
@@ -1616,7 +1968,7 @@ fn collect_dim_subtree<'t>(
                     }
                 }
                 if !claimed.objects.contains(&id) && has_dim_curve_record(tree, id) {
-                    let slot_layer = local_layer.or_else(|| {
+                    let slot_layer = state.layer.or_else(|| {
                         closed_seg
                             .map(|s| s.name.as_str())
                             .filter(|n| n.starts_with("layer"))
@@ -1626,15 +1978,16 @@ fn collect_dim_subtree<'t>(
                             let child_matrix = closed_seg
                                 .and_then(|child_seg| first_segment_matrix(tree, child_seg).0);
                             let mat = match child_matrix {
-                                Some(inner) => out.composed(inner, local_matrix),
-                                None => local_matrix,
+                                Some(inner) => out.composed(inner, state.matrix),
+                                None => state.matrix,
                             };
                             if let Some(curves) = read_dim_curves(
+                                ctx,
                                 tree,
                                 id,
-                                mat.unwrap_or_else(Transform::identity),
+                                CurveFrame::StreamUnits(mat.unwrap_or_else(Transform::identity)),
                                 unit_scale,
-                            ) {
+                            )? {
                                 out.curves.push((id, layer_name.to_owned(), curves));
                             }
                         }
@@ -1645,22 +1998,17 @@ fn collect_dim_subtree<'t>(
         }
     }
     for &child in &segment.children {
-        collect_dim_subtree(
-            tree,
-            claimed,
-            child,
-            local_matrix,
-            local_layer,
-            unit_scale,
-            out,
-        );
+        collect_dim_subtree(ctx, tree, claimed, child, state.clone(), unit_scale, out)?;
     }
+    Ok(())
 }
 
 fn read_text_slot(
     tree: &SegmentTree<'_>,
     id: u32,
     matrix: Option<Transform>,
+    anchor: Option<TextAnchor>,
+    rgb: Option<[u8; 3]>,
     unit_scale: f64,
 ) -> (Option<DimText>, usize) {
     let mut undecoded = 0_usize;
@@ -1669,7 +2017,7 @@ fn read_text_slot(
             if let RecordKind::Text(span) = record.kind {
                 let Some(Record::Text {
                     encoding,
-                    anchor,
+                    anchor: anchor_pt,
                     text,
                     ..
                 }) = tree.parse_record(span)
@@ -1681,7 +2029,7 @@ fn read_text_slot(
                     continue;
                 };
                 let anchor_mm = transform_point_mm(
-                    anchor,
+                    anchor_pt,
                     matrix.unwrap_or_else(Transform::identity),
                     unit_scale,
                 );
@@ -1690,6 +2038,8 @@ fn read_text_slot(
                         text: decoded,
                         anchor_mm,
                         matrix,
+                        anchor,
+                        rgb,
                     }),
                     undecoded,
                 );
@@ -1700,6 +2050,8 @@ fn read_text_slot(
         text: text.to_owned(),
         anchor_mm: None,
         matrix,
+        anchor,
+        rgb,
     });
     (fallback, undecoded)
 }
@@ -1769,15 +2121,58 @@ fn has_dim_curve_record(tree: &SegmentTree<'_>, id: u32) -> bool {
                 RecordKind::Line { .. }
                     | RecordKind::Polyline(_)
                     | RecordKind::Polygon(_)
+                    | RecordKind::PolyPolyline(_)
                     | RecordKind::Circle { .. }
             )
         })
     })
 }
 
+fn collect_perimeter_slots(
+    tree: &SegmentTree<'_>,
+    seg_id: SegmentId,
+    claimed: &ClaimedSide,
+    out: &mut Vec<u32>,
+) {
+    let Some(segment) = tree.segment(seg_id) else {
+        return;
+    };
+    for record in &segment.records {
+        if let RecordKind::Slot {
+            id, closed_segment, ..
+        } = record.kind
+        {
+            if !claimed.objects.contains(&id)
+                && slot_segment(closed_segment)
+                    .and_then(|cid| tree.segment(cid))
+                    .is_some_and(|s| s.name == SEG_PERIMETER)
+            {
+                out.push(id);
+            }
+        }
+    }
+    for &child in &segment.children {
+        collect_perimeter_slots(tree, child, claimed, out);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum CurveFrame {
+    StreamUnits(Transform),
+    WorldMm(Transform),
+}
+
+impl CurveFrame {
+    const fn transform(self) -> Transform {
+        match self {
+            Self::StreamUnits(matrix) | Self::WorldMm(matrix) => matrix,
+        }
+    }
+}
+
 fn transform_points_mm(
     bytes: &[u8],
-    matrix: Transform,
+    frame: CurveFrame,
     unit_scale: f64,
 ) -> Option<Vec<FinitePoint3>> {
     if !bytes.len().is_multiple_of(12) {
@@ -1790,7 +2185,11 @@ fn transform_points_mm(
             View::f32_le_at(chunk, 4)?,
             View::f32_le_at(chunk, 8)?,
         ];
-        pts.push(transform_point_mm(p, matrix, unit_scale)?);
+        pts.push(transform_point_frame_mm(
+            p.map(f64::from),
+            frame,
+            unit_scale,
+        )?);
     }
     Some(pts)
 }
@@ -1822,71 +2221,117 @@ fn build_dim_circle(pts: &[FinitePoint3]) -> Option<CircleCurve> {
 }
 
 fn read_dim_curves(
+    ctx: &DecodeContext<'_>,
     tree: &SegmentTree<'_>,
     id: u32,
-    matrix: Transform,
+    frame: CurveFrame,
     unit_scale: f64,
-) -> Option<Vec<SolvedCurveGeometry>> {
-    let reopened = tree.reopened_object(id)?;
+) -> Result<Option<Vec<SolvedCurveGeometry>>, CodecError> {
+    let Some(reopened) = tree.reopened_object(id) else {
+        return Ok(None);
+    };
     let mut out = Vec::new();
     for record in &reopened.records {
         match record.kind {
             RecordKind::Line { points } => {
                 if points.len() != 24 {
-                    return None;
+                    return Ok(None);
                 }
-                let pts = transform_points_mm(points, matrix, unit_scale)?;
+                let Some(pts) = transform_points_mm(points, frame, unit_scale) else {
+                    return Ok(None);
+                };
                 if pts.len() != 2 {
-                    return None;
+                    return Ok(None);
                 }
-                out.push(SolvedCurveGeometry::Polyline(build_dim_polyline(pts)?));
+                let Some(poly) = build_dim_polyline(pts) else {
+                    return Ok(None);
+                };
+                out.push(SolvedCurveGeometry::Polyline(poly));
             }
             RecordKind::Polyline(span) => {
                 let Some(Record::Polyline { points }) = tree.parse_record(span) else {
-                    return None;
+                    return Ok(None);
                 };
-                let pts = transform_points_mm(points, matrix, unit_scale)?;
+                let Some(pts) = transform_points_mm(points, frame, unit_scale) else {
+                    return Ok(None);
+                };
                 if pts.len() < 2 {
-                    return None;
+                    return Ok(None);
                 }
-                out.push(SolvedCurveGeometry::Polyline(build_dim_polyline(pts)?));
+                let Some(poly) = build_dim_polyline(pts) else {
+                    return Ok(None);
+                };
+                out.push(SolvedCurveGeometry::Polyline(poly));
             }
             RecordKind::Polygon(span) => {
                 let Some(Record::Polygon { points }) = tree.parse_record(span) else {
-                    return None;
+                    return Ok(None);
                 };
-                let mut pts = transform_points_mm(points, matrix, unit_scale)?;
+                let Some(mut pts) = transform_points_mm(points, frame, unit_scale) else {
+                    return Ok(None);
+                };
                 if pts.len() < 3 {
-                    return None;
+                    return Ok(None);
                 }
                 if pts.last() != pts.first() {
                     if let Some(&first) = pts.first() {
                         pts.push(first);
                     }
                 }
-                out.push(SolvedCurveGeometry::Polyline(build_dim_polyline(pts)?));
+                let Some(poly) = build_dim_polyline(pts) else {
+                    return Ok(None);
+                };
+                out.push(SolvedCurveGeometry::Polyline(poly));
+            }
+            RecordKind::PolyPolyline(span) => {
+                let Some(Record::PolyPolyline(batch)) = tree.parse_record(span) else {
+                    return Ok(None);
+                };
+                let Some((polylines, _)) = decode_poly_polyline_points_3d(ctx, &batch)? else {
+                    return Ok(None);
+                };
+                for raw_pts in polylines {
+                    if raw_pts.len() < 2 {
+                        return Ok(None);
+                    }
+                    let mut pts = Vec::with_capacity(raw_pts.len());
+                    for p in raw_pts {
+                        let Some(pt) = transform_point_frame_mm(p, frame, unit_scale) else {
+                            return Ok(None);
+                        };
+                        pts.push(pt);
+                    }
+                    let Some(poly) = build_dim_polyline(pts) else {
+                        return Ok(None);
+                    };
+                    out.push(SolvedCurveGeometry::Polyline(poly));
+                }
             }
             RecordKind::Circle { points } => {
-                if points.len() != 36 || matrix.similarity(RIGID_MATRIX_TOL).is_none() {
-                    return None;
+                if points.len() != 36 || frame.transform().similarity(RIGID_MATRIX_TOL).is_none() {
+                    return Ok(None);
                 }
-                let pts = transform_points_mm(points, matrix, unit_scale)?;
+                let Some(pts) = transform_points_mm(points, frame, unit_scale) else {
+                    return Ok(None);
+                };
                 if pts.len() != 3 {
-                    return None;
+                    return Ok(None);
                 }
-                out.push(SolvedCurveGeometry::Circle(build_dim_circle(&pts)?));
+                let Some(circle) = build_dim_circle(&pts) else {
+                    return Ok(None);
+                };
+                out.push(SolvedCurveGeometry::Circle(circle));
             }
             RecordKind::Image(_)
             | RecordKind::Marker(_)
             | RecordKind::CircularArc { .. }
             | RecordKind::Ellipse { .. }
             | RecordKind::EllipticalArc(_)
-            | RecordKind::PolyPolyline(_)
-            | RecordKind::Grid => return None,
+            | RecordKind::Grid => return Ok(None),
             _ => {}
         }
     }
-    (!out.is_empty()).then_some(out)
+    Ok((!out.is_empty()).then_some(out))
 }
 
 #[derive(Default)]
@@ -1928,6 +2373,8 @@ struct DimText {
     text: String,
     anchor_mm: Option<FinitePoint3>,
     matrix: Option<Transform>,
+    anchor: Option<TextAnchor>,
+    rgb: Option<[u8; 3]>,
 }
 
 fn parse_vec3(text: &str) -> Option<Vector3> {
@@ -1945,18 +2392,38 @@ fn vec3_fields(fields: &BTreeMap<String, String>, prefix: &str) -> Option<[f64; 
     (x.is_finite() && y.is_finite() && z.is_finite()).then_some([x, y, z])
 }
 
+fn transform_point_frame_mm(
+    point: [f64; 3],
+    frame: CurveFrame,
+    unit_scale: f64,
+) -> Option<FinitePoint3> {
+    let [x, y, z] = point;
+    match frame {
+        CurveFrame::StreamUnits(matrix) => {
+            let p = matrix.apply_point(Point3::new(x, y, z))?.get();
+            FinitePoint3::new(Point3::new(
+                p.x * unit_scale,
+                p.y * unit_scale,
+                p.z * unit_scale,
+            ))
+        }
+        CurveFrame::WorldMm(world_mm) => {
+            let p = Point3::new(x * unit_scale, y * unit_scale, z * unit_scale);
+            FinitePoint3::new(world_mm.apply_point(p)?.get())
+        }
+    }
+}
+
 fn transform_point_mm(
     anchor: [f32; 3],
     matrix: Transform,
     unit_scale: f64,
 ) -> Option<FinitePoint3> {
-    let [x, y, z] = anchor.map(f64::from);
-    let p = matrix.apply_point(Point3::new(x, y, z))?.get();
-    FinitePoint3::new(Point3::new(
-        p.x * unit_scale,
-        p.y * unit_scale,
-        p.z * unit_scale,
-    ))
+    transform_point_frame_mm(
+        anchor.map(f64::from),
+        CurveFrame::StreamUnits(matrix),
+        unit_scale,
+    )
 }
 
 /// The rigid transform, in stream units, that a stream matrix states.

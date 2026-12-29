@@ -347,9 +347,11 @@ fn spatial_revolve(profiles: &[&[u64]]) -> (bool, bool) {
         group: groups[0].id.clone(),
         profile: None,
         inferred: false,
+        axis_stored: false,
         axis: None,
         axis_sense: None,
         face_against: None,
+        elsewhere: false,
     }];
     let resolution = SketchProfileResolution {
         entities: &operands,

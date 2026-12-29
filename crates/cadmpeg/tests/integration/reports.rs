@@ -53,6 +53,67 @@ fn artifact_reports_cover_step_success() {
 
 #[cfg(feature = "step")]
 #[test]
+fn step_to_step_convert_report_keeps_the_entity_anchor_loss() {
+    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+
+    let codec = cadmpeg_codec_step::StepCodec::default();
+    let ir = unit_cube().unwrap();
+    let mut bytes = Vec::new();
+    codec
+        .plan(EncodeInput::new(&ir, None))
+        .unwrap()
+        .write_to(&mut bytes)
+        .unwrap();
+    let source = String::from_utf8(bytes).unwrap();
+    let face = source
+        .lines()
+        .find(|line| line.contains("ADVANCED_FACE("))
+        .unwrap()
+        .split_once('=')
+        .unwrap()
+        .0
+        .trim();
+    let source = source.replace("'2;1'", "'4;2'").replacen(
+        "DATA;",
+        &format!("ANCHOR;\n<4f0f2f0e-8a8a-5d1e-9f61-3b8f3c0a0001>={face};\nENDSEC;\nDATA;"),
+        1,
+    );
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("anchored.step");
+    let output = dir.path().join("converted.step");
+    let report = dir.path().join("convert-report.json");
+    fs::write(&input, source).unwrap();
+    cadmpeg()
+        .args([
+            "convert",
+            input.to_str().unwrap(),
+            "--to",
+            "step",
+            "-o",
+            output.to_str().unwrap(),
+            "--report",
+            report.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    let report: serde_json::Value = read_json(report);
+    let losses = report["decode_report"]["losses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|loss| {
+            loss["code"]["value"]["namespace"] == "step"
+                && loss["code"]["value"]["code"] == "metadata.anchor-name-not-transferred"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0]["count"], 1);
+    assert_eq!(losses[0]["provenance"]["tag"], "ADVANCED_FACE");
+    assert!(fs::read(output).unwrap().starts_with(b"ISO-10303-21"));
+}
+
+#[cfg(feature = "step")]
+#[test]
 fn report_write_failure_does_not_replace_a_typed_refusal() {
     use predicates::prelude::PredicateBooleanExt;
     let dir = tempdir().unwrap();

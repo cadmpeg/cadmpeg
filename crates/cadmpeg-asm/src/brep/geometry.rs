@@ -344,10 +344,7 @@ pub(super) fn coedge_pcurve_interval(
         (ends[0] != ends[1]).then_some(ends)
     };
     let of_edge = edge.and_then(|edge| match (edge.chunk(4), edge.chunk(6)) {
-        (Some(Token::Double(start)), Some(Token::Double(end))) => Some(match sense {
-            Sense::Forward => [*start, *end],
-            Sense::Reversed => [*end, *start],
-        }),
+        (Some(Token::Double(start)), Some(Token::Double(end))) => Some(sense.along([start, end])),
         _ => None,
     });
     let sign = if (sense == Sense::Reversed) == wrapper_reversed {

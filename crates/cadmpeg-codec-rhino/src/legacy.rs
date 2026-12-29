@@ -2300,7 +2300,7 @@ fn legacy_mesh(
         ));
     }
     Tessellation::new(
-        cadmpeg_ir::tessellation::TessellationId::mint(id)
+        cadmpeg_ir::ids::TessellationId::mint(id)
             .map_err(|error| CodecError::Malformed(error.to_string()))?,
         cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(vertices, triangles, normals)?,
         channels,
@@ -2842,7 +2842,7 @@ pub(crate) fn decode_v1(
     ir.state_root_definition(
         ctx,
         crate::product::root_definition_id(),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     )?;
     ir.finalize();
     let opaque_count = records.opaque.len();

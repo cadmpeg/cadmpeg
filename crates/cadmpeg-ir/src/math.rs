@@ -21,13 +21,19 @@ pub mod point_grid;
 #[doc(hidden)]
 pub mod portable;
 
+/// Canonicalizes negative zero (`-0.0`) to positive zero (`+0.0`).
+#[must_use]
+pub fn normalize_zero(value: f64) -> f64 {
+    value + 0.0
+}
+
 pub(crate) trait OneZeroFloat: Copy + Serialize {
     fn normalized_zero(self) -> Self;
 }
 
 impl OneZeroFloat for f64 {
     fn normalized_zero(self) -> Self {
-        self + 0.0
+        normalize_zero(self)
     }
 }
 
@@ -267,6 +273,15 @@ pub(crate) fn normal_power_of_two(exponent: i32) -> Option<f64> {
     (1..=2046)
         .contains(&field)
         .then(|| f64::from_bits(field << 52))
+}
+
+/// The decimal of `number` with the fewest digits that `accepted` takes, and
+/// `number` where it takes none with up to 17 digits.
+pub fn shortest_decimal(number: f64, accepted: impl Fn(f64) -> bool) -> f64 {
+    (0..17)
+        .filter_map(|places| format!("{number:.places$e}").parse::<f64>().ok())
+        .find(|decimal| accepted(*decimal))
+        .unwrap_or(number)
 }
 
 #[cfg(test)]

@@ -191,6 +191,9 @@ pub fn check_with_context(
     let two_phase =
         workers > 1 && measures && validation_record_count(document) >= two_phase_threshold;
     let shared_index = ModelIndex::build(document);
+    if workers > 1 {
+        shared_index.warm_geometry();
+    }
     let neutral = |ctx: &DecodeContext<'_>| match source {
         Some(source) => validate_neutral_with_source_fidelity_and_index_for_decode(
             ctx,

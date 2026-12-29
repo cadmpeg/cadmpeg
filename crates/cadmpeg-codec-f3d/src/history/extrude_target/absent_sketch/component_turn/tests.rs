@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: Apache-2.0
+use std::collections::BTreeMap;
+use std::num::NonZeroU32;
+
+use super::*;
+use crate::design::decode::components::ComponentDefinition;
+use cadmpeg_f3d_native::records::feature::assembly_features::{
+    DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
+};
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+
+const GUID: &str = "2ad641b3-9ea3-4e5f-a4da-926c3faeccae";
+const UP: Vector3 = Vector3 {
+    x: 0.0,
+    y: 0.0,
+    z: 1.0,
+};
+/// A quarter turn about the x axis, and one about the z axis.
+const TIPPED: [[f64; 4]; 4] = [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, -1.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
+const SPUN: [[f64; 4]; 4] = [
+    [0.0, -1.0, 0.0, 0.0],
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
+
+/// The occurrence of `component` in the component with the root entity `owner`.
+fn occurrence(component: u32, owner: u64, rows: [[f64; 4]; 4]) -> DesignComponentOccurrence {
+    DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
+        id: format!("f3d:Design/BulkStream.dat:design-component-occurrence#{component}"),
+        class_tag: DesignClassTag::try_from("339".to_owned()).unwrap(),
+        record_index: component,
+        byte_offset: u64::from(component),
+        component_record_index: u64::from(component),
+        component_guid: GUID.to_owned().try_into().unwrap(),
+        occurrence_guid: GUID.to_owned().try_into().unwrap(),
+        placement: DesignComponentOccurrencePlacement::Explicit {
+            ordinal: NonZeroU32::MIN,
+            transform: rows.try_into().unwrap(),
+        },
+        owner_entity: owner,
+    })
+    .unwrap()
+}
+
+/// The root component 1 and the components 2 and 3, each with the root entity
+/// ten times its record.
+fn components() -> StreamComponents {
+    let definition = |record: u64| {
+        let definition = ComponentDefinition {
+            root_entity: record * 10,
+            context_uuid: GUID.to_owned().try_into().unwrap(),
+            name: None,
+        };
+        (record, definition)
+    };
+    StreamComponents {
+        roots: BTreeMap::from([1, 2, 3].map(definition)),
+        root_component: Some(1),
+        ..StreamComponents::default()
+    }
+}
+
+fn kept(component: u64, occurrences: &[DesignComponentOccurrence]) -> bool {
+    let occurrences = occurrences.iter().collect::<Vec<_>>();
+    keeps(UP, component, &components(), &occurrences)
+}
+
+#[test]
+fn a_component_that_no_occurrence_tips_keeps_the_normal() {
+    let placed = [occurrence(2, 10, SPUN), occurrence(3, 10, TIPPED)];
+    assert!(kept(1, &placed));
+    assert!(kept(2, &placed));
+    assert!(!kept(3, &placed));
+}
+
+#[test]
+fn the_component_that_holds_an_occurrence_tips_it() {
+    assert!(!kept(
+        3,
+        &[occurrence(2, 10, TIPPED), occurrence(3, 20, SPUN)]
+    ));
+    assert!(kept(3, &[occurrence(2, 10, SPUN), occurrence(3, 20, SPUN)]));
+}
+
+#[test]
+fn a_component_without_a_known_place_does_not_keep_the_normal() {
+    assert!(!kept(3, &[occurrence(2, 10, SPUN)]));
+    assert!(!kept(3, &[occurrence(3, 70, SPUN)]));
+}
+
+#[test]
+fn a_place_at_the_pick_that_tips_the_component_turns_the_normal() {
+    use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
+
+    let place = |rows: [[f64; 4]; 4]| DesignOccurrencePlace {
+        keys: Vec::new(),
+        placement: rows.try_into().unwrap(),
+    };
+    for (own, turned) in [(TIPPED, true), (SPUN, false)] {
+        let places = DesignProfilePlaces {
+            group_record_index: 5,
+            own: place(own),
+            source: place(TIPPED),
+        };
+        assert_eq!(is_turned(&places, UP), turned);
+    }
+}

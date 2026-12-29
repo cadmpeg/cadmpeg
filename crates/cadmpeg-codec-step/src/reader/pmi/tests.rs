@@ -53,9 +53,8 @@ fn annotation(
 #[test]
 pub(crate) fn decode_transfers_ap242_semantic_pmi() {
     use cadmpeg_ir::design::parameter::{FitDeviations, Tolerance};
-    use cadmpeg_ir::pmi::{
-        FitStandard, FitZone, GeometricToleranceKind, PmiDefinition, PmiQuantity,
-    };
+    use cadmpeg_ir::design::parameter::{FitStandard, FitZone};
+    use cadmpeg_ir::pmi::{GeometricToleranceKind, PmiDefinition, PmiQuantity};
 
     let bytes = include_bytes!("../../../tests/fixtures/ap242_semantic_pmi.p21");
     let result = decode_source(bytes);
@@ -1423,6 +1422,32 @@ fn complex_datum_reads_identification_from_its_named_partial() {
         && loss
             .message
             .contains("complex partial records are not alphabetical")));
+}
+
+#[test]
+fn a_typed_datum_base_still_names_its_datum() {
+    use cadmpeg_ir::pmi::PmiDefinition;
+
+    let result = decode_inline(
+        "#5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
+#7=DATUM('',$,#5,.F.,'A');
+#8=DATUM_SYSTEM('system','',#5,.F.,(#20));
+#20=DATUM_REFERENCE_COMPARTMENT('',$,#5,.F.,IDENTIFIED_DATUM(#7),());
+#99=UNRESOLVED_PRODUCT();",
+    );
+    let system = result
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find(|annotation| annotation.id.as_str() == "step:presentation:pmi#8")
+        .expect("datum system");
+    assert!(matches!(
+        &system.definition,
+        PmiDefinition::DatumSystem { references }
+            if references.as_slice().len() == 1
+                && references.as_slice()[0].datum.as_str() == "step:presentation:pmi#7"
+    ));
 }
 
 #[test]

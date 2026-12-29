@@ -551,7 +551,7 @@ fn mesh_from(
     triangles: Vec<[u32; 3]>,
 ) -> Tessellation {
     Tessellation::new(
-        cadmpeg_ir::tessellation::TessellationId::mint(id.into()).expect("valid identity"),
+        cadmpeg_ir::ids::TessellationId::mint(id.into()).expect("valid identity"),
         cadmpeg_ir::tessellation::TessellationMesh::List {
             vertices,
             triangles,
@@ -563,7 +563,7 @@ fn mesh_from(
 
 fn triangle_mesh(id: &str, vertices: Vec<Point3>, normals: Vec<Vector3>) -> Tessellation {
     Tessellation::new(
-        cadmpeg_ir::tessellation::TessellationId::mint(id).expect("valid identity"),
+        cadmpeg_ir::ids::TessellationId::mint(id).expect("valid identity"),
         cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
             vertices,
             vec![[0, 1, 2]],
@@ -640,7 +640,7 @@ fn persistent_surface_identity_binds_one_face_and_body() {
             &bindings,
             &std::collections::HashSet::default()
         ),
-        vec![mint::<cadmpeg_ir::tessellation::TessellationId>(
+        vec![mint::<cadmpeg_ir::ids::TessellationId>(
             "synthetic:test:tessellation#mesh"
         )]
     );
@@ -768,7 +768,7 @@ fn face_key_binds_one_table_to_one_face_and_body() {
             &[key_binding("synthetic:test:tessellation#mesh", 0x4173_00a7)],
             &std::collections::HashSet::default(),
         ),
-        vec![mint::<cadmpeg_ir::tessellation::TessellationId>(
+        vec![mint::<cadmpeg_ir::ids::TessellationId>(
             "synthetic:test:tessellation#mesh"
         )]
     );
@@ -856,7 +856,7 @@ fn a_face_key_repeated_on_a_stored_body_binds_the_active_face() {
             &[key_binding("synthetic:test:tessellation#mesh", 7)],
             &std::collections::HashSet::from([stored_body]),
         ),
-        vec![mint::<cadmpeg_ir::tessellation::TessellationId>(
+        vec![mint::<cadmpeg_ir::ids::TessellationId>(
             "synthetic:test:tessellation#mesh"
         )]
     );
@@ -888,7 +888,7 @@ fn a_persistent_identity_repeated_on_a_stored_body_binds_the_active_face() {
             &[binding],
             &std::collections::HashSet::from([stored_body]),
         ),
-        vec![mint::<cadmpeg_ir::tessellation::TessellationId>(
+        vec![mint::<cadmpeg_ir::ids::TessellationId>(
             "synthetic:test:tessellation#mesh"
         )]
     );
@@ -1188,9 +1188,7 @@ fn non_exact_nurbs_support_does_not_use_an_unbounded_cache_fit() {
     let deflection = 0.02;
     ir.model.tessellations.push(
         Tessellation::new(
-            mint::<cadmpeg_ir::tessellation::TessellationId>(
-                "synthetic:test:tessellation#nurbs-cache-mesh",
-            ),
+            mint::<cadmpeg_ir::ids::TessellationId>("synthetic:test:tessellation#nurbs-cache-mesh"),
             cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                 samples
                     .iter()

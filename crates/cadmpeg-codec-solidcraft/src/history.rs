@@ -1383,23 +1383,127 @@ fn linked_angle(scope: &Scope, expr: &Value, stored: f64) -> Option<Dimension<An
     bind::magnitude_link(scope, expr, Kind::Angle, stored).or_else(|| make::angle(stored))
 }
 
+type SketchEntityMap<'a> = BTreeMap<&'a SketchEntityId, &'a SketchEntity<Planar>>;
+
+fn region_targets(
+    profiles: Option<&Value>,
+    sketch_id: &SketchId,
+    sketch_entities: &[SketchEntity<Planar>],
+    match_face: impl Fn(
+        usize,
+        &[&cadmpeg_ir::design::regions::Face],
+        &SketchEntityMap<'_>,
+    ) -> Option<usize>,
+) -> Option<Vec<cadmpeg_ir::design::selection::PickTarget>> {
+    use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, SketchRegion};
+    let count = profiles?.get("loops")?.as_array()?.len();
+    if count == 0 {
+        return None;
+    }
+    let arrangement =
+        cadmpeg_ir::design::regions::Arrangement::new(sketch_entities, sketch_id).ok()?;
+    let faces = arrangement.faces().ok()?;
+    let face_refs: Vec<_> = faces.faces().iter().collect();
+    let entities: SketchEntityMap<'_> = sketch_entities
+        .iter()
+        .rev()
+        .map(|entity| (&entity.id, entity))
+        .collect();
+    let to_uses = |edges: &[cadmpeg_ir::design::regions::FaceUse]| {
+        edges
+            .iter()
+            .map(|usage| BoundaryUse {
+                fragment: usage.fragment,
+                reversed: Some(usage.reversed),
+                ..BoundaryUse::new(usage.entity.clone())
+            })
+            .collect()
+    };
+    let mut targets = Vec::with_capacity(count);
+    for loop_index in 0..count {
+        let matched = face_refs[match_face(loop_index, &face_refs, &entities)?];
+        let outer = to_uses(&matched.outer);
+        let holes = matched.holes.iter().map(|hole| to_uses(hole)).collect();
+        targets.push(PickTarget::SketchRegion {
+            sketch: sketch_id.clone(),
+            region: SketchRegion {
+                outer,
+                holes,
+                ..SketchRegion::new()
+            },
+        });
+    }
+    Some(targets)
+}
+
 fn decode_profile(
     record: &Value,
     sketch: u64,
     sketch_entities: &[SketchEntity<Planar>],
 ) -> Option<cadmpeg_ir::design::selection::Selection<cadmpeg_ir::design::selection::Ordered>> {
-    use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, SketchRegion};
+    use cadmpeg_ir::design::selection::PickTarget;
     let profiles = record.get("profiles");
     let kind = profiles.and_then(|p| p.get("type")).and_then(Value::as_str);
     let sketch_id = make::sketch_id(&sketch.to_string());
+    let match_sided = |want_sides: &BTreeMap<&str, &str>,
+                       want_curves: Option<&BTreeSet<&str>>,
+                       face_refs: &[&cadmpeg_ir::design::regions::Face],
+                       entities: &SketchEntityMap<'_>| {
+        let mut matched_index = None;
+        for (index, face) in face_refs.iter().enumerate() {
+            if face.pinched || face.outer.iter().any(|usage| usage.doubled) {
+                continue;
+            }
+            let mut got = BTreeMap::new();
+            let mut valid = true;
+            for usage in &face.outer {
+                let Some((_, name)) = usage.entity.as_str().rsplit_once("%3A") else {
+                    valid = false;
+                    break;
+                };
+                let Some(entity) = entities.get(&usage.entity).copied() else {
+                    valid = false;
+                    break;
+                };
+                let geometry = match &entity.definition {
+                    EntityDefinition::Free(curve) => Some(curve),
+                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+                };
+                let Some(side) = curve_side(geometry, usage.reversed) else {
+                    valid = false;
+                    break;
+                };
+                got.entry(name)
+                    .and_modify(|existing| {
+                        if *existing != side {
+                            *existing = "both";
+                        }
+                    })
+                    .or_insert(side);
+            }
+            if !valid || got != *want_sides {
+                continue;
+            }
+            if let Some(want_curves) = want_curves {
+                let got_curves: BTreeSet<&str> = got.keys().copied().collect();
+                if got_curves != *want_curves {
+                    continue;
+                }
+            }
+            if matched_index.is_some() {
+                return None;
+            }
+            matched_index = Some(index);
+        }
+        matched_index
+    };
     match kind {
         None | Some("all") => return operations::profile(record, sketch),
         Some("curves") => {
-            if let Some([only_loop]) = profiles
+            let loops = profiles
                 .and_then(|p| p.get("loops"))
-                .and_then(Value::as_array)
-                .map(Vec::as_slice)
-            {
+                .and_then(Value::as_array);
+            if let Some([only_loop]) = loops.map(Vec::as_slice) {
                 if let Some([only_curve]) = only_loop.as_array().map(Vec::as_slice) {
                     if let Some(name) = only_curve.as_str() {
                         let entity_id = make::entity_id(&format!("{sketch}:{name}"));
@@ -1409,25 +1513,79 @@ fn decode_profile(
                     }
                 }
             }
+            let sides = profiles
+                .and_then(|p| p.get("sides"))
+                .filter(|v| !v.is_null())
+                .and_then(Value::as_array);
+            let decoded_loops = region_targets(
+                profiles,
+                &sketch_id,
+                sketch_entities,
+                |loop_index, face_refs, entities| {
+                    let loop_curves = loops?.get(loop_index)?.as_array()?;
+                    let mut want_curves = BTreeSet::new();
+                    for entry in loop_curves {
+                        want_curves.insert(entry.as_str()?);
+                    }
+                    if want_curves.is_empty() {
+                        return None;
+                    }
+                    if let Some(sides) = sides {
+                        if sides.len() != loops?.len() {
+                            return None;
+                        }
+                        let entries = sides.get(loop_index)?.as_array()?;
+                        let mut want_sides = BTreeMap::new();
+                        for entry in entries {
+                            want_sides.insert(
+                                entry.get("curve")?.as_str()?,
+                                entry.get("side")?.as_str()?,
+                            );
+                        }
+                        if want_sides.is_empty() {
+                            return None;
+                        }
+                        return match_sided(&want_sides, Some(&want_curves), face_refs, entities);
+                    }
+                    let mut matched_index = None;
+                    for (index, face) in face_refs.iter().enumerate() {
+                        if face.pinched || face.outer.iter().any(|usage| usage.doubled) {
+                            continue;
+                        }
+                        let mut got_curves = BTreeSet::new();
+                        let mut valid = true;
+                        for usage in &face.outer {
+                            let Some((_, name)) = usage.entity.as_str().rsplit_once("%3A") else {
+                                valid = false;
+                                break;
+                            };
+                            got_curves.insert(name);
+                        }
+                        if !valid || got_curves != want_curves {
+                            continue;
+                        }
+                        if matched_index.is_some() {
+                            return None;
+                        }
+                        matched_index = Some(index);
+                    }
+                    matched_index
+                },
+            );
+            if let Some(targets) = decoded_loops {
+                return make::named(targets);
+            }
         }
         Some("sided_curves") => {
-            let decoded_loops = (|| -> Option<Vec<PickTarget>> {
-                let loops = profiles?.get("loops")?.as_array()?;
-                if loops.is_empty() {
-                    return None;
-                }
-                let arrangement =
-                    cadmpeg_ir::design::regions::Arrangement::new(sketch_entities, &sketch_id)
-                        .ok()?;
-                let faces = arrangement.faces().ok()?;
-                let entities: BTreeMap<_, _> = sketch_entities
-                    .iter()
-                    .rev()
-                    .map(|entity| (&entity.id, entity))
-                    .collect();
-                let mut targets = Vec::with_capacity(loops.len());
-                for item in loops {
-                    let entries = item.as_array()?;
+            let loops = profiles
+                .and_then(|p| p.get("loops"))
+                .and_then(Value::as_array);
+            let decoded_loops = region_targets(
+                profiles,
+                &sketch_id,
+                sketch_entities,
+                |loop_index, face_refs, entities| {
+                    let entries = loops?.get(loop_index)?.as_array()?;
                     let mut want = BTreeMap::new();
                     for entry in entries {
                         want.insert(entry.get("curve")?.as_str()?, entry.get("side")?.as_str()?);
@@ -1435,58 +1593,9 @@ fn decode_profile(
                     if want.is_empty() {
                         return None;
                     }
-                    let matched = faces.faces().iter().find(|face| {
-                        if face.pinched || face.outer.iter().any(|usage| usage.doubled) {
-                            return false;
-                        }
-                        let mut got = BTreeMap::new();
-                        for usage in &face.outer {
-                            let Some((_, name)) = usage.entity.as_str().rsplit_once("%3A") else {
-                                return false;
-                            };
-                            let Some(entity) = entities.get(&usage.entity).copied() else {
-                                return false;
-                            };
-                            let geometry = match &entity.definition {
-                                EntityDefinition::Free(curve) => Some(curve),
-                                EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-                            };
-                            let Some(side) = curve_side(geometry, usage.reversed) else {
-                                return false;
-                            };
-                            got.entry(name)
-                                .and_modify(|existing| {
-                                    if *existing != side {
-                                        *existing = "both";
-                                    }
-                                })
-                                .or_insert(side);
-                        }
-                        got == want
-                    })?;
-                    let to_uses = |edges: &[cadmpeg_ir::design::regions::FaceUse]| {
-                        edges
-                            .iter()
-                            .map(|usage| BoundaryUse {
-                                fragment: usage.fragment,
-                                reversed: Some(usage.reversed),
-                                ..BoundaryUse::new(usage.entity.clone())
-                            })
-                            .collect()
-                    };
-                    let outer = to_uses(&matched.outer);
-                    let holes = matched.holes.iter().map(|hole| to_uses(hole)).collect();
-                    targets.push(PickTarget::SketchRegion {
-                        sketch: sketch_id.clone(),
-                        region: SketchRegion {
-                            outer,
-                            holes,
-                            ..SketchRegion::new()
-                        },
-                    });
-                }
-                Some(targets)
-            })();
+                    match_sided(&want, None, face_refs, entities)
+                },
+            );
             if let Some(targets) = decoded_loops {
                 return make::named(targets);
             }
@@ -1988,6 +2097,7 @@ fn native(kind: &str, native_options: NativeOptions) -> Result<FeatureOperation,
             .or_else(|| make::codec_name("unknown"))
             .ok_or_else(|| malformed("a feature type has no name"))?,
         marker: None,
+        geometry: None,
         native_options,
         source_settings: NativeOptions::new(),
     })

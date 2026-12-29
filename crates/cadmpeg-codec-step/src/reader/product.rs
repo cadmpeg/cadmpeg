@@ -11,12 +11,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, IdentityKey, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::{Transform, TransformError};
 use cadmpeg_ir::unknown::part::Cause;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::ids;
 use crate::loss::StepLossCode;
@@ -837,7 +836,7 @@ fn drawing_owned_items(
                 .iter()
                 .flat_map(|partial| partial.parameters.iter())
             {
-                super::for_each_reference(value, ctx, "step_drawing_reference_walk", &mut |id| {
+                super::reference::each_entity(value, ctx, "step_drawing_reference_walk", |id| {
                     pending.push(id);
                 })?;
             }
@@ -875,7 +874,7 @@ fn drawing_owned_items(
                 continue;
             };
             for value in values {
-                super::for_each_reference(value, ctx, "step_drawing_reference_walk", &mut |id| {
+                super::reference::each_entity(value, ctx, "step_drawing_reference_walk", |id| {
                     pending.push(id);
                 })?;
             }

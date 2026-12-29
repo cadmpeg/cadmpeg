@@ -34,15 +34,15 @@ use crate::parse::{self, Exchange, ParseDiagnostic, PartialRecord, RawRecord, Va
 
 use self::byte_classes::{ByteAccounting, ByteClass, ByteClasses};
 use self::claims::Claims;
-use self::closure_ids::ClosureIds;
 
+mod anchors;
 mod byte_classes;
 mod claims;
-mod closure_ids;
 mod composites;
 mod csg;
 pub(crate) mod dependencies;
 mod drawing;
+pub(crate) use self::drawing::ORIGIN_ASSUMED;
 pub(crate) mod geometry;
 mod groups;
 mod header;
@@ -355,6 +355,7 @@ fn decode_exchange_mode(
     if ctx.container_only() {
         return Ok(session.into_result(SourceFidelity::new(decode_digest), BTreeSet::new()));
     }
+    session.body.losses.extend(anchors::losses(exchange));
 
     let mut header_spans = Vec::new();
     if diagnostics.iter().any(|diagnostic| {
@@ -722,7 +723,9 @@ fn decode_exchange_mode(
             let mut links = BTreeSet::new();
             for partial in &record.partials {
                 for value in &partial.parameters {
-                    collect_references(value, &mut links, session.ctx)?;
+                    reference::each_entity(value, session.ctx, "step_reference_walk", |id| {
+                        links.insert(id);
+                    })?;
                 }
             }
             let unknown_id = &opaque_ids[&id];
@@ -1006,7 +1009,9 @@ fn drop_with_lost_reference(
         .iter()
         .flat_map(|partial| &partial.parameters)
     {
-        collect_references(value, &mut references, ctx)?;
+        reference::each_entity(value, ctx, "step_reference_walk", |id| {
+            references.insert(id);
+        })?;
     }
     Ok(drop_with_lost(exchange, id, references))
 }
@@ -1383,7 +1388,7 @@ fn step_source_association(id: u64) -> SourceObjectAssociation {
     )
 }
 
-fn retains_carrier(identity: &str, removed_closure: &ClosureIds, protected: &ClosureIds) -> bool {
+fn retains_carrier(identity: &str, removed_closure: &Claims, protected: &Claims) -> bool {
     step_instance_id(identity)
         .is_none_or(|id| !removed_closure.contains(id) || protected.contains(id))
 }
@@ -1396,8 +1401,8 @@ fn record_closure(
     roots: impl IntoIterator<Item = u64>,
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
-) -> Result<ClosureIds, CodecError> {
-    let mut closure = ClosureIds::default();
+) -> Result<Claims, CodecError> {
+    let mut closure = Claims::default();
     let mut pending = Vec::new();
     for root in roots {
         if closure.contains(root) {
@@ -1414,7 +1419,7 @@ fn record_closure(
                 .iter()
                 .flat_map(|partial| partial.parameters.iter())
             {
-                for_each_reference(value, ctx, "step_reference_walk", &mut |id| {
+                reference::each_entity(value, ctx, "step_reference_walk", |id| {
                     if closure.insert(id) {
                         pending.push(id);
                     }
@@ -1531,7 +1536,7 @@ fn referenced_record_ids<'a>(
             .iter()
             .flat_map(|partial| partial.parameters.iter())
         {
-            for_each_reference(parameter, ctx, "step_reference_walk", &mut |id| {
+            reference::each_entity(parameter, ctx, "step_reference_walk", |id| {
                 note(id, typed_source);
             })?;
         }
@@ -1859,36 +1864,6 @@ fn string_text(
         .decode_string(bytes)
         .map(Some)
         .map_err(|error| format!("STEP record #{record_id} has an invalid {field} string: {error}"))
-}
-
-fn for_each_reference(
-    value: &Value,
-    ctx: &DecodeContext<'_>,
-    operation: &'static str,
-    visit: &mut impl FnMut(u64),
-) -> Result<(), CodecError> {
-    let _nested = ctx.enter_nested(operation)?;
-    match value {
-        Value::Reference(id) => visit(*id),
-        Value::List(values) => {
-            for value in values {
-                for_each_reference(value, ctx, operation, visit)?;
-            }
-        }
-        Value::Typed(_, value) => for_each_reference(value, ctx, operation, visit)?,
-        _ => {}
-    }
-    Ok(())
-}
-
-fn collect_references(
-    value: &Value,
-    output: &mut BTreeSet<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    for_each_reference(value, ctx, "step_reference_walk", &mut |id| {
-        output.insert(id);
-    })
 }
 
 /// Record accessors shared by the reader submodules.

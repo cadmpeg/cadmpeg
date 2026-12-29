@@ -313,11 +313,7 @@ fn fin_positions(
     coedge: &cadmpeg_ir::topology::Coedge,
 ) -> Option<[Point3; 2]> {
     let edge = index.edges(coedge.edge.as_str(), StandardIndex)?;
-    let [start, end] = edge_positions(index, edge)?;
-    Some(match coedge.sense {
-        Sense::Forward => [start, end],
-        Sense::Reversed => [end, start],
-    })
+    Some(coedge.sense.along(edge_positions(index, edge)?))
 }
 
 struct Sources<'a> {
@@ -528,7 +524,7 @@ pub fn write_transmit_stream(
 /// MESH record of a polygonal face: vertices, triangles, and per-vertex
 /// normals.
 #[must_use]
-pub fn stated_tessellations(ir: &CadIr) -> BTreeSet<cadmpeg_ir::tessellation::TessellationId> {
+pub fn stated_tessellations(ir: &CadIr) -> BTreeSet<cadmpeg_ir::ids::TessellationId> {
     mesh::stated(ir).into_keys().cloned().collect()
 }
 

@@ -3,7 +3,8 @@
 use super::*;
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::products::{ExternalDocument, Storage};
+use cadmpeg_ir::products::Storage;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_test_support::design::bare_feature;
 
 use crate::test_support::component_occurrence;
@@ -203,6 +204,7 @@ fn joint_origin(key: &str) -> Feature {
         FeatureOperation::Native {
             kind: codec_name("JointOrigin").unwrap(),
             marker: None,
+            geometry: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         },

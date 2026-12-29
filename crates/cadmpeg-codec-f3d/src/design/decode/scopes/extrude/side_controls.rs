@@ -18,6 +18,9 @@ const DISTANCE: u32 = 1;
 const TO_TARGET: u32 = 2;
 const THROUGH_ALL: u32 = 4;
 const THROUGH_ALL_CONTROL: u32 = 2;
+/// The target option with which control word 2 of a through-all first side is
+/// settled before a distance second side (§3.1).
+const THEN_DISTANCE_TARGET_OPTION: u32 = 1;
 const THROUGH_ALL_PREFIX: u16 = 1;
 const SECOND_PREFIX: usize = tapered_all::ZERO_RUN_2 - tapered_all::SECOND_SIDE_EXTENT;
 const SECOND_CONTROL: usize = tapered_all::SECOND_CONTROL - tapered_all::SECOND_SIDE_EXTENT;
@@ -97,10 +100,14 @@ impl SidePair {
         !self.legacy_lane && matches!(self.direction, 2 | 3) && self.extents[1] != TO_TARGET
     }
 
-    fn settles_through_all_control(self) -> bool {
+    fn settles_through_all_control(self, target_option: Option<u32>) -> bool {
         match self.direction {
             1 => true,
-            2 => matches!(self.extents, [DISTANCE | THROUGH_ALL, THROUGH_ALL]),
+            2 => match self.extents {
+                [DISTANCE | THROUGH_ALL, THROUGH_ALL] => true,
+                [THROUGH_ALL, DISTANCE] => target_option == Some(THEN_DISTANCE_TARGET_OPTION),
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -200,8 +207,9 @@ pub(crate) fn settled_side_controls(
 ) -> [bool; 3] {
     let pair = SidePair::of(prologue);
     let extents = pair.map_or([0; 2], |pair| pair.extents);
-    let controlled =
-        spelling == SideSpelling::Plain && pair.is_some_and(SidePair::settles_through_all_control);
+    let target_option = prologue.distance_tail().map(|tail| tail.target_option);
+    let controlled = spelling == SideSpelling::Plain
+        && pair.is_some_and(|pair| pair.settles_through_all_control(target_option));
     let word = |extent: u32, control: u32| {
         control == 0 || (controlled && side_control_admitted(extent, control))
     };

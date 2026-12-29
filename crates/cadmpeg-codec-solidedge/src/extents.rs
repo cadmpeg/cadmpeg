@@ -7,6 +7,7 @@
 //! does not state, stays unresolved and adds `feature.extent-unread`. Stored
 //! lengths are metres; the design states millimetres.
 
+mod external_vertex;
 mod open_join;
 mod open_side;
 mod sheet_cut;
@@ -22,7 +23,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin, Revolve};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, SolidOutput, SymmetricMeasure, Targets,
@@ -74,7 +75,7 @@ pub(crate) const KIND_FINITE: f64 = 13.0;
 pub(crate) const KIND_THROUGH_NEXT: f64 = 14.0;
 pub(crate) const KIND_FROM_TO: f64 = 15.0;
 const KIND_FULL_TURN: f64 = 17.0;
-const KIND_KEY_POINT: f64 = 72.0;
+pub(crate) const KIND_KEY_POINT: f64 = 72.0;
 pub(crate) const KIND_THROUGH_ALL: f64 = 16.0;
 const SIDE_BOTH_THROUGH: f64 = 6.0;
 
@@ -233,6 +234,15 @@ impl<'a, 'b> FeatureSlots<'a, 'b> {
         }
     }
 
+    fn named(&self, after: usize, what: &str) -> Result<(Object<'b>, &'a str), String> {
+        named(
+            self.cluster,
+            self.types,
+            slot(self.object, self.end, after)?,
+            what,
+        )
+    }
+
     fn read_scalar(&self, id: u32, what: &str, kind: ScalarSlot) -> Result<f64, String> {
         scalar_value(self.cluster, self.types, id, what, kind)
     }
@@ -340,16 +350,74 @@ pub(crate) fn simple_limit(
     })
 }
 
-fn key_point_limit(
+/// Whether the first and the second direction of an extrusion end at a key
+/// point.
+pub(crate) fn ends_at_key_points(operation: &FeatureOperation) -> (bool, bool) {
+    let FeatureOperation::Extrude(extrude) = operation else {
+        return (false, false);
+    };
+    let at_point = |limit: &Limit<Length>| matches!(limit, Limit::ToPoint(_));
+    match &extrude.span {
+        Some(Span::Between { start, end }) => (at_point(end), at_point(start)),
+        Some(Span::Symmetric {
+            limit: Some(limit), ..
+        }) => (at_point(limit), false),
+        _ => (false, false),
+    }
+}
+
+/// Charges an external vertex of the key-point extent in slot `after`, and
+/// keeps its link texts under option names that start with `prefix` (§6.2).
+pub(crate) fn charge_external_vertex(
+    slots: &FeatureSlots<'_, '_>,
+    after: usize,
+    prefix: &str,
+    operation: &mut FeatureOperation,
+    losses: &mut Vec<LossNote>,
+) {
+    if let (Some(link), FeatureOperation::Extrude(extrude)) =
+        (external_vertex::read(slots, after), operation)
+    {
+        losses.push(link.loss(slots.object.id));
+        extrude.native_options.extend(link.options(prefix));
+    }
+}
+
+/// The charges of an extrusion that ends at a key point (§6.2).
+pub(crate) fn charge_key_point(
+    operation: &FeatureOperation,
+    object: u32,
+    losses: &mut Vec<LossNote>,
+) {
+    let (first, second) = ends_at_key_points(operation);
+    let key_point = first || second;
+    let both = matches!(
+        operation,
+        FeatureOperation::Extrude(extrude) if matches!(extrude.span, Some(Span::Symmetric { .. }))
+    );
+    if key_point && both {
+        losses.push(SolidEdgeLossCode::FeatureKeyPointSidesAssumed.note(format!(
+            "feature object {object:#x}: the extent to both sides is assumed to reach the key point on one side and the same distance on the other"
+        )));
+    }
+    if key_point {
+        losses.push(SolidEdgeLossCode::FeatureKeyPointPickAssumed.note(format!(
+            "feature object {object:#x}: the key point limit uses the topology proxy identifier as a native vertex pick; its portable persistent topology reference is not resolved"
+        )));
+    }
+}
+
+pub(crate) fn key_point_limit(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
+    after: usize,
 ) -> Result<Limit<Length>, String> {
     let extent = named_of_class(
         cluster,
         types,
-        slot(object, end, DEPTH_AFTER_NAME)?,
+        slot(object, end, after)?,
         "key point extent",
         "CLSID_JMKeyPointExtent",
     )?;
@@ -362,6 +430,11 @@ fn key_point_limit(
         return Err(format!("the limiting vertex object is of class {class}"));
     }
     let point = crate::proxy::key_point(proxy.bytes)
+        .or_else(|| {
+            (class == external_vertex::CLASS)
+                .then(|| external_vertex::point(proxy.bytes))
+                .flatten()
+        })
         .and_then(|p| FinitePoint3::new(Point3::new(p.x, p.y, p.z)))
         .ok_or("the limiting vertex has no finite point of the vertex class")?;
     let pick = Picked {
@@ -680,7 +753,7 @@ fn extrude(
         profile_side(side)?
     };
     let span = if is(kind, KIND_KEY_POINT) {
-        let limit = key_point_limit(cluster, types, object, end)?;
+        let limit = key_point_limit(cluster, types, object, end, DEPTH_AFTER_NAME)?;
         if both {
             Span::symmetric_limit(limit)
         } else {
@@ -956,11 +1029,9 @@ fn profile_from_iter<'a>(
             && filter.as_ref().is_none_or(|set| set.contains(&entity.id))
     });
     let curves = entities
-        .filter_map(|entity| match &entity.definition {
-            EntityDefinition::Free(PlanarCurve::Point(_)) | EntityDefinition::Defined { .. } => {
-                None
-            }
-            EntityDefinition::Free(curve) => Some(curve.clone()),
+        .filter_map(|entity| match entity.definition.solved_curve()? {
+            PlanarCurve::Point(_) => None,
+            curve => Some(curve.clone()),
         })
         .collect();
     Some(Profile { frame, curves })
@@ -1200,27 +1271,13 @@ pub(crate) fn project(
                         object.id
                     )));
                 }
-                let (key_point, both) = match &operation {
-                    FeatureOperation::Extrude(extrude) => match &extrude.span {
-                        Some(Span::Between { end, .. }) => {
-                            (matches!(end.as_ref(), Limit::ToPoint(_)), false)
-                        }
-                        Some(Span::Symmetric {
-                            limit: Some(limit), ..
-                        }) => (matches!(limit.as_ref(), Limit::ToPoint(_)), true),
-                        _ => (false, false),
-                    },
-                    _ => (false, false),
-                };
-                if key_point && both {
-                    losses.push(SolidEdgeLossCode::FeatureKeyPointSidesAssumed.note(format!(
-                        "feature object {object_id:#x}: the extent to both sides is assumed to reach the key point on one side and the same distance on the other"
-                    )));
-                }
-                if key_point {
-                    losses.push(SolidEdgeLossCode::FeatureKeyPointPickAssumed.note(
-                        format!("feature object {object_id:#x}: the key point limit uses the topology proxy identifier as a native vertex pick; its portable persistent topology reference is not resolved")
-                    ));
+                charge_key_point(&operation, object_id, losses);
+                if ends_at_key_points(&operation).0 {
+                    let shift = extrude_profile_shift(profiles.len())
+                        .and_then(|shift| end.checked_add(shift))
+                        .ok_or_else(|| "the parameter offset overflows".to_owned())?;
+                    let slots = FeatureSlots::new(cluster, types, object, shift);
+                    charge_external_vertex(&slots, DEPTH_AFTER_NAME, "", &mut operation, losses);
                 }
                 if profiles.len() > 1 {
                     losses.push(

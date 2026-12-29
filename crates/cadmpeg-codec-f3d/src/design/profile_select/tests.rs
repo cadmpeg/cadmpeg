@@ -41,6 +41,8 @@ use std::collections::{HashMap, HashSet};
 
 use selection_fixtures::{bind_sketch_profiles, circle_region_scope, loop_selection};
 
+mod absent_sketch_faces;
+mod beside_splines;
 mod coincident_losses;
 mod counted_regions;
 mod crossing_loops;
@@ -55,6 +57,7 @@ mod revolve_rings;
 mod section_bindings;
 pub(super) mod selection_fixtures;
 mod spatial_transition;
+mod turned_bodies;
 mod typed_regions;
 mod unnamed_split;
 mod unprofiled_curves;

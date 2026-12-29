@@ -16,12 +16,13 @@ use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{
-    Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget, BumpMap, TextureAssetId,
-    TextureMap2d, TextureRef,
+    Appearance, AppearanceBinding, AppearanceTarget, BumpMap, TextureAssetId, TextureMap2d,
+    TextureRef,
 };
 use cadmpeg_ir::assets::{image_media_type, Asset, AssetContent};
 use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::codec::DecodeBody;
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
 };
@@ -29,9 +30,7 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
@@ -47,6 +46,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpRecord};
 use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::brep::patch::Trims;
 use crate::layers::Resource;
@@ -620,11 +620,32 @@ impl Builder<'_, '_, '_, '_> {
             }
         }
         let definition = self.definition_key(prim);
-        let visibility = crate::schema::token(prim, "visibility", &mut self.issues);
-        let purpose = crate::schema::token(prim, "purpose", &mut self.issues);
-        let visible = (visibility.as_deref() == Some("invisible")
-            || matches!(purpose.as_deref(), Some("guide" | "proxy")))
-        .then_some(false);
+        let mut unread = Vec::new();
+        let shown = crate::schema::choice(
+            prim,
+            "visibility",
+            &[("inherited", true), ("invisible", false)],
+            &mut self.issues,
+            &mut unread,
+        )
+        .unwrap_or(true);
+        let rendered = crate::schema::choice(
+            prim,
+            "purpose",
+            &[
+                ("default", true),
+                ("render", true),
+                ("proxy", false),
+                ("guide", false),
+            ],
+            &mut self.issues,
+            &mut unread,
+        )
+        .unwrap_or(true);
+        for name in unread {
+            *self.tallies.unread_properties.entry(name).or_default() += 1;
+        }
+        let visible = (!shown || !rendered).then_some(false);
         let first = self.definitions.insert(definition.clone());
         if first {
             self.definition(prim, role, &definition)?;
@@ -956,6 +977,13 @@ impl Builder<'_, '_, '_, '_> {
         key: &str,
         mesh: &MeshData,
     ) -> Result<Option<(Tessellation, Option<Color>)>, CodecError> {
+        for name in &mesh.unread_tokens {
+            *self
+                .tallies
+                .unread_properties
+                .entry(name.clone())
+                .or_default() += 1;
+        }
         let coordinate_values: usize = mesh
             .texture_coordinates
             .iter()
@@ -1040,7 +1068,7 @@ impl Builder<'_, '_, '_, '_> {
         &mut self,
         prim: &Prim<'_>,
         binding: cadmpeg_ir::ids::AppearanceBindingId,
-        tessellation: &cadmpeg_ir::tessellation::TessellationId,
+        tessellation: &cadmpeg_ir::ids::TessellationId,
     ) {
         let bound = crate::schema::shading::direct_binding(prim).map(|(target, _)| {
             crate::schema::shading::material(self.stage, &target, &mut Issues::default())
@@ -1379,6 +1407,7 @@ impl Builder<'_, '_, '_, '_> {
                 paths: vec![texture.file.clone()],
                 bump: (slot.kind == SlotKind::Normal).then_some(BumpMap {
                     normal_map: Some(true),
+                    normal_scale: texture.normal_scale.and_then(FiniteReal::new),
                     ..BumpMap::new()
                 }),
                 ..TextureRef::new(
@@ -1565,6 +1594,13 @@ impl Builder<'_, '_, '_, '_> {
                 return Ok(None);
             }
         };
+        for name in &patch.unread_tokens {
+            *self
+                .tallies
+                .unread_properties
+                .entry(name.clone())
+                .or_default() += 1;
+        }
         let Some(surface) = self.patch_surface(&patch) else {
             let decreasing = |knots: &[f64]| knots.windows(2).any(|pair| pair[1] < pair[0]);
             let cause = if decreasing(&patch.u_knots) || decreasing(&patch.v_knots) {

@@ -15,10 +15,10 @@ use std::cmp::Reverse;
 use std::convert::Infallible;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::parallelism::pool::WorkerPool;
-use crate::parallelism::Schedule;
+use crate::parallelism::{Inflight, Schedule};
 
 use super::budget::{AtomicWorkPool, SharedPool, WorkBudget};
 use super::transaction::{DecodeCheckpoint, DecodeTrace};
@@ -573,64 +573,6 @@ impl From<ForkOptions> for ForkSchedule {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-struct Inflight {
-    limit: u64,
-    running: Mutex<(u64, usize)>,
-    released: Condvar,
-}
-
-struct Admitted<'a> {
-    inflight: &'a Inflight,
-    weight: u64,
-}
-
-impl Inflight {
-    fn new(limit: u64) -> Self {
-        Self {
-            limit,
-            running: Mutex::new((0, 0)),
-            released: Condvar::new(),
-        }
-    }
-
-    fn admit(&self, weight: u64, gone: impl Fn() -> bool) -> Option<Admitted<'_>> {
-        let mut running = lock(&self.running);
-        loop {
-            if gone() {
-                return None;
-            }
-            let (held, count) = *running;
-            let total = match count {
-                0 => Some(weight),
-                _ => held
-                    .checked_add(weight)
-                    .filter(|total| *total <= self.limit),
-            };
-            if let Some(total) = total {
-                *running = (total, count + 1);
-                return Some(Admitted {
-                    inflight: self,
-                    weight,
-                });
-            }
-            running = self
-                .released
-                .wait(running)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-    }
-}
-
-impl Drop for Admitted<'_> {
-    fn drop(&mut self) {
-        let mut running = lock(&self.inflight.running);
-        running.0 -= self.weight;
-        running.1 -= 1;
-        drop(running);
-        self.inflight.released.notify_all();
-    }
 }
 
 struct Origin {

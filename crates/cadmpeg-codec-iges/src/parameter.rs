@@ -529,13 +529,63 @@ impl ParameterRecord {
         precision: RealPrecision,
     ) -> f64 {
         self.number_significance_with(index, precision)
-            .map_or(0.0, |digits| {
-                if value == 0.0 {
-                    0.0
-                } else {
-                    0.5 * 10.0_f64.powf(value.abs().log10().floor() - f64::from(digits) + 1.0)
+            .map_or(0.0, |digits| uncertainty_for_digits(value, digits))
+    }
+
+    /// Effective decimal significance for verifying a `PROP3 = 0` rational
+    /// weight claim: non-`D` weight tokens written with more significant
+    /// digits than `single_significance` are compared up to those written
+    /// digits (capped at `double_significance`).
+    pub(crate) fn rational_weight_digits(
+        &self,
+        weight_start: usize,
+        count: usize,
+        precision: RealPrecision,
+    ) -> u32 {
+        let Some(weight_end) = weight_start.checked_add(count) else {
+            return precision.single_significance;
+        };
+        let max_written = (weight_start..weight_end)
+            .filter_map(|index| {
+                let token = self.token(index)?;
+                if !matches!(token.value, TokenValue::Real(_)) {
+                    return None;
                 }
+                let bytes = self.bytes.get(token.span())?;
+                if bytes.iter().any(|byte| matches!(byte, b'D' | b'd')) {
+                    return None;
+                }
+                decimal_significant_digits(bytes)
             })
+            .max()
+            .unwrap_or(0);
+        precision
+            .single_significance
+            .max(max_written.min(precision.double_significance))
+    }
+
+    pub(crate) fn weight_uncertainty(
+        &self,
+        index: usize,
+        value: f64,
+        non_double_digits: u32,
+        precision: RealPrecision,
+    ) -> f64 {
+        let Some(token) = self.token(index) else {
+            return 0.0;
+        };
+        if !matches!(token.value, TokenValue::Real(_)) {
+            return 0.0;
+        }
+        let Some(bytes) = self.bytes.get(token.span()) else {
+            return 0.0;
+        };
+        let digits = if bytes.iter().any(|byte| matches!(byte, b'D' | b'd')) {
+            precision.double_significance
+        } else {
+            non_double_digits
+        };
+        uncertainty_for_digits(value, digits)
     }
 
     pub(crate) fn unit_component_uncertainty(
@@ -587,7 +637,15 @@ impl ParameterRecord {
     }
 }
 
-fn decimal_token_half_ulp(bytes: &[u8]) -> Option<f64> {
+fn uncertainty_for_digits(value: f64, digits: u32) -> f64 {
+    if value == 0.0 {
+        0.0
+    } else {
+        0.5 * 10.0_f64.powf(value.abs().log10().floor() - f64::from(digits) + 1.0)
+    }
+}
+
+fn split_decimal_token(bytes: &[u8]) -> Option<(Vec<u8>, Vec<u8>, i32)> {
     let trimmed = bytes
         .iter()
         .copied()
@@ -618,6 +676,21 @@ fn decimal_token_half_ulp(bytes: &[u8]) -> Option<f64> {
     if !int_part.iter().all(u8::is_ascii_digit) || !frac_part.iter().all(u8::is_ascii_digit) {
         return None;
     }
+    Some((int_part.to_vec(), frac_part.to_vec(), exponent))
+}
+
+fn decimal_significant_digits(bytes: &[u8]) -> Option<u32> {
+    let (int_part, frac_part, _) = split_decimal_token(bytes)?;
+    let mut digits = int_part
+        .iter()
+        .chain(frac_part.iter())
+        .skip_while(|byte| **byte == b'0');
+    let count = digits.next().map_or(0usize, |_| 1 + digits.count());
+    u32::try_from(count).ok().filter(|count| *count > 0)
+}
+
+fn decimal_token_half_ulp(bytes: &[u8]) -> Option<f64> {
+    let (int_part, frac_part, exponent) = split_decimal_token(bytes)?;
     let frac_len = i32::try_from(frac_part.len()).ok()?;
     let power = exponent.checked_sub(frac_len)?;
     if power > -7 {

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Notes shared by NX decode and inspection summaries.
 
-use cadmpeg_core::bytes::assemble_u32_be;
 use cadmpeg_core::CodecError;
 
 use crate::container::Container;
@@ -22,23 +21,23 @@ pub(super) fn summarize(
             if header_entry_count == 1 { "y" } else { "ies" },
         )),
         crate::container::ContainerLayout::Modern {
-            file_tag,
+            part_offset,
             footer: Some(footer),
             ..
         } => notes.push(format!(
-            "SPLMSSTR container: file tag {}, footer offset {}, {} HEADER and {} FOOTER directory entry/ies, fingerprint {:08x}",
-            file_tag,
+            "SPLMSSTR container: part offset {}, footer offset {}, {} HEADER and {} FOOTER directory entry/ies, checksum {:08x}",
+            part_offset,
             footer.offset,
             header_entry_count,
             footer_entry_count,
-            assemble_u32_be(footer.fingerprint),
+            footer.checksum.stated,
         )),
         crate::container::ContainerLayout::Modern {
-            file_tag,
+            part_offset,
             footer: None,
             ..
         } => notes.push(format!(
-            "SPLMSSTR container: file tag {file_tag}, no FOOTER region, {header_entry_count} HEADER directory entry/ies"
+            "SPLMSSTR container: part offset {part_offset}, no FOOTER region, {header_entry_count} HEADER directory entry/ies"
         )),
     }
     notes.push(format!(
@@ -116,17 +115,16 @@ pub(super) fn summarize(
 pub(super) fn offset_store_control_counts(container: &Container) -> (usize, usize) {
     let mut total = 0;
     let mut classified = 0;
-    for (_, section) in container.indexed_om_sections() {
-        let Some((control, _, records)) = section.as_offset_only() else {
+    for ((_, section), form) in container
+        .indexed_om_sections()
+        .into_iter()
+        .zip(container.offset_store_control_forms())
+    {
+        if section.as_offset_only().is_none() {
             continue;
-        };
+        }
         total += 1;
-        if crate::om::offset_store_control_form(
-            control.bytes,
-            records.first().map(|record| record.bytes),
-        )
-        .is_some()
-        {
+        if form.is_some() {
             classified += 1;
         }
     }

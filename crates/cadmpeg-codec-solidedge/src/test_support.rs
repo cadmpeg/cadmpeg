@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+pub(crate) mod missing_readings;
+
 use cadmpeg_container::compound::CompoundClassId;
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
 use std::io::Cursor;
@@ -1867,3 +1869,5 @@ pub(crate) fn messages(result: &cadmpeg_ir::codec::DecodeResult, code: &str) -> 
         .map(str::to_owned)
         .collect()
 }
+
+pub(crate) mod pattern_tables;
