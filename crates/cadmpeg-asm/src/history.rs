@@ -1241,67 +1241,19 @@ pub fn delta_state_offsets(bytes: &[u8], width: RefWidth) -> Vec<usize> {
         }
     }
     let mut offsets = Vec::new();
-    let mut prev_terminator: Option<usize> = None;
-    while pos < bytes.len() {
-        let mut depth = 0usize;
-        let mut word_count = 0usize;
-        let mut name_done = false;
-        loop {
-            let Ok((lexed, next)) = crate::sab::lex(bytes, pos, width) else {
-                return offsets;
-            };
-            match lexed {
-                crate::sab::Lexed::Terminator if depth == 0 => {
-                    prev_terminator = Some(next - 1);
-                    pos = next;
-                    break;
+    let _ = crate::sab::walk_record_headers(bytes, pos, width, false, |_, prev_term, chain| {
+        if chain == [b"delta_state".as_slice()] {
+            if let Some(term_pos) = prev_term {
+                if bytes
+                    .get(term_pos..)
+                    .is_some_and(|tail| tail.starts_with(DELTA_STATE_MARKER))
+                {
+                    offsets.push(term_pos);
                 }
-                crate::sab::Lexed::Terminator => return offsets,
-                crate::sab::Lexed::SubIdent(_) => {
-                    word_count += 1;
-                    pos = next;
-                }
-                crate::sab::Lexed::Ident(word) => {
-                    if !name_done && word_count == 0 && word.text().ok() == Some("delta_state") {
-                        if let Some(term_pos) = prev_terminator {
-                            if bytes
-                                .get(term_pos..)
-                                .is_some_and(|tail| tail.starts_with(DELTA_STATE_MARKER))
-                            {
-                                offsets.push(term_pos);
-                            }
-                        }
-                    }
-                    name_done = true;
-                    word_count += 1;
-                    pos = next;
-                }
-                crate::sab::Lexed::Value(Token::SubtypeOpen) => {
-                    name_done = true;
-                    let Some(deeper) = depth.checked_add(1) else {
-                        return offsets;
-                    };
-                    depth = deeper;
-                    pos = next;
-                }
-                crate::sab::Lexed::Value(Token::SubtypeClose) => {
-                    name_done = true;
-                    let Some(shallower) = depth.checked_sub(1) else {
-                        return offsets;
-                    };
-                    depth = shallower;
-                    pos = next;
-                }
-                _ => {
-                    name_done = true;
-                    pos = next;
-                }
-            }
-            if pos >= bytes.len() {
-                return offsets;
             }
         }
-    }
+        false
+    });
     offsets
 }
 

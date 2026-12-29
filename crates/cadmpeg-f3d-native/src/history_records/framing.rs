@@ -166,12 +166,26 @@ impl HistoryFraming {
         }
         .min(bytes.len());
         let tail = &bytes[start..];
+        let preamble_offset =
+            cadmpeg_core::bytes::find(tail, PREAMBLE).map(|offset| start + offset);
+        let mut delta_offsets: Vec<usize> = delta_state_offsets(tail, width)
+            .into_iter()
+            .map(|offset| start + offset)
+            .collect();
+        if let Some(preamble) = preamble_offset {
+            if delta_offsets.last().is_none_or(|&last| last < preamble) {
+                let prev_last = delta_offsets.last().copied();
+                delta_offsets.extend(
+                    delta_state_offsets(&bytes[preamble..], width)
+                        .into_iter()
+                        .map(|offset| preamble + offset)
+                        .filter(|&offset| prev_last.is_none_or(|last| offset > last)),
+                );
+            }
+        }
         Self {
-            preamble_offset: cadmpeg_core::bytes::find(tail, PREAMBLE).map(|offset| start + offset),
-            delta_offsets: delta_state_offsets(tail, width)
-                .into_iter()
-                .map(|offset| start + offset)
-                .collect(),
+            preamble_offset,
+            delta_offsets,
         }
     }
 
@@ -276,7 +290,7 @@ mod tests {
             for word in words {
                 put_int(&mut bytes, width, 0x04, word);
             }
-            HistoryFraming::scan(&bytes, 0)
+            HistoryFraming::scan(&bytes, width, 0)
                 .preamble(&bytes, width)
                 .map(|preamble| (preamble.words(), preamble.larger_duplicate))
         };
