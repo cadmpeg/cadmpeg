@@ -512,8 +512,11 @@ fn t2_open_boundary_and_delta_state_boundary_framing() {
         RawSabArchive::build_from_boundary(ctx, ArchiveKey::new(21), &fake_marker, width, 0)
             .unwrap()
     });
-    assert!(matches!(at_zero, ArchiveOutcome::Rejected { .. }));
+    let ArchiveOutcome::Built(at_zero) = at_zero else {
+        panic!("boundary 0 skips the delta_state marker inside the string token");
+    };
     let at_boundary = build_archive(&fake_marker, width, 22);
+    assert_eq!(at_zero.active_count(), 2);
     assert_eq!(at_boundary.active_count(), 2);
 }
 
@@ -1075,7 +1078,7 @@ fn t4_integer_tags_negative_refs_attributes_raw_token8_and_dual_subtypes() {
     // Sanity check dense_record_archive accepts the same stream.
     let views = lease.state_views();
     let spans = with_ctx(&bytes, |ctx| {
-        let offsets = crate::history::delta_state_offsets(&bytes);
+        let offsets = crate::history::delta_state_offsets(&bytes, width);
         let (_, end) = crate::history::read_delta_state(&bytes, offsets[0], width, |_| {})
             .unwrap()
             .unwrap();
