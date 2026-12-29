@@ -141,14 +141,19 @@ fn zlib_probe_work_cap_ends_the_probe_without_fusing_the_session() {
     assert_eq!(streams.len(), 1);
     assert_eq!(streams[0].payload, stream);
 
-    let beyond = zlib_probe_payload(&stream, 200);
+    let cheap_decoys = zlib_probe_payload(&stream, 200);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    assert!(
-        crate::parasolid::extract_streams_with_offsets(&beyond, &ctx)
-            .unwrap()
-            .streams
-            .is_empty()
-    );
+    let found = crate::parasolid::extract_streams_with_offsets(&cheap_decoys, &ctx).unwrap();
+    assert!(!found.probe_capped);
+    assert_eq!(found.streams.len(), 1);
+    assert_eq!(found.streams[0].payload, stream);
+    assert!(ctx.finish_session().is_ok());
+
+    let beyond = crate::test_support::parasolid::legacy_quadratic_probe_payload();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let capped = crate::parasolid::extract_streams_with_offsets(&beyond, &ctx).unwrap();
+    assert!(capped.probe_capped);
+    assert!(capped.streams.is_empty());
     assert!(ctx.finish_session().is_ok());
 }
 
