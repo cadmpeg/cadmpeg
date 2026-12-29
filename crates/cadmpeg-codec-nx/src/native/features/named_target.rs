@@ -185,7 +185,7 @@ impl FeatureConstructionNamedTarget {
                 .iter()
                 .map(|row| row.fields().map(|fields| (row, fields)))
                 .collect::<Result<Vec<_>, _>>()?;
-            let mut candidates = fields
+            let candidates = fields
                 .iter()
                 .filter(|(_, fields)| {
                     fields.get("role").and_then(serde_json::Value::as_str) == Some("column")
@@ -195,8 +195,8 @@ impl FeatureConstructionNamedTarget {
                             == Some(u64::from(self.reference.value()))
                 })
                 .map(|(row, _)| *row);
-            if candidates.next().map(cadmpeg_ir::native::NativeRecord::id) != Some(target.id())
-                || candidates.next().is_some()
+            if crate::om::unique_candidate(candidates).map(cadmpeg_ir::native::NativeRecord::id)
+                != Some(target.id())
             {
                 return Err(NativeConvertError::InvalidCollection(
                     "data_block must uniquely match the named target object_index across stores"
