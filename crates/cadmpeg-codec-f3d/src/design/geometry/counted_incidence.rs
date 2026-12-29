@@ -548,6 +548,60 @@ fn whole_circle_touch(
     }
 }
 
+/// As [`collect_near_cuts`], where a line that touches an open arc within
+/// `tolerance` meets it at the contact alone. The ends of the one on the other
+/// mark the contact. When rounding makes the two cross beside it, the crossings
+/// count as none.
+fn collect_contact_cuts(
+    left: &PlanarSegment,
+    right: &PlanarSegment,
+    tolerance: f64,
+    cuts: &mut Vec<Point2>,
+) {
+    let Some(foot) = open_arc_touch(left, right, tolerance) else {
+        collect_near_cuts(left, right, tolerance, cuts);
+        return;
+    };
+    let ends_on = |of: &PlanarSegment, on: &PlanarSegment| {
+        let (start, end) = of.ends();
+        [start, end]
+            .into_iter()
+            .filter(|point| on.distance(*point) <= tolerance)
+            .collect::<Vec<_>>()
+    };
+    let ends = ends_on(right, left);
+    if !ends.is_empty() {
+        cuts.extend(ends);
+    } else if !ends_on(left, right).is_empty() {
+        // The contact is an end of `left` and divides it nowhere.
+    } else if [left, right]
+        .iter()
+        .all(|segment| segment.distance(foot) <= tolerance)
+    {
+        cuts.push(foot);
+    } else {
+        collect_near_cuts(left, right, tolerance, cuts);
+    }
+}
+
+/// The point where the infinite line through a segment touches the circle of
+/// an open arc within `tolerance`.
+fn open_arc_touch(left: &PlanarSegment, right: &PlanarSegment, tolerance: f64) -> Option<Point2> {
+    let ((line @ PlanarSegment::Line { .. }, arc) | (arc, line @ PlanarSegment::Line { .. })) =
+        (left, right)
+    else {
+        return None;
+    };
+    let PlanarSegment::Arc { center, radius, .. } = arc else {
+        return None;
+    };
+    if whole_circle(arc).is_some() {
+        return None;
+    }
+    let (start, end) = line.ends();
+    line_circle_touch(start, end, *center, radius.get(), tolerance).map(|(_, foot)| foot.get())
+}
+
 /// The center and the radius of an arc that is a whole circle.
 fn whole_circle(segment: &PlanarSegment) -> Option<(Point2, f64)> {
     match *segment {

@@ -50,6 +50,11 @@ const PROJECTION_STEPS: usize = 24;
 const SURFACE_STEP: f64 = 1e-7;
 const PROJECTION_TRIALS: usize = 16;
 const PROJECTION_NEAR: f64 = 1e-8;
+/// Largest distance from a line of the points of a straight pcurve, relative
+/// to their parameters.
+const STRAIGHT: f64 = 1e-13;
+/// Largest rounding of a computed point, relative to its coordinates.
+const POINT_ROUNDING: f64 = 8.0 * f64::EPSILON;
 
 type V3 = [f64; 3];
 
@@ -1146,6 +1151,29 @@ fn deviation(offset: V3, along: V3) -> f64 {
 
 struct NoImage;
 
+/// The line between the ends of `nodes`, when `image` is linear at each node
+/// and between the nodes, apart from rounding.
+fn straight(
+    nodes: &[TraceNode],
+    image: &dyn Fn(f64) -> Option<[f64; 2]>,
+) -> Option<NurbsCurveRecord<2>> {
+    let (first, last) = (nodes.first()?, nodes.last()?);
+    let (a, b) = ([first.uv.u, first.uv.v], [last.uv.u, last.uv.v]);
+    let on_line = |t: f64| {
+        let part = (t - first.t) / (last.t - first.t);
+        image(t).is_some_and(|point| {
+            (0..2).all(|axis| {
+                let at = a[axis] + (b[axis] - a[axis]) * part;
+                (point[axis] - at).abs() <= STRAIGHT * at.abs().max(1.0)
+            })
+        })
+    };
+    let between = |pair: &[TraceNode]| pair[0].t + (pair[1].t - pair[0].t) * ON_EDGE_OFFSET;
+    (nodes.iter().all(|node| on_line(node.t))
+        && nodes.windows(2).all(|pair| on_line(between(pair))))
+    .then(|| line(a, b, first.t, last.t))
+}
+
 fn traced(
     image: &dyn Fn(f64) -> Option<[f64; 2]>,
     start: f64,
@@ -1186,6 +1214,9 @@ fn traced(
             node(t, width).ok()
         })
         .collect::<Option<Vec<_>>>()?;
+    if let Some(straight) = straight(&nodes, &|t| image_at(t).ok()) {
+        return Some(straight);
+    }
     let traced = trace(
         &nodes,
         TraceLimits {
@@ -1311,7 +1342,15 @@ fn inverse(surface: &AnalyticSurface, point: V3, guide: [f64; 2]) -> Option<[f64
     let u = if on_axis(surface, point) {
         guide[0]
     } else {
-        branch((side * dy).portable_atan2(side * dx), guide[0])
+        let angle = branch((side * dy).portable_atan2(side * dx), guide[0]);
+        // Near the axis, the rounding of the point is a large angle.
+        let size = [point, origin].into_iter().flatten();
+        let size = size.fold(0.0_f64, |size, value| size.max(value.abs()));
+        if (angle - guide[0]).abs() * radial <= POINT_ROUNDING * size {
+            guide[0]
+        } else {
+            angle
+        }
     };
     Some(match surface.kind {
         SurfaceKind::Cylinder | SurfaceKind::Cone => [u, dz],
@@ -1904,6 +1943,12 @@ fn derived_guide(
     })
 }
 
+fn is_untrimmed(brep: &Brep, oriented_edge: usize) -> bool {
+    brep.oriented_edges
+        .get(oriented_edge)
+        .is_none_or(|record| record.pcurve.is_none())
+}
+
 pub(crate) fn derive_pcurves(brep: &mut Brep) -> usize {
     let tolerance = trace_tolerance(brep);
     let mut failed = 0;
@@ -1917,11 +1962,18 @@ pub(crate) fn derive_pcurves(brep: &mut Brep) -> usize {
                 continue;
             };
             let Some(surface) = surface else {
-                failed += loop_.oriented_edges.len();
+                failed += loop_
+                    .oriented_edges
+                    .iter()
+                    .filter(|index| is_untrimmed(brep, **index))
+                    .count();
                 continue;
             };
             let counterclockwise = (position == 0) == face.same_sense;
             for oriented_index in &loop_.oriented_edges {
+                if !is_untrimmed(brep, *oriented_index) {
+                    continue;
+                }
                 let traced = brep
                     .oriented_edges
                     .get(*oriented_index)
@@ -2210,7 +2262,16 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
     if !bare.is_empty() {
         let mut grid = PointGrid::of(out.tolerance, out.vertices.iter().copied());
         for face in bare {
+            let first = out.edges.len();
             boundary_loop(&mut out, &mut grid, face, trimmed, false)?;
+            let turns = matches!(brep.faces[face].surface, (Catalog::Analytic, surface)
+            if !matches!(
+                brep.analytic_surfaces[surface].kind,
+                SurfaceKind::Extrusion | SurfaceKind::Revolution
+            ));
+            if turns {
+                start_in_first_turn(&mut out, first);
+            }
         }
     }
     Ok(Converted {
@@ -2554,6 +2615,29 @@ pub(crate) fn natural_boundary_brep(
     let mut grid = PointGrid::new(brep.tolerance);
     boundary_loop(&mut brep, &mut grid, 0, true, true)?;
     Ok(brep)
+}
+
+/// The start of `range` moved into the first turn, and the end with it.
+pub(crate) fn first_turn(range: [f64; 2]) -> [f64; 2] {
+    let turns = (range[0] / std::f64::consts::TAU).floor();
+    range.map(|value| value - turns * std::f64::consts::TAU)
+}
+
+/// Starts each arc of `brep` from edge `first` on in the first turn.
+fn start_in_first_turn(brep: &mut Brep, first: usize) {
+    for edge in &mut brep.edges[first..] {
+        let Some((Catalog::Nurbs, curve)) = edge.curve else {
+            continue;
+        };
+        let curve = &mut brep.nurbs_curves[curve];
+        if curve.order > 2 {
+            let moved = first_turn(edge.range)[0] - edge.range[0];
+            edge.range = edge.range.map(|value| value + moved);
+            for knot in &mut curve.knots {
+                *knot += moved;
+            }
+        }
+    }
 }
 
 fn boundary_loop(

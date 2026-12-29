@@ -186,7 +186,7 @@ pub(crate) fn decode(
     {
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let local = ctx.checkpoint().resume(&arena);
-        let framing = HistoryFraming::scan(bytes, 0);
+        let framing = HistoryFraming::scan(bytes, width, 0);
         let children =
             read_states(&local, bytes, stream, width, &framing, None).map_err(|error| {
                 HistoryFailure {
@@ -284,7 +284,7 @@ pub(crate) fn decode_with_budget_from_pool(
         budget,
     )
     .map_err(|error| HistoryFailure {
-        start: HistoryFraming::scan(bytes, history_boundary)
+        start: HistoryFraming::scan(bytes, width, history_boundary)
             .partition_start()
             .unwrap_or(0),
         error,
@@ -292,7 +292,9 @@ pub(crate) fn decode_with_budget_from_pool(
 }
 
 pub(crate) fn partition_start(bytes: &[u8]) -> Option<usize> {
-    HistoryFraming::scan(bytes, 0).partition_start()
+    let width =
+        cadmpeg_asm::asm_header::parse(bytes).map_or(RefWidth::Eight, |header| header.width);
+    HistoryFraming::scan(bytes, width, 0).partition_start()
 }
 
 #[derive(Debug)]
@@ -368,7 +370,7 @@ fn decode_framed_in_pool(
                 budget.pool,
             ) && ctx.accept_trace(archive.unbound_parse_trace())
             {
-                let framing = HistoryFraming::scan(bytes, history_boundary);
+                let framing = HistoryFraming::scan(bytes, width, history_boundary);
                 let history_id = framing.history_id(stream);
                 let mut headers: Vec<AsmDeltaState> = (0..archive.state_count())
                     .filter_map(|ordinal| {
@@ -437,7 +439,7 @@ fn decode_framed_in_pool(
         }
     }
 
-    let framing = HistoryFraming::scan(bytes, history_boundary);
+    let framing = HistoryFraming::scan(bytes, width, history_boundary);
     let mut read =
         compact::read_states_compact(ctx, bytes, stream, width, &framing, budget.workers, true)?;
     if read.headers.is_empty() {
@@ -547,7 +549,7 @@ fn decode_unbound(
     )>,
     CodecError,
 > {
-    let framing = HistoryFraming::scan(bytes, history_boundary);
+    let framing = HistoryFraming::scan(bytes, width, history_boundary);
     let mut read =
         compact::read_states_compact(ctx, bytes, stream, width, &framing, workers.max(1), false)?;
     if read.views.is_empty() {
@@ -565,7 +567,7 @@ fn decode_state_children(
 ) -> Result<Option<Vec<AsmDeltaState>>, cadmpeg_core::CodecError> {
     let width =
         cadmpeg_asm::asm_header::parse(bytes).map_or(RefWidth::Eight, |header| header.width);
-    let framing = HistoryFraming::scan(bytes, 0);
+    let framing = HistoryFraming::scan(bytes, width, 0);
     read_states(ctx, bytes, stream, width, &framing, Some(stream)).map(Some)
 }
 

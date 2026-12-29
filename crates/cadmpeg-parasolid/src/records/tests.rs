@@ -888,3 +888,76 @@ fn normalize_pre11004_synthesizes_regions_and_moves_face_shell_edge_vertex_to_bo
     assert_eq!(region.pointer("shell"), Some(3));
     assert_eq!(region.char("type"), Some(b'S'));
 }
+
+#[test]
+fn normalize_pre11004_synthesizes_att_def_id_for_system_name_type_8017_only() {
+    use super::normalize::normalize_pre11004;
+    use super::{node_type, DataType, PrimaryRead, PrimaryRecords, NULL_XMT};
+    use crate::pointer;
+
+    let build_stream = |type_id: u32| {
+        let mut raw = Vec::new();
+        let desc = b": TRANSMIT FILE test_attrib_def_1012";
+        let schema = b"SCH_210_1012";
+        raw.extend_from_slice(b"PS");
+        raw.extend_from_slice(&u32::try_from(desc.len()).unwrap().to_be_bytes());
+        raw.extend_from_slice(desc);
+        raw.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
+        raw.extend_from_slice(schema);
+        raw.extend_from_slice(&0_u32.to_be_bytes());
+        raw.extend_from_slice(&node_type::ATTRIB_DEF.to_be_bytes());
+        raw.extend_from_slice(&1_u32.to_be_bytes()); // 1 field
+        pointer::write(&mut raw, 6).expect("pointer");
+        raw.extend_from_slice(&10_u32.to_be_bytes()); // node_id
+        raw.extend_from_slice(&type_id.to_be_bytes());
+        raw.extend_from_slice(&[0; 8]); // actions
+        raw.extend_from_slice(&[1; 12]); // legal_owners (schema 1012)
+        raw.push(3); // Character field code
+        raw.extend_from_slice(&node_type::TERMINATOR.to_be_bytes());
+        pointer::write(&mut raw, NULL_XMT).expect("pointer");
+        raw
+    };
+
+    let raw = build_stream(8017);
+    let PrimaryRead::Framed(primary) = PrimaryRecords::read_source(&raw).unwrap() else {
+        panic!("schema 1012 stream frames");
+    };
+    let normalized = normalize_pre11004(&primary)
+        .expect("normalizes")
+        .expect("needs normalization");
+    let PrimaryRead::Framed(reframed) = PrimaryRecords::read_source(&normalized.binary).unwrap()
+    else {
+        panic!("normalized stream frames");
+    };
+    let def = reframed
+        .nodes()
+        .find(|node| node.kind() == node_type::ATTRIB_DEF)
+        .unwrap();
+    let id = reframed
+        .nodes()
+        .find(|node| node.kind() == node_type::ATT_DEF_ID)
+        .unwrap();
+    assert_eq!(def.pointer("identifier"), Some(id.index()));
+    let name_range = id.variable_range("string", DataType::Char).unwrap();
+    assert_eq!(&normalized.binary[name_range], b"SDL/TYSA_NAME");
+
+    let other = build_stream(8099);
+    let PrimaryRead::Framed(primary) = PrimaryRecords::read_source(&other).unwrap() else {
+        panic!("schema 1012 stream frames");
+    };
+    let normalized = normalize_pre11004(&primary)
+        .expect("normalizes")
+        .expect("needs normalization");
+    let PrimaryRead::Framed(reframed) = PrimaryRecords::read_source(&normalized.binary).unwrap()
+    else {
+        panic!("normalized stream frames");
+    };
+    let def = reframed
+        .nodes()
+        .find(|node| node.kind() == node_type::ATTRIB_DEF)
+        .unwrap();
+    assert_eq!(def.pointer("identifier"), Some(NULL_XMT));
+    assert!(reframed
+        .nodes()
+        .all(|node| node.kind() != node_type::ATT_DEF_ID));
+}

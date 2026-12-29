@@ -10,6 +10,8 @@ use crate::test_support::{kind_document, Operand, Slot};
 
 const EPS_VALUE: f64 = 1e-9;
 
+mod relief;
+
 fn decode(slots: &[(usize, Slot)]) -> DecodeResult {
     crate::test_support::decode(kind_document(
         "JMCloseCornerAssocFunction",
@@ -76,7 +78,7 @@ fn each_unreadable_slot_is_left_out_and_adds_a_loss() {
         panic!("expected a native operation");
     };
     assert!(native_options.is_empty());
-    assert_eq!(unread(&result).len(), 5);
+    assert_eq!(unread(&result).len(), 8);
 }
 
 #[test]
@@ -123,6 +125,7 @@ fn corner_parameters_are_independent_of_selection_direction() {
 fn a_close_corner_between_two_edges_is_a_corner_seam() {
     use crate::test_support::{edges_proxy, EdgeSpec};
     use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, CornerSeamForm, SheetMetalKind};
+    use cadmpeg_ir::scalar::PositiveLength;
 
     let proxy = edges_proxy(&[
         EdgeSpec::default(),
@@ -137,8 +140,20 @@ fn a_close_corner_between_two_edges_is_a_corner_seam() {
     for (closure, treatment, relief) in [
         (103.0, 105.0, CornerRelief::Absent),
         (104.0, 105.0, CornerRelief::Absent),
-        (104.0, 107.0, CornerRelief::Round { diameter: None }),
-        (104.0, 222.0, CornerRelief::Square { width: None }),
+        (
+            104.0,
+            107.0,
+            CornerRelief::Round {
+                diameter: Some(Dimension::Literal(PositiveLength::new(7.0).unwrap())),
+            },
+        ),
+        (
+            104.0,
+            222.0,
+            CornerRelief::Square {
+                width: Some(Dimension::Literal(PositiveLength::new(11.0).unwrap())),
+            },
+        ),
         (104.0, 220.0, native("solidedge:corner_relief:220")),
     ] {
         let result = crate::test_support::decode(kind_document(
@@ -150,6 +165,9 @@ fn a_close_corner_between_two_edges_is_a_corner_seam() {
                 (180, Slot::Double(0.007)),
                 (244, Slot::Dim(0.0008)),
                 (272, Slot::Double(0.35)),
+                (364, Slot::Double(0.011 * std::f64::consts::FRAC_1_SQRT_2)),
+                (392, Slot::Double(std::f64::consts::FRAC_PI_4)),
+                (420, Slot::Double(0.011)),
             ],
             &[],
         ));
@@ -183,7 +201,7 @@ fn a_close_corner_between_two_edges_is_a_corner_seam() {
         } else {
             assert!(matches!(seam, CornerSeamForm::Native(_)));
         }
-        assert_eq!(sheet.native_options.len(), 5);
+        assert_eq!(sheet.native_options.len(), 8);
         assert!(feature.unstated.is_none());
         let charged =
             |code| cadmpeg_test_support::losses::charged_local(&result.report().losses, code).len();
