@@ -245,23 +245,6 @@ impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
         }
     }
 
-    pub fn for_deltas<R>(
-        ctx: &DecodeContext<'_>,
-        index: &'c DesignRecords<'a>,
-        ids: Option<&ModelIndex<'_>>,
-        extent: Option<&'c super::ExtentIndex<'a>>,
-        deltas: impl Iterator<Item = &'a crate::design::evaluation::StateDelta>,
-        run: impl FnOnce(&Resolver<'a, '_, 'c>) -> Result<R, CodecError>,
-    ) -> Result<R, CodecError> {
-        let graph = RefGraph::new(
-            ctx,
-            std::iter::once(&index.ir.geometry).chain(delta_records(deltas)),
-            ids,
-        )?;
-        let resolver = Self::with_extent(index, &graph, extent);
-        run(&resolver)
-    }
-
     fn names_by_slot(&self) -> &SlotNames<'g> {
         self.names_by_slot.get_or_init(|| {
             let mut by_slot = SlotNames::new();
@@ -298,6 +281,21 @@ impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
             .get_or_init(|| super::ExtentIndex::new(&self.index.ir.geometry))
             .as_ref()
             .map_err(CodecError::malformed)
+    }
+}
+
+impl<'a> Resolver<'a, '_, '_> {
+    pub fn graph_for_deltas(
+        ctx: &DecodeContext<'_>,
+        index: &DesignRecords<'a>,
+        ids: Option<&ModelIndex<'_>>,
+        deltas: impl Iterator<Item = &'a crate::design::evaluation::StateDelta>,
+    ) -> Result<RefGraph<'a>, CodecError> {
+        RefGraph::new(
+            ctx,
+            std::iter::once(&index.ir.geometry).chain(delta_records(deltas)),
+            ids,
+        )
     }
 }
 

@@ -123,57 +123,57 @@ fn visit_states<'a>(
     if holders.is_empty() {
         return Ok(());
     }
-    let result = Resolver::for_deltas(
-        ctx,
-        index,
-        None,
-        None,
-        records().filter_map(Stored::delta),
-        |resolver| {
-            let mut seen =
-                HashSet::with_capacity_and_hasher(total_records, FastBuildHasher::default());
-            let firsts: Vec<bool> = records()
-                .map(|record| seen.insert((matches!(record, Stored::Process(_)), record.id())))
-                .collect();
-            for (forest, process) in [
-                (Forest::of_evaluations(evaluations), false),
-                (Forest::of_process_states(evaluations, states, &scope), true),
-            ] {
-                let (bottoms, children) = forest.branches();
-                let bottoms: Vec<_> = bottoms.into_iter().collect();
-                let resolved = Schedule::at_once(cadmpeg_core::parallelism())
-                    .map(bottoms.len(), |at| resolver.bottom(false, bottoms[at].0));
-                for ((_, roots), state) in bottoms.into_iter().zip(resolved) {
-                    let Some(state) = state? else {
-                        continue;
-                    };
-                    forest.walk_roots(state, &roots, &children, true, |at, record, state| {
-                        let Some(delta) = record.delta() else {
-                            return Ok(());
-                        };
-                        let applied = state.apply(false, delta, None)?;
-                        let holder = record.id();
-                        if process != matches!(record, Stored::Process(_)) || !firsts[at] {
-                            return Ok(());
-                        }
-                        visit(StateView {
-                            holder,
-                            forest: &forest,
-                            at,
-                            state,
-                            applied: &applied,
-                            holders: &holders,
-                        })
-                        .map_err(CodecError::from)
-                    })?;
+    let graph =
+        match Resolver::graph_for_deltas(ctx, index, None, records().filter_map(Stored::delta)) {
+            Ok(graph) => graph,
+            Err(CodecError::ResourceLimit(limit)) => return Err(limit),
+            Err(_) => return Ok(()),
+        };
+    let resolver = Resolver::new(index, &graph);
+    let mut seen = HashSet::with_capacity_and_hasher(total_records, FastBuildHasher::default());
+    let firsts: Vec<bool> = records()
+        .map(|record| seen.insert((matches!(record, Stored::Process(_)), record.id())))
+        .collect();
+    for (forest, process) in [
+        (Forest::of_evaluations(evaluations), false),
+        (Forest::of_process_states(evaluations, states, &scope), true),
+    ] {
+        let (bottoms, children) = forest.branches();
+        let bottoms: Vec<_> = bottoms.into_iter().collect();
+        let resolved = Schedule::at_once(cadmpeg_core::parallelism())
+            .map(bottoms.len(), |at| resolver.bottom(false, bottoms[at].0));
+        for ((_, roots), state) in bottoms.into_iter().zip(resolved) {
+            let state = match state {
+                Ok(Some(state)) => state,
+                Ok(None) => continue,
+                Err(CodecError::ResourceLimit(limit)) => return Err(limit),
+                Err(_) => return Ok(()),
+            };
+            let walked = forest.walk_roots(state, &roots, &children, true, |at, record, state| {
+                let Some(delta) = record.delta() else {
+                    return Ok(());
+                };
+                let applied = state.apply(false, delta, None)?;
+                let holder = record.id();
+                if process != matches!(record, Stored::Process(_)) || !firsts[at] {
+                    return Ok(());
                 }
+                visit(StateView {
+                    holder,
+                    forest: &forest,
+                    at,
+                    state,
+                    applied: &applied,
+                    holders: &holders,
+                })
+                .map_err(CodecError::from)
+            });
+            match walked {
+                Ok(()) => {}
+                Err(CodecError::ResourceLimit(limit)) => return Err(limit),
+                Err(_) => return Ok(()),
             }
-            Ok(())
-        },
-    );
-    match result {
-        Ok(()) => Ok(()),
-        Err(CodecError::ResourceLimit(limit)) => Err(limit),
-        Err(_) => Ok(()),
+        }
     }
+    Ok(())
 }

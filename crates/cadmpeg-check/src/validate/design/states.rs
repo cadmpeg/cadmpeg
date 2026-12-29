@@ -972,10 +972,12 @@ impl<'a> States<'a> {
         let forest = Forest::of_evaluations(evals);
         let (bottoms, children) = forest.branches();
         let mut visited = vec![false; evals.len()];
-        let mut members: BTreeMap<&'a str, &'a ProductDefinitionId> = BTreeMap::new();
-        let mut poses: BTreeSet<&'a OccurrencePath> = BTreeSet::new();
-        let mut instances: BTreeSet<&'a OccurrencePath> = BTreeSet::new();
-        let mut undo: Vec<MembershipUndo<'a>> = Vec::new();
+        let mut walk = (
+            BTreeMap::<&'a str, &'a ProductDefinitionId>::new(),
+            BTreeSet::<&'a OccurrencePath>::new(),
+            BTreeSet::<&'a OccurrencePath>::new(),
+            Vec::<MembershipUndo<'a>>::new(),
+        );
         for (below, roots) in bottoms {
             let root_poses = match below {
                 Bottom::Empty => None,
@@ -984,18 +986,19 @@ impl<'a> States<'a> {
                     .get(&(scope, position))
                     .map(|&extent| &self.extents[extent].state.poses),
             };
-            let base_mark = undo.len();
+            let base_mark = walk.3.len();
             if let Some(root_poses) = root_poses {
                 for path in root_poses.keys() {
-                    if poses.insert(path) {
-                        undo.push(MembershipUndo::Pose(path, false));
+                    if walk.1.insert(path) {
+                        walk.3.push(MembershipUndo::Pose(path, false));
                     }
                 }
             }
             let Ok(()) = forest.walk_dfs(
+                &mut walk,
                 &roots,
                 &children,
-                |at, _| {
+                |(members, poses, instances, undo), at, _| {
                     visited[at] = true;
                     let mark = undo.len();
                     if let Some(content) = &evals[at].content {
@@ -1030,20 +1033,20 @@ impl<'a> States<'a> {
                         }
                     }
                     if matches!(evals[at].of, cadmpeg_ir::design::refs::Evaluated::State(_)) {
-                        visit(at, &evals[at], &members, &poses, &instances);
+                        visit(at, &evals[at], members, poses, instances);
                     }
                     Ok::<_, std::convert::Infallible>(mark)
                 },
-                |mark, _| {
-                    undo_membership(&mut undo, mark, &mut members, &mut poses, &mut instances)
+                |(members, poses, instances, undo), mark, _| {
+                    undo_membership(undo, mark, members, poses, instances)
                 },
             );
             undo_membership(
-                &mut undo,
+                &mut walk.3,
                 base_mark,
-                &mut members,
-                &mut poses,
-                &mut instances,
+                &mut walk.0,
+                &mut walk.1,
+                &mut walk.2,
             );
         }
         // Any evaluation trapped in a base cycle was not reachable from a root.

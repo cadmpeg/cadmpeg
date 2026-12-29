@@ -176,12 +176,13 @@ impl<'a> Forest<'a> {
         (bottoms, children)
     }
 
-    pub fn walk_dfs<M, E>(
+    pub fn walk_dfs<S, M, E>(
         &self,
+        state: &mut S,
         roots: &[usize],
         children: &[Vec<usize>],
-        mut enter: impl FnMut(usize, Stored<'a>) -> Result<M, E>,
-        mut leave: impl FnMut(M, bool),
+        mut enter: impl FnMut(&mut S, usize, Stored<'a>) -> Result<M, E>,
+        mut leave: impl FnMut(&mut S, M, bool),
     ) -> Result<(), E> {
         enum Step<M> {
             Enter(usize),
@@ -193,12 +194,12 @@ impl<'a> Forest<'a> {
             match step {
                 Step::Enter(at) => {
                     entering -= 1;
-                    let mark = enter(at, self.records[at])?;
+                    let mark = enter(state, at, self.records[at])?;
                     steps.push(Step::Leave(mark));
                     entering += children[at].len();
                     steps.extend(children[at].iter().rev().map(|&child| Step::Enter(child)));
                 }
-                Step::Leave(mark) => leave(mark, entering == 0),
+                Step::Leave(mark) => leave(state, mark, entering == 0),
             }
         }
         Ok(())
@@ -215,21 +216,22 @@ impl<'a> Forest<'a> {
         let independent = state.is_empty() && state.poses.is_empty() && state.names.is_empty();
         let mut state = Some(state);
         self.walk_dfs(
+            &mut state,
             roots,
             children,
-            |at, record| {
+            |state, at, record| {
                 let current = state.as_mut().expect("state present during walk");
                 let mark = current.mark();
                 visit(at, record, current)?;
                 Ok(mark)
             },
-            |mark, done| {
+            |state, mark, done| {
                 if done && (last_batch || independent) {
                     return;
                 }
                 if mark == 0 && independent {
                     if let Some(current) = state.take() {
-                        state = Some(current.emptied());
+                        *state = Some(current.emptied());
                     }
                 } else if let Some(current) = state.as_mut() {
                     current.undo(mark);
