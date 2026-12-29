@@ -329,7 +329,7 @@ pub(super) fn line(edge: &Record, records: &HashMap<i64, &Record>) -> Option<Edg
     let (Token::Double(first), Token::Double(last)) = (edge.chunk(4)?, edge.chunk(6)?) else {
         return None;
     };
-    if !(first.is_finite() && last.is_finite() && first < last) {
+    if !(first.is_finite() && last.is_finite() && first != last) {
         return None;
     }
     let at = |t: f64| {

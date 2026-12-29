@@ -553,12 +553,13 @@ pub(super) fn joined_losses(
     operations: &Operations,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use crate::loss::InventorLossCode;
-    let rows: [(
+    type LossRow = (
         EdgeJoin,
         fn(&SelectedEdge) -> bool,
         InventorLossCode,
         &'static str,
-    ); 4] = [
+    );
+    let rows: [LossRow; 4] = [
         (
             EdgeJoin::State,
             |edge| edge.owners > 1,

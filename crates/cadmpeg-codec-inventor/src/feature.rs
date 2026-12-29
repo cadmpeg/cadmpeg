@@ -3748,8 +3748,10 @@ const SURFACE_EXTRUSION_START_FACE_SLOTS: [usize; 2] = [10, 17];
 /// Those extra bits have no separate reading.
 const SURFACE_EXTRUSION_OCCURRENCE_FLAGS: [u32; 2] = [0x0000_6200, 0x0000_6604];
 
+type PatternParticipants = (HashSet<u32>, HashSet<u32>);
+
 struct SurfaceOccurrenceIndex<'a> {
-    patterns_by_owner: HashMap<(&'a str, u32), Vec<(HashSet<u32>, HashSet<u32>)>>,
+    patterns_by_owner: HashMap<(&'a str, u32), Vec<PatternParticipants>>,
 }
 
 impl<'a> SurfaceOccurrenceIndex<'a> {
@@ -3774,7 +3776,7 @@ impl<'a> SurfaceOccurrenceIndex<'a> {
                 ))
                 .or_insert(record.header.source_index);
         }
-        let mut patterns_by_owner: HashMap<(&'a str, u32), Vec<(HashSet<u32>, HashSet<u32>)>> =
+        let mut patterns_by_owner: HashMap<(&'a str, u32), Vec<PatternParticipants>> =
             HashMap::new();
         for pattern in &inventory.pattern_features {
             if pattern.header.source_index == 0 {

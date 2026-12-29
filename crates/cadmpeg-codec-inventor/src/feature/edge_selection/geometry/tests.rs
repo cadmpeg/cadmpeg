@@ -694,17 +694,10 @@ fn a_fitted_procedural_cache_samples_its_approximation_within_the_fit_tolerance(
 }
 
 #[test]
-fn line_refuses_reversed_parameter_interval() {
+fn line_refuses_nonfinite_parameter_interval() {
     let mut records = line_edge_records();
     records[0].tokens.with_mut(|tokens| {
-        tokens[4] = Token::Double(5.0);
-        tokens[6] = Token::Double(1.0);
-    });
-    records[3].tokens.with_mut(|tokens| {
-        tokens[3] = Token::Position([11.0, 0.0, 0.0]);
-    });
-    records[4].tokens.with_mut(|tokens| {
-        tokens[3] = Token::Position([3.0, 0.0, 0.0]);
+        tokens[4] = Token::Double(f64::NAN);
     });
     assert!(sample(&records).is_none());
 }

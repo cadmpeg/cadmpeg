@@ -387,9 +387,8 @@ fn end_options(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::feature::tests::{reference, test_feature, test_property};
+    use crate::feature::tests::{reference_list, test_feature, test_property};
     use crate::feature::{PmDcFeatureEnumFamily, BOUNDARY_PATCH_TYPE, PART_OPERATION_TYPE};
-    use crate::pmdc::PmDcReferenceList;
     use crate::record_identity::RecordTypeId;
     use crate::sketch::spatial::WORK_AXIS_TYPE;
     use cadmpeg_ir::scalar::FiniteReal;
@@ -425,8 +424,7 @@ mod tests {
                 BOUNDARY_PATCH_TYPE,
                 PmDcFeaturePropertyKind::References {
                     family: PmDcFeatureReferenceFamily::BoundaryPatch,
-                    items: PmDcReferenceList::new(2, None, vec![reference(0x20)])
-                        .expect("reference list"),
+                    items: reference_list(&[0x20]),
                 },
             ),
             typed_property(
@@ -441,7 +439,7 @@ mod tests {
                         FiniteReal::new(0.0).unwrap(),
                         FiniteReal::new(1.0).unwrap(),
                     ],
-                    references: PmDcReferenceList::new(2, None, vec![]).expect("reference list"),
+                    references: reference_list(&[]),
                     marker: false,
                     state: 0,
                 },
@@ -459,8 +457,7 @@ mod tests {
                     .iter()
                     .find(|p| p.identity.record_ordinal == ordinal)
             })
-            .err()
-            .expect("missing extent refuses coil");
+            .expect_err("missing extent refuses coil");
             assert!(
                 !matches!(reason, NativeReason::Operands | NativeReason::Operation),
                 "op {op} misreported as {reason:?}"

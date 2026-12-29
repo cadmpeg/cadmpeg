@@ -673,20 +673,20 @@ pub(super) fn inventory(
     });
     let subtypes = ((archive_complete && !stored_selectors.is_empty()) || sample_geometry)
         .then(|| SubtypeTable::from_records(&records));
-    let historical: HashMap<_, _> = if archive_complete && !stored_selectors.is_empty() {
-        historical::selected_with_index(
-            ctx,
-            &by_index,
-            &edge_matches,
-            subtypes.as_ref().expect("subtypes"),
-            &stored_selectors,
-        )?
-        .into_iter()
-        .map(|(key, edge)| ((token.clone(), key), edge))
-        .collect()
-    } else {
-        HashMap::new()
-    };
+    let historical: HashMap<_, _> =
+        match (archive_complete && !stored_selectors.is_empty(), &subtypes) {
+            (true, Some(subtypes)) => historical::selected_with_index(
+                ctx,
+                &by_index,
+                &edge_matches,
+                subtypes,
+                &stored_selectors,
+            )?
+            .into_iter()
+            .map(|(key, edge)| ((token.clone(), key), edge))
+            .collect(),
+            _ => HashMap::new(),
+        };
     let historical_generators = stored_selectors
         .iter()
         .filter_map(|selector| Some(((token.clone(), selector.key()?), selector)))
@@ -722,20 +722,14 @@ pub(super) fn inventory(
     }
     let (names, match_qualifier_assumed, sweep_tail_assumed) =
         names(&records, &edge_matches, &selectors, carrier.schema);
-    let geometry = if sample_geometry {
-        geometry::selected(
-            ctx,
-            &by_index,
-            &edge_matches,
-            subtypes.as_ref().expect("subtypes"),
-            &selectors,
-            &names,
-        )?
-        .into_iter()
-        .map(|(edge, geometry)| ((token.clone(), edge), geometry))
-        .collect()
-    } else {
-        HashMap::new()
+    let geometry = match (sample_geometry, &subtypes) {
+        (true, Some(subtypes)) => {
+            geometry::selected(ctx, &by_index, &edge_matches, subtypes, &selectors, &names)?
+                .into_iter()
+                .map(|(edge, geometry)| ((token.clone(), edge), geometry))
+                .collect()
+        }
+        _ => HashMap::new(),
     };
     Ok(EdgeInventory {
         names: names
