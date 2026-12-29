@@ -115,16 +115,7 @@ fn align_with_tolerance(
         }
         let mut ranked = Vec::new();
         for (i, pair) in samples.windows(2).enumerate() {
-            let direction = pair[1].vector_from(pair[0]);
-            let norm = direction.dot(direction);
-            if norm <= 0.0 || !norm.is_finite() {
-                return None;
-            }
-            let distance = cadmpeg_ir::math::array::segment_distance(
-                [point.x, point.y, point.z],
-                [pair[0].x, pair[0].y, pair[0].z],
-                [pair[1].x, pair[1].y, pair[1].z],
-            );
+            let distance = point.segment_distance_if_nondegenerate(pair[0], pair[1])?;
             ranked.push((i, distance));
         }
         let &(index, _) = ranked.iter().min_by(|(_, a), (_, b)| a.total_cmp(b))?;

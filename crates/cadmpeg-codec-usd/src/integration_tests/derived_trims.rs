@@ -15,7 +15,6 @@ use cadmpeg_ir::ids::{
     VertexId,
 };
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
-use cadmpeg_ir::math::array::segment_distance;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
@@ -213,11 +212,7 @@ fn derived_trims_are_cubic_and_follow_their_edges_after_a_round_trip() {
                     )
                     .unwrap()
                     .get();
-                    gap = gap.max(segment_distance(
-                        [on_surface.x, on_surface.y, on_surface.z],
-                        [ends[0].x, ends[0].y, ends[0].z],
-                        [ends[1].x, ends[1].y, ends[1].z],
-                    ));
+                    gap = gap.max(on_surface.segment_distance(ends[0], ends[1]));
                 }
             }
         }

@@ -150,11 +150,7 @@ impl EncoderBackend for UsdCodec {
                 entry.id == dialect::registry_ids::USD_USDZ
                     || entry.id == dialect::registry_ids::USD_USDC_0_8_0
             })
-            .any(|entry| {
-                entry
-                    .accepted_tokens()
-                    .any(|token| token.eq_ignore_ascii_case(name))
-            })
+            .any(|entry| entry.accepted_tokens().any(|token| token == name))
     }
 
     fn plan_resolved(

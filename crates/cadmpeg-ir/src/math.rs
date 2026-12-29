@@ -112,6 +112,27 @@ impl Point3 {
             scale.mul_add(vector.z, self.z),
         )
     }
+
+    /// Euclidean distance from `self` to the closed segment `start..=end`.
+    /// Returns `None` when the segment's squared length is not positive and finite.
+    #[must_use]
+    pub fn segment_distance_if_nondegenerate(self, start: Point3, end: Point3) -> Option<f64> {
+        let along = end.vector_from(start);
+        let length = along.dot(along);
+        if !(length > 0.0 && length.is_finite()) {
+            return None;
+        }
+        let t = (self.vector_from(start).dot(along) / length).clamp(0.0, 1.0);
+        Some(self.distance(start.translated(along, t)))
+    }
+
+    /// Euclidean distance from `self` to the closed segment `start..=end`.
+    /// A degenerate segment returns the distance to `start`.
+    #[must_use]
+    pub fn segment_distance(self, start: Point3, end: Point3) -> f64 {
+        self.segment_distance_if_nondegenerate(start, end)
+            .unwrap_or_else(|| self.distance(start))
+    }
 }
 
 /// A 3D vector. Depending on context this may be a direction (often but not

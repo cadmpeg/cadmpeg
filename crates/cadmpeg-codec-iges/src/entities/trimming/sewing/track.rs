@@ -485,5 +485,5 @@ pub(super) fn nearest_on_segment(p: Point3, a: Point3, b: Point3) -> (f64, Point
 }
 
 pub(super) fn point_segment_distance(p: Point3, a: Point3, b: Point3) -> f64 {
-    cadmpeg_ir::math::array::segment_distance([p.x, p.y, p.z], [a.x, a.y, a.z], [b.x, b.y, b.z])
+    p.segment_distance(a, b)
 }

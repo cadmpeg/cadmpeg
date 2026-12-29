@@ -66,6 +66,23 @@ pub fn coverage(report: &impl Serialize) -> std::collections::BTreeMap<String, u
     field_or_default(report, "coverage")
 }
 
+/// Find the row of a slice of JSON values whose `key` equals `expected`.
+///
+/// # Panics
+///
+/// Panics if no row matches.
+#[track_caller]
+pub fn slice_row<'a>(
+    entries: &'a [serde_json::Value],
+    key: &str,
+    expected: &str,
+) -> &'a serde_json::Value {
+    entries
+        .iter()
+        .find(|entry| entry[key].as_str() == Some(expected))
+        .unwrap_or_else(|| panic!("no row with {key}={expected} in {entries:?}"))
+}
+
 /// Find the row of a JSON array whose `key` equals `expected`.
 ///
 /// # Panics
@@ -73,10 +90,8 @@ pub fn coverage(report: &impl Serialize) -> std::collections::BTreeMap<String, u
 /// Panics if `entries` is not an array or no row matches.
 #[track_caller]
 pub fn row<'a>(entries: &'a serde_json::Value, key: &str, expected: &str) -> &'a serde_json::Value {
-    entries
+    let entries = entries
         .as_array()
-        .unwrap_or_else(|| panic!("expected a JSON array for lookup by {key}"))
-        .iter()
-        .find(|entry| entry[key].as_str() == Some(expected))
-        .unwrap_or_else(|| panic!("no row with {key}={expected} in {entries}"))
+        .unwrap_or_else(|| panic!("expected a JSON array for lookup by {key}"));
+    slice_row(entries, key, expected)
 }

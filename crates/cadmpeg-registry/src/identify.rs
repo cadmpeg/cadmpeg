@@ -65,8 +65,8 @@ pub enum InspectError {
 /// Reads up to [`DETECTION_PREFIX_LEN`] bytes from `source` and resolves the
 /// source against `catalog`.
 ///
-/// The original source position and prefix remain available for input
-/// completion.
+/// Leaves `source` positioned after the detection prefix; callers that need
+/// to re-read from the beginning seek to `0`.
 pub fn read_and_resolve_seekable_source<'a>(
     catalog: &'a InputCatalog,
     ctx: &DecodeContext<'_>,

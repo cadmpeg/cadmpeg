@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::ids::FaceId;
-use cadmpeg_ir::math::array::segment_distance;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
@@ -266,10 +265,9 @@ fn triangle_distance(p: Point3, [a, b, c]: [Point3; 3]) -> f64 {
             return p.distance(a.translated(ab, along_ab).translated(ac, along_ac));
         }
     }
-    let [p, a, b, c] = [p, a, b, c].map(|point| [point.x, point.y, point.z]);
-    segment_distance(p, a, b)
-        .min(segment_distance(p, b, c))
-        .min(segment_distance(p, c, a))
+    p.segment_distance(a, b)
+        .min(p.segment_distance(b, c))
+        .min(p.segment_distance(c, a))
 }
 
 fn directed(a: &Mesh, b: &Mesh) -> f64 {
