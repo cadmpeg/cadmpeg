@@ -226,6 +226,7 @@ impl<'a> ExtrudeFastIndex<'a> {
 pub(crate) mod absent_curves;
 pub(crate) mod cap_regions;
 mod compact_members;
+mod crossing_loops;
 pub(crate) mod face_profile_sets;
 mod group_union;
 mod in_plane_regions;
@@ -2323,6 +2324,25 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
+        if let ProfileRef::Planar(whole) = &*profile {
+            let histories =
+                histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+            let (selected, assumptions) = resolution.profile_work.reading(|| match planar_source {
+                Some(sketch) => {
+                    crossing_loops::trimmed(whole, sketch, resolution.scoped(histories))
+                }
+                None => Ok(None),
+            });
+            let selected = selected?.map(ProfileRef::Planar);
+            if let Some(selected) = selected.filter(|selected| !unstated(selected)) {
+                resolution.profile_work.assume(assumptions);
+                *profile = selected;
+                *inferred = true;
+                losses.push(crate::loss::F3dLossCode::FeatureProfileChangedCurveAssumed.note(
+                    format!("Feature {feature_id} selects a whole Sketch loop whose curves run past their crossings; the profile is the only area that every curve of the loop bounds, and the parts of the curves beyond the crossings are assumed to bound nothing (DR-4294).")
+                ));
+            }
+        }
         if let Some(whole) = divide_loop_regions(profile, sketches, &resolution, fast) {
             let own = own_ring_profile(
                 scope,

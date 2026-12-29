@@ -2,6 +2,7 @@
 //! The words that surface features write at the end of their objects, and the
 //! boxes of the pieces that a feature keeps.
 
+use super::face_moves::{self, FaceMove, FACE_MOVE_CLASS};
 use super::reader::{Reader, Trace};
 
 /// What the closing words of one surface feature state.
@@ -46,6 +47,8 @@ pub(crate) struct WalkedSurfaces {
     pub(crate) words: Vec<(usize, SurfaceWords)>,
     /// The boxes of pieces, in stream order.
     pub(crate) boxes: Vec<PieceBox>,
+    /// The face moves, in stream order.
+    pub(crate) moves: Vec<FaceMove>,
 }
 
 /// What the walk of `reader` read of the surface features.
@@ -53,6 +56,7 @@ pub(super) fn surfaces(reader: &Reader<'_>) -> WalkedSurfaces {
     WalkedSurfaces {
         words: closings(reader),
         boxes: boxes(reader),
+        moves: face_moves::moves(reader),
     }
 }
 
@@ -62,9 +66,14 @@ const OFFSET_CLASS: &str = "moOffsetRefSurface_c";
 const THICKEN_CLASS: &str = "moThicken_c";
 /// The class of the list of the surfaces that a thicken thickens.
 const LIST_CLASS: &str = "suObList";
-/// The classes whose words are read.
-pub(super) const CLOSED_CLASSES: &[&str] =
-    &[KNIT_CLASS, DELETION_CLASS, OFFSET_CLASS, THICKEN_CLASS];
+/// The classes whose objects are read up to their ends.
+pub(super) const CLOSED_CLASSES: &[&str] = &[
+    KNIT_CLASS,
+    DELETION_CLASS,
+    OFFSET_CLASS,
+    THICKEN_CLASS,
+    FACE_MOVE_CLASS,
+];
 /// The class of the arrays after the words of a face deletion.
 const ARRAY_CLASS: &str = "su_CDWordArray";
 /// The words of a knit before its three f64.
