@@ -7,21 +7,14 @@ use crate::test_support::with_decode_context;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::serde_erase::json;
 
-pub(super) fn read(
-    bytes: &[u8],
-    offset: usize,
-) -> Result<Option<(SchemaPlan, usize)>, cadmpeg_core::CodecError> {
+pub(super) fn read(bytes: &[u8], offset: usize) -> Option<(SchemaPlan, usize)> {
     let mut view = View::over_retained(bytes);
-    let Some((kind, count)) = (|| {
+    let (kind, count) = {
         view.seek(offset)?;
-        Some((view.u16_be()?, view.u8()?))
-    })() else {
-        return Ok(None);
+        (view.u16_be()?, view.u8()?)
     };
-    let Some(plan) = read_definition(&mut view, BaseVersion::V13006, kind, count) else {
-        return Ok(None);
-    };
-    Ok(Some((plan, view.position())))
+    let plan = read_definition(&mut view, BaseVersion::V13006, kind, count)?;
+    Some((plan, view.position()))
 }
 
 fn descriptor(bytes: &mut Vec<u8>, op: u8, name: &str, class: u16, scalar: u8) {
@@ -76,7 +69,7 @@ fn world_variants_come_from_edit_fields_and_end_before_the_instance() {
             let mut bytes = world(mesh, lattice);
             let end = bytes.len();
             bytes.extend_from_slice(&[0, 2, 0, 1, 1]);
-            let (schema, actual_end) = read(&bytes, 0).unwrap().unwrap();
+            let (schema, actual_end) = read(&bytes, 0).unwrap();
             assert_eq!(actual_end, end);
             assert_eq!(schema.kind, 101);
             assert_eq!(schema.fields.len(), count);
@@ -117,16 +110,16 @@ fn world_variants_come_from_edit_fields_and_end_before_the_instance() {
                 names
             );
             for len in 0..end {
-                assert!(read(&bytes[..len], 0).unwrap().is_none());
+                assert!(read(&bytes[..len], 0).is_none());
             }
             for changed in [count - 1, count + 1] {
                 let mut invalid = bytes.clone();
                 invalid[2] = u8::try_from(changed).unwrap();
-                assert!(read(&invalid, 0).unwrap().is_none());
+                assert!(read(&invalid, 0).is_none());
             }
             let mut invalid = bytes.clone();
             invalid[end - 1] = b'X';
-            assert!(read(&invalid, 0).unwrap().is_none());
+            assert!(read(&invalid, 0).is_none());
         }
     });
 }
@@ -143,7 +136,7 @@ fn region_insert_and_append_preserve_class_constraints() {
             bytes.push(b'C');
             descriptor(&mut bytes, b'A', "owner", owner_class, 0);
             bytes.push(b'Z');
-            let (schema, end) = read(&bytes, 0).unwrap().unwrap();
+            let (schema, end) = read(&bytes, 0).unwrap();
             assert_eq!(end, bytes.len());
             assert_eq!(schema.fields.last().unwrap().pointer_class, owner_class);
             assert_eq!(
@@ -162,14 +155,14 @@ fn region_insert_and_append_preserve_class_constraints() {
 #[test]
 fn first_use_match_and_zero_field_definition_are_distinct_from_a_missing_edit() {
     with_decode_context(|_ctx| {
-        let (schema, end) = read(&[0, 101, 255, 0, 2], 0).unwrap().unwrap();
+        let (schema, end) = read(&[0, 101, 255, 0, 2], 0).unwrap();
         assert_eq!(end, 3);
         assert_eq!(schema.fields.len(), 11);
-        let (empty, end) = read(&[0, 101, 0, b'Z'], 0).unwrap().unwrap();
+        let (empty, end) = read(&[0, 101, 0, b'Z'], 0).unwrap();
         assert!(empty.fields.is_empty());
         assert_eq!(end, 4);
         for bytes in [&[0, 101, 1, b'A', b'Z'][..], &[0, 250, 255]] {
-            assert!(read(bytes, 0).unwrap().is_none());
+            assert!(read(bytes, 0).is_none());
         }
     });
 }
