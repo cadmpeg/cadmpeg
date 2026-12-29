@@ -2045,32 +2045,6 @@ fn blend_boundary_transfer_available(
     Ok(false)
 }
 
-fn reverse_blend_boundary_transfer_available(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    source_surface: &SurfaceId,
-    target_surface: &SurfaceId,
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
-    let Some(CircularBlendDefinition {
-        supports,
-        spine,
-        radius,
-        ..
-    }) = blend_surface_definition_with_index(index, source_surface)
-    else {
-        return Ok(false);
-    };
-    for support in supports {
-        if parameterization_equivalent_surfaces_with_index(index, support, target_surface)?
-            && spine_contact_pcurve_with_index(index, target_surface, spine, radius, 0, ctx)?
-                .is_some()
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 fn boundary_attempts<'t, T: Sync, R: Send, S>(
     (tasks, workers): (&'t [T], usize),
     (geometry, transfers): (&GeometryWorkBudget<'_>, &WorkBudget),

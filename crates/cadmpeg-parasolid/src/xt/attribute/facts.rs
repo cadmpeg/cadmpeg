@@ -729,7 +729,6 @@ struct ValueIndex {
 }
 
 struct IndexedValue {
-    offset: usize,
     family: ValueFamily,
     value: AttributeFieldValue,
 }
@@ -741,7 +740,6 @@ impl ValueIndex {
         for record in &records.integers {
             retain_value(
                 &mut families,
-                record.offset,
                 record.xmt,
                 ValueFamily::Integer,
                 AttributeFieldValue::Integer(record.value.as_slice().to_vec()),
@@ -750,7 +748,6 @@ impl ValueIndex {
         for record in &records.doubles {
             retain_value(
                 &mut families,
-                record.offset,
                 record.xmt,
                 ValueFamily::Real,
                 AttributeFieldValue::Real(
@@ -770,7 +767,6 @@ impl ValueIndex {
             );
             retain_value(
                 &mut families,
-                record.offset,
                 record.xmt,
                 ValueFamily::Text,
                 AttributeFieldValue::Text(text),
@@ -779,7 +775,6 @@ impl ValueIndex {
         for record in &records.points {
             retain_value(
                 &mut families,
-                record.offset,
                 record.xmt,
                 ValueFamily::Point,
                 AttributeFieldValue::Point(
@@ -790,7 +785,6 @@ impl ValueIndex {
         for record in &records.vectors {
             retain_value(
                 &mut families,
-                record.offset,
                 record.xmt,
                 ValueFamily::Vector,
                 AttributeFieldValue::Vector(
@@ -801,7 +795,6 @@ impl ValueIndex {
         for record in &records.directions {
             retain_value(
                 &mut families,
-                record.offset,
                 record.xmt,
                 ValueFamily::Direction,
                 AttributeFieldValue::Direction(
@@ -812,7 +805,6 @@ impl ValueIndex {
         for record in &records.axes {
             retain_value(
                 &mut families,
-                record.offset,
                 record.xmt,
                 ValueFamily::Axis,
                 AttributeFieldValue::Axis(
@@ -828,7 +820,6 @@ impl ValueIndex {
         for record in &records.tags {
             retain_value(
                 &mut families,
-                record.offset,
                 record.xmt,
                 ValueFamily::Tag,
                 AttributeFieldValue::Tag(record.value.as_slice().to_vec()),
@@ -846,7 +837,6 @@ impl ValueIndex {
             );
             retain_value(
                 &mut families,
-                record.offset,
                 record.xmt,
                 ValueFamily::Unicode,
                 AttributeFieldValue::Unicode(text),
@@ -883,20 +873,11 @@ impl ValueIndex {
 
 fn retain_value(
     families: &mut BTreeMap<u32, Option<IndexedValue>>,
-    offset: usize,
     xmt: NonNullXmt,
     family: ValueFamily,
     value: AttributeFieldValue,
 ) {
-    cadmpeg_core::decode::insert_unique(
-        families,
-        u32::from(xmt),
-        IndexedValue {
-            offset,
-            family,
-            value,
-        },
-    );
+    cadmpeg_core::decode::insert_unique(families, u32::from(xmt), IndexedValue { family, value });
 }
 
 #[cfg(test)]
