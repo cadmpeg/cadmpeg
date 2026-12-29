@@ -1012,3 +1012,115 @@ fn shell_keyed_multi_face_node_forms_assumed_partial_name() {
         ));
     });
 }
+
+#[test]
+fn stamp_extruded_hole_punch_resolves_to_its_owning_stamp() {
+    const STAMP: u8 = 60;
+    const PUNCH: u8 = 61;
+    const OTHER_PUNCH: u8 = 62;
+    const LOOSE_STAMP: u8 = 63;
+    let mut records = part(side(FIRST), end(SECOND));
+    records.extend([
+        NamedEntity::new(STAMP, "CATSmd_Stamp").one("Stamp_Punch", PUNCH),
+        NamedEntity::new(PUNCH, "CATSm_ExtrudedHolePunch").owned_by(STAMP),
+        NamedEntity::new(LOOSE_STAMP, "CATSmd_Stamp"),
+        NamedEntity::new(OTHER_PUNCH, "CATSm_ExtrudedHolePunch").owned_by(LOOSE_STAMP),
+    ]);
+    let stream = named_part(&[PAD, STAMP, LOOSE_STAMP, DRAFT, FILLET, PATTERN], records);
+    let native = CatiaNative::decode(&stream);
+    let named_records = NamedRecords::new(&stream, &native);
+    let graph = native.object_graphs[0].id.as_str();
+    let stamp = id(STAMP);
+    let mut st = stated();
+    st.features.insert(u32::from(STAMP), stamp.clone());
+    st.features.insert(u32::from(LOOSE_STAMP), id(LOOSE_STAMP));
+    with_service_context(|ctx| {
+        let reports = NamingReports::default();
+        let names = Names::new(
+            ctx,
+            &named_records,
+            graph,
+            &reports,
+            &BTreeMap::new(),
+            &HashMap::new(),
+            st,
+        );
+        let maker = names.maker(u32::from(PUNCH)).expect("stamp maker");
+        assert_eq!(maker.entity.entity_id, u32::from(STAMP));
+        // Negative: a punch whose owning stamp does not reference it via Stamp_Punch stays itself.
+        let unlinked = names.maker(u32::from(OTHER_PUNCH)).expect("punch maker");
+        assert_eq!(unlinked.entity.entity_id, u32::from(OTHER_PUNCH));
+    });
+}
+
+#[test]
+fn internal_pattern_mechanical_shape_feature_resolves_to_its_owning_pattern() {
+    const CIRC: u8 = 60;
+    const MSF: u8 = 61;
+    const MSF_SOLID: u8 = 62;
+    const OTHER_MSF: u8 = 63;
+    let mut records = part(side(FIRST), end(SECOND));
+    records.extend([
+        NamedEntity::new(CIRC, "CircPattern"),
+        NamedEntity::new(MSF, "MechanicalShapeFeature")
+            .named("InternalPattern")
+            .owned_by(CIRC),
+        NamedEntity::new(MSF_SOLID, "Solid").owned_by(MSF),
+        NamedEntity::new(OTHER_MSF, "MechanicalShapeFeature")
+            .named("Other")
+            .owned_by(CIRC),
+    ]);
+    let stream = named_part(&[PAD, CIRC, DRAFT, FILLET, PATTERN], records);
+    let native = CatiaNative::decode(&stream);
+    let named_records = NamedRecords::new(&stream, &native);
+    let graph = native.object_graphs[0].id.as_str();
+    let circ = id(CIRC);
+    let mut st = stated();
+    st.features.insert(u32::from(CIRC), circ);
+    with_service_context(|ctx| {
+        let reports = NamingReports::default();
+        let names = Names::new(
+            ctx,
+            &named_records,
+            graph,
+            &reports,
+            &BTreeMap::new(),
+            &HashMap::new(),
+            st,
+        );
+        assert_eq!(
+            names
+                .maker(u32::from(MSF))
+                .expect("msf maker")
+                .entity
+                .entity_id,
+            u32::from(CIRC)
+        );
+        // Solid owned by InternalPattern strips both wrappers to the owning pattern.
+        assert_eq!(
+            names
+                .maker(u32::from(MSF_SOLID))
+                .expect("solid maker")
+                .entity
+                .entity_id,
+            u32::from(CIRC)
+        );
+        // Negative: another second name on MechanicalShapeFeature stays itself.
+        assert_eq!(
+            names
+                .maker(u32::from(OTHER_MSF))
+                .expect("other msf maker")
+                .entity
+                .entity_id,
+            u32::from(OTHER_MSF)
+        );
+    });
+}
+
+#[test]
+fn name_depth_cap_admits_deep_chains_above_32() {
+    let nested = |depth: usize| format!("2{}{}", "(E".repeat(depth), ")".repeat(depth));
+    assert!(parse(&nested(35)).is_some());
+    assert!(parse(&nested(MAX_NAME_DEPTH)).is_some());
+    assert_eq!(parse(&nested(MAX_NAME_DEPTH + 1)), None);
+}
