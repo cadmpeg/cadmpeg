@@ -298,7 +298,9 @@ impl RawSabArchive {
         bytes: &[u8],
         width: RefWidth,
     ) -> Result<ArchiveOutcome, CodecError> {
-        let boundary = crate::asm_header::solved_record_limit(bytes).unwrap_or(0);
+        let boundary = crate::kernel_header::BinaryHeader::parse(bytes)
+            .and_then(|header| header.solved_record_limit(bytes))
+            .unwrap_or(0);
         Self::build_from_boundary(ctx, key, bytes, width, boundary)
     }
 
@@ -1125,7 +1127,7 @@ impl Parts {
             width,
             byte_len: u64_from_index(bytes.len()),
             fingerprint: fingerprint(bytes),
-            save_format_version: crate::asm_header::parse(bytes)
+            save_format_version: crate::kernel_header::BinaryHeader::parse(bytes)
                 .and_then(|header| header.metadata.save_format_version)
                 .map(i64::from),
             active_count: self.active_count,
