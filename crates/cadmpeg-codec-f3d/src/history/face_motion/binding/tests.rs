@@ -4,7 +4,6 @@ use super::{
     selection_among, FaceChanges, GroupFit,
 };
 use crate::history::face_motion::FaceMotion;
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalTopology,

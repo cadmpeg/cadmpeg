@@ -92,11 +92,11 @@ impl<'a> FacePlanes<'a> {
     }
 
     pub(super) fn surface(&self, face: i64) -> Option<i64> {
-        (*self.surfaces.get(&face)?)
+        *self.surfaces.get(&face)?
     }
 
     pub(super) fn plane(&self, face: i64) -> Option<&'a AsmHistoricalPlane> {
-        (*self.planes.get(&self.surface(face)?)?)
+        *self.planes.get(&self.surface(face)?)?
     }
 }
 

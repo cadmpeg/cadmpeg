@@ -318,7 +318,7 @@ fn a_target_offset_runs_along_the_outward_normal_of_its_face() {
             assert_eq!(
                 select_target(
                     &BTreeSet::from([10]),
-                    &before,
+                    (&before, &FacePlanes::new(&before)),
                     &[&cap_plane],
                     None,
                     Vector3::new(0.0, 0.0, up),

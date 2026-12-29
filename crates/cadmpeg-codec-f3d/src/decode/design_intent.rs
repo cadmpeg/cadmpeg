@@ -2240,7 +2240,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         angular_tolerance: geometry.tolerances.angular.get(),
     };
     let bound_faces =
-        crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits, losses)?;
+        crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits, &mut losses)?;
     losses.extend(crate::history::start_face::bind(
         &extrusions,
         &sketches.planar,
@@ -2297,7 +2297,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &extrusions,
         &mut design.design_face_operands,
         &other_components,
-        losses,
+        &mut losses,
     )?;
     let limit_vertices = crate::history::extrude_target::other_component::vertex::bind(
         &extrusions,

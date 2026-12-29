@@ -353,25 +353,30 @@ fn bind_by_state_pair_groups(
             continue;
         }
         super::scope_identities::settle(&mut open);
+        let winners: Vec<_> = members
+            .iter()
+            .zip(open)
+            .filter_map(|(&index, selected)| match selected.as_slice() {
+                [history_id] if !resolved.contains_key(&candidates[index].0.id) => {
+                    Some((index, (*history_id).to_owned()))
+                }
+                _ => None,
+            })
+            .collect();
         let rests_on_inference = members
             .iter()
             .any(|other| inferred_scopes.contains(&candidates[*other].0.id));
-        for (index, selected) in members.iter().zip(open) {
-            let (scope, _) = &candidates[*index];
-            if resolved.contains_key(&scope.id) {
-                continue;
+        for (index, history_id) in winners {
+            let scope = candidates[index].0;
+            insert_scope_history_binding(resolved, &scope.id, &history_id);
+            if rests_on_inference {
+                inferred_scopes.insert(scope.id.clone());
+                losses.push(crate::loss::F3dLossCode::HistoricalEdgeRecipeHistoryInferred.note(format!(
+                    "scope {}: it reads {}, the only candidate history that no other scope with its state pair holds, and one of those scopes reads its history through edge-recipe face candidates.",
+                    scope.id, history_id
+                )));
             }
-            if let [history_id] = selected.as_slice() {
-                insert_scope_history_binding(resolved, &scope.id, history_id);
-                if rests_on_inference {
-                    inferred_scopes.insert(scope.id.clone());
-                    losses.push(crate::loss::F3dLossCode::HistoricalEdgeRecipeHistoryInferred.note(format!(
-                        "scope {}: it reads {}, the only candidate history that no other scope with its state pair holds, and one of those scopes reads its history through edge-recipe face candidates.",
-                        scope.id, history_id
-                    )));
-                }
-                bound = true;
-            }
+            bound = true;
         }
     }
     bound
