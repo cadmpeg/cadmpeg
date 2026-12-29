@@ -2444,6 +2444,7 @@ fn try_decode_standard_population<'a>(
         &shared.face_carriers,
         (brep, &records),
         (&mut plane_normals, &mut inferred_plane_normals),
+        refusal,
     );
     let plane_rows = crate::families::standard::records::plane_params(brep, &records, &plane_normals);
     let mut planes = HashMap::new();
@@ -3246,19 +3247,19 @@ topology_failure.map(StandardTopologyFailure::message));
     }
     if source_jet_pcurves.unresolved_source_uses != 0 {
         report.losses.push(CatiaLossCode::GeometryPcurveSourceUseUntransferred.note(format!(
-            "{} source-owned spherical pcurve use(s) lacked a complete A20/A25 boundary binding",
+            "{} source-owned analytic pcurve use(s) lacked a complete A20/A25 boundary binding",
             source_jet_pcurves.unresolved_source_uses,
         )));
     }
     if source_jet_pcurves.unresolved_existing_uses != 0 {
         report.losses.push(CatiaLossCode::GeometryPcurveSourceUseUntransferred.note(format!(
-            "{} source-owned spherical pcurve use(s) retained their existing coedge bindings",
+            "{} source-owned analytic pcurve use(s) retained their existing coedge bindings",
             source_jet_pcurves.unresolved_existing_uses,
         )));
     }
     if source_jet_pcurves.unresolved_identity_collisions != 0 {
         report.losses.push(CatiaLossCode::SourceAnnotationCollision.note(format!(
-            "{} source-owned spherical pcurve identity collision(s) were withheld",
+            "{} source-owned analytic pcurve identity collision(s) were withheld",
             source_jet_pcurves.unresolved_identity_collisions,
         )));
     }
@@ -4688,18 +4689,6 @@ fn attach_standard_topology(
         refusal,
         admission,
     } = inputs;
-    if supports.is_empty() {
-        return Err(StandardTopologyFailure::NoCurveSupports.into());
-    }
-    let face_bounds = if face_bounds.len() == ir.geometry.faces.len() {
-        face_bounds
-    } else {
-        &[]
-    };
-    let owners = supports
-        .iter()
-        .map(|support| support.faces)
-        .collect::<Vec<_>>();
     let surface_indices = ir
         .geometry
         .surfaces
@@ -4716,6 +4705,18 @@ fn attach_standard_topology(
                 .and_then(|surface| surface.geometry.solved())
                 .is_some_and(SolvedSurfaceGeometry::sphere_or_torus)
         })
+        .collect::<Vec<_>>();
+    if supports.is_empty() && !whole.iter().any(|&w| w) {
+        return Err(StandardTopologyFailure::NoCurveSupports.into());
+    }
+    let face_bounds = if face_bounds.len() == ir.geometry.faces.len() {
+        face_bounds
+    } else {
+        &[]
+    };
+    let owners = supports
+        .iter()
+        .map(|support| support.faces)
         .collect::<Vec<_>>();
     let Some(StoredBoundaries {
         topology,
