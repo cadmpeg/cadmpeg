@@ -25,7 +25,8 @@ The archive version is the decimal value in the header. Version `5` and version
 field is syntactically valid.
 
 V1 uses a flat-chunk grammar and may omit the end marker. V2 and later use the
-table sequence below and require an end-of-file chunk.
+table sequence below and write an end-of-file chunk. The object table does not
+depend on that chunk: an archive cut after its object table keeps its objects.
 
 ## 2. Header
 
@@ -7836,8 +7837,13 @@ earth-coordinate-system values are 0 unset, 1 ground level, 2 mean sea level,
 numeric value. The openNURBS unset-zero reset
 (`opennurbs_3dm_settings.cpp:4535-4546`: `minor_version < 2` and
 `writer_version <= 2348834428` resetting all-zero latitude, longitude, and
-elevation to unset) does not apply while the decoder skips those coordinates
-without admitting them into native or neutral data.
+elevation to unset) applies when decoding `TCODE_SETTINGS_ATTRIBUTES` into the
+typed `settings_attributes` native arena. The `render_mesh_settings`,
+`analysis_mesh_settings`, `plugin_references`, and `settings_attributes`
+native arenas transfer the typed records from `TCODE_SETTINGS_RENDERMESHPARAMS` (`0x20008032`),
+`TCODE_SETTINGS_ANALYSISMESHPARAMS` (`0x20008033`), `TCODE_SETTINGS_PLUGINLIST`
+(`0x20008135`), and `TCODE_SETTINGS_ATTRIBUTES` (`0x20008134`); `settings.record-not-typed` is emitted only when
+a record carries untyped fields beyond its documented minor version.
 
 The IO-settings child is:
 

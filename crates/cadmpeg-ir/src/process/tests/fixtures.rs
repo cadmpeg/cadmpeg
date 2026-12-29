@@ -228,14 +228,7 @@ pub(super) fn workpiece_selections() -> Vec<WorkpieceSelection> {
 }
 
 pub(super) fn construction<K: ConstructionKind>(resolved: Option<K::Value>) -> Construction<K> {
-    Construction {
-        inputs: Vec::new(),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved,
-        resolved_in: BTreeMap::new(),
-    }
+    Construction::new(Vec::new(), resolved)
 }
 
 pub(super) fn process_constructions<K: ConstructionKind>(

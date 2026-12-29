@@ -2,7 +2,10 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -96,6 +99,8 @@
           "id": "ironcad:design:feature#0-1-sketch"
         }
       ],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -318,7 +323,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -2983,8 +2989,378 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
-      "tessellations": []
+      "tessellations": [
+        {
+          "channels": [],
+          "feature_edges": [],
+          "id": "ironcad:model:tessellation#0",
+          "mesh": {
+            "kind": "shaded_list",
+            "triangles": [
+              [
+                0,
+                1,
+                3
+              ],
+              [
+                3,
+                1,
+                2
+              ],
+              [
+                4,
+                5,
+                7
+              ],
+              [
+                7,
+                5,
+                6
+              ],
+              [
+                8,
+                9,
+                11
+              ],
+              [
+                11,
+                9,
+                10
+              ],
+              [
+                12,
+                13,
+                15
+              ],
+              [
+                15,
+                13,
+                14
+              ],
+              [
+                17,
+                18,
+                16
+              ],
+              [
+                16,
+                18,
+                19
+              ],
+              [
+                20,
+                21,
+                23
+              ],
+              [
+                23,
+                21,
+                22
+              ]
+            ],
+            "vertices": [
+              {
+                "normal": {
+                  "x": -1.0,
+                  "y": 0.0,
+                  "z": 0.0
+                },
+                "position": {
+                  "x": -50.00000074505806,
+                  "y": -25.00000037252903,
+                  "z": 19.999999552965164
+                }
+              },
+              {
+                "normal": {
+                  "x": -1.0,
+                  "y": 0.0,
+                  "z": 0.0
+                },
+                "position": {
+                  "x": -50.00000074505806,
+                  "y": 25.00000037252903,
+                  "z": 19.999999552965164
+                }
+              },
+              {
+                "normal": {
+                  "x": -1.0,
+                  "y": 0.0,
+                  "z": 0.0
+                },
+                "position": {
+                  "x": -50.00000074505806,
+                  "y": 25.00000037252903,
+                  "z": 1.2424559257230936e-26
+                }
+              },
+              {
+                "normal": {
+                  "x": -1.0,
+                  "y": 0.0,
+                  "z": 0.0
+                },
+                "position": {
+                  "x": -50.00000074505806,
+                  "y": -25.00000037252903,
+                  "z": 1.2424559257230936e-26
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.0,
+                  "y": -1.0,
+                  "z": 0.0
+                },
+                "position": {
+                  "x": 50.00000074505806,
+                  "y": -25.00000037252903,
+                  "z": 19.999999552965164
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.0,
+                  "y": -1.0,
+                  "z": 0.0
+                },
+                "position": {
+                  "x": -50.00000074505806,
+                  "y": -25.00000037252903,
+                  "z": 19.999999552965164
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.0,
+                  "y": -1.0,
+                  "z": 0.0
+                },
+                "position": {
+                  "x": -50.00000074505806,
+                  "y": -25.00000037252903,
+                  "z": 1.2424559257230936e-26
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.0,
+                  "y": -1.0,
+                  "z": 0.0
+                },
+                "position": {
+                  "x": 50.00000074505806,
+                  "y": -25.00000037252903,
+                  "z": 1.2424559257230936e-26
+                }
+              },
+              {
+                "normal": {
+                  "x": 1.0,
+                  "y": 0.0,
+                  "z": 0.0
+                },
+                "position": {
+                  "x": 50.00000074505806,
+                  "y": 25.00000037252903,
+                  "z": 19.999999552965164
+                }
+              },
+              {
+                "normal": {
+                  "x": 1.0,
+                  "y": 0.0,
+                  "z": 0.0
+                },
+                "position": {
+                  "x": 50.00000074505806,
+                  "y": -25.00000037252903,
+                  "z": 19.999999552965164
+                }
+              },
+              {
+                "normal": {
+                  "x": 1.0,
+                  "y": 0.0,
+                  "z": 0.0
+                },
+                "position": {
+                  "x": 50.00000074505806,
+                  "y": -25.00000037252903,
+                  "z": 1.2424559257230936e-26
+                }
+              },
+              {
+                "normal": {
+                  "x": 1.0,
+                  "y": 0.0,
+                  "z": 0.0
+                },
+                "position": {
+                  "x": 50.00000074505806,
+                  "y": 25.00000037252903,
+                  "z": 1.2424559257230936e-26
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.0,
+                  "y": 1.0,
+                  "z": 0.0
+                },
+                "position": {
+                  "x": -50.00000074505806,
+                  "y": 25.00000037252903,
+                  "z": 19.999999552965164
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.0,
+                  "y": 1.0,
+                  "z": 0.0
+                },
+                "position": {
+                  "x": 50.00000074505806,
+                  "y": 25.00000037252903,
+                  "z": 19.999999552965164
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.0,
+                  "y": 1.0,
+                  "z": 0.0
+                },
+                "position": {
+                  "x": 50.00000074505806,
+                  "y": 25.00000037252903,
+                  "z": 1.2424559257230936e-26
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.0,
+                  "y": 1.0,
+                  "z": 0.0
+                },
+                "position": {
+                  "x": -50.00000074505806,
+                  "y": 25.00000037252903,
+                  "z": 1.2424559257230936e-26
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "z": 1.0
+                },
+                "position": {
+                  "x": -50.00000074505806,
+                  "y": 25.00000037252903,
+                  "z": 19.999999552965164
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "z": 1.0
+                },
+                "position": {
+                  "x": -50.00000074505806,
+                  "y": -25.00000037252903,
+                  "z": 19.999999552965164
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "z": 1.0
+                },
+                "position": {
+                  "x": 50.00000074505806,
+                  "y": -25.00000037252903,
+                  "z": 19.999999552965164
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "z": 1.0
+                },
+                "position": {
+                  "x": 50.00000074505806,
+                  "y": 25.00000037252903,
+                  "z": 19.999999552965164
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "z": -1.0
+                },
+                "position": {
+                  "x": 50.00000074505806,
+                  "y": -25.00000037252903,
+                  "z": 1.2424559257230936e-26
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "z": -1.0
+                },
+                "position": {
+                  "x": -50.00000074505806,
+                  "y": -25.00000037252903,
+                  "z": 1.2424559257230936e-26
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "z": -1.0
+                },
+                "position": {
+                  "x": -50.00000074505806,
+                  "y": 25.00000037252903,
+                  "z": 1.2424559257230936e-26
+                }
+              },
+              {
+                "normal": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "z": -1.0
+                },
+                "position": {
+                  "x": 50.00000074505806,
+                  "y": 25.00000037252903,
+                  "z": 1.2424559257230936e-26
+                }
+              }
+            ]
+          },
+          "of": {
+            "body": "ironcad:brep:entity#0",
+            "faces": [],
+            "kind": "body"
+          },
+          "texture_assignments": [],
+          "texture_coordinates": [],
+          "triangle_groups": []
+        }
+      ]
     },
     "native": {
       "ironcad": {
@@ -3281,12 +3657,25 @@
         "document_version": "30",
         "file_name": "Block_ACIS_100x50x20.ics",
         "file_path": "C:\\temp\\ironcad\\Block_ACIS_100x50x20.ics",
+        "hsf_bounds_max_m": "0.05,0.025,0.02",
+        "hsf_bounds_min_m": "-0.05,-0.025,0.000000000000000000000000000012424559",
+        "hsf_version": "V21.00",
         "last_author": "gusta",
         "last_saved_filetime": "134401059270000000",
         "last_saved_in": "IRONCAD 27.0 (Build 19811) Product Update 1 Service Pack 2",
         "locale": "1053",
+        "metainfo_flag": "0",
+        "metainfo_format": "2",
+        "metainfo_version": "46",
+        "metainfo_word_1": "223",
+        "metainfo_word_4": "70",
         "shape_version": "621",
-        "tree_shape_version": "-31"
+        "tree_shape_version": "-31",
+        "view_display_flags": "0xee77367c",
+        "view_header_words": "6,33",
+        "view_parameters": "1,0.039000000804662704,1,0.08,1",
+        "view_trailer": "42",
+        "view_version": "0x0b01"
       },
       "identity": {
         "dialects": {
@@ -3420,42 +3809,6 @@
             "namespace": "ironcad"
           }
         },
-        "message": "stream `View` of 98 bytes is not decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "scene.decode-pending",
-            "kind": "object_records_untransferred",
-            "namespace": "ironcad"
-          }
-        },
-        "message": "stream `HSF` of 1166 bytes is not decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "scene.decode-pending",
-            "kind": "object_records_untransferred",
-            "namespace": "ironcad"
-          }
-        },
-        "message": "stream `MetaInfo` of 20 bytes is not decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "scene.decode-pending",
-            "kind": "object_records_untransferred",
-            "namespace": "ironcad"
-          }
-        },
         "message": "stream `Shape Data` of 6676 bytes is decoded in part",
         "severity": "warning"
       },
@@ -3481,6 +3834,18 @@
           }
         },
         "message": "stream `Shared Objects` of 2507 bytes is decoded in part",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "scene.decode-pending",
+            "kind": "object_records_untransferred",
+            "namespace": "ironcad"
+          }
+        },
+        "message": "stream `HSF` of 1166 bytes is decoded in part",
         "severity": "warning"
       }
     ],
@@ -4200,7 +4565,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "32b461d9b6f886a4a2fa69b608aaeb688c8486b036baa26914c9c68efbfd7dba",
+    "content_digest": "246bd01aa3e67679604b703867140e7cee869937dae8f80cf18aa0e34aabb8b7",
     "decode_digest": "7ecf075d0e83a221c2c79a6ec97ae4434c9cc5cd46d9ea457f24a3da65eaed2f",
     "file_digests": {},
     "retained_records": {

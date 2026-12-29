@@ -92,6 +92,7 @@ pub(crate) fn is_carried(stream: View<'_>, part: &Part21, kind: DocumentKind) ->
             "DESIGNASSEMBLYCONFIGURATION",
             ASSEMBLY_KIND,
         ),
+        DocumentKind::Drawing => return false,
     };
     let mut roots = part
         .instances
@@ -155,7 +156,7 @@ pub(crate) fn is_carried(stream: View<'_>, part: &Part21, kind: DocumentKind) ->
                 };
                 (face, edge)
             }
-            DocumentKind::Assembly => (ZERO_COLOR, ZERO_COLOR),
+            DocumentKind::Assembly | DocumentKind::Drawing => (ZERO_COLOR, ZERO_COLOR),
         };
         entry.kind == expected_kind
             && entry.name == name

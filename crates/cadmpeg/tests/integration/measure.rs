@@ -129,12 +129,7 @@ fn assert_volume_or_candidate(volume: &Value, reading: &str, expected: f64) {
 
 #[cfg(feature = "step")]
 fn face<'a>(report: &'a Value, id: &str) -> &'a Value {
-    report["measure"]["faces"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|face| face["face"] == id)
-        .unwrap_or_else(|| panic!("no face row {id}"))
+    cadmpeg_test_support::wire::row(&report["measure"]["faces"], "face", id)
 }
 
 #[cfg(feature = "step")]

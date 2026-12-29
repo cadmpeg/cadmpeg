@@ -239,7 +239,7 @@ fn one_unread_region_selection_leaves_the_profile_of_the_extrude_unread() {
             bind_sketch_profiles(
                 scan,
                 std::slice::from_mut(&mut scope),
-                &headers,
+                &crate::design::decode::operands::face_sources::indexed_operand_headers(&headers),
                 &[sketch_entity(STREAM)],
                 &mut texts,
             )

@@ -2,19 +2,36 @@
 //! Preserve source dependency for carriers without standalone topology.
 
 use super::{source_sequence, EntityStatus};
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::Surface;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::{CadIr, SourceGeometryRole, SourceObjectAssociation};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct SourceOwnership<'ir> {
     statuses: BTreeMap<u32, EntityStatus>,
     owned_surfaces: BTreeSet<&'ir SurfaceId>,
+    loose: LooseCarriers<'ir>,
 }
 
 impl<'ir> SourceOwnership<'ir> {
-    pub(super) fn build(token: NativeToken, ir: &'ir CadIr) -> Self {
+    pub(super) fn build(
+        ctx: &DecodeContext<'_>,
+        token: NativeToken,
+        ir: &'ir CadIr,
+    ) -> Result<Self, CodecError> {
+        let own_curves = (ir.geometry.coedges.iter())
+            .filter_map(|coedge| Some(&coedge.use_curve.as_ref()?.curve))
+            .collect::<BTreeSet<_>>();
+        let loose = LooseCarriers::beside_left_out(
+            ctx,
+            &ir.geometry,
+            &UsedCarriers::of(&ir.geometry, WireCarriers::OfTheBody),
+            |carrier| !matches!(carrier, CarrierRef::Curve(curve) if own_curves.contains(curve)),
+        )?;
         let mut owned_surfaces = BTreeSet::new();
         for face in &ir.geometry.faces {
             owned_surfaces.insert(&face.surface);
@@ -51,10 +68,18 @@ impl<'ir> SourceOwnership<'ir> {
                 status,
             );
         }
-        Self {
+        Ok(Self {
             statuses,
             owned_surfaces,
-        }
+            loose,
+        })
+    }
+
+    /// Whether `carrier`, which no written entity states, gets an entity of its
+    /// own. The own curve of a coedge and a carrier that only a construction
+    /// names get none.
+    pub(super) fn stands_alone(&self, carrier: CarrierRef<'_>) -> bool {
+        self.loose.contains(carrier)
     }
 
     pub(super) fn status(&self, source: Option<&SourceObjectAssociation>) -> EntityStatus {
@@ -82,8 +107,9 @@ impl<'ir> SourceOwnership<'ir> {
         let status = self.status(surface.source_object.as_ref());
         // A dependent flag without an exported owner is still transferred as
         // standalone geometry by some importers. Withhold that orphan instead.
-        (!status.is_physically_dependent() || self.owned_surfaces.contains(&surface.id))
-            .then_some(status)
+        let free = !status.is_physically_dependent()
+            && self.stands_alone(CarrierRef::Surface(&surface.id));
+        (free || self.owned_surfaces.contains(&surface.id)).then_some(status)
     }
 }
 

@@ -263,6 +263,33 @@ fn cone_input() -> AsmHistoricalTopology {
         ..AsmHistoricalTopology::default()
     }
 }
+#[test]
+fn a_cone_follows_an_offset_by_the_distance_between_its_surfaces() {
+    // The apex of a cone whose surface moves by 2 across itself.
+    let follows = -1.0 + 2.0 / 0.5_f64.sin();
+    let selected = |members: &[u32], distance: f64, after: &AsmHistoricalTopology| {
+        let updated = [10, 50].into_iter().collect();
+        moved_face_selection(members, &offset(distance), &updated, &cone_input(), after)
+    };
+    for distance in [2.0, -2.0] {
+        // The cone keeps its surface, moves along its axis by 2, or opens.
+        for after in [
+            cone_output(-1.0, 0.5),
+            cone_output(1.0, 0.5),
+            cone_output(follows, 0.6),
+        ] {
+            assert_eq!(selected(&[1], distance, &after), Some(vec![10]));
+            assert_eq!(selected(&[1, 2], distance, &after), None);
+        }
+        let after = cone_output(follows, 0.5);
+        assert_eq!(selected(&[1, 2], distance, &after), Some(vec![10, 50]));
+        // The offset moves each of the two faces, and the count names neither.
+        assert_eq!(selected(&[1], distance, &after), None);
+    }
+    let mut aside = cone_output(follows, 0.5);
+    aside.surface_cones[0].apex.x += 1.0;
+    assert_eq!(selected(&[1, 2], 2.0, &aside), None);
+}
 fn cone_output(apex_z: f64, half_angle: f64) -> AsmHistoricalTopology {
     AsmHistoricalTopology {
         face_surfaces: vec![binding(10, 110), binding(50, 510)].into(),

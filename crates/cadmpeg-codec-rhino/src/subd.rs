@@ -17,7 +17,7 @@ use cadmpeg_ir::subd::{
 use cadmpeg_ir::transform::Transform;
 
 use crate::chunks::{
-    chunk_at, finish_anonymous_chunk, warn_checksum, warn_direct_checksum, warn_unread_bytes,
+    finish_anonymous_direct_chunk, open_long_chunk, warn_checksum, warn_unread_bytes,
     ArchiveVersion, BoundedReader, FramingError,
 };
 use crate::class_wrapper::ClassUserdata;
@@ -439,8 +439,14 @@ pub(crate) fn decode(
                 drop_corner_coefficients(&mut level, &mut warnings);
             }
             let surface = materialize(level, mirror, scale, id)?;
-            let direct = crate::chunks::direct_checksum_ranges(&chunk.body(), &children)?;
-            finish_anonymous_chunk(&mut reader, &chunk, &child, &direct, "SubD", &mut warnings)?;
+            finish_anonymous_direct_chunk(
+                &mut reader,
+                &chunk,
+                &child,
+                &children,
+                "SubD",
+                &mut warnings,
+            )?;
             finish_payload(&mut reader)?;
             Ok(Some(DecodedSubd {
                 surface,
@@ -464,20 +470,15 @@ pub(crate) fn decode_mesh_proxy(
     fingerprint: MeshProxyFingerprint,
     warnings: &mut Diagnostics,
 ) -> Result<Option<DecodedSubd>, SubdError> {
-    let outer = chunk_at(
+    let (outer, mut reader) = open_long_chunk(
         data,
         extra.payload_range.start,
         extra.payload_range.end,
         archive,
-        false,
-    )?;
-    if outer.typecode != ANONYMOUS || outer.short() {
-        return Err(malformed(
-            outer.header_start,
-            "SubD mesh proxy payload is not anonymous",
-        ));
-    }
-    let mut reader = BoundedReader::new(data, outer.body().start, outer.body().end)?;
+        ANONYMOUS,
+        "SubD mesh proxy payload is not anonymous",
+    )
+    .map_err(framing_as_subd)?;
     let major = reader.i32()?;
     let version = reader.i32()?;
     if major != 1 || version <= 0 {
@@ -506,7 +507,7 @@ pub(crate) fn decode_mesh_proxy(
     }
     excluded.push(face_sha1_range);
     excluded.push(vertex_sha1_range);
-    warn_direct_checksum(data, &outer, &excluded, "SubD mesh proxy", warnings)?;
+    warn_checksum(data, &outer, &excluded, "SubD mesh proxy", warnings)?;
 
     let transform_is_identity = identity_userdata_transform(data, &extra.transform_range)?;
     let counts_match = usize::try_from(face_count).ok() == Some(fingerprint.face_count)
@@ -558,12 +559,14 @@ fn read_versioned_chunk<T>(
     let (chunk, mut reader, minor) =
         versioned_chunk(parent, archive, chunk_label, version_label, 0)?;
     if matches!(finish, ChunkFinish::ChecksumOnly) {
-        warn_checksum(parent.backing_bytes(), &chunk, chunk_label, warnings)?;
+        warn_checksum(parent.backing_bytes(), &chunk, &[], chunk_label, warnings)?;
     }
     let value = parse(&mut reader, minor)?;
     match finish {
-        ChunkFinish::Direct => finish_direct_chunk(parent, &chunk, reader, warnings)?,
-        ChunkFinish::ChecksumOnly => parent.skip(chunk.next_offset() - parent.position())?,
+        ChunkFinish::Direct => {
+            finish_anonymous_direct_chunk(parent, &chunk, &reader, &[], "SubD", warnings)?;
+        }
+        ChunkFinish::ChecksumOnly => parent.advance_past(&chunk)?,
     }
     Ok((value, chunk.range()))
 }
@@ -1656,12 +1659,12 @@ fn read_symmetry(
         versioned_chunk(parent, archive, "SubD symmetry", "SubD symmetry", 1)?;
     let symmetry_type = match SymmetryCode::parse(reader.u8()?) {
         SymmetryCode::Absent => {
-            finish_direct_chunk(parent, &chunk, reader, warnings)?;
+            finish_anonymous_direct_chunk(parent, &chunk, &reader, &[], "SubD", warnings)?;
             return Ok(StoredSymmetry::Absent);
         }
         SymmetryCode::Invalid(raw) => {
             enum_diagnostics.push(SubdEnumDiagnostic::SymmetryType(raw));
-            finish_direct_chunk(parent, &chunk, reader, warnings)?;
+            finish_anonymous_direct_chunk(parent, &chunk, &reader, &[], "SubD", warnings)?;
             return Ok(StoredSymmetry::Absent);
         }
         SymmetryCode::Known(symmetry_type) => symmetry_type,
@@ -1710,7 +1713,7 @@ fn read_symmetry(
             }
         }
     }
-    finish_direct_chunk(&mut reader, &inner, transform, warnings)?;
+    finish_anonymous_direct_chunk(&mut reader, &inner, &transform, &[], "SubD", warnings)?;
     if version >= 2 {
         let coordinate_system = reader.u8()?;
         if coordinate_system > 2 {
@@ -1761,7 +1764,8 @@ fn read_sha1(
 ) -> Result<(), SubdError> {
     let (chunk, mut reader, _) = versioned_chunk(parent, archive, "SHA-1 hash", "SHA-1 record", 0)?;
     reader.take(20)?;
-    finish_direct_chunk(parent, &chunk, reader, warnings)
+    finish_anonymous_direct_chunk(parent, &chunk, &reader, &[], "SubD", warnings)?;
+    Ok(())
 }
 
 fn expect_zero(reader: &mut BoundedReader<'_>, label: &str) -> Result<(), SubdError> {
@@ -1780,20 +1784,12 @@ fn anonymous_chunk(
     archive: ArchiveVersion,
     label: &str,
 ) -> Result<crate::chunks::Chunk, SubdError> {
-    let chunk = chunk_at(
-        reader.backing_bytes(),
-        reader.position(),
-        reader.end(),
+    crate::chunks::anonymous_chunk(
+        reader,
         archive,
-        false,
-    )?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(malformed(
-            chunk.header_start,
-            format!("expected bounded anonymous {label} chunk"),
-        ));
-    }
-    Ok(chunk)
+        format!("expected bounded anonymous {label} chunk"),
+    )
+    .map_err(framing_as_subd)
 }
 
 fn versioned_chunk<'a>(
@@ -1803,11 +1799,14 @@ fn versioned_chunk<'a>(
     version_label: &str,
     minimum: i32,
 ) -> Result<(crate::chunks::Chunk, BoundedReader<'a>, i32), SubdError> {
-    let chunk = anonymous_chunk(parent, archive, chunk_label)?;
-    let mut reader =
-        BoundedReader::new(parent.backing_bytes(), chunk.body().start, chunk.body().end)?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
+    let (chunk, reader, (major, minor)) = crate::chunks::open_versioned_anonymous(
+        parent.backing_bytes(),
+        parent.position(),
+        parent.end(),
+        archive,
+        format!("expected bounded anonymous {chunk_label} chunk"),
+    )
+    .map_err(framing_as_subd)?;
     if major != 1 || minor < minimum {
         return Err(SubdError::UnsupportedVersion {
             offset: chunk.body().start,
@@ -1822,8 +1821,13 @@ fn consume_anonymous(
     archive: ArchiveVersion,
     label: &str,
 ) -> Result<(), SubdError> {
-    let chunk = anonymous_chunk(reader, archive, label)?;
-    reader.skip(chunk.next_offset() - reader.position())?;
+    let _range = crate::chunks::skip_next_chunk(
+        reader,
+        archive,
+        Some(ANONYMOUS),
+        format!("expected bounded anonymous {label} chunk"),
+    )
+    .map_err(framing_as_subd)?;
     Ok(())
 }
 
@@ -1834,23 +1838,19 @@ fn finish_chunk(
     warnings: &mut Diagnostics,
 ) -> Result<(), SubdError> {
     warn_unread_bytes(&child, "SubD", warnings);
-    parent.skip(chunk.next_offset() - parent.position())?;
-    Ok(())
-}
-
-fn finish_direct_chunk(
-    parent: &mut BoundedReader<'_>,
-    chunk: &crate::chunks::Chunk,
-    child: BoundedReader<'_>,
-    warnings: &mut Diagnostics,
-) -> Result<(), SubdError> {
-    let body = std::iter::once(chunk.body());
-    finish_anonymous_chunk(parent, chunk, &child, body, "SubD", warnings)?;
+    parent.advance_past(chunk)?;
     Ok(())
 }
 
 fn finish_payload(reader: &mut BoundedReader<'_>) -> Result<(), SubdError> {
     reader.skip_remaining().map(|_| ()).map_err(SubdError::from)
+}
+
+fn framing_as_subd(error: FramingError) -> SubdError {
+    match error {
+        FramingError::Structural { offset, message } => malformed(offset, message),
+        other => other.into(),
+    }
 }
 
 fn malformed(offset: usize, message: impl Into<String>) -> SubdError {

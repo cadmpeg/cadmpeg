@@ -763,7 +763,7 @@ fn stream_owner(stream: &str) -> cadmpeg_f3d_native::records::parameters::Design
             record_index: 10,
             scope_record_index: 10,
             local_ordinal: 0,
-            evaluated_value: 1.0,
+            evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
             evaluated_value_offset: 40,
             parameter_record_index: 11,
             owned_ordinal: 0,

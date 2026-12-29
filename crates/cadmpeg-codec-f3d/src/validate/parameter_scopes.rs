@@ -48,6 +48,8 @@ use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::HashSet;
 
+const EPS_CAP_FRAME: f64 = 1.0e-9;
+
 /// Whether each of `rows` names one of `groups` that no earlier row names and
 /// that `holds` with the row.
 fn hold_one_group_each<'a, Row>(
@@ -146,6 +148,24 @@ pub(super) fn extrude_profile_faces_hold<'a>(
         })
 }
 
+/// Whether the cap profile of `scope` has a plane frame and closed regions, and
+/// takes the place of a profile that names no registered Sketch.
+pub(super) fn extrude_cap_profile_holds(scope: &DesignParameterScope) -> bool {
+    scope.extrude_cap_profile().is_none_or(|profile| {
+        let unit =
+            |vector: cadmpeg_ir::math::Vector3| (vector.dot(vector) - 1.0).abs() <= EPS_CAP_FRAME;
+        scope.extrude_profile().is_none()
+            && unit(profile.normal)
+            && unit(profile.u_axis)
+            && profile.normal.dot(profile.u_axis).abs() <= EPS_CAP_FRAME
+            && !profile.regions.is_empty()
+            && profile
+                .regions
+                .iter()
+                .all(|region| region.loops().all(|ring| !ring.is_empty()))
+    })
+}
+
 pub(super) fn operand_places_hold<'a>(
     scope: &DesignParameterScope,
     groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
@@ -153,6 +173,33 @@ pub(super) fn operand_places_hold<'a>(
     use crate::design::decode::operands::limit_places::{places_operands, selects_operand};
     (scope.operand_places.is_empty() || places_operands(scope))
         && places_hold(&scope.operand_places, groups, selects_operand)
+}
+
+/// Whether each stored tool entity of `scope` belongs to one tool of a
+/// `Combine` that stores no cross-document body.
+pub(super) fn combine_tool_entities_hold(scope: &DesignParameterScope) -> bool {
+    let mut held = HashSet::new();
+    let references = scope.reference_members();
+    scope.combine_tool_entities.iter().all(|entity| {
+        let operation = references
+            .values()
+            .step_by(2)
+            .zip(references.values().skip(1).step_by(2))
+            .find(|(_, selection)| **selection == entity.record_index)
+            .map(|(operation, _)| *operation);
+        held.insert(entity.record_index)
+            && scope.combine_operation().is_some_and(|combine| {
+                combine.tools.iter().any(|tool| {
+                    tool.record_index == entity.record_index
+                        && tool.external_identity.is_none()
+                        && tool.legacy_external_identity.is_none()
+                })
+            })
+            && entity
+                .located
+                .as_ref()
+                .is_none_or(|located| Some(located.places.group_record_index) == operation)
+    })
 }
 
 fn places_hold<'a>(
@@ -1873,7 +1920,9 @@ pub(super) fn validate_parameter_scopes(
             })
             && extrude_profile_places_hold(scope, &scope_groups)
             && extrude_profile_faces_hold(scope, &scope_groups)
+            && extrude_cap_profile_holds(scope)
             && operand_places_hold(scope, &scope_groups)
+            && combine_tool_entities_hold(scope)
             && unique_index;
         if !valid {
             push_constant_finding(

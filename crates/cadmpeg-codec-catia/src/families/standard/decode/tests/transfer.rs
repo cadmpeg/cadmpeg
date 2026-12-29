@@ -73,10 +73,13 @@ fn decode_over_a5_surface_domain(
     stream_for: fn([f64; 4]) -> Vec<u8>,
 ) -> (cadmpeg_ir::codec::DecodeResult, [f64; 4]) {
     let surface_bytes = a5_surface_stream();
-    let carriers = crate::families::a5a8::records::a5_surfaces(
-        &surface_bytes,
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
+    let carriers = crate::test_support::with_service_context(|ctx| {
+        crate::families::a5a8::records::a5_surfaces(
+            ctx,
+            &surface_bytes,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
     .expect("decode the A5 surfaces");
     let surface = &carriers[0].geometry;
     let domain = [

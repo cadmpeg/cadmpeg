@@ -152,15 +152,12 @@ fn table_document_outside_the_versioned_envelope_assigns_no_table() {
 
 #[test]
 fn table_identity_conflicts_leave_the_table_unassigned() {
-    let column = |member: &str| format!("{COLUMNS}/H/value/{member}");
     let cases: Vec<(String, Value)> = vec![
         (format!("{DEFINITION}/id/value"), json!("2")),
-        (column("id/value"), json!("H2")),
         (
             "/tables/0/rows/0/asset/components/1/properties/id/value".into(),
             json!("other"),
         ),
-        (format!("{}/columnId/value", cell(0, "H")), json!("D")),
         (ROW_ORDER.into(), json!(["c1", "tall"])),
         (ROW_ORDER.into(), json!(["c1", "tall", "tall"])),
         (ROW_ORDER.into(), json!(["c1", "tall", "nohole", "extra"])),
@@ -193,7 +190,8 @@ fn table_identity_conflicts_leave_the_table_unassigned() {
         }
         let admitted = admit(&document);
         assert!(admitted.tables.is_empty(), "{pointer} = {value}");
-        assert_eq!(admitted.unassigned, 1, "{pointer} = {value}");
+        let rows = document["tables"][0]["rows"].as_array().map_or(0, Vec::len);
+        assert_eq!(admitted.unassigned, 1 + rows, "{pointer} = {value}");
     }
 }
 
@@ -207,6 +205,9 @@ fn table_counts_members_without_a_typed_target() {
         ("/testRowData".into(), json!(["{}", 1]), 1),
         ("/tables/0/unknown".into(), json!(0), 1),
         (format!("{}/default/value", row_data(1)), json!(true), 1),
+        (column("H", "id/value"), json!("H2"), 4),
+        (format!("{COLUMNS}/H/type"), json!("String"), 4),
+        (format!("{}/columnId/value", cell(0, "H")), json!("D"), 1),
         (column("H", "isCustom/value"), json!(true), 4),
         (
             column("P", "object/value/propertySet/value"),

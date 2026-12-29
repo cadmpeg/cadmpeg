@@ -27,8 +27,8 @@ use super::steps::{
     Target,
 };
 use super::{
-    attach_bound, rewrite_unknown_references, sort, PreparedScope, PreparedScopeProjection,
-    ScopeCurrentIndex, Walk,
+    attach_bound, rewrite_unknown_references, sort, PoseGap, PreparedScope,
+    PreparedScopeProjection, ScopeCurrentIndex, Walk,
 };
 use crate::design_v11::output_states;
 use crate::design_v11::stored::consumed as stored_consumed;
@@ -359,26 +359,15 @@ impl WalkArena {
     /// Trims any unused change suffix strictly past `stops_at` and shrinks the
     /// walk's [`MemoryReservation`] accordingly.
     pub(crate) fn trim_past_stops_at(&mut self, id: WalkId) -> bool {
-        let Some(slot) = self.get_mut(id) else {
+        let Some(keep) = self
+            .get(id)
+            .and_then(|slot| slot.outcome.as_ref().ok())
+            .and_then(|steps| steps.stops_at)
+            .and_then(|stop| stop.checked_add(1))
+        else {
             return false;
         };
-        let Ok(steps) = &mut slot.outcome else {
-            return false;
-        };
-        let Some(stop) = steps.stops_at else {
-            return false;
-        };
-        let Some(keep) = stop.checked_add(1) else {
-            return false;
-        };
-        if steps.changes.len() <= keep {
-            return false;
-        }
-        steps.changes.truncate(keep);
-        steps.changes.shrink_to_fit();
-        let new_bytes = estimate_walk_bytes(&slot.outcome, &slot.trace);
-        slot.reservation.shrink(new_bytes);
-        true
+        self.trim_suffix(id, keep)
     }
 
     /// Trims any unused change suffix strictly past `keep_len` (for scope-level
@@ -765,6 +754,7 @@ pub(crate) struct DeferredScopeProjection {
     pub(crate) projected_ends: usize,
     pub(crate) losses: Vec<LossNote>,
     pub(crate) head_consumed: BTreeMap<(String, u64), BodyId>,
+    pub(crate) pose_gap: Option<PoseGap>,
     pub(crate) pairs: stored_consumed::PairBodies,
     pub(in crate::design_v11) unbound: BTreeMap<FeatureId, Vec<output_states::Reported>>,
     pub(crate) inferred: BTreeSet<FeatureId>,
@@ -1005,6 +995,7 @@ impl DeferredScopeProjection {
             projected_ends: self.projected_ends,
             losses: self.losses,
             head_consumed: self.head_consumed,
+            pose_gap: self.pose_gap,
             pairs: self.pairs,
             unbound: self.unbound,
             inferred: self.inferred,
@@ -1094,19 +1085,15 @@ pub(crate) struct PendingScope {
 }
 
 impl PendingScope {
-    pub(crate) fn resident(
-        projection: DeferredScopeProjection,
-        receipt: ReplayReceipt,
+    pub(crate) fn new(
+        outcome: PendingOutcome,
         arena: WalkArena,
         memo: HistoryWalkMemo,
         scope_index: Option<Arc<ScopeCurrentIndex>>,
         ledger: MemoryLedger,
     ) -> Self {
         Self {
-            outcome: PendingOutcome::Resident {
-                projection: Box::new(projection),
-                receipt,
-            },
+            outcome,
             arena,
             memo,
             scope_index,
@@ -1114,29 +1101,17 @@ impl PendingScope {
         }
     }
 
-    pub(crate) fn unread(
-        loss: LossNote,
-        arena: WalkArena,
-        memo: HistoryWalkMemo,
-        scope_index: Option<Arc<ScopeCurrentIndex>>,
-        ledger: MemoryLedger,
-    ) -> Self {
-        Self {
-            outcome: PendingOutcome::Unread(loss),
-            arena,
-            memo,
-            scope_index,
-            ledger,
+    fn receipt(&self) -> Option<&ReplayReceipt> {
+        match &self.outcome {
+            PendingOutcome::Resident { receipt, .. } | PendingOutcome::Spilled(receipt) => {
+                Some(receipt)
+            }
+            PendingOutcome::Unread(_) => None,
         }
     }
 
     pub(crate) fn owed(&self) -> Option<u64> {
-        match &self.outcome {
-            PendingOutcome::Resident { receipt, .. } | PendingOutcome::Spilled(receipt) => {
-                receipt.owed
-            }
-            PendingOutcome::Unread(_) => Some(0),
-        }
+        self.receipt().map_or(Some(0), |receipt| receipt.owed)
     }
 
     #[cfg(test)]
@@ -1210,12 +1185,7 @@ impl PendingScope {
     }
 
     pub(crate) fn eval_ids(&self) -> Option<&[EvaluationId]> {
-        match &self.outcome {
-            PendingOutcome::Resident { receipt, .. } | PendingOutcome::Spilled(receipt) => {
-                Some(&receipt.eval_ids)
-            }
-            PendingOutcome::Unread(_) => None,
-        }
+        self.receipt().map(|receipt| receipt.eval_ids.as_slice())
     }
 
     pub(crate) fn keeps_eval_ids(&self, candidate: &[EvaluationId]) -> bool {

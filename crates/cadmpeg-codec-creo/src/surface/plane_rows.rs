@@ -18,6 +18,7 @@ pub(super) struct PlaneRow<'a> {
     pub(super) frame_start: usize,
     pub(super) frame_close: usize,
     pub(super) compound_closed: bool,
+    pub(super) null_contour: bool,
     pub(super) point_box: bool,
 }
 
@@ -39,8 +40,7 @@ pub(super) fn read_row<'a>(
 pub(super) fn read_body(body: &[u8]) -> Option<PlaneRow<'_>> {
     let (envelope, tokens, scalar_end) = slots::<10>(body, 0)?;
     let envelope_end = if body.get(scalar_end) == Some(&psb::token::ENTITY_REF) {
-        let (id, end) = psb::reference_id(body, scalar_end.checked_add(1)?).ok()?;
-        (id != 0).then_some(())?;
+        let (_, end) = psb::entity_ref(body, scalar_end).filter(|&(id, _)| id != 0)?;
         end
     } else {
         scalar_end
@@ -55,14 +55,14 @@ pub(super) fn read_body(body: &[u8]) -> Option<PlaneRow<'_>> {
         envelope_end.checked_add(NAMED_FRAME.len())?
     };
     let (values, _, frame_end) = slots::<12>(body, frame_start)?;
-    let frame_close = if compound_closed {
+    let (frame_close, null_contour) = if compound_closed {
         positional_close(body, frame_end)?
     } else {
         let [0xf1, psb::token::ENTITY_REF, ..] = body.get(frame_end..)? else {
             return None;
         };
         reference_close(body, frame_end.checked_add(2)?)?;
-        frame_end
+        (frame_end, true)
     };
     scalar::rotation_plane_axes(&values)?;
     let frame = FiniteVector::new(values)?;
@@ -79,6 +79,7 @@ pub(super) fn read_body(body: &[u8]) -> Option<PlaneRow<'_>> {
         frame_start,
         frame_close,
         compound_closed,
+        null_contour,
         point_box,
     })
 }
@@ -88,14 +89,16 @@ fn reference_close(body: &[u8], start: usize) -> Option<usize> {
     (id != 0 && body.get(end) == Some(&psb::token::COMPOUND_CLOSE)).then_some(end)
 }
 
-fn positional_close(body: &[u8], end: usize) -> Option<usize> {
+fn positional_close(body: &[u8], end: usize) -> Option<(usize, bool)> {
     match body.get(end..)? {
-        [psb::token::COMPOUND_CLOSE, ..] => Some(end),
-        [0xe1, psb::token::COMPOUND_CLOSE, ..] => end.checked_add(1),
+        [psb::token::COMPOUND_CLOSE, ..] => Some((end, false)),
+        [0xe1, psb::token::COMPOUND_CLOSE, ..] => Some((end.checked_add(1)?, true)),
         [0xe1, 0xe1, psb::token::COMPOUND_CLOSE | psb::token::NAMED_RECORD, ..] => {
-            end.checked_add(2)
+            Some((end.checked_add(2)?, true))
         }
-        [0xe1, psb::token::ENTITY_REF, ..] => reference_close(body, end.checked_add(2)?),
+        [0xe1, psb::token::ENTITY_REF, ..] => {
+            Some((reference_close(body, end.checked_add(2)?)?, true))
+        }
         _ => None,
     }
 }
@@ -135,12 +138,19 @@ fn run(body: &[u8], view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, 
         return Some((value, 1));
     }
     let value = match head {
+        0x00..=0x02 => {
+            let mut raw = scalar::constant_bits(view.u8()?)?.to_be_bytes();
+            let low = usize::from(head).checked_add(1)?;
+            raw.get_mut(8usize.checked_sub(low)?..)?
+                .copy_from_slice(view.take(low)?);
+            View::f64_be_at(&raw, 0)?
+        }
         0x19..=0x4a => lattice(head, view)?,
-        0xe4..=0xe6 => return Some((previous?, usize::from(head.checked_sub(0xe3)?))),
-        0xe7 => {
-            let (count, end) = psb::reference_id(body, view.position()).ok()?;
+        0xe4..=0xe7 => {
+            let at = view.position().checked_sub(1)?;
+            let (count, end) = psb::repeat_run(body, at, psb::reference_repeat_count)?;
             view.seek(end)?;
-            return Some((previous?, usize::try_from(count).ok()?));
+            return Some((previous?, count));
         }
         _ => leading_bytes(&scalar::dict_head(head)?.to_be_bytes(), view.take(6)?)?,
     };
