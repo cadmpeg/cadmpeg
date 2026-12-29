@@ -12,29 +12,22 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
 fn group(scope_record_index: u32, record_index: u32) -> DesignConstructionOperandGroup {
-    json::from_value(cadmpeg_core::json!({
-        "id": format!("{STREAM}:group#{scope_record_index}-{record_index}"),
-        "scope_record_index": scope_record_index,
-        "scope_reference_ordinal": 0,
-        "record_index": record_index,
-        "byte_offset": 1000,
-        "class_tag": "332",
-        "members": [],
-        "member_offsets": [],
-        "frame": {
-            "member_count_offset": 1021,
-            "opaque_index": 1,
-            "opaque_index_offset": 1072,
-            "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 1076,
-            "variant": false
-        },
-        "role": DesignOperandRole::ROLE_0X10.raw(),
-        "role_offset": 1054,
-        "paired_class_tag": "259",
-        "paired_byte_offset": 1125
-    }))
-    .unwrap()
+    let mut wire = crate::test_support::history::operand_group_wire(
+        &format!("{STREAM}:group#{scope_record_index}-{record_index}"),
+        scope_record_index,
+        &[],
+    );
+    wire["record_index"] = cadmpeg_core::json!(record_index);
+    wire["byte_offset"] = cadmpeg_core::json!(1000);
+    wire["class_tag"] = cadmpeg_core::json!("332");
+    wire["frame"]["member_count_offset"] = cadmpeg_core::json!(1021);
+    wire["frame"]["opaque_index_offset"] = cadmpeg_core::json!(1072);
+    wire["frame"]["opaque_scalar_offset"] = cadmpeg_core::json!(1076);
+    wire["role"] = cadmpeg_core::json!(DesignOperandRole::ROLE_0X10.raw());
+    wire["role_offset"] = cadmpeg_core::json!(1054);
+    wire["paired_class_tag"] = cadmpeg_core::json!("259");
+    wire["paired_byte_offset"] = cadmpeg_core::json!(1125);
+    json::from_value(wire).unwrap()
 }
 
 #[test]

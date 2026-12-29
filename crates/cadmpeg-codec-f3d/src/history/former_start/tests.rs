@@ -284,7 +284,7 @@ fn an_unread_start_recipe_does_not_claim_no_preceding_face_carries_the_names() {
     let recipe = changed_boundary_operand();
     let mut operand = bounded_face_member(100, 110, 0);
     // Non-standard prefix bytes so OwnOperand::read returns None.
-    operand.recipe_prefix_bytes = vec![0; 18];
+    operand.recipe_prefix_bytes = vec![0; 18].into();
     operand.recipe_references = recipe.recipe_references;
     operand.recipe_program = recipe.recipe_program;
     operand.recipe_nodes = recipe.recipe_nodes;

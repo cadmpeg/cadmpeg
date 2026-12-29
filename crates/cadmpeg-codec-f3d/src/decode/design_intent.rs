@@ -2166,6 +2166,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         placements: &design.design_sketch_placements,
         groups: &design.design_construction_operand_groups,
         naming_spaces: &prereqs.design_component_naming_spaces,
+        types: &prereqs.design_types,
         components: &crate::history::extrude_target::across_travel::owning_components(
             scan,
             &extrusions,
@@ -2238,7 +2239,8 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         linear_tolerance: geometry.tolerances.linear.get(),
         angular_tolerance: geometry.tolerances.angular.get(),
     };
-    let bound_faces = crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits)?;
+    let bound_faces =
+        crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits, losses)?;
     losses.extend(crate::history::start_face::bind(
         &extrusions,
         &sketches.planar,
@@ -2295,6 +2297,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &extrusions,
         &mut design.design_face_operands,
         &other_components,
+        losses,
     )?;
     let limit_vertices = crate::history::extrude_target::other_component::vertex::bind(
         &extrusions,

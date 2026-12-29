@@ -57,13 +57,7 @@ impl<'a> OwnOperand<'a> {
                 _ => None,
             })
             .collect::<Option<_>>()?;
-        let references = operand
-            .recipe_references
-            .iter()
-            .zip(ordinals)
-            .filter(|(_, ordinal)| *ordinal == 0)
-            .map(|(reference, _)| reference)
-            .collect();
+        let references = first_operand_with_ordinals(&operand.recipe_references, ordinals);
         Some(Self { references, across })
     }
 
@@ -75,17 +69,26 @@ impl<'a> OwnOperand<'a> {
     }
 }
 
+/// The faces of `topology` that the first prefix operand names, or `None` when
+/// that operand cannot be read.
+pub(in crate::history) fn read_named_faces(
+    operand: &DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+) -> Option<BTreeSet<i64>> {
+    let own = OwnOperand::read(operand)?;
+    Some(
+        crate::history::selection::faces_in_topology(own.faces(), topology)
+            .iter()
+            .filter_map(|face| stable_ref(face.as_str()))
+            .collect(),
+    )
+}
+
 pub(in crate::history) fn named_faces(
     operand: &DesignFaceOperand,
     topology: &AsmHistoricalTopology,
 ) -> BTreeSet<i64> {
-    let Some(own) = OwnOperand::read(operand) else {
-        return BTreeSet::new();
-    };
-    crate::history::selection::faces_in_topology(own.faces(), topology)
-        .iter()
-        .filter_map(|face| stable_ref(face.as_str()))
-        .collect()
+    read_named_faces(operand, topology).unwrap_or_default()
 }
 
 /// Whether the first prefix operand of `operand` names a face of `topology`,
@@ -150,20 +153,33 @@ pub(in crate::history) fn contradicts_resolved_faces(
     !named.is_empty() && !resolved.is_empty() && !resolved.iter().any(|slot| named.contains(slot))
 }
 
+/// The references of the first prefix operand.
+fn first_operand_references(
+    references: &[DesignRecipeReference],
+) -> Option<Vec<&DesignRecipeReference>> {
+    let ordinals = prefix_operand_ordinals(references)?;
+    Some(first_operand_with_ordinals(references, ordinals))
+}
+
 /// The references of the first prefix operand of a recipe with a standard
 /// prefix.
 fn own_references(operand: &DesignFaceOperand) -> Option<Vec<&DesignRecipeReference>> {
     if !is_standard_recipe_reference_frame(&operand.recipe_prefix_bytes) {
         return None;
     }
-    let ordinals = prefix_operand_ordinals(&operand.recipe_references)?;
-    let references = operand.recipe_references.iter().zip(ordinals);
-    Some(
-        references
-            .filter(|(_, ordinal)| *ordinal == 0)
-            .map(|(reference, _)| reference)
-            .collect(),
-    )
+    first_operand_references(&operand.recipe_references)
+}
+
+fn first_operand_with_ordinals(
+    references: &[DesignRecipeReference],
+    ordinals: impl IntoIterator<Item = usize>,
+) -> Vec<&DesignRecipeReference> {
+    references
+        .iter()
+        .zip(ordinals)
+        .filter(|(_, ordinal)| *ordinal == 0)
+        .map(|(reference, _)| reference)
+        .collect()
 }
 
 fn own_names<'a>(references: &[&'a DesignRecipeReference]) -> Vec<OwnName<'a>> {
@@ -280,16 +296,10 @@ fn first_prefix_repeated_faces(
         };
         references
     } else {
-        let Some(ordinals) = prefix_operand_ordinals(&operand.recipe_references) else {
+        let Some(references) = first_operand_references(&operand.recipe_references) else {
             return Ok(BTreeSet::new());
         };
-        operand
-            .recipe_references
-            .iter()
-            .zip(ordinals)
-            .filter(|(_, ordinal)| *ordinal == 0)
-            .map(|(reference, _)| reference)
-            .collect()
+        references
     };
     let names = own_names(&references);
     let faces = faces.into_iter().collect();

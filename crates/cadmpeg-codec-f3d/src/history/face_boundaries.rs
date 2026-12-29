@@ -104,14 +104,20 @@ pub(super) fn leaves_face_unchanged<'a>(
         .filter(|binding| binding.entity == face)
         .map(|binding| binding.carrier)
         .collect::<FastSet<_>>();
-    let edges = topology_queries
+    let mut edges = FastSet::default();
+    let complete = topology_queries
         .boundaries
         .get(
             topology,
             cadmpeg_f3d_native::history_records::face_points::FaceBoundaries::new,
         )
-        .stated_edges(face)
-        .collect::<FastSet<_>>();
+        .visit_complete_edges(face, |edge| {
+            edges.insert(edge);
+            Some(())
+        });
+    if complete.is_none() {
+        return false;
+    }
     history
         .interval(state, previous_state_id)
         .is_some_and(|interval| {
@@ -642,9 +648,12 @@ mod tests {
         delta.faces.updated.push(9);
         delta.edges.updated.push(201);
         current.transition = Some(AsmHistoricalTransition {
+            geometry_unchanged: false,
             previous_state_id: Some(1),
+            records: cadmpeg_f3d_native::history_records::AsmHistoricalEntityDelta::default(),
             topology: delta,
-            ..Default::default()
+            record_revisions: Vec::new(),
+            rows: cadmpeg_f3d_native::history_records::AsmHistoricalRowsDelta::default(),
         });
         let mut previous = delta_state("h:state#1".into(), "h", 1);
         previous.node_index = 1;

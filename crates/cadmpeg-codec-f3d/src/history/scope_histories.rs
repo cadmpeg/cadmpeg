@@ -331,50 +331,46 @@ fn bind_by_state_pair_groups(
         if candidate_histories.len() != members.len() {
             continue;
         }
-        loop {
-            let mut assigned = FastSet::default();
-            for index in members {
-                if let Some(history_id) = resolved.get(&candidates[*index].0.id) {
-                    let copy = history_id.to_owned();
-                    assigned.insert(copy);
-                }
+        let mut open = Vec::with_capacity(members.len());
+        let mut assigned_count = 0_usize;
+        let mut assigned_unique = FastSet::default();
+        for index in members {
+            let (scope, scope_candidates) = &candidates[*index];
+            if let Some(history_id) = resolved.get(&scope.id) {
+                assigned_count += 1;
+                assigned_unique.insert(history_id.as_str());
+                open.push(vec![history_id.as_str()]);
+            } else {
+                open.push(
+                    scope_candidates
+                        .iter()
+                        .map(|history| history.id.as_str())
+                        .collect(),
+                );
             }
-            if assigned.len()
-                != members
-                    .iter()
-                    .filter(|index| resolved.contains_key(&candidates[**index].0.id))
-                    .count()
-            {
-                break;
+        }
+        if assigned_unique.len() != assigned_count {
+            continue;
+        }
+        super::scope_identities::settle(&mut open);
+        let rests_on_inference = members
+            .iter()
+            .any(|other| inferred_scopes.contains(&candidates[*other].0.id));
+        for (index, selected) in members.iter().zip(open) {
+            let (scope, _) = &candidates[*index];
+            if resolved.contains_key(&scope.id) {
+                continue;
             }
-            let mut progress = false;
-            for index in members {
-                let (scope, scope_candidates) = &candidates[*index];
-                if resolved.contains_key(&scope.id) {
-                    continue;
+            if let [history_id] = selected.as_slice() {
+                insert_scope_history_binding(resolved, &scope.id, history_id);
+                if rests_on_inference {
+                    inferred_scopes.insert(scope.id.clone());
+                    losses.push(crate::loss::F3dLossCode::HistoricalEdgeRecipeHistoryInferred.note(format!(
+                        "scope {}: it reads {}, the only candidate history that no other scope with its state pair holds, and one of those scopes reads its history through edge-recipe face candidates.",
+                        scope.id, history_id
+                    )));
                 }
-                let mut remaining = scope_candidates
-                    .iter()
-                    .filter(|history| !assigned.contains(history.id.as_str()));
-                if let Some(history) = remaining.next().filter(|_| remaining.next().is_none()) {
-                    insert_scope_history_binding(resolved, &scope.id, &history.id);
-                    let rests_on_inference = members.iter().any(|other| {
-                        let other = &candidates[*other].0.id;
-                        other != &scope.id && inferred_scopes.contains(other)
-                    });
-                    if rests_on_inference {
-                        inferred_scopes.insert(scope.id.clone());
-                        losses.push(crate::loss::F3dLossCode::HistoricalEdgeRecipeHistoryInferred.note(format!(
-                            "scope {}: it reads {}, the only candidate history that no other scope with its state pair holds, and one of those scopes reads its history through edge-recipe face candidates.",
-                            scope.id, history.id
-                        )));
-                    }
-                    progress = true;
-                    bound = true;
-                }
-            }
-            if !progress {
-                break;
+                bound = true;
             }
         }
     }

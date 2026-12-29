@@ -159,10 +159,7 @@ where
             }
             continue;
         };
-        let Some(previous) = scope
-            .previous_history_state_id()
-            .or_else(|| lookup.previous(bound, state_id))
-        else {
+        let Some(previous) = super::binding_histories::previous_state(scope, &lookup, bound) else {
             if !is_loft {
                 active.push((position, scope, operand));
             }
@@ -1199,6 +1196,7 @@ fn bind_edge_operand_transition<'a>(
         })
         .flatten()
         .filter(|edge| operand.transition_deleted_edge_slots.contains(edge));
+    let mut side_one_union_disjoint = false;
     if operand.resolved_edge_slot.is_some() {
         operand.recipe_reference_contexts = common_reference_contexts;
         face_boundaries.remove(&union_only_boundaries);
@@ -1210,6 +1208,20 @@ fn bind_edge_operand_transition<'a>(
             &operand.recipe_selectors,
             &operand.preceding_boundary_edge_slots,
         );
+        if operand.resolved_edge_slot.is_some() {
+            let lanes = cadmpeg_f3d_native::records::dimensions::reference_lanes(
+                &operand.recipe_references,
+            );
+            side_one_union_disjoint = operand
+                .recipe_structure
+                .as_ref()
+                .and_then(|structure| structure.sides.first())
+                .and_then(|side| side.reference_ordinals())
+                .into_iter()
+                .flatten()
+                .filter_map(|ordinal| lanes.get(ordinal))
+                .any(|lane| super::recipe_index::reference_lane_faces(lane).disjoint_names);
+        }
     }
     if operand.resolved_edge_slot.is_none()
         && operand.preceding_candidate_faces.is_empty()
@@ -1284,7 +1296,11 @@ fn bind_edge_operand_transition<'a>(
             }
         }
     }
-    Ok(EdgeReading::Plain)
+    Ok(if side_one_union_disjoint {
+        EdgeReading::Inferred
+    } else {
+        EdgeReading::Plain
+    })
 }
 
 fn face_slots<'f>(faces: impl IntoIterator<Item = &'f cadmpeg_ir::ids::FaceId>) -> FastSet<i64> {
