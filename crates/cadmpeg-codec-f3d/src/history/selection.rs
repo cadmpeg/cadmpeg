@@ -1435,9 +1435,7 @@ pub(super) fn prepare_mirror_selection_planes(
             continue;
         }
         let mut matching_face_operands = face_operands.iter().filter(|operand| {
-            cadmpeg_f3d_native::ids::native_stream(&operand.id) == stream.as_deref()
-                && operand.scope_record_index == record_index
-                && operand.group_record_index() == Some(group.record_index)
+            super::extrude_target::in_group(operand, group)
                 && operand.group_member_ordinal() == Some(0)
                 && operand.record_index() == selection_record_index
         });

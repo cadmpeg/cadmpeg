@@ -271,6 +271,16 @@ impl<'a, 'p> Faces<'a, 'p> {
         }
     }
 
+    fn parallel(&self, left: [f64; 3], right: [f64; 3]) -> Option<cadmpeg_ir::topology::Sense> {
+        use cadmpeg_ir::math::Vector3;
+        use cadmpeg_ir::scalar::UnitVector3;
+        let left = UnitVector3::normalized(Vector3::new(left[0], left[1], left[2]))?;
+        let right = UnitVector3::normalized(Vector3::new(right[0], right[1], right[2]))?;
+        // Convert cosine bound `self.angular` to sine: `sqrt(eps * (2 - eps))`.
+        let sine = (self.angular * (2.0 - self.angular)).max(0.0).sqrt();
+        cadmpeg_ir::topology::parallel::directions(left, right, sine)
+    }
+
     fn matched(
         &self,
         sketch: &PlannedSketch<'_>,
@@ -288,7 +298,7 @@ impl<'a, 'p> Faces<'a, 'p> {
                 scale(v_axis, v * MM_PER_CM),
             ))
         };
-        let parallel = |a: [f64; 3], b: [f64; 3]| (dot(a, b) - 1.0).abs() <= self.angular;
+        let parallel = |a: [f64; 3], b: [f64; 3]| self.parallel(a, b) == Some(Sense::Forward);
         let across = |a: [f64; 3], b: [f64; 3]| dot(a, b).abs() <= self.angular;
         let cap = |outward: [f64; 3], offset: f64| {
             self.one(|shape| match shape {
@@ -434,7 +444,7 @@ impl<'a, 'p> Faces<'a, 'p> {
                 axis,
                 radius: r,
             } => {
-                (dot(axis, normal).abs() - 1.0).abs() <= self.angular
+                self.parallel(axis, normal).is_some()
                     && distance_to_axis(center, origin, axis) <= self.linear
                     && (r - radius).abs() <= self.linear
             }

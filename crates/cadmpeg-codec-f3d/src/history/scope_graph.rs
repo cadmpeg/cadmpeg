@@ -38,6 +38,7 @@ pub(crate) enum ScopeHistoryPredecessor<'a> {
     None,
     Scope(&'a DesignParameterScope),
     Ambiguous,
+    Cyclic,
 }
 
 pub(crate) enum ScopeHistoryBinding {
@@ -226,14 +227,14 @@ impl<'a> ScopeHistoryGraph<'a> {
                 return Ok(if visited.is_empty() {
                     ScopeHistoryPredecessor::None
                 } else {
-                    ScopeHistoryPredecessor::Ambiguous
+                    ScopeHistoryPredecessor::Cyclic
                 });
             }
             if projected(candidate) {
                 return Ok(ScopeHistoryPredecessor::Scope(candidate));
             }
             if !visited.insert(candidate.id.as_str()) {
-                return Ok(ScopeHistoryPredecessor::Ambiguous);
+                return Ok(ScopeHistoryPredecessor::Cyclic);
             }
             let Some(previous_state_id) = candidate.previous_history_state_id() else {
                 return Ok(ScopeHistoryPredecessor::None);

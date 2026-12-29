@@ -331,26 +331,32 @@ fn bind_by_state_pair_groups(
         if candidate_histories.len() != members.len() {
             continue;
         }
-        let mut open = Vec::with_capacity(members.len());
         let mut assigned_count = 0_usize;
         let mut assigned_unique = FastSet::default();
         for index in members {
-            let (scope, scope_candidates) = &candidates[*index];
+            let (scope, _) = &candidates[*index];
             if let Some(history_id) = resolved.get(&scope.id) {
                 assigned_count += 1;
                 assigned_unique.insert(history_id.as_str());
+            }
+        }
+        if assigned_unique.len() != assigned_count {
+            continue;
+        }
+        let mut open = Vec::with_capacity(members.len());
+        for index in members {
+            let (scope, scope_candidates) = &candidates[*index];
+            if let Some(history_id) = resolved.get(&scope.id) {
                 open.push(vec![history_id.as_str()]);
             } else {
                 open.push(
                     scope_candidates
                         .iter()
                         .map(|history| history.id.as_str())
+                        .filter(|history_id| !assigned_unique.contains(history_id))
                         .collect(),
                 );
             }
-        }
-        if assigned_unique.len() != assigned_count {
-            continue;
         }
         super::scope_identities::settle(&mut open);
         let winners: Vec<_> = members
@@ -554,4 +560,43 @@ fn combine_body_node_history<'h>(
         )
         .map(|node| u64::from(node.body_entity_suffix));
     suffixes_history(suffixes, body_bindings, candidates)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::history::referencing_history_scope;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+
+    #[test]
+    fn state_pair_group_does_not_bind_unresolved_singleton_to_taken_history() {
+        let history = |id: &str| AsmHistory::new(id.to_owned(), 0, None, false, Vec::new());
+        let h1 = history("f3d:Design/BulkStream.dat:history#1");
+        let h2 = history("f3d:Design/BulkStream.dat:history#2");
+        let h3 = history("f3d:Design/BulkStream.dat:history#3");
+        let scope = |record: u32| {
+            referencing_history_scope(
+                &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record}"),
+                DesignFeatureKind::Extrude,
+                record,
+                10,
+                9,
+                Vec::new(),
+            )
+        };
+        let scope_a = scope(1);
+        let scope_b = scope(2);
+        let scope_c = scope(3);
+        let candidates = vec![
+            (&scope_a, vec![&h1]),
+            (&scope_b, vec![&h1]),
+            (&scope_c, vec![&h2, &h3]),
+        ];
+        let mut resolved = HashMap::from([(scope_b.id.clone(), h1.id.clone())]);
+        let mut inferred = HashSet::new();
+        let mut losses = Vec::new();
+        bind_by_state_pair_groups(&candidates, &mut resolved, &mut inferred, &mut losses);
+        assert_eq!(resolved.get(&scope_b.id), Some(&h1.id));
+        assert!(!resolved.contains_key(&scope_a.id));
+    }
 }

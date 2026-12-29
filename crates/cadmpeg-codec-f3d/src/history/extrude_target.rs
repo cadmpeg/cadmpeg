@@ -174,8 +174,12 @@ fn reconciled(
             .entry(recipe_key)
             .or_insert_with(|| FaceRecipeIndex::new(&before));
         if let Some(slot) = sole_retained {
-            if recipes.binds_face(operand, slot) {
-                return Ok(None);
+            match recipes.binds_face(operand, slot) {
+                Ok(true) => return Ok(None),
+                Ok(false) => {}
+                Err(BudgetExhausted) => {
+                    losses.push(super::deleted_named_face::work_exceeded(operand));
+                }
             }
         }
     }
@@ -287,13 +291,22 @@ fn reconciled(
             return Ok(None);
         }
         if selected.is_none() && (named.len() == 1 || own == Some(slot)) {
-            if contradicting.is_some()
-                && (has_multi_named
-                    || !recipe_cache
-                        .entry(recipe_key)
-                        .or_insert_with(|| FaceRecipeIndex::new(&before))
-                        .binds_face(operand, slot))
-            {
+            let binds = if has_multi_named {
+                false
+            } else {
+                match recipe_cache
+                    .entry(recipe_key)
+                    .or_insert_with(|| FaceRecipeIndex::new(&before))
+                    .binds_face(operand, slot)
+                {
+                    Ok(binds) => binds,
+                    Err(BudgetExhausted) => {
+                        losses.push(super::deleted_named_face::work_exceeded(operand));
+                        false
+                    }
+                }
+            };
+            if contradicting.is_some() && (has_multi_named || !binds) {
                 OwnNameFace::settle(input.own_names, &operand.id);
                 losses.push(assumed(&format!("preceding face {slot}")));
             }

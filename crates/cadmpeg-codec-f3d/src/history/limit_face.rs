@@ -264,14 +264,17 @@ fn bind_limit(
             continue;
         }
         let recipes = recipes.get_or_insert_with(|| FaceRecipeIndex::new(before));
-        let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-        let boundary = recipes.resolve_boundary_program(operand, &work);
-        let binds = match boundary {
-            Ok(Some(face)) => face == bound,
-            Ok(None) => recipes.resolve(operand) == Some(bound),
-            Err(BudgetExhausted) => {
-                losses.push(super::deleted_named_face::work_exceeded(operand));
-                recipes.resolve(operand) == Some(bound)
+        let binds = if recipes.resolve(operand) == Some(bound) {
+            true
+        } else {
+            let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+            match recipes.resolve_boundary_program(operand, &work) {
+                Ok(Some(face)) => face == bound,
+                Ok(None) => false,
+                Err(BudgetExhausted) => {
+                    losses.push(super::deleted_named_face::work_exceeded(operand));
+                    false
+                }
             }
         };
         if !binds {

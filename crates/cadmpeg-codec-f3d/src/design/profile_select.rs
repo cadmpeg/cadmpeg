@@ -1031,7 +1031,7 @@ fn parallel_to_sketch_plane(
                         cadmpeg_ir::topology::parallel::directions(
                             other,
                             normal,
-                            cap_regions::PARALLEL_CAP,
+                            cap_regions::PARALLEL_CAP_SINE,
                         )
                         .is_some()
                     },

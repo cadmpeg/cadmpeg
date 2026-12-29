@@ -37,8 +37,8 @@ use cadmpeg_ir::numeric::planar::{encloses, points_bounds};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::cap_regions::{
-    face_cap, face_outlines_cover_caps, oriented_loops, Cap, HistoricalTopologyIndex, PlaneFrame,
-    AREA_AGREEMENT, CAP_EDGES, PARALLEL_CAP,
+    face_cap, face_outlines_cover_caps, oriented_loops, parallel_vectors, Cap,
+    HistoricalTopologyIndex, PlaneFrame, AREA_AGREEMENT, CAP_EDGES,
 };
 use crate::design::extrude_travel::{TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
@@ -521,9 +521,7 @@ impl<'a> FacePlanes<'a> {
 }
 
 fn parallel(normal: Vector3, frame: &PlaneFrame) -> bool {
-    normal
-        .unit()
-        .is_some_and(|normal| (normal.dot(frame.normal()).abs() - 1.0).abs() <= PARALLEL_CAP)
+    parallel_vectors(normal, frame.normal())
 }
 
 fn cap_profile_faces<S: std::hash::BuildHasher>(search: &CapSearch<'_, S>) -> CapReading {

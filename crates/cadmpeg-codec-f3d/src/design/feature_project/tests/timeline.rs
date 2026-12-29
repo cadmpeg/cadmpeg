@@ -83,7 +83,7 @@ fn history_state_predecessors_are_component_qualified() {
 }
 
 #[test]
-fn cyclic_unlisted_scopes_yield_ambiguous_instead_of_error() {
+fn cyclic_unlisted_scopes_yield_cyclic_instead_of_error() {
     use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
     let scope = |record_index: u32, current: i64, previous: i64| {
@@ -117,7 +117,7 @@ fn cyclic_unlisted_scopes_yield_ambiguous_instead_of_error() {
         .expect("cycle must not fail decode");
     assert!(matches!(
         predecessor,
-        crate::history::scope_graph::ScopeHistoryPredecessor::Ambiguous
+        crate::history::scope_graph::ScopeHistoryPredecessor::Cyclic
     ));
 }
 
