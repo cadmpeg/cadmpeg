@@ -2256,7 +2256,11 @@ fn brep_bbox(model: &WritableModel<'_>) -> product::BBox {
     product::BBox::from_points(
         vertices
             .chain(curves.flatten().map(cadmpeg_ir::scalar::FinitePoint3::get))
-            .chain(surfaces.flatten().map(cadmpeg_ir::scalar::FinitePoint3::get)),
+            .chain(
+                surfaces
+                    .flatten()
+                    .map(cadmpeg_ir::scalar::FinitePoint3::get),
+            ),
     )
 }
 
