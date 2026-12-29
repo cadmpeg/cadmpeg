@@ -52,7 +52,11 @@ pub(super) fn project(
 ) -> Result<(), CodecError> {
     let timeline = carriers.features().iter().collect::<Vec<_>>();
     let occurrences = assembly_occurrence_designs(scan, ir, definition)?;
-    if timeline.is_empty() && carriers.sections().is_empty() && occurrences.is_empty() {
+    if timeline.is_empty()
+        && carriers.sections().is_empty()
+        && carriers.parameters().is_empty()
+        && occurrences.is_empty()
+    {
         return Ok(());
     }
     let length_unit = scan
