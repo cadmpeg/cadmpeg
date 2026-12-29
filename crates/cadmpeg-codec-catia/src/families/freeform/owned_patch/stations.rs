@@ -552,9 +552,11 @@ fn incidence_parameter(
         let local = View::f64_le_at(tail, 12 * lane)?;
         let arc = usize::try_from(View::u32_le_at(tail, 12 * lane + 8)?).ok()?;
         let t = if let Some((knots, first_arc, extrapolation_sites)) = knots {
-            let span = arc
+            let shifted = arc
                 .checked_add(extrapolation_sites)?
-                .checked_sub(first_arc)?;
+                .checked_sub(first_arc)?
+                .checked_add(1)?;
+            let span = crate::families::knot_lane::arc_start(0, u32::try_from(shifted).ok()?)?;
             parameter_on_arc(local, knots, span)?
         } else {
             (arc == 1).then_some(local)?

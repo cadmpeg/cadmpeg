@@ -1065,8 +1065,8 @@ fn vertex_table_at(bytes: &[u8], from: usize, vertices: &[[f64; 3]]) -> Option<u
     let mut start = from;
     while start.checked_add(2)? <= bytes.len() {
         let relative = bytes[start..]
-            .windows(2)
-            .position(|window| window == [0x01, 0x06])?;
+            .windows(crate::wire::records::VERTEX_TABLE.len())
+            .position(|window| window == crate::wire::records::VERTEX_TABLE)?;
         let at = start.checked_add(relative)?;
         start = at.checked_add(1)?;
         let Some(points) = vertex_coordinates(bytes, at) else {

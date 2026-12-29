@@ -97,7 +97,7 @@ pub(crate) use freeform::try_decode_freeform_surfaces as try_decode_wire_fallbac
 pub(crate) use standard::decode::try_decode_standard;
 
 /// Distance at which a lifted curve endpoint counts as matching a stored vertex.
-pub(in crate::families) const ENDPOINT_MATCH_TOLERANCE_MM: f64 = 2.0e-3;
+pub(crate) const ENDPOINT_MATCH_TOLERANCE_MM: f64 = 2.0e-3;
 
 pub(in crate::families) fn pass_or_limit<T>(
     result: Result<T, CodecError>,

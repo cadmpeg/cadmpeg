@@ -297,6 +297,9 @@ pub(super) fn arcs_to_turn(edges: &[LoopEdge], limit: &WindingTolerance) -> Opti
         .iter()
         .enumerate()
         .filter_map(|(idx, e)| {
+            if edges.iter().filter(|other| other.edge == e.edge).count() != 1 {
+                return None;
+            }
             let flip = e.flip.as_ref()?;
             ((flip.du - e.du - want_delta).abs() <= limit.flip).then_some((idx, flip))
         })
@@ -306,9 +309,6 @@ pub(super) fn arcs_to_turn(edges: &[LoopEdge], limit: &WindingTolerance) -> Opti
         let mut valid = Vec::new();
         let mut box_improved = Vec::new();
         for &(idx, flip) in &candidates {
-            if edges.iter().filter(|e| e.edge == edges[idx].edge).count() != 1 {
-                continue;
-            }
             let eval = evaluate_uv_loop(edges, &[idx]);
             let [before, after] = flip.box_gap;
             if eval.u_span > span_limit {
@@ -508,5 +508,27 @@ mod tests {
             level(4, 0.0, TAU, None),
         ];
         assert_eq!(arcs_to_turn(&loop_edges, &ROW_WINDING), None);
+    }
+
+    #[test]
+    fn repeated_edge_in_need_two_loop_is_not_turned() {
+        let side = |edge, from: f64, to: f64| LoopEdge::straight(edge, 0.0, [0.0, from], [0.0, to]);
+        let loop_edges = [
+            side(0, 0.0, 1.0),
+            level(1, 1.0, TAU / 3.0, Some([0.0; 2])),
+            side(2, 1.0, 2.0),
+            level(1, 2.0, -TAU / 3.0, Some([0.0; 2])),
+            side(3, 2.0, 3.0),
+            level(4, 3.0, TAU, Some([0.0; 2])),
+            side(5, 3.0, 4.0),
+            level(6, 4.0, TAU, Some([0.0; 2])),
+            side(7, 4.0, 0.0),
+        ];
+        if let Some(turned) = arcs_to_turn(&loop_edges, &ROW_WINDING) {
+            assert!(
+                !turned.iter().any(|&idx| loop_edges[idx].edge == 1),
+                "must not turn repeated edge 1: {turned:?}"
+            );
+        }
     }
 }

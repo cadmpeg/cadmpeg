@@ -48,7 +48,7 @@ use trace::{Outlines, Trace};
 
 const LARGEST_TOLERANCE_MM: f64 = 0.1;
 const UNDISPLAYED_MM: f64 = 0.2;
-const VERTEX_MM: f64 = 2.0e-3;
+const VERTEX_MM: f64 = crate::families::ENDPOINT_MATCH_TOLERANCE_MM;
 const TOLERANCE_STEP_MM: f64 = 1.0e-9;
 const PARAMETER_CURVE_MM: f64 = 1.0e-2;
 const EXACT_POINTS: usize = 5;

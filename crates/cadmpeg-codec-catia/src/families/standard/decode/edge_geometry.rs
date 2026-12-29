@@ -475,11 +475,32 @@ pub(super) fn standard_support_section(
     // The distance to a ruling does not decide: where a plane touches the
     // cylinder, rounding of the radius moves the rulings far apart.
     let middle = is_line.then(|| start.translated(chord, 0.5));
-    for point in [start, end].into_iter().chain(middle) {
-        for surface in [left, right] {
-            if !point_on_surface(ctx, point, &surface.geometry)? {
-                return Ok(None);
+    for surface in [left, right] {
+        let on = match &surface.geometry {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
+                let bounds = cadmpeg_ir::eval::pole_box::PoleBox::of_surface(nurbs);
+                let mut all_on = true;
+                for point in [start, end].into_iter().chain(middle) {
+                    if !super::point_on_nurbs_surface_in_box(ctx, point, nurbs, bounds)? {
+                        all_on = false;
+                        break;
+                    }
+                }
+                all_on
             }
+            other => {
+                let mut all_on = true;
+                for point in [start, end].into_iter().chain(middle) {
+                    if !point_on_surface(ctx, point, other)? {
+                        all_on = false;
+                        break;
+                    }
+                }
+                all_on
+            }
+        };
+        if !on {
+            return Ok(None);
         }
     }
     let range = is_line.then(|| [0.0, chord.norm()]);

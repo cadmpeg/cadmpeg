@@ -306,7 +306,7 @@ fn decode_over_routes(
 
 const NESTED_SPINE_ROW_REACH_MM: f64 = 1.0e-5;
 
-const NESTED_SPINE_E5_VERTEX_REACH_MM: f64 = 2.0e-3;
+const NESTED_SPINE_E5_VERTEX_REACH_MM: f64 = crate::families::ENDPOINT_MATCH_TOLERANCE_MM;
 
 // resource-cap: MAX_NESTED_SPINE_ROW_COMPARISONS = 4
 const MAX_NESTED_SPINE_ROW_COMPARISONS: usize = 1 << 24;

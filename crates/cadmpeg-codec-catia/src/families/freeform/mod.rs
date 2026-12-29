@@ -4041,7 +4041,7 @@ fn unique_endpoint_pair_match<T>(
     loci: [Point3; 2],
     candidates: impl Iterator<Item = (T, [Point3; 2])>,
 ) -> Option<(T, bool)> {
-    const TOLERANCE: f64 = 2e-3;
+    const TOLERANCE: f64 = crate::families::ENDPOINT_MATCH_TOLERANCE_MM;
     let mut matches = candidates.filter_map(|(identity, endpoints)| {
         let sense = EndMisses::new(loci, endpoints).within(TOLERANCE)?.sense()?;
         Some((identity, sense == Sense::Reversed))

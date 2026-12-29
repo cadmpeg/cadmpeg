@@ -122,7 +122,7 @@ const SPHERE_CENTER_COINCIDENCE_TOLERANCE: f64 = 2e-3;
 const CYLINDER_PLANE_CONIC_TOLERANCE: f64 = 2e-3;
 const CYLINDER_CYLINDER_CONIC_TOLERANCE: f64 = 2e-3;
 
-const ANALYTIC_CURVE_ENDPOINT_TOLERANCE: f64 = 2e-3;
+const ANALYTIC_CURVE_ENDPOINT_TOLERANCE: f64 = crate::families::ENDPOINT_MATCH_TOLERANCE_MM;
 const SUPPORT_AGREEMENT_TOLERANCE: f64 = EPS_STANDARD_DECODE_COARSE_GEOMETRY;
 const STANDARD_FACE_BOUNDS_TOLERANCE: f64 = 2e-3;
 const PLANE_AXIS_PARALLEL_MIN_COSINE: f64 = 0.999;
@@ -2130,9 +2130,10 @@ fn merge_standard_population_outputs(
 
 pub(super) fn apply_edge_range(
     edge: &mut Edge,
+    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     ordered: [f64; 2],
     need_swap: bool,
-) -> Result<bool, CodecError> {
+) -> Result<(), CodecError> {
     let had_range = edge.param_range().is_some();
     edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some(ordered))
         .map_err(CodecError::malformed)?;
@@ -2141,7 +2142,10 @@ pub(super) fn apply_edge_range(
             std::mem::swap(&mut ends.start, &mut ends.end);
         }
     }
-    Ok(had_range)
+    if !had_range {
+        annotations.derived(&edge.id, "carrier.param_range")?;
+    }
+    Ok(())
 }
 
 fn try_decode_standard_populations<'a>(
@@ -5348,13 +5352,17 @@ fn emit_standard_topology(
         edge_endpoints,
         vertex_position,
     )?;
-    let set_directed_range =
-        |edge: &mut Edge, reversed: &mut bool, range: [f64; 2]| -> Result<bool, CodecError> {
-            let want_reversed = range[0] > range[1];
-            let derive = !apply_edge_range(edge, ordered_range(range), want_reversed != *reversed)?;
-            *reversed = want_reversed;
-            Ok(derive)
-        };
+    let mut set_directed_range = |row: usize, range: [f64; 2]| -> Result<(), CodecError> {
+        let want_reversed = range[0] > range[1];
+        apply_edge_range(
+            &mut ir.geometry.edges[row],
+            annotations,
+            ordered_range(range),
+            want_reversed != edge_reversed[row],
+        )?;
+        edge_reversed[row] = want_reversed;
+        Ok(())
+    };
     for (&row, &arc) in &cylindrical_arc_ranges {
         let Some(arc) = arc else {
             let edge = &mut ir.geometry.edges[row];
@@ -5370,13 +5378,7 @@ fn emit_standard_topology(
         if arc.antipodal_inferred {
             refusal.push_antipodal_semicircle_inferred(supports[row].pos);
         }
-        if set_directed_range(
-            &mut ir.geometry.edges[row],
-            &mut edge_reversed[row],
-            arc.range,
-        )? {
-            annotations.derived(&ir.geometry.edges[row].id, "carrier.param_range")?;
-        }
+        set_directed_range(row, arc.range)?;
     }
     for (row, fallback) in deferred_conics {
         if ir.geometry.edges[row].param_range().is_some() {
@@ -5387,13 +5389,7 @@ fn emit_standard_topology(
             ir.geometry.curves[curve_idx].geometry =
                 CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(fallback.ellipse));
         }
-        if set_directed_range(
-            &mut ir.geometry.edges[row],
-            &mut edge_reversed[row],
-            fallback.range,
-        )? {
-            annotations.derived(&ir.geometry.edges[row].id, "carrier.param_range")?;
-        }
+        set_directed_range(row, fallback.range)?;
     }
     let recharted = {
         let provenance = &annotations.annotations().provenance;

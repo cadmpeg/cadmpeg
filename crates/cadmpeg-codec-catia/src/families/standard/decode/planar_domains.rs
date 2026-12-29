@@ -143,17 +143,28 @@ pub(super) fn repair(
         }
     }
     let settled = |index: usize| !unsettled[flips.groups[index]];
-    let dropped_roles = roles
-        .iter()
-        .filter(|(_, role)| !role.stated().all(|id| settled(places.loops[id])))
-        .count();
-    let dropped_plans = plans
-        .iter()
-        .filter(|(index, _, _)| !settled(*index))
-        .count();
-    let dropped = dropped_roles.max(dropped_plans);
-    if dropped > 0 {
-        refusal.push_boundary_direction_assumed(dropped);
+    let mut dropped_faces = std::collections::BTreeSet::new();
+    for (index, _, _) in &plans {
+        if !settled(*index) {
+            dropped_faces.insert(ir.geometry.loops[*index].face.as_str());
+        }
+    }
+    for (index, role) in &roles {
+        if !role.stated().all(|id| settled(places.loops[id])) {
+            dropped_faces.insert(ir.geometry.faces[*index].id.as_str());
+        }
+    }
+    if !dropped_faces.is_empty() {
+        let faces: Vec<&str> = dropped_faces.into_iter().collect();
+        refusal.push_note(
+            crate::loss::CatiaLossCode::TopologyBoundaryDirectionAssumed,
+            format!(
+                "{} contradictory planar loop group(s) left unresolved; affected face(s): {}. \
+                 Those loop reversals are withheld.",
+                faces.len(),
+                faces.join(", ")
+            ),
+        );
     }
     plans.retain(|(index, _, _)| settled(*index));
     roles.retain(|(_, role)| role.stated().all(|id| settled(places.loops[id])));
@@ -590,9 +601,14 @@ mod tests {
             repair(ctx, &mut ir, &places, &mut refusal)
         })
         .expect("repair succeeds");
+        let notes = refusal.take_notes();
         assert!(
-            !refusal.take_notes().is_empty(),
-            "expected a loss note for the contradictory planar loop group"
+            notes.iter().any(|note| {
+                note.code == crate::loss::CatiaLossCode::TopologyBoundaryDirectionAssumed.kind()
+                    && note.message.contains("contradictory planar loop")
+                    && note.message.contains("catia:test:face#0")
+            }),
+            "expected a contradictory planar loop loss note naming the face, got {notes:?}"
         );
     }
 }
