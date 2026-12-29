@@ -184,7 +184,7 @@ fn section_list_dispatch_keeps_order_and_bounds_the_count() {
                     matches!(
                         err,
                         cadmpeg_core::CodecError::Truncated { location, .. }
-                            if location.offset <= length
+                            if location.offset <= cadmpeg_core::decode::u64_from_index(length)
                     ),
                     "expected CodecError::Truncated for length {length}, got {err:?}"
                 );
