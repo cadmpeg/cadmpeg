@@ -3924,6 +3924,9 @@ The measure item names distinguish the quantities:
 Names are case-insensitive. Area and volume values use their explicit measure
 units; point coordinates use the representation context's length unit. Derived
 unit factors have total length exponents two for area and three for volume.
+A validation area or volume measure whose explicit or derived unit does not
+resolve is given up (`decode.opaque-record-preserved`) and the quantity is not
+compared.
 For `VOLUME_MEASURE` and `AREA_MEASURE`, `DeclaredMeasure.precision` is half a
 unit in the last stored decimal digit of the real literal token (scaled by the
 measure unit). For `CARTESIAN_POINT` centroids, `DeclaredMeasure.precision` is
@@ -4074,7 +4077,16 @@ any letter case, and another one is a `Native` name.
 A `DATUM_REFERENCE_MODIFIER_WITH_VALUE` states a diameter, a distance or a length
 by its type. CADIR decision: a typed length measure in the place of the
 `LENGTH_MEASURE_WITH_UNIT` states no unit. It is read in the length unit of the
-document and reports `pmi.length-unit-unresolved`. A value of another quantity, or one that is not positive where the
+document and reports `pmi.length-unit-unresolved`. In the Part 21 reader, a
+`LENGTH_MEASURE_WITH_UNIT` or `PLANE_ANGLE_MEASURE_WITH_UNIT` whose unit
+reference is absent or does not resolve keeps the value in the document's length
+or plane-angle unit and reports `pmi.length-unit-unresolved` or
+`pmi.angle-unit-unresolved`, naming whether the unit reference was absent or
+unresolved. (Unit-failure policies by caller: PMI measures fall back to the
+document unit with a loss; geometric validation area/volume measures skip the
+comparison when their explicit or derived unit does not resolve; material
+densities refuse the property with `material.property-unread` when the unit is
+not mass over length cubed.) A value of another quantity, or one that is not positive where the
 arm requires it, transfers no modifier and reports `pmi.datum-modifier-unread`,
 as does a type that AP242 does not name, which is a `Native` modifier without its
 value, and a modifier that is neither an enumerator nor such a record.

@@ -13,8 +13,8 @@ use crate::feature::definitions::SolverSubtable;
 
 use super::super::native::annotate;
 use super::super::sketch_ids::{
-    feature_sketch_record_id_in_scan, model_sketch_id, section_owner_feature_id,
-    sketch_identity_scope,
+    definition_id_counts, feature_sketch_record_id, model_sketch_id_with_counts,
+    section_owner_feature_id, sketch_identity_scope,
 };
 
 pub(in super::super) fn has_feature_form(
@@ -155,11 +155,12 @@ pub(in super::super) fn planned_feature_dimension_parameter_ids(
     scan: &ContainerScan,
 ) -> BTreeSet<ParameterId> {
     let mut ids = BTreeSet::new();
+    let counts = definition_id_counts(scan);
     for definition in &scan.features.definitions {
         let Some(table) = &definition.dimensions else {
             continue;
         };
-        let Some(sketch) = model_sketch_id(scan, definition) else {
+        let Some(sketch) = model_sketch_id_with_counts(&counts, definition) else {
             continue;
         };
         if !feature_dimension_table_complete(table) {
@@ -250,8 +251,9 @@ pub(in super::super) fn transfer_feature_dimensions(
 ) -> Result<(usize, BTreeMap<String, ParameterId>), cadmpeg_core::CodecError> {
     let feature_ids = source_carriers.feature_ids();
     let mut candidates = Vec::new();
+    let counts = definition_id_counts(scan);
     for definition in &scan.features.definitions {
-        let Some(sketch) = model_sketch_id(scan, definition) else {
+        let Some(sketch) = model_sketch_id_with_counts(&counts, definition) else {
             continue;
         };
         let Some(owner) = section_owner_feature_id(scan, definition.identity.id(), &sketch) else {
@@ -332,7 +334,7 @@ pub(in super::super) fn transfer_feature_dimensions(
                 dimension: dimension.clone(),
             },
             dependencies: Vec::new(),
-            native_ref: feature_sketch_record_id_in_scan(scan, definition),
+            native_ref: feature_sketch_record_id(&counts, definition),
         });
     }
     Ok((transferred, relation_parameters))
