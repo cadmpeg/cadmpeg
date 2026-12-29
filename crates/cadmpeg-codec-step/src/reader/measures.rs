@@ -232,7 +232,7 @@ fn derived_element(exchange: &Exchange, element: &Value) -> Option<(u64, f64)> {
         .flatten()
 }
 
-fn conversion_factor(exchange: &Exchange, record: &RawRecord) -> Option<(f64, u64)> {
+pub(super) fn conversion_factor(exchange: &Exchange, record: &RawRecord) -> Option<(f64, u64)> {
     let factor = exchange.records().get(conversion_record(record)?)?;
     let parameters = || {
         factor
@@ -246,7 +246,7 @@ fn conversion_factor(exchange: &Exchange, record: &RawRecord) -> Option<(f64, u6
     ))
 }
 
-fn conversion_record(record: &RawRecord) -> Option<u64> {
+pub(super) fn conversion_record(record: &RawRecord) -> Option<u64> {
     record
         .partial("CONVERSION_BASED_UNIT")?
         .parameters

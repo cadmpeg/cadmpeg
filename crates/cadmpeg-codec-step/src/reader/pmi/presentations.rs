@@ -1032,8 +1032,7 @@ impl Reader<'_, '_> {
             let named = record
                 .parameter(0)
                 .is_none_or(|name| !matches!(name, Value::String(text) if text.is_empty()));
-            let items = representation::item_values(record)
-                .or_else(|| record.parameter(1).and_then(ValueExt::list));
+            let items = representation::item_values(record);
             let read = items.unwrap_or_default().iter().all(|item| {
                 item.reference().is_some_and(|item| {
                     self.typed.contains(&item)
@@ -1249,27 +1248,22 @@ fn is_placeholder(record: &RawRecord) -> bool {
 }
 
 fn is_terminator(record: &RawRecord) -> bool {
-    let mut partials = record.partials.iter();
-    partials.any(|partial| {
-        matches!(
-            partial.name.as_str(),
-            "TERMINATOR_SYMBOL" | "LEADER_TERMINATOR" | "DIMENSION_CURVE_TERMINATOR"
-        )
-    })
+    record.has_any_partial(&[
+        "TERMINATOR_SYMBOL",
+        "LEADER_TERMINATOR",
+        "DIMENSION_CURVE_TERMINATOR",
+    ])
 }
 
 pub(in crate::reader) fn drawn_item(record: &RawRecord) -> Option<u64> {
-    let by_curves = record.partials.iter().any(|partial| {
-        matches!(
-            partial.name.as_str(),
-            "ANNOTATION_CURVE_OCCURRENCE"
-                | "ANNOTATION_FILL_AREA_OCCURRENCE"
-                | "TESSELLATED_ANNOTATION_OCCURRENCE"
-                | "LEADER_CURVE"
-                | "DIMENSION_CURVE"
-                | "PROJECTION_CURVE"
-        )
-    }) || matches!(
+    let by_curves = record.has_any_partial(&[
+        "ANNOTATION_CURVE_OCCURRENCE",
+        "ANNOTATION_FILL_AREA_OCCURRENCE",
+        "TESSELLATED_ANNOTATION_OCCURRENCE",
+        "LEADER_CURVE",
+        "DIMENSION_CURVE",
+        "PROJECTION_CURVE",
+    ]) || matches!(
         record.simple_name(),
         Some("ANNOTATION_OCCURRENCE" | "DRAUGHTING_ANNOTATION_OCCURRENCE")
     );

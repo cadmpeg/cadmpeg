@@ -1346,9 +1346,7 @@ fn tolerance_targets(
         })]);
     }
     let named = aspects.exchange.records().get(target);
-    let is = |matches: fn(&str) -> bool| {
-        named.is_some_and(|record| record.partials.iter().any(|partial| matches(&partial.name)))
-    };
+    let is = |matches: fn(&str) -> bool| named.is_some_and(|record| record.any_partial(matches));
     if is(is_dimension_name) {
         if !is(is_shape_aspect_name) {
             if annotations.get(target).is_some() {
@@ -2042,14 +2040,7 @@ fn characteristic_values(
         })?;
         let representation_items = representation
             .and_then(|id| exchange.records().get(id))
-            .and_then(|record| {
-                record
-                    .partials
-                    .iter()
-                    .find(|partial| partial.name == "SHAPE_DIMENSION_REPRESENTATION")
-                    .and_then(|partial| partial.parameters.get(1))
-                    .and_then(ValueExt::list)
-            });
+            .and_then(representation::item_values);
         let parameters = representation_items
             .map_or(MeasureParameters::Record(record), MeasureParameters::Items);
         let mut modifiers = BTreeSet::new();

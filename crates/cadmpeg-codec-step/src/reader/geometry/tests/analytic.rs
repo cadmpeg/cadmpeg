@@ -1002,7 +1002,7 @@ fn tessellated_curve_set_inherits_repositioned_solid_and_shell_placements() {
         else {
             panic!("expected polyline for {curve_id}");
         };
-        let end = polyline.points()[1].get();
+        let end = polyline.points().nth(1).expect("second point").get();
         assert!(
             (end.x - expected_end[0]).abs() < 1.0e-12
                 && (end.y - expected_end[1]).abs() < 1.0e-12

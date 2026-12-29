@@ -274,11 +274,11 @@ impl<'a> Aspects<'a> {
         self.occurrences.get(&occurrence_id(usage)).cloned()
     }
 
-    fn has_partial(&self, id: u64, matches: impl Fn(&str) -> bool) -> bool {
+    fn has_partial(&self, id: u64, matches: impl FnMut(&str) -> bool) -> bool {
         self.exchange
             .records()
             .get(id)
-            .is_some_and(|record| record.partials.iter().any(|part| matches(&part.name)))
+            .is_some_and(|record| record.any_partial(matches))
     }
 
     fn charge(&mut self, id: u64) {
@@ -604,12 +604,10 @@ fn pmi_targets(targets: Vec<InstanceTarget<SourceEntity>>) -> Vec<InstanceTarget
 impl_from_source_entity!(named PmiTarget);
 
 fn is_aspect(exchange: &Exchange, id: u64) -> bool {
-    exchange.records().get(id).is_some_and(|record| {
-        record
-            .partials
-            .iter()
-            .any(|partial| is_shape_aspect_name(&partial.name))
-    })
+    exchange
+        .records()
+        .get(id)
+        .is_some_and(|record| record.any_partial(is_shape_aspect_name))
 }
 
 pub(super) fn unresolved(id: u64) -> PmiTarget {
