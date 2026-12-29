@@ -694,8 +694,8 @@ fn an_intersection_that_leaves_a_surface_is_fitted_where_its_edges_run() {
     };
     let fitted = |ranges: &[[f64; 2]]| fitted_within(ranges, None);
     let on_the_surface = fitted(&[[4.0, 6.5], [1.0, 4.0]]).unwrap();
-    let domain = crate::eval::nurbs_curve_parameter_domain(&on_the_surface)
-        .map(crate::topology::IncreasingParameterInterval::endpoints);
+    let domain = crate::geometry::nurbs::nurbs_curve_parameter_domain(&on_the_surface)
+        .map(crate::scalar::IncreasingParameterInterval::endpoints);
     assert_eq!(domain, Some([1.0, 6.5]));
     assert!(departure_from_supports(&on_the_surface, 4000) <= linear);
     assert!(fitted(&[]).is_none());
