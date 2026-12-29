@@ -19,8 +19,8 @@ use super::{
 use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
 use crate::native::{
-    malformed, parse_finite, EntryRecord, LinkArray, LinkOccurrence, LinkTarget, ObjectRecord,
-    ProductNode, ProductNodeRecord, PropertyRecord,
+    malformed, EntryRecord, LinkArray, LinkOccurrence, LinkTarget, ObjectRecord, ProductNode,
+    ProductNodeRecord, PropertyRecord,
 };
 
 pub(crate) struct ComponentMirror {

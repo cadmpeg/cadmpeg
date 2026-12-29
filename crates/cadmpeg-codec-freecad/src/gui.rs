@@ -433,7 +433,7 @@ fn transfer_schema_one(
                 &mut plan,
                 body_id,
                 visibility.map_or(Assignment::Keep, |visible| Assignment::Set(Some(visible))),
-                shape_color,
+                Ok(shape_color),
             )?;
         }
         if let Some(file) = values

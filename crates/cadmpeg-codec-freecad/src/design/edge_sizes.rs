@@ -4,7 +4,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::PositiveLength;
 
@@ -31,7 +30,6 @@ pub(super) fn stores_rows(kind: &str, properties: &[&PropertyRecord]) -> bool {
 }
 
 pub(super) fn read(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
     entries: &HashMap<&str, &[u8]>,
