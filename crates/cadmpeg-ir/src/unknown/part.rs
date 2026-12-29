@@ -290,6 +290,20 @@ pub fn dropped_with(record: impl Into<Identity>, needs: impl Into<Identity>) -> 
 ///
 /// [`CodecError::Malformed`] when `map` returns text that is no id, or the
 /// error `map` returns.
+pub fn rescope_give_up(
+    loss: &mut LossNote,
+    map: impl FnMut(&str) -> Result<String, CodecError>,
+) -> Result<(), CodecError> {
+    let Some((old_head, old_tail)) = loss.give_up.as_deref().map(give_up_text) else {
+        return Ok(());
+    };
+    map_give_up(loss, map)?;
+    if let Some((head, tail)) = loss.give_up.as_deref().map(give_up_text) {
+        rewrite_give_up_message(&mut loss.message, &old_head, &old_tail, &head, &tail);
+    }
+    Ok(())
+}
+
 fn rewrite_give_up_message(
     message: &mut String,
     old_head: &str,
@@ -304,20 +318,6 @@ fn rewrite_give_up_message(
         return;
     };
     *message = format!("{prefix}{new_head}{new_tail}");
-}
-
-pub fn rescope_give_up(
-    loss: &mut LossNote,
-    map: impl FnMut(&str) -> Result<String, CodecError>,
-) -> Result<(), CodecError> {
-    let Some((old_head, old_tail)) = loss.give_up.as_deref().map(give_up_text) else {
-        return Ok(());
-    };
-    map_give_up(loss, map)?;
-    if let Some((head, tail)) = loss.give_up.as_deref().map(give_up_text) {
-        rewrite_give_up_message(&mut loss.message, &old_head, &old_tail, &head, &tail);
-    }
-    Ok(())
 }
 
 /// Maps each id the give-up `loss` carries through `map`, and leaves its
