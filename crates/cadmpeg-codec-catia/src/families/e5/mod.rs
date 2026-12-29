@@ -9,7 +9,7 @@ pub(crate) mod early_form;
 pub(crate) mod graph;
 pub(crate) mod limit_program;
 mod parameters;
-pub(in crate::families) mod records;
+pub(crate) mod records;
 mod ruled;
 mod select;
 pub(crate) mod support;

@@ -267,3 +267,69 @@ fn a_side_face_whose_curve_is_not_joined_leaves_the_side_curves_incomplete() {
     let boss = boss(&ir);
     assert!(caps.regions(boss, &state).unwrap().is_none());
 }
+
+#[test]
+fn curve_through_respects_arc_sweep_and_supports_ellipse_and_nurbs() {
+    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::{Angle, FinitePoint2, PositiveLength, UnitVector2};
+    use cadmpeg_test_support::ids::mint;
+
+    let arc_id = mint::<SketchEntityId>("synthetic:test:entity#arc");
+    let lower_arc = PlanarCurve::Arc {
+        center: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+        radius: PositiveLength::new(10.0).unwrap(),
+        start: Angle::new(std::f64::consts::PI).unwrap(),
+        end: Angle::new(std::f64::consts::TAU).unwrap(),
+    };
+    let curves = HashMap::from([(&arc_id, &lower_arc)]);
+    let upper = [
+        std::f64::consts::FRAC_PI_4,
+        std::f64::consts::FRAC_PI_2,
+        3.0 * std::f64::consts::FRAC_PI_4,
+    ]
+    .into_iter()
+    .map(|theta| (10.0 * theta.cos(), 10.0 * theta.sin(), 0.0));
+    assert_eq!(super::curve_through(upper, &curves), None);
+
+    let ellipse_id = mint::<SketchEntityId>("synthetic:test:entity#ellipse");
+    let ellipse = PlanarCurve::Ellipse {
+        center: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+        major: UnitVector2::new([1.0, 0.0]).unwrap(),
+        radii: [
+            PositiveLength::new(10.0).unwrap(),
+            PositiveLength::new(5.0).unwrap(),
+        ],
+        range: Some([
+            Angle::new(0.0).unwrap(),
+            Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+        ]),
+    };
+    let ellipse_curves = HashMap::from([(&ellipse_id, &ellipse)]);
+    let on_ellipse = [0.0, 0.5, 1.0, std::f64::consts::FRAC_PI_2]
+        .into_iter()
+        .map(|t| (10.0 * t.cos(), 5.0 * t.sin(), 0.0));
+    assert_eq!(
+        super::curve_through(on_ellipse, &ellipse_curves),
+        Some(&ellipse_id)
+    );
+
+    let spline_id = mint::<SketchEntityId>("synthetic:test:entity#spline");
+    let nurbs = PcurveNurbs::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point2::new(0.0, 0.0), Point2::new(10.0, 10.0)],
+        None,
+        false,
+    )
+    .unwrap();
+    let spline = PlanarCurve::Nurbs(nurbs);
+    let spline_curves = HashMap::from([(&spline_id, &spline)]);
+    let on_spline = [0.0, 0.5, 1.0]
+        .into_iter()
+        .map(|t| (10.0 * t, 10.0 * t, 0.0));
+    assert_eq!(
+        super::curve_through(on_spline, &spline_curves),
+        Some(&spline_id)
+    );
+}
