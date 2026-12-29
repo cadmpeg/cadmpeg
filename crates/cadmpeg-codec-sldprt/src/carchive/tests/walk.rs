@@ -324,7 +324,9 @@ fn a_macro_part_depth_stop_survives_restore_and_allows_another_stream() {
         (4, NODE_NAME.to_owned()),
         (7, "moMacroFeature_c".to_owned()),
     ]);
-    let walk = super::super::walk(&ctx, &classes, &bytes, Some(17000), &[]).unwrap();
+    let opening = super::super::Opening::stated(&bytes).unwrap();
+    let walk = super::super::walk_configuration(&ctx, &classes, &bytes, opening, Some(17000), &[])
+        .unwrap();
     assert_eq!(walk.status, Status::Stop(Stop::DepthLimit));
     assert_eq!(walk.tops, 0);
     let counts = walk
@@ -343,7 +345,9 @@ fn a_macro_part_depth_stop_survives_restore_and_allows_another_stream() {
     let mut other = vec![0x01, 0x80];
     other.extend(name_body());
     let other = stream(2, &other);
-    let walk = super::super::walk(&ctx, &known(), &other, Some(17000), &[]).unwrap();
+    let opening = super::super::Opening::stated(&other).unwrap();
+    let walk = super::super::walk_configuration(&ctx, &known(), &other, opening, Some(17000), &[])
+        .unwrap();
     assert_eq!(walk.status, Status::End);
     assert_eq!(walk.tops, 1);
 }
@@ -399,6 +403,8 @@ fn a_walk_keeps_the_references_to_objects_of_an_earlier_stream() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let bytes = stream(40, &[3, 0, 2, 0]);
     let start = stream(40, &[]).len();
-    let walk = super::super::walk(&ctx, &known(), &bytes, Some(17_000), &[]).unwrap();
+    let opening = super::super::Opening::stated(&bytes).unwrap();
+    let walk = super::super::walk_configuration(&ctx, &known(), &bytes, opening, Some(17_000), &[])
+        .unwrap();
     assert_eq!(walk.top_references, [(start, 3), (start + 2, 2)]);
 }

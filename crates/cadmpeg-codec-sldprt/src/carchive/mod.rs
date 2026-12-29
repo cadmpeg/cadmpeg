@@ -328,7 +328,7 @@ const STATED_OPENING_LEN: usize = 6;
 impl Opening {
     /// The opening of a stream that states its map count: the u32 count, a
     /// u16, then the first object.
-    fn stated(stream: &[u8]) -> Option<Self> {
+    pub(crate) fn stated(stream: &[u8]) -> Option<Self> {
         Some(Self {
             counter: View::u32_le_at(stream, 0)?,
             at: STATED_OPENING_LEN,

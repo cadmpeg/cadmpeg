@@ -28,9 +28,9 @@ const FAR_COUNT: u16 = 0xffff;
 pub(crate) fn encode_units(units: &[u16]) -> Option<Vec<u8>> {
     let mut encoded = MARKER.to_vec();
     let len = units.len();
-    if let Ok(count) = u8::try_from(len).filter(|&count| count < WIDE_COUNT) {
+    if let Some(count) = u8::try_from(len).ok().filter(|&count| count < WIDE_COUNT) {
         encoded.push(count);
-    } else if let Ok(count) = u16::try_from(len).filter(|&count| count < FAR_COUNT) {
+    } else if let Some(count) = u16::try_from(len).ok().filter(|&count| count < FAR_COUNT) {
         encoded.push(WIDE_COUNT);
         encoded.extend_from_slice(&count.to_le_bytes());
     } else {
