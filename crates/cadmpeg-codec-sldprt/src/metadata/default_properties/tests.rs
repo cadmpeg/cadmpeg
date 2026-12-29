@@ -280,3 +280,14 @@ fn explicit_empty_default_namespace_has_the_same_property_semantics_as_no_bindin
     assert!(rows.is_empty());
     assert_eq!(losses.len(), 1);
 }
+
+#[test]
+fn unnamed_non_reserved_property_reports_loss() {
+    let source = xml(r#"<property pid="5"><v:lpwstr>value</v:lpwstr></property>"#);
+    let (rows, _, losses) = properties(&[(MEMBER, source.as_bytes())]);
+    assert!(rows.is_empty());
+    assert!(
+        losses.iter().any(|loss| loss.message.contains('5')),
+        "expected a loss naming unnamed pid 5, got: {losses:?}"
+    );
+}

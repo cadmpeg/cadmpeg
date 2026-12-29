@@ -1607,3 +1607,45 @@ fn duplicate_member_identity_replays_and_names_a_semantic_edit_over_the_stored_s
         report.losses
     );
 }
+
+#[test]
+fn duplicate_pmi_guid_does_not_hide_later_valid_or_conflicting_copy() {
+    use crate::test_support::pmi::{
+        pmi_semantic_payload_for_with_guid_and_value, pmi_semantic_payload_record_configured,
+        PmiPayloadOptions,
+    };
+    let guid = "01234567-89ab-cdef-0123-456789abcdef";
+    let damaged = pmi_semantic_payload_record_configured(
+        "D1@Sketch1",
+        guid,
+        &[("Linear", 0.02)],
+        "20.000 mm",
+        PmiPayloadOptions {
+            truncate_after_dim_items_key: true,
+            ..PmiPayloadOptions::default()
+        },
+    );
+    let valid = pmi_semantic_payload_for_with_guid_and_value("D1@Sketch1", guid, 0.02);
+    let mut combined = damaged;
+    combined.extend(valid);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut losses = Vec::new();
+    let dims = super::parse_payload(&ctx, &combined, &mut losses).unwrap();
+    assert_eq!(
+        dims.len(),
+        1,
+        "damaged first copy must not hide later valid copy"
+    );
+
+    let first = pmi_semantic_payload_for_with_guid_and_value("D1@Sketch1", guid, 0.02);
+    let second = pmi_semantic_payload_for_with_guid_and_value("D1@Sketch1", guid, 0.05);
+    let mut conflicting = first;
+    conflicting.extend(second);
+    let mut losses = Vec::new();
+    let dims = super::parse_payload(&ctx, &conflicting, &mut losses).unwrap();
+    assert!(
+        dims.len() == 2 || !losses.is_empty(),
+        "conflicting copies of one GUID must both be retained or reported, got dims={} losses={losses:?}",
+        dims.len()
+    );
+}

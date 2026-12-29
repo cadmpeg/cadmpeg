@@ -560,3 +560,55 @@ fn the_second_end_of_a_slot_bows_away_from_the_first() {
         assert!((middle.cos() + 1.0).abs() < EPS_ANGLE_E9, "{first} {last}");
     }
 }
+
+#[test]
+fn sketch_plane_frames_rejects_duplicate_source_ids() {
+    use crate::design_read::nodes::{Node, Plane, Role};
+    use crate::records::{Feature, FeatureHistory, FeatureSource};
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::OrthogonalPlaneFrame;
+
+    let history = FeatureHistory {
+        features: ["first", "second"]
+            .into_iter()
+            .enumerate()
+            .map(|(ordinal, id)| Feature {
+                id: id.into(),
+                parent: "history".into(),
+                ordinal: u32::try_from(ordinal).unwrap(),
+                name: id.into(),
+                kind: "RefPlane".into(),
+                xml_tag: "RefPlane".into(),
+                source_id: Some(FeatureSource::try_from("9").unwrap()),
+                ..crate::test_support::history::bare_feature(id)
+            })
+            .collect(),
+        ..crate::test_support::history::history(Vec::new())
+    };
+    let nodes = [("first", 0.0), ("second", 10.0)]
+        .into_iter()
+        .map(|(id, z)| Node {
+            id: mint::<FeatureId>(&format!("synthetic:test:id#{id}")),
+            name: Some(id.into()),
+            suppressed: false,
+            native_ref: id.into(),
+            role: Role::Plane(Plane::Placed {
+                frame: OrthogonalPlaneFrame::new(
+                    Point3::new(0.0, 0.0, z),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+                constructed: false,
+            }),
+            references: Vec::new(),
+            repeats: None,
+        })
+        .collect::<Vec<_>>();
+    let frames = super::sketch_plane_frames(&nodes, &[history]);
+    assert!(
+        !frames.contains_key(&9),
+        "duplicate source id 9 must not select the first plane"
+    );
+}
