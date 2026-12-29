@@ -108,13 +108,16 @@ pub(super) fn definition(
 
 pub(super) fn unit(word: &str) -> Option<(f64, Dimension, UnitSymbol)> {
     let (dimension, symbol) = match word {
+        "um" | "micron" | "micrometer" => (Dimension::Length, UnitSymbol::Um),
         "mm" | "millimeter" => (Dimension::Length, UnitSymbol::Mm),
         "cm" | "centimeter" => (Dimension::Length, UnitSymbol::Cm),
         "m" | "meter" => (Dimension::Length, UnitSymbol::M),
         "in" | "inch" => (Dimension::Length, UnitSymbol::In),
         "ft" | "foot" => (Dimension::Length, UnitSymbol::Ft),
+        "yd" | "yard" => (Dimension::Length, UnitSymbol::Yd),
         "rad" | "radian" => (Dimension::Angle, UnitSymbol::Rad),
         "deg" | "degree" => (Dimension::Angle, UnitSymbol::Deg),
+        "rev" | "revolution" => (Dimension::Angle, UnitSymbol::Rev),
         _ => return None,
     };
     Some((symbol.canonical().0, dimension, symbol))

@@ -10,7 +10,6 @@ use super::offset::{
     coarse_model_surface_parameters, parameter_derivative_step,
     refine_offset_surface_parameters_with_index_and_budget, surface_parameter_domain_with_index,
 };
-use super::support_uv::parameterization_equivalent_surfaces_with_index;
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use crate::xt::emitted::replay_solves::ReplaySolves;
 #[cfg(any(test, feature = "test-support"))]
@@ -23,6 +22,7 @@ use cadmpeg_ir::eval::foot::{
 };
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
+use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::eval::pcurve_tangent;
 use cadmpeg_ir::eval::swept::offset_base;
 use cadmpeg_ir::eval::EvaluationFailure;
@@ -2332,7 +2332,7 @@ fn blend_section_frame_with_index_and_budget_and_options(
         };
         let mut directions = [None, None];
         for (ordinal, direction) in directions.iter_mut().enumerate() {
-            let Some(unit) = section_contact_direction_with_index_and_budget(
+            *direction = section_contact_direction_with_index_and_budget(
                 index,
                 &BallContactQuery {
                     support: supports[ordinal],
@@ -2345,14 +2345,30 @@ fn blend_section_frame_with_index_and_budget_and_options(
                 allow_offset_contact,
                 contact_seeds,
                 geometry_budget,
-            )?
-            else {
-                return Ok(None);
-            };
-            *direction = Some(unit);
+            )?;
         }
-        let [Some(first), Some(second)] = directions else {
-            return Ok(None);
+        let (center, first, second) = match directions {
+            [Some((first, true)), Some((second, true))] => (center, first, second),
+            directions => {
+                if let Some((recentered, [first, second])) =
+                    recenter_ball_center_with_index_and_budget(
+                        index,
+                        supports,
+                        center,
+                        *tangent.as_raw(),
+                        radius,
+                        depth + 1,
+                        geometry_budget,
+                    )?
+                {
+                    (recentered, first, second)
+                } else {
+                    let [Some((first, _)), Some((second, _))] = directions else {
+                        return Ok(None);
+                    };
+                    (center, first, second)
+                }
+            }
         };
         let start = section_start_support(first, second, *tangent.as_raw());
         let (first, second) = if start == 0 {
@@ -2396,6 +2412,88 @@ struct BallContactQuery<'inputs> {
     radius: f64,
 }
 
+fn recenter_ball_center_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    supports: [&SurfaceId; 2],
+    seed: Point3,
+    tangent: Vector3,
+    radius: f64,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<(Point3, [Vector3; 2])>, cadmpeg_core::decode::ResourceLimit> {
+    const RECENTER_ITERATIONS: usize = 16;
+    if depth >= 32 || !radius.is_finite() || radius <= 0.0 {
+        return Ok(None);
+    }
+    let tolerance = index.ir().tolerances.linear.get();
+    let mut center = seed;
+    let mut best: Option<(f64, Point3, [Vector3; 2])> = None;
+    for _ in 0..RECENTER_ITERATIONS {
+        let mut contacts = [Point3::new(0.0, 0.0, 0.0); 2];
+        let mut directions = [Vector3::new(0.0, 0.0, 0.0); 2];
+        let mut residuals = [0.0; 2];
+        for (side, support) in supports.iter().enumerate() {
+            let Some(parameters) = projected_contact_parameters_with_index_and_budget(
+                index,
+                support,
+                center,
+                radius,
+                depth,
+                geometry_budget,
+            )?
+            else {
+                return Ok(None);
+            };
+            let Some(contact) = decoded_surface_point_inner_with_budget(
+                index,
+                support,
+                parameters.u,
+                parameters.v,
+                depth + 1,
+                geometry_budget,
+            )?
+            else {
+                return Ok(None);
+            };
+            let offset = contact.vector_from(center);
+            let Some(direction) = FiniteVector3::new(offset).and_then(FiniteVector3::unit_nonzero)
+            else {
+                return Ok(None);
+            };
+            contacts[side] = contact;
+            directions[side] = direction;
+            residuals[side] = radius - offset.norm();
+        }
+        let deviation = residuals[0].abs().max(residuals[1].abs());
+        if best.is_none_or(|(best_dev, ..)| deviation < best_dev) {
+            best = Some((deviation, center, directions));
+        }
+        if deviation <= tolerance {
+            return Ok(Some((center, directions)));
+        }
+        let plane_residual = -center.vector_from(seed).dot(tangent);
+        let Some(step) = NormalPair::from_contacts(center, contacts).and_then(|(normals, _)| {
+            normals.step(
+                tangent,
+                [residuals[0], residuals[1], plane_residual],
+                f64::EPSILON,
+            )
+        }) else {
+            return Ok(None);
+        };
+        for (size, direction) in step {
+            center = center.translated(direction, size);
+        }
+        if !center.is_finite() || Point3::distance(center, seed) > radius {
+            return Ok(None);
+        }
+    }
+    Ok(best.and_then(|(deviation, center, directions)| {
+        (deviation <= tolerance && Point3::distance(center, seed) <= radius)
+            .then_some((center, directions))
+    }))
+}
+
 fn section_contact_direction_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     query: &BallContactQuery<'_>,
@@ -2403,7 +2501,7 @@ fn section_contact_direction_with_index_and_budget(
     allow_offset_contact: bool,
     contact_seeds: &mut BlendContactSeedCache,
     geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<Option<(Vector3, bool)>, cadmpeg_core::decode::ResourceLimit> {
     let unit = |point: Point3| {
         FiniteVector3::new(point.vector_from(query.center)).and_then(FiniteVector3::unit_nonzero)
     };
@@ -2422,12 +2520,16 @@ fn section_contact_direction_with_index_and_budget(
     )?;
     if let Some(point) = spine_lane {
         if touches_ball(index, query.spine, (query.center, query.radius), point) {
-            return Ok(unit(point));
+            return Ok(unit(point).map(|direction| (direction, true)));
         }
     }
     let solved =
         solved_contact_direction_with_index_and_budget(index, query, depth, geometry_budget)?;
-    Ok(solved.or_else(|| spine_lane.and_then(unit)))
+    Ok(solved.map(|direction| (direction, true)).or_else(|| {
+        spine_lane
+            .and_then(unit)
+            .map(|direction| (direction, false))
+    }))
 }
 
 /// Whether `contact` lies one radius from the ball centre, within the tolerance
@@ -2949,15 +3051,10 @@ pub(crate) fn blend_support_parameter_from_source_pcurve(
     else {
         return Ok(None);
     };
-    let mut matches = 0;
-    for candidate in supports {
-        if parameterization_equivalent_surfaces_with_index(index, candidate, support)? {
-            matches += 1;
-        }
-    }
-    if matches != 1 {
+    let Some(_ordinal) = super::support_uv::unique_blend_support_ordinal(index, supports, support)?
+    else {
         return Ok(None);
-    }
+    };
     let Some(source_uv) = cadmpeg_ir::eval::finite_or_refusal(
         cadmpeg_ir::eval::decode::pcurve_uv(geometry_budget.ctx, source_pcurve, curve_parameter),
     )?
@@ -4159,24 +4256,7 @@ fn spine_contact_point_from_offset_side_with_index_and_budget(
                 if offset_error > contact_fit_tolerance {
                     continue;
                 }
-                let Some(radial) = FiniteVector3::new(Vector3::new(
-                    reproduced.x - center.x,
-                    reproduced.y - center.y,
-                    reproduced.z - center.z,
-                )) else {
-                    continue;
-                };
-                let radial_length = radial.norm();
-                if !radial_length.is_finite()
-                    || (radial_length - radius).abs() > contact_fit_tolerance
-                {
-                    continue;
-                }
-                let Some(radial) = radial.unit_nonzero() else {
-                    continue;
-                };
-                let angular_tolerance = contact_fit_tolerance / radius;
-                if radial.dot(tangent).abs() > angular_tolerance {
+                if !is_ball_contact(center, reproduced, tangent, radius, contact_fit_tolerance) {
                     continue;
                 }
                 candidates.push((reproduced, (*offset_surface, parameters)));
@@ -4196,6 +4276,38 @@ fn spine_contact_point_from_offset_side_with_index_and_budget(
         Some(Ok(*candidate))
     })()
     .transpose()
+}
+
+const EPS_BLEND_CONTACT_ANGLE_FLOOR: f64 = 1.0e-8;
+
+/// Whether `point` lies on the rolling ball of `radius` centered at `center`
+/// and perpendicular to `tangent` within `tolerance`.
+pub(super) fn is_ball_contact(
+    center: Point3,
+    point: Point3,
+    tangent: Vector3,
+    radius: f64,
+    tolerance: f64,
+) -> bool {
+    let Some(radial) = FiniteVector3::new(Vector3::new(
+        point.x - center.x,
+        point.y - center.y,
+        point.z - center.z,
+    )) else {
+        return false;
+    };
+    let radial_length = radial.norm();
+    if !radial_length.is_finite() || (radial_length - radius).abs() > tolerance {
+        return false;
+    }
+    let Some(radial) = radial.unit_nonzero() else {
+        return false;
+    };
+    let Some(tangent) = FiniteVector3::new(tangent).and_then(FiniteVector3::unit_nonzero) else {
+        return false;
+    };
+    let angular_tolerance = (tolerance / radius).max(EPS_BLEND_CONTACT_ANGLE_FLOOR);
+    radial.dot(tangent).abs() <= angular_tolerance
 }
 
 pub(super) fn spine_contact_pcurve_with_index<'a>(
@@ -5710,7 +5822,7 @@ pub fn state_blend_supports_in_rail_order(
 }
 
 /// Exchanges the supports of a blend of constant radius.
-fn swap_blend_supports(procedural: &mut ProceduralSurface) -> bool {
+pub(crate) fn swap_blend_supports(procedural: &mut ProceduralSurface) -> bool {
     let mut swapped = false;
     procedural.edit_definition(|definition| {
         let ProceduralSurfaceDefinition::Blend(payload) = definition else {

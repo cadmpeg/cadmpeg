@@ -665,26 +665,11 @@ fn decode_second_coordinate_lane(
     if matches!(head, 0x2c | 0x4c..=0x4d | 0x50 | 0x54) {
         return ieee7(data, offset, 0x3f);
     }
-    if matches!(head, 0x5c | 0x5e..=0xa3) {
-        return ieee7_dict(data, offset, 0x3f75 + u16::from(head));
-    }
-    if matches!(head, 0xa4..=0xa6) {
+    if head == 0xa4 {
         return ieee7_dict(data, offset, 0xbf2b + u16::from(head));
     }
-    if matches!(head, 0xa7..=0xb2) {
-        return ieee7_dict(data, offset, 0xbf2c + u16::from(head));
-    }
-    if matches!(head, 0xb3..=0xcf) {
-        return ieee7_dict(data, offset, 0xbf2d + u16::from(head));
-    }
-    if matches!(head, 0xd0..=0xdc) {
-        return ieee7_dict(data, offset, 0xbf2e + u16::from(head));
-    }
-    if head == 0xdd {
-        return ieee7_dict(data, offset, 0xbf2f + u16::from(head));
-    }
-    if matches!(head, 0xde..=0xdf) {
-        return ieee7_dict(data, offset, 0xbf32 + u16::from(head));
+    if matches!(head, 0x5c | 0x5e..=0xa3 | 0xa5..=0xdf) {
+        return ieee7_dict(data, offset, dict_head(head)?);
     }
     decode_in_surface_row_lane(data, offset, cache)
 }
@@ -764,7 +749,7 @@ pub(crate) fn decode_named_surface_radius(
         return ieee8(data, offset, 0x3f);
     }
     if matches!(head, 0x5b..=0xa3) {
-        return ieee7_dict(data, offset, 0x3f75 + u16::from(head));
+        return ieee7_dict(data, offset, positive_dict_head(head)?);
     }
     if head == 0xb7 {
         return decode_positive_dict(data, offset);
@@ -794,7 +779,7 @@ pub(crate) fn decode_named_positive_dict_scalar(
 ) -> Option<(f64, usize)> {
     let head = *data.get(offset)?;
     if matches!(head, 0x5b..=0xa3) {
-        return ieee7_dict(data, offset, 0x3f75 + u16::from(head));
+        return ieee7_dict(data, offset, positive_dict_head(head)?);
     }
     if matches!(head, 0x71 | 0x74 | 0x76 | 0x81 | 0x90 | 0x91 | 0xb7) {
         return decode_positive_dict(data, offset);

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `SurfaceRuled` operation scopes.
 
-use super::point_direction::{
-    point_direction_carrier_at, selector_identity, PointDirectionBoundary,
-};
+use super::point_direction::{indexed_single_input_carrier, selector_identity};
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{surface_ruled_controls as controls, surface_ruled_scope_header as header};
 use crate::metastream::IndexedRecordOffsets;
@@ -131,43 +129,27 @@ pub(super) fn direction(
     else {
         return Ok(None);
     };
-    let Some((guid, version)) = types.get(u64::from(carrier)) else {
-        return Ok(None);
-    };
-    if !DesignRuledSurfaceDirection::carrier_type_holds(guid, version) {
-        return Ok(None);
-    }
-    let mut frames = records.frames(carrier);
-    let (Some((start, end)), None) = (frames.next(), frames.next()) else {
-        return Ok(None);
-    };
-    let Some(decoded) = point_direction_carrier_at(
+    let Some((decoded, version, target)) = indexed_single_input_carrier(
         ctx,
         bytes,
-        start,
-        PointDirectionBoundary::Indexed(end),
+        records,
+        types,
         carrier,
-        version,
+        DesignRuledSurfaceDirection::carrier_type_holds,
     )?
     else {
         return Ok(None);
     };
-    let ([input], Some(vector)) = (decoded.inputs.as_slice(), decoded.direction) else {
+    let Some(vector) = decoded.direction else {
         return Ok(None);
     };
-    let selector = input
-        .value
-        .local()
-        .filter(|_| decoded.inputs_complete)
-        .and_then(|(target, _)| u32::try_from(target).ok())
-        .filter(|target| scope.names_record(*target));
-    Ok(
-        selector.map(|selector_record_index| DesignRuledSurfaceDirection {
+    Ok(scope
+        .names_record(target)
+        .then(|| DesignRuledSurfaceDirection {
             carrier_record_index: carrier,
-            selector_record_index,
+            selector_record_index: target,
             vector,
             frame: decoded.stream_frame(bytes, version, records, types),
-            selection: selector_identity(bytes, records, selector_record_index),
-        }),
-    )
+            selection: selector_identity(bytes, records, target),
+        }))
 }

@@ -125,22 +125,28 @@ fn an_extrusion_whose_directrix_point_overflows_reports_the_point_its_extrusion_
     }
 }
 
-pub(super) fn overflowing_placed_line() -> CurveGeometry {
+fn placed_curve(curve: SolvedCurveGeometry, rows: [[f64; 4]; 3]) -> CurveGeometry {
     CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
         PlacedCurve::try_new(
-            Box::new(SolvedCurveGeometry::Line(
-                LineCurve::try_new(Point3::new(f64::MAX, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0))
-                    .expect("line fixture"),
-            )),
-            Transform::affine([
-                [1.0, 0.0, 0.0, f64::MAX],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-            ])
-            .expect("affine transform"),
+            Box::new(curve),
+            Transform::affine(rows).expect("affine transform"),
         )
         .expect("placed curve fixture"),
     ))
+}
+
+pub(super) fn overflowing_placed_line() -> CurveGeometry {
+    placed_curve(
+        SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(f64::MAX, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0))
+                .expect("line fixture"),
+        ),
+        [
+            [1.0, 0.0, 0.0, f64::MAX],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ],
+    )
 }
 
 #[test]
@@ -304,13 +310,12 @@ fn large_helix(apex_factor: f64) -> ProceduralCurveDefinition {
     ProceduralCurveDefinition::Helix(
         HelixCurveConstruction::try_new(
             [0.0, 1.0],
-            HelixFrame {
-                center: Point3::new(0.0, 0.0, 0.0),
-                major: Vector3::new(0.9 * f64::MAX, 0.0, 0.0),
-                minor: Vector3::new(0.0, 0.9 * f64::MAX, 0.0),
-                pitch: Vector3::new(0.0, 0.0, 1.0),
-                axis: Vector3::new(0.0, 0.0, 1.0),
-            },
+            crate::test_support::z_helix_frame(
+                Point3::new(0.0, 0.0, 0.0),
+                0.9 * f64::MAX,
+                1.0,
+                1.0,
+            ),
             apex_factor,
             None,
         )
@@ -539,28 +544,24 @@ fn an_offset_pcurve_over_an_offset_basis_has_no_tangent() {
 
 #[test]
 fn an_extrusion_whose_directrix_tangent_overflows_has_its_finite_point_on_every_route() {
-    let directrix = CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
-        PlacedCurve::try_new(
-            Box::new(SolvedCurveGeometry::Line(
-                LineCurve::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(
-                        std::f64::consts::FRAC_1_SQRT_2,
-                        std::f64::consts::FRAC_1_SQRT_2,
-                        0.0,
-                    ),
-                )
-                .expect("line fixture"),
-            )),
-            Transform::affine([
-                [f64::MAX, f64::MAX, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-            ])
-            .expect("affine transform"),
-        )
-        .expect("placed curve fixture"),
-    ));
+    let directrix = placed_curve(
+        SolvedCurveGeometry::Line(
+            LineCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(
+                    std::f64::consts::FRAC_1_SQRT_2,
+                    std::f64::consts::FRAC_1_SQRT_2,
+                    0.0,
+                ),
+            )
+            .expect("line fixture"),
+        ),
+        [
+            [f64::MAX, f64::MAX, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ],
+    );
     assert!(crate::eval::decode::curve_tangent(
         crate::eval::admission::EvaluationAdmission::Standard,
         &directrix,
@@ -585,26 +586,22 @@ fn an_extrusion_whose_directrix_tangent_overflows_has_its_finite_point_on_every_
 }
 
 fn overflowing_acceleration_circle() -> CurveGeometry {
-    CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
-        PlacedCurve::try_new(
-            Box::new(SolvedCurveGeometry::Circle(
-                crate::geometry::analytic::CircleCurve::try_new(
-                    Point3::new(-2.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    2.0,
-                )
-                .expect("circle fixture"),
-            )),
-            Transform::affine([
-                [f64::MAX, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-            ])
-            .expect("affine transform"),
-        )
-        .expect("placed curve fixture"),
-    ))
+    placed_curve(
+        SolvedCurveGeometry::Circle(
+            crate::geometry::analytic::CircleCurve::try_new(
+                Point3::new(-2.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                2.0,
+            )
+            .expect("circle fixture"),
+        ),
+        [
+            [f64::MAX, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ],
+    )
 }
 
 fn line(origin: Point3, direction: Vector3) -> CurveGeometry {

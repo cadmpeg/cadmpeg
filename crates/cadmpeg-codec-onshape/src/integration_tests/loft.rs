@@ -273,3 +273,71 @@ fn loft_sketch_curve_guide_projects_to_loft_guide() {
     assert_eq!(loft["kind"], "loft", "{:?}", result.report().losses);
     assert_eq!(loft["value"]["guides"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn unreadable_middle_loft_section_keeps_its_place_as_unread() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::swept::SectionForm;
+    use cadmpeg_ir::design::selection::Picks;
+    let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+        if !path.ends_with("/features.json") {
+            return;
+        }
+        let base = value["features"][0].clone();
+        let mut features = Vec::new();
+        for name in ["section-0", "section-2"] {
+            let mut sketch = base.clone();
+            sketch["featureId"] = json!(name);
+            features.push(sketch);
+        }
+        let item = |name: &str| {
+            json!({"parameters":[{"parameterId":"sheetProfileEntities",
+                "queries":[{"btType":"BTMIndividualSketchRegionQuery-140","featureId":name}]}]})
+        };
+        features.push(json!({
+            "featureId":"sections",
+            "featureType":"loft",
+            "parameters":[
+                {"parameterId":"bodyType","value":"SOLID"},
+                {"parameterId":"operationType","value":"NEW"},
+                {"parameterId":"sheetProfilesArray","items":[
+                    item("section-0"),
+                    item("missing-section"),
+                    item("section-2")
+                ]}
+            ]
+        }));
+        value["rollbackIndex"] = json!(features.len());
+        value["features"] = json!(features);
+    });
+    let result = review::decode(&bytes);
+    let loft = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Loft(loft) => Some(loft),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("expected loft, got {:?}", result.report().losses));
+    assert_eq!(loft.sections.len(), 3);
+    assert!(matches!(
+        &loft.sections[0].form,
+        SectionForm::Profile(selection) if matches!(selection.picks, Picks::Named(_))
+    ));
+    assert!(matches!(
+        &loft.sections[1].form,
+        SectionForm::Profile(selection) if matches!(selection.picks, Picks::Unread)
+    ));
+    assert!(matches!(
+        &loft.sections[2].form,
+        SectionForm::Profile(selection) if matches!(selection.picks, Picks::Named(_))
+    ));
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("sheetProfilesArray[1]")));
+    review::validate(result);
+}
