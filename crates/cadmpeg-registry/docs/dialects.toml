@@ -3379,3 +3379,56 @@ title = "Unrecognized KOMPAS-3D input"
 unknown_kind = "detect-unreachable"
 discriminants = { container = "unmatched" }
 witness = "code:crates/cadmpeg-codec-kompas/src/container.rs"
+
+
+# --------------------------------------------------------------------------
+# C3D Labs Geometric Kernel (.c3d)
+# --------------------------------------------------------------------------
+# C3D Labs (ASCON / KOMPAS-3D) geometric modeling kernel standalone `.c3d`
+# model streams (`MbModel`) across three canonical container forms:
+#   - Binary (`c3d:binary`): versioned binary header (`C3D\0` / `C3DB` +
+#     endianness/encoding flags + kernel version) or labeled binary header
+#     (`c3d:binary`, `#C3D-V<M>.<m> binary`, `C3D V<M>.<m> binary`, or
+#     `MbModel C3D binary`).
+#   - ASCII (`c3d:ascii`): structured ASCII stream header (`c3d:ascii`,
+#     `#C3D-V<M>.<m> ascii`, `C3D V<M>.<m> ascii`, or `VersionedBinary`
+#     envelope with ASCII mode `0x02`).
+#   - ZIP-wrapped (`c3d:zip`): ZIP archive wrapping a verified canonical
+#     `.c3d` binary or ASCII model stream member.
+#   - Residual refusal (`c3d:unknown`): recognized C3D framing prefix with
+#     unrecognized encoding mode, reserved flag bits, or truncated header;
+#     detection returns `Confidence::No` and forced decode refuses with
+#     `UnsupportedDialect`.
+[format.c3d]
+complete = false
+aliases = ["c3dlabs"]
+
+[[dialect]]
+id = "c3d:binary"
+title = "C3D Labs Geometric Kernel binary model stream (.c3d)"
+discriminants = { container = "stream", header = "C3D\\0 / C3DB versioned binary header (mode 0x01) or labeled binary stream header" }
+witness = "spec:docs/formats/c3d.md"
+
+[[dialect]]
+id = "c3d:ascii"
+title = "C3D Labs Geometric Kernel ASCII model stream (.c3d)"
+discriminants = { container = "stream", header = "c3d:ascii / #C3D-V<M>.<m> ascii / C3D V<M>.<m> ascii header or versioned binary mode 0x02" }
+witness = "spec:docs/formats/c3d.md"
+
+[[dialect]]
+id = "c3d:zip"
+title = "ZIP-wrapped C3D Labs Geometric Kernel model container (.c3d)"
+discriminants = { container = "zip", member = "verified canonical .c3d kernel stream member without foreign CAD ZIP markers" }
+witness = "spec:docs/formats/c3d.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Inputs carrying a recognized C3D header prefix
+# (`C3D\0`, `C3DB`, `c3d:`, `#C3D-`, or a ZIP wrapping one) with an
+# unsupported encoding mode, non-zero reserved flag bits, or truncated
+# header fail detection (`Confidence::No`) and are refused by decode with
+# `CodecError::UnsupportedDialect`.
+id = "c3d:unknown"
+title = "Unsupported or noncanonical C3D Labs stream framing"
+unknown_kind = "refused-residual"
+discriminants = { container = "noncanonical", header = "C3D prefix with unsupported encoding mode, reserved flags, or truncated header" }
+witness = "code:crates/cadmpeg-codec-c3d/src/header.rs"
