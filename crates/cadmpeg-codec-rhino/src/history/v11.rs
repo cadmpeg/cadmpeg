@@ -628,7 +628,14 @@ impl Values<'_, '_, '_, '_> {
                 .map_err(GeometryError::Codec)?;
             return Ok(surface_stated(value.support_class, &value.surface));
         }
-        let decoded = crate::curves::decode(ctx, data, value.class_id, range, scale, archive)?;
+        let decoded = crate::curves::decode(
+            ctx,
+            data,
+            value.class_id,
+            range,
+            crate::curves::CurveSpace::Model(scale),
+            archive,
+        )?;
         let options = &mut self.options;
         match decoded {
             DecodedGeometry::Point { position, .. } => options
