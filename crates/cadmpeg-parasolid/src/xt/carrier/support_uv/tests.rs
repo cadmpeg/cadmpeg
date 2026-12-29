@@ -1475,3 +1475,36 @@ mod completed_departure;
 mod equivalence;
 mod lane_work;
 mod ordered_attempts;
+
+#[test]
+fn a_stray_angle_of_a_solved_lane_comes_back_to_the_same_point() {
+    use std::f64::consts::TAU;
+
+    let far = 1e12_f64;
+    let mut lane = [Point2::new(far, 4.5), Point2::new(far + 0.25, 4.75)];
+    assert!(super::return_stray_samples([Some(TAU), None], &mut lane));
+    for (sample, angle) in lane.iter().zip([far, far + 0.25]) {
+        assert!(sample.u.abs() <= std::f64::consts::PI);
+        assert!((sample.u.sin() - angle.sin()).abs() < 1e-12);
+        assert!((sample.u.cos() - angle.cos()).abs() < 1e-12);
+    }
+    assert_eq!([lane[0].v, lane[1].v], [4.5, 4.75]);
+
+    let mut lane = [Point2::new(0.5, 3.0 * 4096.0 + 1.0)];
+    assert!(super::return_stray_samples([None, Some(3.0)], &mut lane));
+    assert_eq!(lane, [Point2::new(0.5, 1.0)]);
+}
+
+#[test]
+fn a_lane_within_the_period_limit_keeps_its_turns() {
+    use std::f64::consts::TAU;
+
+    let stated = [
+        Point2::new(3.0 * TAU, -7.0),
+        Point2::new(1000.0 * TAU, 1e12),
+        Point2::new(f64::NEG_INFINITY, 0.0),
+    ];
+    let mut lane = stated;
+    assert!(!super::return_stray_samples([Some(TAU), None], &mut lane));
+    assert_eq!(lane, stated);
+}
