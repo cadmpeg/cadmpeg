@@ -7,7 +7,7 @@
 pub(crate) struct ProfileNotes(u32);
 
 impl ProfileNotes {
-    pub(crate) const COUNT: usize = 24;
+    pub(crate) const COUNT: usize = 25;
 
     pub(crate) const NONE: Self = Self(0);
     pub(crate) const ARRANGEMENT_SKIPPED: Self = Self(1);
@@ -34,6 +34,7 @@ impl ProfileNotes {
     pub(crate) const COINCIDENT: Self = Self(1 << 21);
     pub(crate) const COINCIDENT_CIRCLE_PIECE: Self = Self(1 << 22);
     pub(crate) const HALF_LINE_SPAN: Self = Self(1 << 23);
+    pub(crate) const CUT_FACE_UNREAD: Self = Self(1 << 24);
 
     /// The work that a selection left out at a resource limit.
     pub(crate) const SKIPS: Self = Self(
