@@ -50,6 +50,20 @@ pub(super) fn canonical(
     scale(exchange, unit, &mut BTreeSet::new(), ctx)
 }
 
+/// The factor and real-valued `[length, mass, angle, time]` exponents of a
+/// derived unit.
+pub(super) struct RealScale {
+    pub(super) factor: f64,
+    pub(super) exponents: [f64; 4],
+}
+
+/// The outcome of resolving a `DERIVED_UNIT`'s elements.
+enum DerivedScale {
+    None,
+    Resolved(RealScale),
+    Unreadable(String),
+}
+
 /// The scale and real-valued `[length, mass, angle, time]` exponents of a
 /// `DERIVED_UNIT` (or unit with derived elements), allowing fractional element
 /// exponents.
@@ -57,7 +71,7 @@ pub(super) fn derived_unit_scale(
     exchange: &Exchange,
     unit: u64,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<(f64, [f64; 4])>, CodecError> {
+) -> Result<Option<RealScale>, CodecError> {
     let Some(record) = exchange.records().get(unit) else {
         return Ok(None);
     };
@@ -65,8 +79,10 @@ pub(super) fn derived_unit_scale(
         return Ok(None);
     };
     let mut active = BTreeSet::from([unit]);
-    let result = derived_scale(exchange, elements, &mut active, ctx)?;
-    Ok(result.and_then(Result::ok))
+    Ok(match derived_scale(exchange, elements, &mut active, ctx)? {
+        DerivedScale::Resolved(resolved) => Some(resolved),
+        DerivedScale::None | DerivedScale::Unreadable(_) => None,
+    })
 }
 
 fn scale(
@@ -96,9 +112,23 @@ fn scale(
             Err(name) => return Ok(Err(name)),
         }
     } else if let Some(elements) = derived_elements(record) {
-        match derived_scale_integer(exchange, elements, active, ctx)? {
-            Some(Err(name)) => return Ok(Err(name)),
-            derived => derived.and_then(Result::ok),
+        match derived_scale(exchange, elements, active, ctx)? {
+            DerivedScale::Unreadable(name) => return Ok(Err(name)),
+            DerivedScale::None => None,
+            DerivedScale::Resolved(RealScale { factor, exponents }) => {
+                let [length, mass, angle, time] = exponents;
+                match (
+                    exact_i8(length),
+                    exact_i8(mass),
+                    exact_i8(angle),
+                    exact_i8(time),
+                ) {
+                    (Some(l), Some(m), Some(a), Some(t)) => {
+                        Some((factor, Quantity::of(l, m, a, t)))
+                    }
+                    _ => None,
+                }
+            }
         }
     } else {
         record.partial("RATIO_UNIT").map(|_| (1.0, Quantity::REAL))
@@ -134,59 +164,34 @@ fn si_scale(unit: &PartialRecord) -> Option<Scale> {
     Some((prefix * factor, quantity))
 }
 
-fn derived_scale_integer(
-    exchange: &Exchange,
-    elements: &[Value],
-    active: &mut BTreeSet<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Result<Scale, String>>, CodecError> {
-    let Some(result) = derived_scale(exchange, elements, active, ctx)? else {
-        return Ok(None);
-    };
-    let (factor, [length, mass, angle, time]) = match result {
-        Ok(value) => value,
-        Err(name) => return Ok(Some(Err(name))),
-    };
-    let (Some(l), Some(m), Some(a), Some(t)) = (
-        exact_i8(length),
-        exact_i8(mass),
-        exact_i8(angle),
-        exact_i8(time),
-    ) else {
-        return Ok(None);
-    };
-    Ok(Some(Ok((factor, Quantity::of(l, m, a, t)))))
-}
-
 /// The scale and real-valued `[length, mass, angle, time]` dimension of the
-/// product of `elements`, the name of a unit in it that has none, or `None`
-/// where an element states no unit with a finite numeric exponent.
+/// product of `elements`.
 fn derived_scale(
     exchange: &Exchange,
     elements: &[Value],
     active: &mut BTreeSet<u64>,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<Result<(f64, [f64; 4]), String>>, CodecError> {
+) -> Result<DerivedScale, CodecError> {
     let (mut over, mut under) = (1.0, 1.0);
-    let mut product = [0.0f64; 4];
+    let mut exponents = [0.0f64; 4];
     ctx.charge_entities(
         cadmpeg_core::decode::u64_from_index(elements.len()),
         "STEP derived unit elements",
     )?;
     for element in elements {
         let Some((base, exponent)) = derived_element(exchange, element) else {
-            return Ok(None);
+            return Ok(DerivedScale::None);
         };
         let (factor, quantity) = match scale(exchange, base, active, ctx)? {
             Ok(scale) => scale,
-            Err(name) => return Ok(Some(Err(name))),
+            Err(name) => return Ok(DerivedScale::Unreadable(name)),
         };
         match exact_i8(exponent) {
             Some(power) if power < 0 => under *= factor.powi(-i32::from(power)),
             Some(power) => over *= factor.powi(i32::from(power)),
             None => over *= factor.powf(exponent),
         }
-        for (slot, q) in product.iter_mut().zip([
+        for (slot, q) in exponents.iter_mut().zip([
             quantity.length,
             quantity.mass,
             quantity.angle,
@@ -196,7 +201,11 @@ fn derived_scale(
         }
     }
     let factor = over / under;
-    Ok((factor.is_finite() && factor > 0.0).then_some(Ok((factor, product))))
+    Ok(if factor.is_finite() && factor > 0.0 {
+        DerivedScale::Resolved(RealScale { factor, exponents })
+    } else {
+        DerivedScale::None
+    })
 }
 
 fn exact_i8(value: f64) -> Option<i8> {

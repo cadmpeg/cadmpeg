@@ -668,8 +668,8 @@ fn measure_scale(
     ];
     let resolved = match measure_unit(record) {
         Some(unit) => super::measures::derived_unit_scale(exchange, unit, ctx)?
-            .filter(|&(_, dimension)| dimension == want)
-            .map(|(scale, _)| scale),
+            .filter(|resolved| resolved.exponents == want)
+            .map(|resolved| resolved.factor),
         None => None,
     };
     match resolved {
