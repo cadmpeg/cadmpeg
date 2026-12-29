@@ -195,7 +195,7 @@ fn conic_members(
 
 fn conic_stream_with_tail(version: u32, tail: &[u8]) -> (Vec<u8>, crate::metastream::MetaStream) {
     use crate::design::test_support::{design_type, primary_record};
-    use crate::test_support::lp_ascii;
+    use cadmpeg_test_support::bytes::push_lp;
 
     let mut bytes = curve_record_head("256", 9, 9);
     bytes.extend_from_slice(&conic_payload(0.6, 2, [1.0, 1.5, 1.0], 4.5)[133..]);
@@ -206,7 +206,7 @@ fn conic_stream_with_tail(version: u32, tail: &[u8]) -> (Vec<u8>, crate::metastr
     }
     bytes.push(0);
     let nested_at = bytes.len();
-    lp_ascii(&mut bytes, "257");
+    push_lp(&mut bytes, "257");
     bytes.extend_from_slice(&9u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 8]);
     bytes.extend_from_slice(tail);

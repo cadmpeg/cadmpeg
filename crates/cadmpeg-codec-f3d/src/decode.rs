@@ -4887,22 +4887,6 @@ pub(crate) fn preserve_source_image_with_ctx(
     )
 }
 
-pub(crate) fn document_local_sha256(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-) -> Result<String, CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    ctx.with_arena(&arena, |ctx| {
-        cadmpeg_ir::document_digest::document_local_sha256(
-            ctx,
-            ir,
-            ir.source.as_ref(),
-            "f3d",
-            cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID,
-        )
-    })
-}
-
 fn stream_name(entry_name: &str) -> cadmpeg_ir::StreamName {
     cadmpeg_ir::stream_name!("f3d:")
         .with_suffix(cadmpeg_f3d_native::ids::identity_key_component(entry_name))

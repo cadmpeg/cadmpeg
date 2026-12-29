@@ -6,9 +6,9 @@ use std::fs;
 use cadmpeg_fuzz::seed_paths::seed_dir;
 use cadmpeg_fuzz::seeds::f3d::{
     bare_zip_with_txt, corrupt_zip_magic, empty_zip, f3d_with_smbh, push_tagged_f64,
-    push_u8_string, smbh_header_prefix, synthetic_f3d, synthetic_mixed_smbh, synthetic_smbh, t_end,
-    t_ident, t_long, t_pos, t_ref, t_subident, t_vec, truncated_smbh, SEED_ANGULAR_TOLERANCE,
-    SEED_LINEAR_TOLERANCE,
+    push_u8_string, smbh_header_prefix, synthetic_f3d, synthetic_geometry_smbh,
+    synthetic_mixed_smbh, synthetic_smbh, t_end, t_ident, t_long, t_pos, t_ref, t_subident, t_vec,
+    truncated_smbh, SEED_ANGULAR_TOLERANCE, SEED_LINEAR_TOLERANCE,
 };
 
 type SeedError = Box<dyn std::error::Error>;
@@ -75,139 +75,6 @@ fn synthetic_binary_file4() -> std::io::Result<Vec<u8>> {
     b.extend_from_slice(b"delta_state");
     b.extend_from_slice(&[0u8; 16]);
     Ok(b)
-}
-
-fn synthetic_geometry_smbh() -> std::io::Result<Vec<u8>> {
-    let mut r = Vec::new();
-
-    t_ident(&mut r, "asmheader")?;
-    push_u8_string(&mut r, "231.6.3.65535")?;
-    t_end(&mut r);
-
-    t_ident(&mut r, "body")?;
-    t_ref(&mut r, -1);
-    t_long(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 2);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_end(&mut r);
-
-    t_ident(&mut r, "region")?;
-    t_ref(&mut r, -1);
-    t_long(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 3);
-    t_ref(&mut r, 1);
-    t_end(&mut r);
-
-    t_ident(&mut r, "shell")?;
-    t_ref(&mut r, -1);
-    t_long(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 4);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 2);
-    t_end(&mut r);
-
-    t_ident(&mut r, "face")?;
-    t_ref(&mut r, -1);
-    t_long(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 5);
-    t_ref(&mut r, 3);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 6);
-    r.push(0x0b);
-    r.push(0x0b);
-    t_end(&mut r);
-
-    t_ident(&mut r, "loop")?;
-    t_ref(&mut r, -1);
-    t_long(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 7);
-    t_ref(&mut r, 4);
-    t_end(&mut r);
-
-    t_subident(&mut r, "plane")?;
-    t_ident(&mut r, "surface")?;
-    t_ref(&mut r, -1);
-    t_long(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_pos(&mut r, [0.0, 0.0, 0.0]);
-    t_vec(&mut r, [0.0, 0.0, 1.0]);
-    t_pos(&mut r, [1.0, 0.0, 0.0]);
-    r.push(0x0b);
-    t_end(&mut r);
-
-    let coedges = [(7i64, 8, 9, 10), (8, 9, 7, 11), (9, 7, 8, 12)];
-    for (_id, next, prev, edge) in coedges {
-        t_ident(&mut r, "coedge")?;
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, next);
-        t_ref(&mut r, prev);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, edge);
-        r.push(0x0b);
-        t_ref(&mut r, 5);
-        t_long(&mut r, 0);
-        t_ref(&mut r, -1);
-        t_end(&mut r);
-    }
-
-    let edges = [(10i64, 13, 14), (11, 14, 15), (12, 15, 13)];
-    for (_id, start, end) in edges {
-        t_ident(&mut r, "edge")?;
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, start);
-        push_tagged_f64(&mut r, 0.0);
-        t_ref(&mut r, end);
-        push_tagged_f64(&mut r, 1.0);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        r.push(0x0b);
-        push_u8_string(&mut r, "unknown")?;
-        t_end(&mut r);
-    }
-
-    let verts = [(13i64, 10, 16), (14, 11, 17), (15, 12, 18)];
-    for (_id, edge, point) in verts {
-        t_ident(&mut r, "vertex")?;
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, edge);
-        t_long(&mut r, 0);
-        t_ref(&mut r, point);
-        t_end(&mut r);
-    }
-
-    let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-    for p in points {
-        t_ident(&mut r, "point")?;
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_pos(&mut r, p);
-        t_long(&mut r, 1);
-        t_end(&mut r);
-    }
-
-    t_ident(&mut r, "delta_state")?;
-
-    let mut out = smbh_header_prefix()?;
-    out.extend_from_slice(&r);
-    Ok(out)
 }
 
 fn synthetic_geometry_with_pcurve_smbh() -> Result<Vec<u8>, SeedError> {
