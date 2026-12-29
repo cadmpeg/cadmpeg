@@ -2042,7 +2042,12 @@ Each pair associates parameters on two representations of the same
 model-space curve. The entries are parameter values, not Cartesian poles.
 An extrusion uses the first representation lifted through its support over
 the active reference interval. The map alone does not establish a unique
-intersection of the two support surfaces.
+intersection of the two support surfaces. Where every stored pair matches
+within `max(1e-9, 4·ε·max(|a|, |b|))`, the map acts as the identity across
+its stored parameter interval. Where at least three stored pairs share one
+constant offset `b − a` within `64·ε·max(1, |stored parameters|)` and the
+stored fit tolerance satisfies the same bound, the map translates
+parameters within its stored interval by that offset.
 
 For `b5 03 0f`, the 113-byte payload is `80 center:3f64le direction_x:3f64le direction_y:3f64le radius:f64le parameter_range:2f64le one:f64le chart_origin:f64le`. The directions are orthogonal unit vectors, the radius is positive, and `one=1`. Dividing the active parameter interval and `chart_origin` by the radius produces a strictly increasing angular interval inside a centered full-turn domain beginning at `chart_origin/radius`; the active interval spans at most `2π`. The arc-length chart is `P(U)=center+radius·(cos(U/radius)·direction_x+sin(U/radius)·direction_y)`.
 

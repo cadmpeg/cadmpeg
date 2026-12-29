@@ -1616,6 +1616,125 @@ source = "spec"
 anchor = "terminal_state u8"
 
 [[record]]
+name = "ufrx_model_state_suffix_head"
+kind = "byte"
+section = "8"
+anchor = "The suffix starts with a 10-byte head"
+size = 10
+
+[[record.field]]
+name = "bytes"
+offset = 0
+type = "bytes[10]"
+source = "spec"
+anchor = "10-byte head"
+
+[[record]]
+name = "ufrx_model_state_suffix_tail"
+kind = "byte"
+section = "8"
+anchor = "ends with a 67-byte tail"
+size = 67
+
+[[record.field]]
+name = "bytes"
+offset = 0
+type = "bytes[67]"
+source = "spec"
+anchor = "67-byte tail"
+
+[[record]]
+name = "ufrx_occurrence_pattern_table"
+kind = "byte"
+section = "8"
+anchor = "The occurrence-pattern table starts with"
+size = 4
+
+[[record.field]]
+name = "pattern_count"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "pattern_count u32"
+
+[[record]]
+name = "ufrx_occurrence_pattern"
+kind = "byte"
+section = "8"
+anchor = "Each pattern starts with"
+size = 16
+
+[[record.field]]
+name = "pattern_number"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "pattern_number u32"
+
+[[record.field]]
+name = "extents"
+offset = 4
+type = "u32[2]"
+source = "spec"
+anchor = "extents u32[2]"
+
+[[record.field]]
+name = "source_count"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "source_count u32"
+
+[[record]]
+name = "ufrx_occurrence_pattern_source"
+kind = "byte"
+section = "8"
+anchor = "Each source starts with"
+size = 8
+
+[[record.field]]
+name = "source_occurrence_id"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "source_occurrence_id u32"
+
+[[record.field]]
+name = "copy_count"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "copy_count u32"
+
+[[record]]
+name = "ufrx_occurrence_pattern_copy"
+kind = "byte"
+section = "8"
+anchor = "Each copy is"
+size = 16
+
+[[record.field]]
+name = "state"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "state u32"
+
+[[record.field]]
+name = "position"
+offset = 4
+type = "u32[2]"
+source = "spec"
+anchor = "position u32[2]"
+
+[[record.field]]
+name = "copy_occurrence_id"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "copy_occurrence_id u32"
+
+[[record]]
 name = "ufrx_occurrence_prefix"
 kind = "byte"
 section = "8"

@@ -6,10 +6,10 @@ use crate::nurbs::core::{
     owned_surface_cache_resolving_refs, solved_surface_block, surface_block,
 };
 use crate::nurbs::proc_curve::{
-    bounded_base_nurbs, cache_chart, embedded_support, embedded_surface,
-    nurbs_curve_parameter_domain, optional_embedded_surface_with_bounds, par_int_cur_isoline,
-    take_base_curve, take_bounded_base_curve, take_bounded_support, take_support_pcurve, BaseCurve,
-    EmbeddedSupport, StoredSupport,
+    cache_chart, embedded_support, embedded_surface, nurbs_curve_parameter_domain,
+    optional_embedded_surface_with_bounds, par_int_cur_isoline, take_base_curve,
+    take_bounded_base_curve, take_bounded_support, take_support_pcurve, BaseCurve, EmbeddedSupport,
+    StoredSupport,
 };
 use crate::nurbs::proc_surface::{
     g2_side, nullable_embedded_pcurve, revision_surface_tail, DecodedProceduralSurface,
@@ -1017,9 +1017,21 @@ fn vertex_blend_boundary(
         Some(_) => cur.take_vector3(),
         None => cur.take_position(),
     };
-    let take_curve = |cur: &mut Cur<'_>| {
+    let take_curve = |cur: &mut Cur<'_>, fallback_range: Option<[f64; 2]>| {
         let (curve, endpoints) = match revision_table {
-            Some(table) => bounded_base_nurbs(cur, table)?,
+            Some(table) => {
+                let (base, bounds) = crate::nurbs::proc_curve::take_bounded_base_curve(cur)?;
+                let curve = match (base, bounds, fallback_range) {
+                    (BaseCurve::Line(line), [None, None], Some([low, high]))
+                        if low.is_finite() && high.is_finite() && low != high =>
+                    {
+                        let [a, b] = if low < high { [low, high] } else { [high, low] };
+                        line.over([a, b])?
+                    }
+                    (base, bounds, _) => base.nurbs(bounds, table)?,
+                };
+                (curve, bounds)
+            }
             None => (cur.take_curve_block()?, [None; 2]),
         };
         let curve = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
@@ -1036,9 +1048,13 @@ fn vertex_blend_boundary(
     let fullness = cur.take_f64()?;
     let geometry = match kind {
         "circle" => {
-            let (curve, curve_endpoints) = take_curve(cur)?;
+            let (curve, curve_endpoints) = take_curve(cur, None)?;
             let form = cur.take_enum()?;
-            let twists = vertex_blend_twists(form, || take_triple(cur))?;
+            let twists = vertex_blend_twists(form, || match (revision_table, form) {
+                (Some(_), 3) => cur.take_vector3(),
+                (Some(_), 1) => cur.take_position().or_else(|| cur.take_vector3()),
+                _ => take_triple(cur),
+            })?;
             EmbeddedVertexBlendBoundaryGeometry::Circle {
                 curve,
                 curve_endpoints,
@@ -1076,12 +1092,22 @@ fn vertex_blend_boundary(
         "plane" => {
             let normal = Vector3::from(cur.take_vector3()?);
             let parameters = [cur.take_f64()?, cur.take_f64()?];
-            let (curve, curve_endpoints) = take_curve(cur)?;
+            let (curve, curve_endpoints) = take_curve(cur, Some(parameters))?;
             EmbeddedVertexBlendBoundaryGeometry::Plane {
                 normal,
                 parameters,
                 curve,
                 curve_endpoints,
+            }
+        }
+        "exact" => {
+            let (curve, curve_endpoints) = take_curve(cur, None)?;
+            let (offset_curve, offset_curve_endpoints) = take_curve(cur, None)?;
+            EmbeddedVertexBlendBoundaryGeometry::Exact {
+                curve,
+                curve_endpoints,
+                offset_curve,
+                offset_curve_endpoints,
             }
         }
         _ => return None,
