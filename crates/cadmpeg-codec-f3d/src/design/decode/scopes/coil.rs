@@ -343,20 +343,14 @@ fn exact_coil_modern_placement_matrix_frame(
             start + coil_modern_matrix::IDENTITY_LANE + 8
                 ..start + coil_modern_matrix::SUCCESSOR_REFERENCE,
         ) == Some(&[0; 3][..])
-        && marked_record_reference(bytes, start + coil_modern_matrix::SUCCESSOR_REFERENCE)
-            == transform_record_index.checked_add(2)
-        && bytes.get(
-            start + coil_modern_matrix::SUCCESSOR_REFERENCE + 11
-                ..start + coil_modern_matrix::PREDECESSOR_REFERENCE,
-        ) == Some(&[0; 2][..])
-        && marked_record_reference(bytes, start + coil_modern_matrix::PREDECESSOR_REFERENCE)
-            == transform_record_index.checked_add(1)
-        && bytes.get(
-            start + coil_modern_matrix::PREDECESSOR_REFERENCE + 11
-                ..start + coil_modern_matrix::OWNER_REFERENCE,
-        ) == Some(&[0; 1][..])
-        && marked_record_reference(bytes, start + coil_modern_matrix::OWNER_REFERENCE)
-            == Some(scope_record_index)
+        && crate::design::decode::operands::tail_marker::exact_selection_close(
+            bytes,
+            start + coil_modern_matrix::SUCCESSOR_REFERENCE,
+            transform_record_index,
+            scope_record_index,
+            Some(start + coil_modern_matrix::OWNER_REFERENCE + 11),
+        )
+        .is_some_and(|close| close.separator == [0, 0])
 }
 
 fn exact_coil_legacy_identity_frame(
