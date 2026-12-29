@@ -5,7 +5,7 @@
 //! measures, and the presentation that depicts it. Every other object is one
 //! presentation.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::{DecodeContext, View};
