@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::body_count::{BodyEffect, EmptyBefore};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -537,7 +538,11 @@ impl Statements<'_, '_, '_> {
             .map(|entity_id| member_feature_id(graph_offset, entity_id))
             .transpose()?;
         let mut in_work = None;
-        let mut first = set.opens_empty;
+        let mut state = if set.opens_empty {
+            EmptyBefore::Empty
+        } else {
+            EmptyBefore::NonEmpty
+        };
         for item in &set.members {
             let feature = member_feature_id(graph_offset, item.entity_id())?;
             for sketch in nested.before.get(&feature).into_iter().flatten() {
@@ -545,7 +550,7 @@ impl Statements<'_, '_, '_> {
                     let place = Place::Body {
                         container: &id,
                         before: &members,
-                        first,
+                        first: state == EmptyBefore::Empty,
                     };
                     let member = self.record(record, place)?;
                     members.push(member);
@@ -566,10 +571,17 @@ impl Statements<'_, '_, '_> {
                 let place = Place::Body {
                     container: &id,
                     before: &members,
-                    first,
+                    first: state == EmptyBefore::Empty,
                 };
                 let member = self.item(graph_offset, item, place)?;
-                first &= item.leaves_solid() || self.is_suppressed(item.object_record());
+                let effect = if self.is_suppressed(item.object_record()) || item.leaves_solid() {
+                    BodyEffect::None
+                } else if matches!(item, Item::Unread { .. }) {
+                    BodyEffect::Unknown
+                } else {
+                    BodyEffect::InPlace
+                };
+                state = state.after(effect);
                 members.push(member);
             }
             if current.as_ref() == Some(&feature)

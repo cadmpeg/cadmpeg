@@ -996,8 +996,11 @@ pub(in super::super) fn feature_allows_additive_linear_extrusion_with(
 }
 
 pub(in super::super) fn preceding_features_establish_body(features: &[FeatureRecord]) -> bool {
-    features.iter().any(|feature| {
-        !feature.outputs.is_empty()
+    use cadmpeg_core::body_count::{BodyEffect, EmptyBefore};
+
+    let mut state = EmptyBefore::Empty;
+    for feature in features {
+        let effect = if !feature.outputs.is_empty()
             || matches!(
                 feature.operation,
                 Operation::Extrude(Extrude {
@@ -1007,8 +1010,17 @@ pub(in super::super) fn preceding_features_establish_body(features: &[FeatureRec
                     effect: Effect::NewBody,
                     ..
                 })
-            )
-    })
+            ) {
+            BodyEffect::InPlace
+        } else {
+            BodyEffect::None
+        };
+        state = state.after(effect);
+        if state != EmptyBefore::Empty {
+            return true;
+        }
+    }
+    false
 }
 
 pub(in super::super) fn section_sweep_boolean_operation(

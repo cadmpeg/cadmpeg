@@ -1137,39 +1137,22 @@ fn common_generated_surface_axis(surfaces: &[Surface]) -> Option<AxisValue> {
     const DIRECTION_TOLERANCE: f64 = 1e-9;
     const LINE_TOLERANCE: f64 = 1e-6;
 
-    let mut axes = surfaces
-        .iter()
-        .filter_map(|surface| match &surface.geometry {
-            SurfaceGeometry::Solved(surface) => surface.revolution_axis(),
-            SurfaceGeometry::Procedural { .. } => None,
-        })
-        .map(|(origin, direction)| (origin.get(), direction));
-    let (origin, mut direction) = axes.next()?;
-    let second = axes.next()?;
-    if !std::iter::once(second).chain(axes).all(|axis| {
-        parallel::lines((origin, direction), axis, DIRECTION_TOLERANCE)
-            .is_some_and(|(_, distance)| distance <= LINE_TOLERANCE)
-    }) {
-        return None;
-    }
-    let raw = *direction.as_raw();
-    if raw.x < -DIRECTION_TOLERANCE
-        || (raw.x.abs() <= DIRECTION_TOLERANCE && raw.y < -DIRECTION_TOLERANCE)
-        || (raw.x.abs() <= DIRECTION_TOLERANCE && raw.y.abs() <= DIRECTION_TOLERANCE && raw.z < 0.0)
-    {
-        direction = direction.reversed();
-    }
-    let direction_raw = *direction.as_raw();
-    let origin_projection = Vector3::new(origin.x, origin.y, origin.z).dot(direction_raw);
-    let origin = Point3::new(
-        origin.x - origin_projection * direction_raw.x,
-        origin.y - origin_projection * direction_raw.y,
-        origin.z - origin_projection * direction_raw.z,
-    );
-    Some(AxisValue {
-        origin: cadmpeg_ir::scalar::FinitePoint3::new(origin)?,
-        direction,
-    })
+    let (origin, direction) = parallel::common_revolution_axis(
+        surfaces
+            .iter()
+            .filter_map(|surface| match &surface.geometry {
+                SurfaceGeometry::Solved(surface) => Some(surface),
+                SurfaceGeometry::Procedural { .. } => None,
+            }),
+        parallel::CommonAxisOptions {
+            min_axes: 2,
+            angular_sine: DIRECTION_TOLERANCE,
+            distance_limit: parallel::DistanceLimit::Absolute(LINE_TOLERANCE),
+            non_axisymmetric: parallel::NonAxisymmetric::Ignore,
+            sign_band: DIRECTION_TOLERANCE,
+        },
+    )?;
+    Some(AxisValue { origin, direction })
 }
 
 fn profile_curve_endpoint_ids<'a>(

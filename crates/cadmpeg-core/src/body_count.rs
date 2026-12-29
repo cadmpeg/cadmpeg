@@ -22,6 +22,30 @@ pub enum BodyEffect {
     Unknown,
 }
 
+/// Whether a timeline or container is empty immediately before a step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmptyBefore {
+    /// No active body-changing or unknown step precedes this step.
+    Empty,
+    /// An active body-changing step precedes this step, or it opened non-empty.
+    NonEmpty,
+    /// An unread or unknown-suppression step precedes this step while empty.
+    Unknown,
+}
+
+impl EmptyBefore {
+    /// The emptiness state immediately after `effect` runs from `self`.
+    #[must_use]
+    pub const fn after(self, effect: BodyEffect) -> Self {
+        match (self, effect) {
+            (state, BodyEffect::None) => state,
+            (Self::Empty, BodyEffect::Unknown) => Self::Unknown,
+            (state, BodyEffect::Unknown) => state,
+            (_, _) => Self::NonEmpty,
+        }
+    }
+}
+
 /// Prove that exactly one body exists immediately before each step.
 ///
 /// `final_count` describes the state after these steps, not another saved state.
@@ -64,6 +88,7 @@ mod tests {
     use super::{
         single_body_before,
         BodyEffect::{self, Add, AddSome, First, InPlace, MayMergeOrRemove, MaySplit, Unknown},
+        EmptyBefore,
     };
 
     #[test]
@@ -116,5 +141,14 @@ mod tests {
             single_body_before(&[First, BodyEffect::None, InPlace], None),
             [false, true, true]
         );
+    }
+
+    #[test]
+    fn empty_before_preserves_empty_across_none_and_poisons_on_unknown() {
+        let state = EmptyBefore::Empty;
+        assert_eq!(state.after(BodyEffect::None), EmptyBefore::Empty);
+        assert_eq!(state.after(First), EmptyBefore::NonEmpty);
+        assert_eq!(state.after(Unknown).after(First), EmptyBefore::Unknown);
+        assert_eq!(EmptyBefore::NonEmpty.after(Unknown), EmptyBefore::NonEmpty);
     }
 }

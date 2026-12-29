@@ -98,6 +98,39 @@ pub(super) fn assemble_extrusion_span(
     })
 }
 
+pub(super) enum RevolveExtent {
+    Full,
+    Blind,
+}
+
+pub(super) fn is_full_turn(angle_rad: f64) -> bool {
+    const FULL_TURN_TOLERANCE_RAD: f64 = 1e-12;
+    (angle_rad.abs() - std::f64::consts::TAU).abs() <= FULL_TURN_TOLERANCE_RAD
+}
+
+pub(super) fn revolve_extent(feature: &Value) -> Reading<RevolveExtent> {
+    let revolve_type = value(feature, "revolveType");
+    if revolve_type == Some("FULL") || enabled(feature, "fullRevolve")? {
+        return Ok(RevolveExtent::Full);
+    }
+    let end_bound = value(feature, "endBound");
+    if revolve_type == Some("ONE_DIRECTION")
+        || end_bound == Some("BLIND")
+        || (end_bound.is_none() && parameter(feature, "fullRevolve").is_ok())
+    {
+        return Ok(RevolveExtent::Blind);
+    }
+    Err("this revolve extent is not supported yet".into())
+}
+
+pub(super) const fn extrude_depth_role(symmetric: bool) -> &'static str {
+    if symmetric {
+        "TotalDistance"
+    } else {
+        "AlongDistance"
+    }
+}
+
 pub(super) fn extrude_reversal_key(feature: &Value) -> &'static str {
     const CURRENT: &str = "oppositeExtrudeDirection";
     if parameter(feature, CURRENT).is_ok() {
@@ -1438,11 +1471,7 @@ pub(super) fn map(
                     feature,
                     ordinal,
                     "depth",
-                    if symmetric_extrude(feature)? {
-                        "TotalDistance"
-                    } else {
-                        "AlongDistance"
-                    },
+                    extrude_depth_role(symmetric_extrude(feature)?),
                     Dimension::Length,
                     history,
                     staged,
@@ -1476,24 +1505,14 @@ pub(super) fn map(
                     .axis(feature, "axis")
                     .map_err(|reason| Refusal::new(Cause::Axis, reason))?
             };
-            let angle = match value(feature, "revolveType") {
-                Some("FULL") => std::f64::consts::TAU,
-                Some("ONE_DIRECTION") => quantity(parameter(feature, "angle")?, true, history)?,
-                None if enabled(feature, "fullRevolve")? => std::f64::consts::TAU,
-                None if parameter(feature, "fullRevolve")
-                    .ok()
-                    .and_then(|p| p.get("value"))
-                    .and_then(Value::as_bool)
-                    == Some(false) =>
-                {
-                    quantity(parameter(feature, "angle")?, true, history)?
-                }
-                _ => return Err("this revolve extent is not supported yet".into()),
+            let angle = match revolve_extent(feature)? {
+                RevolveExtent::Full => std::f64::consts::TAU,
+                RevolveExtent::Blind => quantity(parameter(feature, "angle")?, true, history)?,
             };
             if angle < 0.0 {
                 return Err(negative_angle());
             }
-            if angle < std::f64::consts::TAU {
+            if !is_full_turn(angle) {
                 owned_formula(
                     feature,
                     ordinal,

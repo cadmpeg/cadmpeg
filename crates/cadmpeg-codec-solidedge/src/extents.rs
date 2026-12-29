@@ -1065,32 +1065,30 @@ fn profile_of_selection_indexed(
 /// The features that can create the first body. An object that does not read
 /// can have created it, so none follows one.
 fn first_features(listed: &[Listed]) -> impl Iterator<Item = u32> + '_ {
-    let mut empty = true;
-    listed
-        .iter()
-        .filter(|entry| {
-            matches!(
-                entry.kind,
-                Kind::Function(_) | Kind::Group | Kind::Unreadable
-            )
-        })
-        .take_while(move |entry| std::mem::replace(&mut empty, entry.suppressed == Some(true)))
-        .map(|entry| entry.object)
+    use cadmpeg_core::body_count::{BodyEffect, EmptyBefore};
+
+    let mut state = EmptyBefore::Empty;
+    listed.iter().filter_map(move |entry| {
+        let before = state;
+        let effect = if !matches!(
+            entry.kind,
+            Kind::Function(_) | Kind::Group | Kind::Unreadable
+        ) || entry.suppressed == Some(true)
+        {
+            BodyEffect::None
+        } else if matches!(entry.kind, Kind::Unreadable) || entry.suppressed.is_none() {
+            BodyEffect::Unknown
+        } else {
+            BodyEffect::InPlace
+        };
+        state = state.after(effect);
+        (before == EmptyBefore::Empty && matches!(entry.kind, Kind::Function(_) | Kind::Group))
+            .then_some(entry.object)
+    })
 }
 
 pub(crate) fn create_body(operation: &mut FeatureOperation) {
-    let Some(output) = operation.solid_output_mut() else {
-        return;
-    };
-    if matches!(
-        output.boolean,
-        Some(Boolean::Apply {
-            op: BooleanOp::Join,
-            ..
-        })
-    ) {
-        output.boolean = Some(Boolean::NewBody);
-    }
+    operation.promote_leading_new_body();
 }
 
 /// Let the first active feature, and each suppressed one before it, create the

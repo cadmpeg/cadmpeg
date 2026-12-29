@@ -624,12 +624,14 @@ impl Source<'_> {
                 }
                 continue;
             }
-            let role =
-                if self.kind() == Some("extrude") && key == "depth" && self.symmetric_extrude()? {
-                    "TotalDistance"
-                } else {
-                    role
-                };
+            let role = if matches!(self.kind(), Some("extrude" | "sheetMetalStart"))
+                && key == "depth"
+                && self.symmetric_extrude()?
+            {
+                features::extrude_depth_role(true)
+            } else {
+                role
+            };
             if let Some(parameter) =
                 features::formula(self.record, self.ordinal, row, role, dimension, history)?
             {

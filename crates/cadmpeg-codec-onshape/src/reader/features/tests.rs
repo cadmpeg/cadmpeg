@@ -89,3 +89,21 @@ fn pitch_mm_parses_fraction_without_whole_part() {
     assert!(pitch_mm("1/0in").is_none());
     assert!(pitch_mm("-1/20in").is_none());
 }
+
+#[test]
+fn revolve_extent_and_full_turn_match_design_rules() {
+    assert!(is_full_turn(std::f64::consts::TAU));
+    assert!(is_full_turn(std::f64::consts::TAU - 5e-13));
+    assert!(!is_full_turn(std::f64::consts::TAU - 2e-12));
+    assert!(!is_full_turn(std::f64::consts::FRAC_PI_2));
+
+    let full = json!({"parameters":[{"parameterId":"revolveType","value":"FULL"}]});
+    assert!(matches!(revolve_extent(&full), Ok(RevolveExtent::Full)));
+    let blind = json!({"parameters":[{"parameterId":"endBound","value":"BLIND"}]});
+    assert!(matches!(revolve_extent(&blind), Ok(RevolveExtent::Blind)));
+    let legacy_false = json!({"parameters":[{"parameterId":"fullRevolve","value":false}]});
+    assert!(matches!(
+        revolve_extent(&legacy_false),
+        Ok(RevolveExtent::Blind)
+    ));
+}

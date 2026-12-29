@@ -823,9 +823,9 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
         .filter(|(_, profile)| !claimed.contains(profile.id.as_str()))
         .map(|(hole, profile)| (hole.id.clone(), profile))
         .collect();
-    let mut body = false;
+    let mut state = cadmpeg_core::body_count::EmptyBefore::Empty;
     for feature in features.iter_mut() {
-        let before = body;
+        let before = state != cadmpeg_core::body_count::EmptyBefore::Empty;
         let record = context.read.record(feature);
         if matches!(
             &feature.definition.operation,
@@ -883,10 +883,23 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
         let modeled_thread = record
             .and_then(|record| record.input_class.as_deref())
             .is_some_and(|class| class == super::swept::MODELED_THREAD_CLASS);
-        body |= changes_body(feature, context.read)
+        let effect = if changes_body(feature, context.read)
             && (modeled_thread
                 || (!record.is_some_and(is_sheet_record)
-                    && makes_solid(&feature.definition.operation)));
+                    && makes_solid(&feature.definition.operation)))
+        {
+            if matches!(
+                feature.definition.operation,
+                FeatureOperation::Unresolved { .. } | FeatureOperation::Native { marker: None, .. }
+            ) {
+                cadmpeg_core::body_count::BodyEffect::Unknown
+            } else {
+                cadmpeg_core::body_count::BodyEffect::InPlace
+            }
+        } else {
+            cadmpeg_core::body_count::BodyEffect::None
+        };
+        state = state.after(effect);
     }
     join_no_solid(features, context, &mut out);
     out
