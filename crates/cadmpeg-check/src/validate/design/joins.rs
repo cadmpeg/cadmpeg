@@ -140,7 +140,7 @@ fn input_body_presence<'a>(
 }
 
 fn chain_body_presence<'a>(
-    layers: &[(&'a cadmpeg_ir::brep::Topology, &FastSet<(Arena, &'a str)>)],
+    layers: &[(&'a cadmpeg_ir::brep::Topology, &FastMap<&'a str, u16>)],
     bottom: Option<&Extent<'a>>,
     arena: &FastMap<&'a str, &'a Body>,
 ) -> (bool, bool) {
@@ -159,8 +159,8 @@ fn chain_body_presence<'a>(
         shadowed.extend(
             removed
                 .iter()
-                .filter(|(kind, _)| *kind == Arena::Body)
-                .map(|(_, id)| *id),
+                .filter(|(_, &mask)| mask & Arena::Body.bit() != 0)
+                .map(|(&id, _)| id),
         );
     }
     if let Some(extent) = bottom {
@@ -230,9 +230,14 @@ fn holds_emptied_body<'a>(
                 owners.extend(current_owners(extent));
             }
             for (records, removed) in chain.layers.iter().rev() {
-                bodies.retain(|body, _| !removed.contains(&(Arena::Body, *body)));
+                bodies
+                    .retain(|body, _| removed.get(body).is_none_or(|m| m & Arena::Body.bit() == 0));
                 bodies.extend(records.bodies.iter().map(|body| (body.id.as_str(), body)));
-                owners.retain(|region, _| !removed.contains(&(Arena::Region, *region)));
+                owners.retain(|region, _| {
+                    removed
+                        .get(region)
+                        .is_none_or(|m| m & Arena::Region.bit() == 0)
+                });
                 owners.extend(
                     records
                         .regions

@@ -270,20 +270,25 @@ impl<'a> StateTopology<'a> {
     fn of_evaluation(states: &States<'a>, evaluation: &str) -> Option<Self> {
         let chain = states.chain(evaluation)?;
         let mut collected = Collected::default();
-        let mut hidden: HashSet<(Arena, &'a str), FastBuildHasher> = HashSet::default();
+        let mut hidden: HashMap<&'a str, u16, FastBuildHasher> = HashMap::default();
         for &(records, removed) in &chain.layers {
             collected.add(
                 records,
-                &|arena, id| !hidden.contains(&(arena, id)),
-                &|arena, id| !hidden.contains(&(arena, id)),
+                &|arena, id| hidden.get(id).is_none_or(|m| m & arena.bit() == 0),
+                &|arena, id| hidden.get(id).is_none_or(|m| m & arena.bit() == 0),
             );
-            hidden.extend(removed.iter().copied());
+            for (&id, &mask) in removed {
+                *hidden.entry(id).or_insert(0) |= mask;
+            }
         }
         if let Some(extent) = chain.bottom {
             collected.add(
                 states.geometry(),
-                &|arena, id| !hidden.contains(&(arena, id)) && extent.records.contains(id),
-                &|arena, id| !hidden.contains(&(arena, id)),
+                &|arena, id| {
+                    hidden.get(id).is_none_or(|m| m & arena.bit() == 0)
+                        && extent.records.contains(id)
+                },
+                &|arena, id| hidden.get(id).is_none_or(|m| m & arena.bit() == 0),
             );
         }
         Some(collected.finish())
@@ -1227,6 +1232,12 @@ impl<'a> Matchers<'a> {
 
     pub(super) fn states(&self) -> &States<'a> {
         &self.states
+    }
+
+    pub(super) fn extent_index(
+        &self,
+    ) -> Result<Option<&cadmpeg_ir::queries::ExtentIndex<'a>>, cadmpeg_core::CodecError> {
+        self.states.extent_index()
     }
 
     pub(super) fn get(&self, state: &Stored<'a>) -> Option<Rc<Matcher<'a>>> {

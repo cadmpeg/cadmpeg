@@ -68,13 +68,19 @@ fn unproduced_and_instance_bodies_populate_without_current_states() {
 
 #[test]
 fn removed_checks_arena_kind_and_reinsertion_in_one_delta() {
-    use cadmpeg_ir::design::refs::RecordRef;
+    use cadmpeg_ir::design::names::NameEntry;
+    use cadmpeg_ir::design::refs::{EntityRef, RecordRef};
     let mut ir = document();
     let face = ir.geometry.faces[0].clone();
     let face_id = face.id.clone();
     let body_id = ir.geometry.bodies[0].id.clone();
     let eval_id = ir.design.evaluations[0].id.clone();
+    let face_entity = EntityRef::Face(face_id.clone());
     let wrong_kind_edge = cadmpeg_ir::ids::EdgeId::mint(face_id.as_str()).unwrap();
+    ir.design
+        .names
+        .entries_mut()
+        .insert(face_entity.clone(), NameEntry::new());
     let delta = &mut ir.design.evaluations[0].content.as_mut().unwrap().delta;
     delta.removed.push(RecordRef::Edge(wrong_kind_edge));
     let states = States::new(&ir);
@@ -82,11 +88,33 @@ fn removed_checks_arena_kind_and_reinsertion_in_one_delta() {
         states.holds_id(eval_id.as_str(), "faces", face_id.as_str()),
         Some(true)
     );
+    assert!(states
+        .table(eval_id.as_str())
+        .is_some_and(|table| table.contains_key(&face_entity)));
+    assert_eq!(
+        states
+            .resolve_topology_records(eval_id.as_str(), &[face_id.as_str()])
+            .map(|recs| recs.len()),
+        Some(1)
+    );
+    // Larger pending set than delta entries + removals exercises the scan-delta branch.
+    let many_ids = [face_id.as_str(), "missing-a", "missing-b", "missing-c"];
+    assert_eq!(
+        states
+            .resolve_topology_records(eval_id.as_str(), &many_ids)
+            .map(|recs| recs.len()),
+        Some(1)
+    );
 
     let mut ir = document();
     let face = ir.geometry.faces[0].clone();
     let face_id = face.id.clone();
     let eval_id = ir.design.evaluations[0].id.clone();
+    let face_entity = EntityRef::Face(face_id.clone());
+    ir.design
+        .names
+        .entries_mut()
+        .insert(face_entity.clone(), NameEntry::new());
     let delta = &mut ir.design.evaluations[0].content.as_mut().unwrap().delta;
     delta.removed.push(RecordRef::Face(face_id.clone()));
     delta.records.faces.push(face);
@@ -98,5 +126,20 @@ fn removed_checks_arena_kind_and_reinsertion_in_one_delta() {
     assert_eq!(
         states.body_of_face(eval_id.as_str(), face_id.as_str()),
         Some(body_id.as_str())
+    );
+    assert!(states
+        .table(eval_id.as_str())
+        .is_some_and(|table| table.contains_key(&face_entity)));
+    assert_eq!(
+        states
+            .resolve_topology_records(eval_id.as_str(), &[face_id.as_str()])
+            .map(|recs| recs.len()),
+        Some(1)
+    );
+    assert_eq!(
+        states
+            .resolve_topology_records(eval_id.as_str(), &many_ids)
+            .map(|recs| recs.len()),
+        Some(1)
     );
 }

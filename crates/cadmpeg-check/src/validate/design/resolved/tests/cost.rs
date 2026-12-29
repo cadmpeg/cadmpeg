@@ -77,3 +77,56 @@ pub(super) fn history(bodies: usize, evaluations: usize) -> CadIr {
     }
     ir
 }
+
+#[test]
+#[ignore]
+fn measure_large_history_validation() {
+    let mut ir = history(400, 120);
+    let point_ids: Vec<_> = ir
+        .geometry
+        .points
+        .iter()
+        .take(200)
+        .map(|p| p.id.clone())
+        .collect();
+    for (k, eval) in ir.design.evaluations.iter_mut().enumerate() {
+        if let Some(content) = eval.content.as_mut() {
+            for j in 0..8 {
+                let pid = &point_ids[(k * 7 + j) % point_ids.len()];
+                content
+                    .delta
+                    .removed
+                    .push(cadmpeg_ir::design::refs::RecordRef::Point(pid.clone()));
+            }
+        }
+    }
+    let query_ids: Vec<&str> = point_ids.iter().map(|p| p.as_str()).collect();
+    let eval_id = ir.design.evaluations[0].id.as_str().to_owned();
+    let mut total_validate = std::time::Duration::ZERO;
+    let mut total_resolve_small = std::time::Duration::ZERO;
+    let mut total_resolve_large = std::time::Duration::ZERO;
+    for _ in 0..3 {
+        let t0 = std::time::Instant::now();
+        let _ = crate::validate::validate_neutral(&ir).unwrap();
+        total_validate += t0.elapsed();
+        let states = crate::validate::design::states::States::new(&ir);
+        let t1 = std::time::Instant::now();
+        for _ in 0..50 {
+            let _ = states.resolve_topology_records(&eval_id, &query_ids[..4]);
+        }
+        total_resolve_small += t1.elapsed();
+        let t2 = std::time::Instant::now();
+        for _ in 0..20 {
+            let _ = states.resolve_topology_records(&eval_id, &query_ids);
+        }
+        total_resolve_large += t2.elapsed();
+    }
+    eprintln!(
+        "BENCH validate_neutral_avg_ms={:.2} resolve_small_50x_ms={:.2} resolve_large_20x_ms={:.2} bodies={} evals={}",
+        total_validate.as_secs_f64() * 1000.0 / 3.0,
+        total_resolve_small.as_secs_f64() * 1000.0 / 3.0,
+        total_resolve_large.as_secs_f64() * 1000.0 / 3.0,
+        ir.geometry.bodies.len(),
+        ir.design.evaluations.len(),
+    );
+}

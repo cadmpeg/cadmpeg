@@ -25,6 +25,7 @@ use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::units::{binding_allowance, coincidence_allowance, tolerance_in_force};
 
 use cadmpeg_ir::index::identities::BorrowedIdentities;
+use cadmpeg_ir::index::StandardIndex;
 
 pub(super) fn check_surface_curve_fit_home(ir: &CadIr, findings: &mut Vec<Finding>) {
     for procedural in &ir.geometry.procedural_curves {
@@ -62,11 +63,6 @@ pub(super) fn check_procedural_support_consistency(
         index,
         pass: evaluations,
     };
-    let curves = BorrowedIdentities::build(|add| {
-        for curve in &ir.geometry.curves {
-            add(curve.id.as_str(), &curve.geometry);
-        }
-    });
     let owners = curve_owners(ir);
     let curve_fits = BorrowedIdentities::build(|add| {
         for curve in &ir.geometry.procedural_curves {
@@ -146,7 +142,10 @@ pub(super) fn check_procedural_support_consistency(
             let base = definition_payload.base();
             let base_endpoints = definition_payload.base_endpoints();
             let offset = definition_payload.distance().get();
-            let Some(solved_curve) = curves.get(owner.as_str()) else {
+            let Some(solved_curve) = index
+                .curves(owner.as_str(), StandardIndex)
+                .map(|curve| &curve.geometry)
+            else {
                 continue;
             };
             let (solved_parameters, parameters) =
@@ -169,7 +168,10 @@ pub(super) fn check_procedural_support_consistency(
                 ))
             })?;
             let base_fit = curve_fits.get(base.as_str()).copied().flatten();
-            let Some(base) = curves.get(base.as_str()) else {
+            let Some(base) = index
+                .curves(base.as_str(), StandardIndex)
+                .map(|curve| &curve.geometry)
+            else {
                 continue;
             };
             let base = base_endpoints.map(|parameter| match parameter {
@@ -270,7 +272,10 @@ pub(super) fn check_procedural_support_consistency(
         }) else {
             continue;
         };
-        let Some(curve) = curves.get(owner.as_str()) else {
+        let Some(curve) = index
+            .curves(owner.as_str(), StandardIndex)
+            .map(|curve| &curve.geometry)
+        else {
             continue;
         };
         let (solved_parameters, parameters) =

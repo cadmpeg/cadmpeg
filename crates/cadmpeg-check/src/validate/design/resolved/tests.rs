@@ -217,6 +217,7 @@ fn geometry_extent_matches_extent_index_across_radial_next() {
     let resolver = Resolver::new(&design, &graph);
     let actual: BTreeSet<&str> = resolver
         .geometry_extent([&b1], false)
+        .unwrap()
         .slots
         .into_iter()
         .filter_map(|slot| graph.record_name(graph.own(slot)))

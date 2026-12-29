@@ -146,7 +146,33 @@ impl Arena {
             _ => None,
         }
     }
+
+    /// Bit flag identifying this arena in a `u16` arena mask.
+    #[must_use]
+    pub const fn bit(self) -> u16 {
+        match self {
+            Self::Body => 1 << 0,
+            Self::Region => 1 << 1,
+            Self::Shell => 1 << 2,
+            Self::Face => 1 << 3,
+            Self::Loop => 1 << 4,
+            Self::Coedge => 1 << 5,
+            Self::Edge => 1 << 6,
+            Self::Vertex => 1 << 7,
+            Self::Point => 1 << 8,
+            Self::Surface => 1 << 9,
+            Self::Curve => 1 << 10,
+            Self::Subd => 1 << 11,
+            Self::Pcurve => 1 << 12,
+            Self::ProceduralSurface => 1 << 13,
+            Self::ProceduralCurve => 1 << 14,
+        }
+    }
 }
+
+/// Bitmask covering the 12 topology and geometry arenas (excluding pcurves and
+/// procedural constructions).
+pub const TOPOLOGY_ARENAS_MASK: u16 = (1 << 12) - 1;
 
 impl fmt::Display for Arena {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -173,31 +199,26 @@ pub struct Resolver<'a, 'g, 'c> {
     index: &'c DesignRecords<'a>,
     pub graph: &'g RefGraph<'g>,
     geom_slot_by_id: Vec<Option<u32>>,
-    extent_index: OnceLock<Option<super::ExtentIndex<'a>>>,
+    shared_extent: Option<&'c super::ExtentIndex<'a>>,
+    own_extent: OnceLock<Result<super::ExtentIndex<'a>, super::EditError>>,
     names_by_slot: OnceLock<SlotNames<'g>>,
 }
 
 impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
     pub fn new(index: &'c DesignRecords<'a>, graph: &'g RefGraph<'g>) -> Self {
+        Self::with_extent(index, graph, None)
+    }
+
+    pub fn with_extent(
+        index: &'c DesignRecords<'a>,
+        graph: &'g RefGraph<'g>,
+        shared_extent: Option<&'c super::ExtentIndex<'a>>,
+    ) -> Self {
         let ir = index.ir;
         let geom = &ir.geometry;
         let geom_first = graph.first_slot(geom).unwrap_or(0);
         let geom_len = if graph.first_slot(geom).is_some() {
-            geom.bodies.len()
-                + geom.regions.len()
-                + geom.shells.len()
-                + geom.faces.len()
-                + geom.loops.len()
-                + geom.coedges.len()
-                + geom.edges.len()
-                + geom.vertices.len()
-                + geom.points.len()
-                + geom.surfaces.len()
-                + geom.curves.len()
-                + geom.subds.len()
-                + geom.pcurves.len()
-                + geom.procedural_surfaces.len()
-                + geom.procedural_curves.len()
+            geom.record_count()
         } else {
             0
         };
@@ -218,9 +239,27 @@ impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
             index,
             graph,
             geom_slot_by_id,
-            extent_index: OnceLock::new(),
+            shared_extent,
+            own_extent: OnceLock::new(),
             names_by_slot: OnceLock::new(),
         }
+    }
+
+    pub fn for_deltas<R>(
+        ctx: &DecodeContext<'_>,
+        index: &'c DesignRecords<'a>,
+        ids: Option<&ModelIndex<'_>>,
+        extent: Option<&'c super::ExtentIndex<'a>>,
+        deltas: impl Iterator<Item = &'a crate::design::evaluation::StateDelta>,
+        run: impl FnOnce(&Resolver<'a, '_, 'c>) -> Result<R, CodecError>,
+    ) -> Result<R, CodecError> {
+        let graph = RefGraph::new(
+            ctx,
+            std::iter::once(&index.ir.geometry).chain(delta_records(deltas)),
+            ids,
+        )?;
+        let resolver = Self::with_extent(index, &graph, extent);
+        run(&resolver)
     }
 
     fn names_by_slot(&self) -> &SlotNames<'g> {
@@ -250,21 +289,37 @@ impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
     fn geom_slot(&self, id: &str) -> Option<u32> {
         self.geom_slot_for_id(self.graph.id(id)?)
     }
+
+    fn extent_index(&self) -> Result<&super::ExtentIndex<'a>, CodecError> {
+        if let Some(index) = self.shared_extent {
+            return Ok(index);
+        }
+        self.own_extent
+            .get_or_init(|| super::ExtentIndex::new(&self.index.ir.geometry))
+            .as_ref()
+            .map_err(CodecError::malformed)
+    }
 }
 
 impl<'a: 'g, 'g> Resolver<'a, 'g, '_> {
-    pub fn bottom(&self, checks: bool, bottom: Bottom<'_>) -> Option<State<'g>> {
+    pub fn bottom(
+        &self,
+        checks: bool,
+        bottom: Bottom<'_>,
+    ) -> Result<Option<State<'g>>, CodecError> {
         let Bottom::Current(scope, position) = bottom else {
-            return Some(State::empty(self.graph));
+            return Ok(Some(State::empty(self.graph)));
         };
-        let current = self.index.scopes.get(scope).and_then(|scope| {
+        let Some(current) = self.index.scopes.get(scope).and_then(|scope| {
             scope
                 .current
                 .iter()
                 .find(|current| PositionKey::of(&current.at) == position)
-        })?;
-        let extent = self.geometry_extent(&current.bodies, checks);
-        Some(State::bottom_slots(
+        }) else {
+            return Ok(None);
+        };
+        let extent = self.geometry_extent(&current.bodies, checks)?;
+        Ok(Some(State::bottom_slots(
             checks,
             self.graph,
             &extent.slots,
@@ -274,38 +329,36 @@ impl<'a: 'g, 'g> Resolver<'a, 'g, '_> {
             } else {
                 BTreeMap::new()
             },
-        ))
+        )))
     }
 
     pub fn geometry_extent<'b>(
         &self,
         bodies: impl IntoIterator<Item = &'b BodyId>,
         include_names: bool,
-    ) -> ExtentSlots<'g> {
+    ) -> Result<ExtentSlots<'g>, CodecError> {
         let reached_slots: Vec<u32> = self
-            .extent_index
-            .get_or_init(|| super::ExtentIndex::new(&self.index.ir.geometry).ok())
-            .as_ref()
-            .and_then(|index| index.ids(bodies).ok())
+            .extent_index()?
+            .ids(bodies)
+            .map_err(CodecError::malformed)?
             .into_iter()
-            .flatten()
             .filter_map(|id| self.geom_slot(id))
             .collect();
         let mut names = BTreeMap::new();
         if !include_names {
-            return ExtentSlots {
+            return Ok(ExtentSlots {
                 slots: reached_slots,
                 names,
-            };
+            });
         }
         let by_slot = self.names_by_slot();
         for slot in &reached_slots {
             names.extend(by_slot.get(slot).into_iter().flatten().copied());
         }
-        ExtentSlots {
+        Ok(ExtentSlots {
             slots: reached_slots,
             names,
-        }
+        })
     }
 }
 

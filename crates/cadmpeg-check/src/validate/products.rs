@@ -95,7 +95,7 @@ pub(super) fn check_products_with(
     }
     check_root_definition(ir, findings);
     check_body_owners(ir, findings);
-    check_placement(ir, findings);
+    check_placement(ids, findings);
     definitions::check(records, findings);
 }
 
@@ -242,15 +242,14 @@ fn check_body_owners(ir: &CadIr, findings: &mut Vec<Finding>) {
     }
 }
 
-fn check_placement(ir: &CadIr, findings: &mut Vec<Finding>) {
-    let prototypes = BorrowedIdentities::build(|add| {
-        for occurrence in &ir.model.occurrences {
-            add(occurrence.id.as_str(), occurrence.prototype.as_str());
-        }
-    });
+fn check_placement(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
+    let ir = ids.ir();
     let placements = ir.model.product_definitions.iter().map(|definition| {
         let placed = definition.occurrences.iter();
-        let placed = placed.filter_map(|occurrence| prototypes.get(occurrence.as_str()).copied());
+        let placed = placed.filter_map(|occurrence| {
+            ids.occurrences(occurrence.as_str(), StandardIndex)
+                .map(|record| record.prototype.as_str())
+        });
         (definition.id.as_str(), placed)
     });
     for cycle in keyed_cycles(placements).sets {

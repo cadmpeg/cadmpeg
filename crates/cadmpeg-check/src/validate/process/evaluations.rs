@@ -470,12 +470,14 @@ pub(super) fn check_resolved_states(
     ctx: &DecodeContext<'_>,
     records: &ProcessRecords<'_>,
     ids: &ModelIndex<'_>,
+    extent: Option<&cadmpeg_ir::queries::ExtentIndex<'_>>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     crate::validate::design::resolved::check_process_states(
         ctx,
         &records.design,
         ids,
+        extent,
         |state| setup_of_state(records, state).and_then(|setup| records.scope_of_setup(setup)),
         cadmpeg_core::parallelism(),
         findings,

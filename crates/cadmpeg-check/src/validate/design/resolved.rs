@@ -17,16 +17,18 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::process::state::ProcessState;
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey, OfKey, PositionKey};
-use cadmpeg_ir::queries::states::state::{RefGraph, State};
+use cadmpeg_ir::queries::states::state::State;
 use cadmpeg_ir::queries::states::walk::{Bottom, Forest, Stored};
-use cadmpeg_ir::queries::states::{arenas, delta_records, Arena, Resolver};
+use cadmpeg_ir::queries::states::{arenas, Arena, Resolver};
+use cadmpeg_ir::queries::ExtentIndex;
 use cadmpeg_ir::report::check::{Check, Finding};
 use state_topology::StateRules;
 
-pub(super) fn check_resolved_states(
+pub(super) fn check_resolved_states<'a>(
     ctx: &DecodeContext<'_>,
-    index: &DesignRecords<'_>,
+    index: &DesignRecords<'a>,
     ids: &ModelIndex<'_>,
+    extent: Option<&ExtentIndex<'a>>,
     workers: usize,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
@@ -53,215 +55,210 @@ pub(super) fn check_resolved_states(
         return Ok(());
     }
     let evaluations = &ir.design.evaluations;
-    let deltas = || {
-        evaluations
-            .iter()
-            .filter_map(|evaluation| evaluation.content.as_ref().map(|content| &content.delta))
-    };
-    let graph = RefGraph::new(
-        ctx,
-        std::iter::once(&ir.geometry).chain(delta_records(deltas())),
-        Some(ids),
-    )?;
-    let resolver = Resolver::new(index, &graph);
-    if has_names && !unproduced.is_empty() {
-        let extent = resolver.geometry_extent(unproduced.iter().copied(), true);
-        for (entity, entry) in &extent.names {
-            if entry.name.is_some() {
-                super::error(
-                    findings,
-                    entity.id(),
-                    cadmpeg_ir::rule!(
-                        "design.entity-unproduced-body-must-no-structured",
-                        "an entity of an unproduced body must have no structured name"
-                    ),
-                );
+    let deltas = evaluations
+        .iter()
+        .filter_map(|evaluation| evaluation.content.as_ref().map(|content| &content.delta));
+    Resolver::for_deltas(ctx, index, Some(ids), extent, deltas, |resolver| {
+        if has_names && !unproduced.is_empty() {
+            let extent = resolver.geometry_extent(unproduced.iter().copied(), true)?;
+            for (entity, entry) in &extent.names {
+                if entry.name.is_some() {
+                    super::error(
+                        findings,
+                        entity.id(),
+                        cadmpeg_ir::rule!(
+                            "design.entity-unproduced-body-must-no-structured",
+                            "an entity of an unproduced body must have no structured name"
+                        ),
+                    );
+                }
             }
         }
-    }
-    if !has_evaluations {
-        return Ok(());
-    }
-    let large_graph = graph.record_count() >= 150_000;
-    let resolved_workers = if large_graph {
-        workers.min(12)
-    } else {
-        workers
-    };
-    let forest = Forest::of_evaluations(evaluations);
-    let (bottoms, children) = forest.branches();
-    let bottoms: Vec<(Bottom<'_>, Vec<usize>)> = bottoms.into_iter().collect();
-    let mut by_record = vec![Vec::new(); evaluations.len()];
-    let mut ruled = vec![Vec::new(); evaluations.len()];
-    let mut committed_bottoms = 0;
-    if bottoms.len() >= 2 && resolved_workers > 1 {
-        let weights: Vec<usize> = bottoms
-            .iter()
-            .map(|(_, roots)| below_roots(evaluations, &children, roots))
-            .collect();
-        let total = weights.iter().sum::<usize>().max(1);
-        #[cfg(test)]
-        let cap =
-            cadmpeg_ir::test_support::evaluation_work::EVALUATION_CAP.with(std::cell::Cell::get);
-        let wave_size = resolved_workers.checked_mul(4).unwrap_or(resolved_workers);
-        for wave_start in (0..bottoms.len()).step_by(wave_size) {
-            let wave_end = (wave_start + wave_size).min(bottoms.len());
-            let wave: Vec<usize> = (wave_start..wave_end).collect();
-            if wave.len() < 2 {
-                break;
-            }
-            let checked = ctx.fork_prefix(resolved_workers, &wave, |fork_ctx, &idx| {
-                let weight = weights[idx];
-                let (below, roots) = &bottoms[idx];
-                let inner_workers =
-                    if bottoms.len() >= resolved_workers || (large_graph && bottoms.len() >= 4) {
+        if !has_evaluations {
+            return Ok(());
+        }
+        let large_graph = resolver.graph.record_count() >= 150_000;
+        let resolved_workers = if large_graph {
+            workers.min(12)
+        } else {
+            workers
+        };
+        let forest = Forest::of_evaluations(evaluations);
+        let (bottoms, children) = forest.branches();
+        let bottoms: Vec<(Bottom<'_>, Vec<usize>)> = bottoms.into_iter().collect();
+        let mut by_record = vec![Vec::new(); evaluations.len()];
+        let mut ruled = vec![Vec::new(); evaluations.len()];
+        let mut committed_bottoms = 0;
+        if bottoms.len() >= 2 && resolved_workers > 1 {
+            let weights: Vec<usize> = bottoms
+                .iter()
+                .map(|(_, roots)| below_roots(evaluations, &children, roots))
+                .collect();
+            let total = weights.iter().sum::<usize>().max(1);
+            #[cfg(test)]
+            let cap = cadmpeg_ir::test_support::evaluation_work::EVALUATION_CAP
+                .with(std::cell::Cell::get);
+            let wave_size = resolved_workers.checked_mul(4).unwrap_or(resolved_workers);
+            for wave_start in (0..bottoms.len()).step_by(wave_size) {
+                let wave_end = (wave_start + wave_size).min(bottoms.len());
+                let wave: Vec<usize> = (wave_start..wave_end).collect();
+                if wave.len() < 2 {
+                    break;
+                }
+                let checked = ctx.fork_prefix(resolved_workers, &wave, |fork_ctx, &idx| {
+                    let weight = weights[idx];
+                    let (below, roots) = &bottoms[idx];
+                    let inner_workers = if bottoms.len() >= resolved_workers
+                        || (large_graph && bottoms.len() >= 4)
+                    {
                         1
                     } else {
                         (resolved_workers * weight)
                             .div_ceil(total)
                             .clamp(1, resolved_workers)
                     };
-                let mut state = resolver.bottom(true, *below);
-                if state.is_none() {
-                    return Some(Vec::new());
-                }
-                run_forked_walk(
-                    fork_ctx,
-                    ids.native_view(),
-                    evaluations,
-                    inner_workers,
-                    #[cfg(test)]
-                    cap,
-                    |checks| {
-                        let state = match state.take() {
-                            Some(state) => state,
-                            None => match resolver.bottom(true, *below) {
+                    let mut state = resolver.bottom(true, *below).ok()?;
+                    if state.is_none() {
+                        return Some(Vec::new());
+                    }
+                    run_forked_walk(
+                        fork_ctx,
+                        ids.native_view(),
+                        evaluations,
+                        inner_workers,
+                        #[cfg(test)]
+                        cap,
+                        |checks| {
+                            let state = match state.take() {
                                 Some(state) => state,
-                                None => return Ok(Vec::new()),
-                            },
-                        };
-                        WalkBottom {
-                            index,
-                            forest: &forest,
-                            children: &children,
-                            unproduced: &unproduced,
-                        }
-                        .walk(state, roots, true, checks)
-                    },
-                )
-            });
-            let wave_refused = checked.len() < wave.len();
-            committed_bottoms += checked.len();
-            for (at, found) in checked.into_iter().flatten() {
-                by_record[at] = found;
-            }
-            if wave_refused {
-                break;
-            }
-        }
-    }
-    let rule_workers = if bottoms.len() == 1 {
-        resolved_workers
-    } else {
-        1
-    };
-    for (below, roots) in &bottoms[committed_bottoms..] {
-        let Some(state) = resolver.bottom(true, *below) else {
-            continue;
-        };
-        let mut committed = 0;
-        if bottoms.len() == 1 && resolved_workers > 1 && roots.len() > 1 {
-            let changed = roots
-                .iter()
-                .filter_map(|&at| evaluations[at].content.as_ref())
-                .map(|content| {
-                    content.delta.records.vertices.len() + content.delta.records.edges.len()
-                })
-                .sum::<usize>();
-            let copies = match below {
-                Bottom::Empty => resolved_workers,
-                Bottom::Current(..) => changed / state.len().max(evaluations.len()),
-            };
-            let width = copies.min(resolved_workers).min(roots.len()).max(1);
-            let batches: Vec<_> = roots.chunks(roots.len().div_ceil(width)).collect();
-            let weighted = batches
-                .iter()
-                .map(|&batch| (batch, below_roots(evaluations, &children, batch)))
-                .collect::<Vec<_>>();
-            let total = weighted
-                .iter()
-                .map(|&(_, weight)| weight)
-                .sum::<usize>()
-                .max(1);
-            #[cfg(test)]
-            let cap = cadmpeg_ir::test_support::evaluation_work::EVALUATION_CAP
-                .with(std::cell::Cell::get);
-            let checked = ctx.fork_prefix(width, &weighted, |fork_ctx, &(batch, weight)| {
-                let per_batch_cap = (resolved_workers / width).max(1);
-                let rule_workers = (resolved_workers * weight)
-                    .div_ceil(total)
-                    .clamp(1, per_batch_cap);
-                run_forked_walk(
-                    fork_ctx,
-                    ids.native_view(),
-                    evaluations,
-                    rule_workers,
-                    #[cfg(test)]
-                    cap,
-                    |checks| {
-                        WalkBottom {
-                            index,
-                            forest: &forest,
-                            children: &children,
-                            unproduced: &unproduced,
-                        }
-                        .walk(
-                            state.clone(),
-                            batch,
-                            batch.last() == roots.last(),
-                            checks,
-                        )
-                    },
-                )
-            });
-            for (results, batch) in checked.into_iter().zip(&batches) {
-                for (at, found) in results {
+                                None => match resolver.bottom(true, *below)? {
+                                    Some(state) => state,
+                                    None => return Ok(Vec::new()),
+                                },
+                            };
+                            WalkBottom {
+                                index,
+                                forest: &forest,
+                                children: &children,
+                                unproduced: &unproduced,
+                            }
+                            .walk(state, roots, true, checks)
+                        },
+                    )
+                });
+                let wave_refused = checked.len() < wave.len();
+                committed_bottoms += checked.len();
+                for (at, found) in checked.into_iter().flatten() {
                     by_record[at] = found;
                 }
-                committed += batch.len();
-            }
-            if committed == roots.len() {
-                continue;
-            }
-        }
-        let rules = StateRules::new(ctx, ids.native_view());
-        let mut state = Some(state);
-        let results = rules.run(rule_workers, &mut ruled, |checks| {
-            let state = match state.take() {
-                Some(state) => state,
-                None => {
-                    let Some(state) = resolver.bottom(true, *below) else {
-                        return Ok(Vec::new());
-                    };
-                    state
+                if wave_refused {
+                    break;
                 }
-            };
-            WalkBottom {
-                index,
-                forest: &forest,
-                children: &children,
-                unproduced: &unproduced,
             }
-            .walk(state, &roots[committed..], true, checks)
-        })?;
-        for (at, mut found, stored) in results {
-            found.append(&mut ruled[at]);
-            found.extend(stored);
-            by_record[at] = found;
         }
-    }
-    findings.extend(by_record.into_iter().flatten());
-    Ok(())
+        let rule_workers = if bottoms.len() == 1 {
+            resolved_workers
+        } else {
+            1
+        };
+        for (below, roots) in &bottoms[committed_bottoms..] {
+            let Some(state) = resolver.bottom(true, *below)? else {
+                continue;
+            };
+            let mut committed = 0;
+            if bottoms.len() == 1 && resolved_workers > 1 && roots.len() > 1 {
+                let changed = roots
+                    .iter()
+                    .filter_map(|&at| evaluations[at].content.as_ref())
+                    .map(|content| {
+                        content.delta.records.vertices.len() + content.delta.records.edges.len()
+                    })
+                    .sum::<usize>();
+                let copies = match below {
+                    Bottom::Empty => resolved_workers,
+                    Bottom::Current(..) => changed / state.len().max(evaluations.len()),
+                };
+                let width = copies.min(resolved_workers).min(roots.len()).max(1);
+                let batches: Vec<_> = roots.chunks(roots.len().div_ceil(width)).collect();
+                let weighted = batches
+                    .iter()
+                    .map(|&batch| (batch, below_roots(evaluations, &children, batch)))
+                    .collect::<Vec<_>>();
+                let total = weighted
+                    .iter()
+                    .map(|&(_, weight)| weight)
+                    .sum::<usize>()
+                    .max(1);
+                #[cfg(test)]
+                let cap = cadmpeg_ir::test_support::evaluation_work::EVALUATION_CAP
+                    .with(std::cell::Cell::get);
+                let checked = ctx.fork_prefix(width, &weighted, |fork_ctx, &(batch, weight)| {
+                    let per_batch_cap = (resolved_workers / width).max(1);
+                    let rule_workers = (resolved_workers * weight)
+                        .div_ceil(total)
+                        .clamp(1, per_batch_cap);
+                    run_forked_walk(
+                        fork_ctx,
+                        ids.native_view(),
+                        evaluations,
+                        rule_workers,
+                        #[cfg(test)]
+                        cap,
+                        |checks| {
+                            WalkBottom {
+                                index,
+                                forest: &forest,
+                                children: &children,
+                                unproduced: &unproduced,
+                            }
+                            .walk(
+                                state.clone(),
+                                batch,
+                                batch.last() == roots.last(),
+                                checks,
+                            )
+                        },
+                    )
+                });
+                for (results, batch) in checked.into_iter().zip(&batches) {
+                    for (at, found) in results {
+                        by_record[at] = found;
+                    }
+                    committed += batch.len();
+                }
+                if committed == roots.len() {
+                    continue;
+                }
+            }
+            let rules = StateRules::new(ctx, ids.native_view());
+            let mut state = Some(state);
+            let results = rules.run(rule_workers, &mut ruled, |checks| {
+                let state = match state.take() {
+                    Some(state) => state,
+                    None => {
+                        let Some(state) = resolver.bottom(true, *below)? else {
+                            return Ok(Vec::new());
+                        };
+                        state
+                    }
+                };
+                WalkBottom {
+                    index,
+                    forest: &forest,
+                    children: &children,
+                    unproduced: &unproduced,
+                }
+                .walk(state, &roots[committed..], true, checks)
+            })?;
+            for (at, mut found, stored) in results {
+                found.append(&mut ruled[at]);
+                found.extend(stored);
+                by_record[at] = found;
+            }
+        }
+        findings.extend(by_record.into_iter().flatten());
+        Ok(())
+    })
 }
 
 struct WalkBottom<'ir, 'g, 'b> {
@@ -577,6 +574,7 @@ pub(in crate::validate) fn check_process_states<'a>(
     ctx: &DecodeContext<'_>,
     index: &DesignRecords<'a>,
     ids: &ModelIndex<'_>,
+    extent: Option<&ExtentIndex<'a>>,
     scope: impl Fn(&ProcessState) -> Option<&'a str>,
     workers: usize,
     findings: &mut Vec<Finding>,
@@ -596,60 +594,56 @@ pub(in crate::validate) fn check_process_states<'a>(
                 .iter()
                 .filter_map(|state| state.content.as_ref().map(|content| &content.delta)),
         );
-    let graph = RefGraph::new(
-        ctx,
-        std::iter::once(&ir.geometry).chain(delta_records(deltas)),
-        Some(ids),
-    )?;
-    let resolver = Resolver::new(index, &graph);
-    let moved = index.moved_occurrences();
-    let rules = StateRules::new(ctx, ids.native_view());
-    let forest = Forest::of_process_states(&ir.design.evaluations, states, &scope);
-    let offset = ir.design.evaluations.len();
-    let mut ruled: Vec<Vec<Finding>> = vec![Vec::new(); states.len()];
-    let unproduced = BTreeSet::new();
-    let found = rules.run(workers, &mut ruled, |checks| {
-        let mut found: Vec<Vec<Finding>> = vec![Vec::new(); states.len()];
-        forest.walk(
-            |bottom| Ok(resolver.bottom(true, bottom)),
-            |at, record, state| {
-                let Some(delta) = record.delta() else {
-                    return Ok(());
-                };
-                let Stored::Process(process) = record else {
-                    state.apply(true, delta, None)?;
-                    return Ok(());
-                };
-                let id = process.id.as_str();
-                apply_and_check(
-                    index,
-                    state,
-                    delta,
-                    (
-                        at - offset,
-                        id,
-                        scope(process),
-                        process.status == EvaluationStatus::Current,
-                    ),
-                    (&unproduced, moved),
-                    checks,
-                    &mut found[at - offset],
-                )
-            },
-        )?;
-        Ok(found)
-    })?;
-    findings.extend(
-        found
-            .into_iter()
-            .zip(ruled)
-            .flat_map(|(found, ruled)| found.into_iter().chain(ruled))
-            .map(|finding| Finding {
-                check: Check::Process,
-                ..finding
-            }),
-    );
-    Ok(())
+    Resolver::for_deltas(ctx, index, Some(ids), extent, deltas, |resolver| {
+        let moved = index.moved_occurrences();
+        let rules = StateRules::new(ctx, ids.native_view());
+        let forest = Forest::of_process_states(&ir.design.evaluations, states, &scope);
+        let offset = ir.design.evaluations.len();
+        let mut ruled: Vec<Vec<Finding>> = vec![Vec::new(); states.len()];
+        let unproduced = BTreeSet::new();
+        let found = rules.run(workers, &mut ruled, |checks| {
+            let mut found: Vec<Vec<Finding>> = vec![Vec::new(); states.len()];
+            forest.walk(
+                |bottom| resolver.bottom(true, bottom),
+                |at, record, state| {
+                    let Some(delta) = record.delta() else {
+                        return Ok(());
+                    };
+                    let Stored::Process(process) = record else {
+                        state.apply(true, delta, None)?;
+                        return Ok(());
+                    };
+                    let id = process.id.as_str();
+                    apply_and_check(
+                        index,
+                        state,
+                        delta,
+                        (
+                            at - offset,
+                            id,
+                            scope(process),
+                            process.status == EvaluationStatus::Current,
+                        ),
+                        (&unproduced, moved),
+                        checks,
+                        &mut found[at - offset],
+                    )
+                },
+            )?;
+            Ok(found)
+        })?;
+        findings.extend(
+            found
+                .into_iter()
+                .zip(ruled)
+                .flat_map(|(found, ruled)| found.into_iter().chain(ruled))
+                .map(|finding| Finding {
+                    check: Check::Process,
+                    ..finding
+                }),
+        );
+        Ok(())
+    })
 }
 
 mod state_topology;
@@ -778,7 +772,7 @@ mod multi_scope_tests {
             let index = ModelIndex::build(&ir);
             let records = DesignRecords::new(&ir);
             let mut findings: Vec<Finding> = Vec::new();
-            let res = check_resolved_states(&ctx, &records, &index, workers, &mut findings);
+            let res = check_resolved_states(&ctx, &records, &index, None, workers, &mut findings);
             (res.is_ok(), findings)
         };
 

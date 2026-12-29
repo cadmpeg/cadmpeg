@@ -24,7 +24,7 @@ use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::queries::state_view::StateChains;
 #[cfg(test)]
 use cadmpeg_ir::queries::states::records;
-use cadmpeg_ir::queries::states::Arena;
+use cadmpeg_ir::queries::states::{Arena, TOPOLOGY_ARENAS_MASK};
 use cadmpeg_ir::queries::{EditError, ExtentIndex};
 
 use cadmpeg_ir::queries::design::PositionKey;
@@ -45,9 +45,36 @@ enum MembershipUndo<'a> {
     Instance(&'a OccurrencePath, bool),
 }
 
-enum MembershipFrame {
-    Enter(usize, Option<usize>),
-    Exit(usize),
+fn undo_membership<'a>(
+    undo: &mut Vec<MembershipUndo<'a>>,
+    mark: usize,
+    members: &mut BTreeMap<&'a str, &'a ProductDefinitionId>,
+    poses: &mut BTreeSet<&'a OccurrencePath>,
+    instances: &mut BTreeSet<&'a OccurrencePath>,
+) {
+    while undo.len() > mark {
+        match undo.pop() {
+            Some(MembershipUndo::Member(k, Some(v))) => {
+                members.insert(k, v);
+            }
+            Some(MembershipUndo::Member(k, None)) => {
+                members.remove(k);
+            }
+            Some(MembershipUndo::Pose(p, true)) => {
+                poses.insert(p);
+            }
+            Some(MembershipUndo::Pose(p, false)) => {
+                poses.remove(p);
+            }
+            Some(MembershipUndo::Instance(p, true)) => {
+                instances.insert(p);
+            }
+            Some(MembershipUndo::Instance(p, false)) => {
+                instances.remove(p);
+            }
+            None => break,
+        }
+    }
 }
 
 const GEOM_SHARDS: usize = 8;
@@ -65,7 +92,7 @@ struct GeometryMap<'a> {
 
 impl<'a> GeometryMap<'a> {
     fn build(topology: &'a Topology, workers: usize) -> Self {
-        let total = topology_len(topology);
+        let total = topology.record_count();
         let build_shard = |shard: usize| {
             let mut map = FastMap::with_capacity_and_hasher(
                 total.div_ceil(GEOM_SHARDS),
@@ -114,24 +141,6 @@ impl<'a> GeometryMap<'a> {
     }
 }
 
-fn topology_len(topology: &Topology) -> usize {
-    topology.bodies.len()
-        + topology.regions.len()
-        + topology.shells.len()
-        + topology.faces.len()
-        + topology.loops.len()
-        + topology.coedges.len()
-        + topology.edges.len()
-        + topology.vertices.len()
-        + topology.points.len()
-        + topology.surfaces.len()
-        + topology.curves.len()
-        + topology.subds.len()
-        + topology.pcurves.len()
-        + topology.procedural_surfaces.len()
-        + topology.procedural_curves.len()
-}
-
 fn insert_topology_shard<'a>(
     topology: &'a Topology,
     shard: Option<usize>,
@@ -169,16 +178,13 @@ fn insert_topology_shard<'a>(
 
 fn entities(topology: &Topology) -> FastMap<&str, (Arena, Option<usize>)> {
     let mut map =
-        FastMap::with_capacity_and_hasher(topology_len(topology), FastBuildHasher::default());
+        FastMap::with_capacity_and_hasher(topology.record_count(), FastBuildHasher::default());
     insert_topology_shard(topology, None, &mut map);
     map
 }
 
 pub(super) const fn is_topology_arena(arena: Arena) -> bool {
-    !matches!(
-        arena,
-        Arena::Pcurve | Arena::ProceduralSurface | Arena::ProceduralCurve
-    )
+    arena.bit() & TOPOLOGY_ARENAS_MASK != 0
 }
 
 pub(super) const fn is_carry_arena(arena: Arena) -> bool {
@@ -186,24 +192,6 @@ pub(super) const fn is_carry_arena(arena: Arena) -> bool {
         arena,
         Arena::Point | Arena::Curve | Arena::Surface | Arena::Subd
     )
-}
-
-fn arena_bit(arena: Arena) -> u16 {
-    match arena {
-        Arena::Body => 1 << 0,
-        Arena::Region => 1 << 1,
-        Arena::Shell => 1 << 2,
-        Arena::Face => 1 << 3,
-        Arena::Loop => 1 << 4,
-        Arena::Coedge => 1 << 5,
-        Arena::Edge => 1 << 6,
-        Arena::Vertex => 1 << 7,
-        Arena::Point => 1 << 8,
-        Arena::Surface => 1 << 9,
-        Arena::Curve => 1 << 10,
-        Arena::Subd => 1 << 11,
-        Arena::Pcurve | Arena::ProceduralSurface | Arena::ProceduralCurve => 0,
-    }
 }
 
 fn scan_topology_id<'a>(
@@ -214,7 +202,7 @@ fn scan_topology_id<'a>(
 ) {
     macro_rules! check_arena {
         ($field:ident, $arena:ident) => {
-            let bit = arena_bit(Arena::$arena);
+            let bit = Arena::$arena.bit();
             if *mask & bit == 0 {
                 if let Some(offset) = topology
                     .$field
@@ -244,7 +232,7 @@ fn scan_topology_id<'a>(
 struct Layer<'a> {
     evaluation: &'a Evaluation,
     entities: FastMap<&'a str, (Arena, Option<usize>)>,
-    removed: FastSet<(Arena, &'a str)>,
+    removed: FastMap<&'a str, u16>,
 }
 
 pub(super) struct RecordSet<'a> {
@@ -328,6 +316,7 @@ pub(in crate::validate) struct States<'a> {
     geometry: GeometryMap<'a>,
     chains: StateChains<'a, usize>,
     layers: Vec<Option<Layer<'a>>>,
+    extent: Option<ExtentIndex<'a>>,
     pub(super) extents: Vec<Arc<Extent<'a>>>,
     extents_by_scope: FastMap<&'a str, Vec<usize>>,
     extent_by_scope_position: FastMap<(&'a str, PositionKey<'a>), usize>,
@@ -338,7 +327,7 @@ pub(in crate::validate) struct States<'a> {
 }
 
 pub(super) struct Chain<'s, 'a> {
-    pub(super) layers: Vec<(&'a Topology, &'s FastSet<(Arena, &'a str)>)>,
+    pub(super) layers: Vec<(&'a Topology, &'s FastMap<&'a str, u16>)>,
     pub(super) bottom: Option<&'s Extent<'a>>,
 }
 
@@ -346,12 +335,13 @@ impl<'a> States<'a> {
     pub(in crate::validate) fn new(ir: &'a CadIr) -> Self {
         let build_layer = |evaluation: &'a Evaluation| -> Option<Layer<'a>> {
             let content = evaluation.content.as_ref()?;
-            let mut removed = FastSet::with_capacity_and_hasher(
+            let mut removed = FastMap::with_capacity_and_hasher(
                 content.delta.removed.len(),
                 FastBuildHasher::default(),
             );
             for record in &content.delta.removed {
-                removed.insert(Arena::of_record(record));
+                let (arena, id) = Arena::of_record(record);
+                *removed.entry(id).or_insert(0) |= arena.bit();
             }
             Some(Layer {
                 evaluation,
@@ -372,7 +362,7 @@ impl<'a> States<'a> {
                 .product_definitions
                 .iter()
                 .any(|definition| !definition.instance_bodies.is_empty());
-        let total_geom = topology_len(&ir.geometry);
+        let total_geom = ir.geometry.record_count();
         let (layers, geometry, index_res) = if worker_count >= 2
             && total_geom >= PARALLEL_GEOM_RECORDS
         {
@@ -440,7 +430,7 @@ impl<'a> States<'a> {
             refused = Some(error);
             None
         });
-        if let Some(index) = index {
+        if let Some(index) = index.as_ref() {
             let refusal = OnceLock::new();
             let reached_from = |bodies: &mut dyn Iterator<Item = &'a BodyId>| {
                 index.ids(bodies).unwrap_or_else(|error| {
@@ -528,6 +518,7 @@ impl<'a> States<'a> {
             geometry,
             chains,
             layers,
+            extent: index,
             extents,
             extents_by_scope,
             extent_by_scope_position,
@@ -535,6 +526,13 @@ impl<'a> States<'a> {
             unproduced,
             refused,
         }
+    }
+
+    /// The shared [`ExtentIndex`] built for this document's geometry, if any,
+    /// or the refusal if building it failed.
+    pub(in crate::validate) fn extent_index(&self) -> Result<Option<&ExtentIndex<'a>>, CodecError> {
+        self.check_read()?;
+        Ok(self.extent.as_ref())
     }
 
     /// Checks that the records of each current state could be read.
@@ -609,7 +607,7 @@ impl<'a> States<'a> {
             if let Some((found, _)) = at.entities.get(id) {
                 return Some(found.label() == arena);
             }
-            if target_arena.is_some_and(|a| at.removed.contains(&(a, id))) {
+            if target_arena.is_some_and(|a| at.removed.get(id).is_some_and(|m| m & a.bit() != 0)) {
                 return Some(false);
             }
         }
@@ -667,7 +665,7 @@ impl<'a> States<'a> {
                     return Some(record);
                 }
             }
-            if at.removed.contains(&(arena, id)) {
+            if at.removed.get(id).is_some_and(|m| m & arena.bit() != 0) {
                 return None;
             }
         }
@@ -736,8 +734,8 @@ impl<'a> States<'a> {
                 for (&id, items) in &mut pending {
                     if let Some(&(found, _)) = at.entities.get(id) {
                         resolved.push((id, Some(found)));
-                    } else {
-                        items.retain(|(arena, _, _)| !at.removed.contains(&(*arena, id)));
+                    } else if let Some(&removed_mask) = at.removed.get(id) {
+                        items.retain(|(arena, _, _)| removed_mask & arena.bit() == 0);
                         if items.is_empty() {
                             resolved.push((id, None));
                         }
@@ -764,9 +762,9 @@ impl<'a> States<'a> {
                         }
                     }
                 }
-                for &(removed_arena, id) in &at.removed {
+                for (&id, &removed_mask) in &at.removed {
                     if let Some(items) = pending.get_mut(id) {
-                        items.retain(|(arena, _, _)| *arena != removed_arena);
+                        items.retain(|(arena, _, _)| removed_mask & arena.bit() == 0);
                         if items.is_empty() {
                             pending.remove(id);
                         }
@@ -830,7 +828,7 @@ impl<'a> States<'a> {
                     if let Some(&(arena, offset)) = at.entities.get(id) {
                         if let Some(offset) = offset {
                             if is_topology_arena(arena) {
-                                let bit = arena_bit(arena);
+                                let bit = arena.bit();
                                 if *mask & bit == 0 {
                                     *mask |= bit;
                                     out.push((arena, records, offset));
@@ -840,25 +838,10 @@ impl<'a> States<'a> {
                             scan_topology_id(records, id, mask, &mut out);
                         }
                     }
-                    for arena in [
-                        Arena::Body,
-                        Arena::Region,
-                        Arena::Shell,
-                        Arena::Face,
-                        Arena::Loop,
-                        Arena::Coedge,
-                        Arena::Edge,
-                        Arena::Vertex,
-                        Arena::Point,
-                        Arena::Surface,
-                        Arena::Curve,
-                        Arena::Subd,
-                    ] {
-                        if at.removed.contains(&(arena, id)) {
-                            *mask |= arena_bit(arena);
-                        }
+                    if let Some(&removed_mask) = at.removed.get(id) {
+                        *mask |= removed_mask & TOPOLOGY_ARENAS_MASK;
                     }
-                    if *mask == (1 << 12) - 1 {
+                    if *mask == TOPOLOGY_ARENAS_MASK {
                         hide.push(id);
                     }
                 }
@@ -870,7 +853,7 @@ impl<'a> States<'a> {
                     if let Some(mask) = pending.get_mut(id) {
                         if let Some(offset) = offset {
                             if is_topology_arena(arena) {
-                                let bit = arena_bit(arena);
+                                let bit = arena.bit();
                                 if *mask & bit == 0 {
                                     *mask |= bit;
                                     out.push((arena, records, offset));
@@ -881,9 +864,12 @@ impl<'a> States<'a> {
                         }
                     }
                 }
-                for &(arena, id) in &at.removed {
+                for (&id, &removed_mask) in &at.removed {
                     if let Some(mask) = pending.get_mut(id) {
-                        *mask |= arena_bit(arena);
+                        *mask |= removed_mask & TOPOLOGY_ARENAS_MASK;
+                        if *mask == TOPOLOGY_ARENAS_MASK {
+                            pending.remove(id);
+                        }
                     }
                 }
             }
@@ -906,7 +892,7 @@ impl<'a> States<'a> {
                     if is_topology_arena(arena)
                         && (is_carry_arena(arena) || extent.records.contains(id))
                     {
-                        let bit = arena_bit(arena);
+                        let bit = arena.bit();
                         if mask & bit == 0 {
                             out.push((arena, geom, offset));
                         }
@@ -967,7 +953,7 @@ impl<'a> States<'a> {
 
     /// Visits every evaluation with `Evaluated::State` and content, supplying
     /// its merged `(members, poses, instance_paths)` in `O(E + sum |delta|)`
-    /// via a single DFS with undo over the evaluation base forest.
+    /// via a single DFS with undo over the shared [`Forest`].
     pub(super) fn visit_membership(
         &self,
         mut visit: impl FnMut(
@@ -978,63 +964,40 @@ impl<'a> States<'a> {
             &BTreeSet<&'a OccurrencePath>,
         ),
     ) {
+        use cadmpeg_ir::queries::states::walk::{Bottom, Forest};
         let evals = &self.ir.design.evaluations;
         if evals.is_empty() {
             return;
         }
-        let mut children: Vec<Vec<usize>> = vec![Vec::new(); evals.len()];
-        let mut roots: Vec<(usize, Option<usize>)> = Vec::new();
-        for (at, _) in evals.iter().enumerate() {
-            let Some(layer) = self.layers[at].as_ref() else {
-                continue;
-            };
-            let Some(content) = &layer.evaluation.content else {
-                continue;
-            };
-            match &content.base {
-                cadmpeg_ir::design::evaluation::StateBase::Evaluation(base) => {
-                    if let Some(parent) = self.chains.index(base.as_str()) {
-                        if self.layers[parent].is_some() {
-                            children[parent].push(at);
-                        } else {
-                            roots.push((at, None));
-                        }
-                    } else {
-                        roots.push((at, None));
-                    }
-                }
-                cadmpeg_ir::design::evaluation::StateBase::Empty => roots.push((at, None)),
-                cadmpeg_ir::design::evaluation::StateBase::Current(_) => {
-                    let bottom = self.chains.start(at).ok().flatten();
-                    roots.push((at, bottom));
-                }
-            }
-        }
+        let forest = Forest::of_evaluations(evals);
+        let (bottoms, children) = forest.branches();
         let mut visited = vec![false; evals.len()];
         let mut members: BTreeMap<&'a str, &'a ProductDefinitionId> = BTreeMap::new();
         let mut poses: BTreeSet<&'a OccurrencePath> = BTreeSet::new();
         let mut instances: BTreeSet<&'a OccurrencePath> = BTreeSet::new();
         let mut undo: Vec<MembershipUndo<'a>> = Vec::new();
-        let mut stack: Vec<MembershipFrame> = roots
-            .into_iter()
-            .rev()
-            .map(|(at, bottom)| MembershipFrame::Enter(at, bottom))
-            .collect();
-        while let Some(frame) = stack.pop() {
-            match frame {
-                MembershipFrame::Enter(at, bottom) => {
-                    if visited[at] {
-                        continue;
+        for (below, roots) in bottoms {
+            let root_poses = match below {
+                Bottom::Empty => None,
+                Bottom::Current(scope, position) => self
+                    .extent_by_scope_position
+                    .get(&(scope, position))
+                    .map(|&extent| &self.extents[extent].state.poses),
+            };
+            let base_mark = undo.len();
+            if let Some(root_poses) = root_poses {
+                for path in root_poses.keys() {
+                    if poses.insert(path) {
+                        undo.push(MembershipUndo::Pose(path, false));
                     }
+                }
+            }
+            let Ok(()) = forest.walk_dfs(
+                &roots,
+                &children,
+                |at, _| {
                     visited[at] = true;
                     let mark = undo.len();
-                    if let Some(extent) = bottom {
-                        for path in self.extents[extent].state.poses.keys() {
-                            if poses.insert(path) {
-                                undo.push(MembershipUndo::Pose(path, false));
-                            }
-                        }
-                    }
                     if let Some(content) = &evals[at].content {
                         let delta = &content.delta;
                         for (occ, owner) in &delta.members {
@@ -1069,37 +1032,19 @@ impl<'a> States<'a> {
                     if matches!(evals[at].of, cadmpeg_ir::design::refs::Evaluated::State(_)) {
                         visit(at, &evals[at], &members, &poses, &instances);
                     }
-                    stack.push(MembershipFrame::Exit(mark));
-                    for &child in children[at].iter().rev() {
-                        stack.push(MembershipFrame::Enter(child, None));
-                    }
-                }
-                MembershipFrame::Exit(mark) => {
-                    while undo.len() > mark {
-                        match undo.pop() {
-                            Some(MembershipUndo::Member(k, Some(v))) => {
-                                members.insert(k, v);
-                            }
-                            Some(MembershipUndo::Member(k, None)) => {
-                                members.remove(k);
-                            }
-                            Some(MembershipUndo::Pose(p, true)) => {
-                                poses.insert(p);
-                            }
-                            Some(MembershipUndo::Pose(p, false)) => {
-                                poses.remove(p);
-                            }
-                            Some(MembershipUndo::Instance(p, true)) => {
-                                instances.insert(p);
-                            }
-                            Some(MembershipUndo::Instance(p, false)) => {
-                                instances.remove(p);
-                            }
-                            None => break,
-                        }
-                    }
-                }
-            }
+                    Ok::<_, std::convert::Infallible>(mark)
+                },
+                |mark, _| {
+                    undo_membership(&mut undo, mark, &mut members, &mut poses, &mut instances)
+                },
+            );
+            undo_membership(
+                &mut undo,
+                base_mark,
+                &mut members,
+                &mut poses,
+                &mut instances,
+            );
         }
         // Any evaluation trapped in a base cycle was not reachable from a root.
         for (at, eval) in evals.iter().enumerate() {

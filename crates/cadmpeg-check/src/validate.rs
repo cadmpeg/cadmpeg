@@ -780,7 +780,7 @@ fn check_topology_rules(
         )
         .first(),
         Pass::new(&["carriers_parameterization"], move |ctx, findings| {
-            check_parameter_domains(ctx, ir, findings)
+            check_parameter_domains(ctx, index, findings)
         })
         .first(),
         Pass::plain(&["geometry_consistency"], move |findings| {
