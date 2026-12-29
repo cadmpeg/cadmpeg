@@ -139,11 +139,13 @@ fn a_whole_body_member_names_the_component_of_its_context() {
     let mut bytes = Vec::new();
     locator(&mut bytes, 110, OTHER_KEY, OTHER);
     let braced = format!("{{{OTHER}}}");
+    let longer = format!("{OTHER}A");
     let members = [
         (120, 0, OTHER_IN_CAPITALS),
         (130, 2, OWN),
         (150, 1, braced.as_str()),
         (160, 0, &braced[..37]),
+        (165, 0, longer.as_str()),
     ];
     for (index, pairs, context) in members {
         header(&mut bytes, "261", index);
@@ -173,4 +175,5 @@ fn a_whole_body_member_names_the_component_of_its_context() {
     assert_eq!(names(150), Some(true));
     assert_eq!(names(170), None);
     assert_eq!(names(160), None);
+    assert_eq!(names(165), None);
 }

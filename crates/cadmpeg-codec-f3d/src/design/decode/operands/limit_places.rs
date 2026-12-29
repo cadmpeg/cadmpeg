@@ -398,7 +398,8 @@ impl<'a> Reader<'a> {
         let pairs = count.checked_mul(persistent_pair::LEN)?;
         let context_at = context_at(bytes, (count_at + size_of::<u32>()).checked_add(pairs)?)?;
         let (text, _) = lp_utf16_bounded(bytes, context_at, 36..=38)?;
-        unbraced_guid(text, context_at)?.0.try_into().ok()
+        let (text, _) = unbraced_guid(text, context_at)?;
+        (text.len() == 36).then_some(text)?.try_into().ok()
     }
 
     /// The context of the recipe selection at `index`.
