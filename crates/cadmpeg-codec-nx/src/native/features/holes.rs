@@ -1217,10 +1217,11 @@ pub(in crate::native) fn feature_hole_package_construction_group_uses(
         {
             continue;
         }
-        let mut matching_lanes = lanes
-            .iter()
-            .filter(|lane| hole_package_lane_key(lane) == key);
-        let (Some(lane), None) = (matching_lanes.next(), matching_lanes.next()) else {
+        let Some(lane) = crate::om::unique_candidate(
+            lanes
+                .iter()
+                .filter(|lane| hole_package_lane_key(lane) == key),
+        ) else {
             continue;
         };
         matches.push((group, lane));

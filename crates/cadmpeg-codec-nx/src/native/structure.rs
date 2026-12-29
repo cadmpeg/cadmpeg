@@ -34,10 +34,6 @@ type RosterRead = (
     Option<&'static str>,
 );
 
-fn absent_roster() -> RosterRead {
-    (Vec::new(), Vec::new(), FastLoadOccurrences::default(), None)
-}
-
 fn unread_roster(why: &'static str) -> RosterRead {
     (
         Vec::new(),
@@ -470,7 +466,7 @@ pub(super) fn fast_load_component_roster(
         .iter()
         .filter(|entry| entry.name == ENTRY_NAME && entry.file_span().is_some());
     let Some(entry) = entries.next() else {
-        return Ok(absent_roster());
+        return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default(), None));
     };
     if entries.next().is_some() {
         return Ok(unread_roster(DUPLICATE_STRUCTURE_ENTRY));

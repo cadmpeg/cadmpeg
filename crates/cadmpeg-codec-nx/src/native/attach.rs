@@ -3416,18 +3416,14 @@ fn operation_body_group_partition_outputs_by_write<'a>(
         };
         let (prefix, prefix_len) = stream_prefix(partition, true)?;
 
-        let mut matches = bodies.iter().filter(|body| {
+        let Some(body) = crate::om::unique_candidate(bodies.iter().filter(|body| {
             body.id
                 .as_str()
                 .as_bytes()
                 .starts_with(&prefix[..prefix_len])
-        });
-        let Some(body) = matches.next() else {
+        })) else {
             continue;
         };
-        if matches.next().is_some() {
-            continue;
-        }
 
         unique_bodies.insert(identity, body.id.clone());
     }

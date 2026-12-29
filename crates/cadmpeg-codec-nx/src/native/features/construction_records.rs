@@ -1221,15 +1221,13 @@ pub(in crate::native) fn feature_extrude_32_constructions(
         .collect::<BTreeSet<_>>();
     let mut constructions = Vec::new();
     for operation_label in operations {
-        let mut matching = branches
-            .iter()
-            .filter(|branch| branch.operation_label == operation_label);
-        let Some(branch) = matching.next() else {
+        let Some(branch) = crate::om::unique_candidate(
+            branches
+                .iter()
+                .filter(|branch| branch.operation_label == operation_label),
+        ) else {
             continue;
         };
-        if matching.next().is_some() {
-            continue;
-        }
 
         let mut profile = references
             .iter()
@@ -1633,13 +1631,10 @@ pub(in crate::native) fn feature_block_dimensions(
             continue;
         }
         let resolve = |declaration: &ExpressionDeclaration| {
-            let mut matches = expressions
-                .iter()
-                .filter(|expression| expression.declaration.as_deref() == Some(&declaration.id));
-            let expression = matches.next()?;
-            if matches.next().is_some() {
-                return None;
-            }
+            let expression =
+                crate::om::unique_candidate(expressions.iter().filter(|expression| {
+                    expression.declaration.as_deref() == Some(&declaration.id)
+                }))?;
             Some((
                 expression,
                 cadmpeg_ir::scalar::FiniteReal::new(
@@ -1776,23 +1771,20 @@ pub(super) fn unique_offset_data_store(
     if object_indices.is_empty() || object_indices.contains(&0) {
         return None;
     }
-    let mut unique = None;
-    for (section_ordinal, (_, candidate)) in indexed.iter().enumerate() {
-        let matches = candidate.as_offset_only().is_some_and(|(_, _, records)| {
-            object_indices.iter().all(|object_index| {
-                usize::try_from(*object_index)
-                    .ok()
-                    .is_some_and(|ordinal| ordinal <= records.len())
-            })
-        });
-        if !matches {
-            continue;
-        }
-        if unique.replace(section_ordinal).is_some() {
-            return None;
-        }
-    }
-    unique
+    crate::om::unique_candidate(indexed.iter().enumerate().filter_map(
+        |(section_ordinal, (_, candidate))| {
+            candidate
+                .as_offset_only()
+                .is_some_and(|(_, _, records)| {
+                    object_indices.iter().all(|object_index| {
+                        usize::try_from(*object_index)
+                            .ok()
+                            .is_some_and(|ordinal| ordinal <= records.len())
+                    })
+                })
+                .then_some(section_ordinal)
+        },
+    ))
 }
 
 use cadmpeg_core::decode::DecodeContext;

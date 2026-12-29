@@ -685,14 +685,11 @@ impl<'a> Container<'a> {
     }
 
     pub(crate) fn part_external_reference_entries(&self) -> Option<(Vec<String>, Vec<[u32; 4]>)> {
-        let mut payloads = self
-            .external_reference_payloads()
-            .into_iter()
-            .filter(|(entry, _)| entry.name == PART_EXTERNAL_REFERENCES);
-        let (_, payload) = payloads.next()?;
-        if payloads.next().is_some() {
-            return None;
-        }
+        let (_, payload) = crate::om::unique_candidate(
+            self.external_reference_payloads()
+                .into_iter()
+                .filter(|(entry, _)| entry.name == PART_EXTERNAL_REFERENCES),
+        )?;
         let (_, strings) = parse_extref_string_table(payload)?;
         let mut entries = Vec::new();
         for record in parse_extref_record_index(payload)? {
