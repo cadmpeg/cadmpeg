@@ -452,6 +452,13 @@ fn validated_serialized_values_lane_with_budget(
         .collect())
 }
 
+fn chart_point_tolerance(geometry: &SurfaceGeometry, fit_tolerance: f64) -> f64 {
+    match geometry {
+        SurfaceGeometry::Solved(_) => fit_tolerance.min(LINEAR_RESOLUTION_MM),
+        SurfaceGeometry::Procedural { .. } => fit_tolerance,
+    }
+}
+
 fn support_uv_lane_matches_surface_with_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -495,6 +502,7 @@ fn lane_lies_on_chart(
     tolerance: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
+    let tolerance = chart_point_tolerance(geometry, tolerance);
     for (uv, point) in lane.zip(points) {
         if geometry_budget.exhausted() {
             return Ok(false);
@@ -930,6 +938,7 @@ fn unseeded_nurbs_surface_parameters_with_index_and_budget(
     fit_tolerance: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    let fit_tolerance = fit_tolerance.min(LINEAR_RESOLUTION_MM);
     let coarse = if let Some(domain) = surface_parameter_domain_with_index(index, surface_id) {
         coarse_model_surface_parameters(index, surface_id, point, domain, geometry_budget)?
     } else {
@@ -1658,8 +1667,10 @@ pub(crate) fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status
                 else {
                     continue;
                 };
-                let tolerance =
-                    blend_spine_cache_fit_tolerance_with_index(&index, surface, *fit_tolerance);
+                let tolerance = chart_point_tolerance(
+                    geometry,
+                    blend_spine_cache_fit_tolerance_with_index(&index, surface, *fit_tolerance),
+                );
                 tasks.push(InvalidateTask {
                     procedural_id,
                     side,
@@ -3074,10 +3085,13 @@ fn attempt_support_uv_lane(
     };
     let effective_fit_tolerance =
         blend_spine_cache_fit_tolerance_with_index(model_index, surface_id, *fit_tolerance);
-    let solve_tolerances: Vec<f64> = if *fit_tolerance < effective_fit_tolerance {
-        vec![*fit_tolerance, effective_fit_tolerance]
+    let point_tolerance = chart_point_tolerance(&surface.geometry, *fit_tolerance);
+    let effective_point_tolerance =
+        chart_point_tolerance(&surface.geometry, effective_fit_tolerance);
+    let solve_tolerances: Vec<f64> = if point_tolerance < effective_point_tolerance {
+        vec![point_tolerance, effective_point_tolerance]
     } else {
-        vec![effective_fit_tolerance]
+        vec![effective_point_tolerance]
     };
     let mut serialized_contact_seeds = BlendContactSeedCache::default();
     let mut contact_seeds = BlendContactSeedCache::default();
@@ -3527,7 +3541,11 @@ fn solved_lane_solution(
         if off_edge_boundaries.last() == points.len().checked_sub(1).as_ref() {
             certified_ends[1] = None;
         }
-        certified_lane_ends_reproduce_chart(certified_ends, points, effective_fit_tolerance)
+        certified_lane_ends_reproduce_chart(
+            certified_ends,
+            points,
+            chart_point_tolerance(&surface.geometry, effective_fit_tolerance),
+        )
     } else {
         let mut reproduces = true;
         for (sample_index, (sample_uv, point)) in uv.iter().zip(points).enumerate() {
@@ -3550,7 +3568,8 @@ fn solved_lane_solution(
             if sample_index + 1 == points.len() {
                 endpoint_values[1] = Some(actual);
             }
-            if Point3::distance(actual, *point) > effective_fit_tolerance
+            if Point3::distance(actual, *point)
+                > chart_point_tolerance(&surface.geometry, effective_fit_tolerance)
                 && !off_edge_boundaries.contains(&sample_index)
             {
                 reproduces = false;
