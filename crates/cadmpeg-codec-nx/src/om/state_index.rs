@@ -40,13 +40,14 @@ impl StateIndexToken {
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        let token = Self::read_at(raw, 0)
-            .filter(|token| token.raw().len() == raw.len())
-            .ok_or("invalid non-null state-index token")?;
-        if token.value() != value {
-            return Err("decoded value disagrees with raw token");
-        }
-        Ok(token)
+        super::decode_slice_wire(
+            value,
+            raw,
+            |b| Self::read_at(b, 0),
+            |t| t.raw().len(),
+            |t| t.value(),
+            "invalid non-null state-index token",
+        )
     }
 
     pub(crate) fn value(self) -> u32 {

@@ -42,14 +42,15 @@ impl ReferenceIndexToken {
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        let token = Self::read_payload(raw)
-            .or_else(|| Self::read_feature(raw))
-            .filter(|token| token.raw().len() == raw.len())
-            .ok_or("raw_object_index: invalid required reference token")?;
-        if token.value() != value {
-            return Err("object_index disagrees with raw_object_index");
-        }
-        Ok(token)
+        let r = |b: &[u8]| Self::read_payload(b).or_else(|| Self::read_feature(b));
+        super::decode_slice_wire(
+            value,
+            raw,
+            r,
+            |t| t.raw().len(),
+            |t| t.value(),
+            "invalid required reference token",
+        )
     }
 
     pub(crate) fn value(self) -> u32 {
@@ -106,11 +107,14 @@ impl FeatureReferenceToken {
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        let token = Self::read(raw).ok_or("raw_object_index: invalid feature reference token")?;
-        if token.raw().len() != raw.len() || token.value() != value {
-            return Err("object_index/raw_object_index: value or width mismatch");
-        }
-        Ok(token)
+        super::decode_slice_wire(
+            value,
+            raw,
+            Self::read,
+            |t| t.raw().len(),
+            |t| t.value(),
+            "invalid feature reference token",
+        )
     }
 
     pub(crate) fn value(self) -> u32 {
@@ -148,11 +152,14 @@ impl CanonicalFeatureReferenceToken {
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        let token = Self::read(raw).ok_or("invalid canonical feature reference token")?;
-        if token.raw().len() != raw.len() || token.value() != value {
-            return Err("object_index/raw_object_index: value or width mismatch");
-        }
-        Ok(token)
+        super::decode_slice_wire(
+            value,
+            raw,
+            Self::read,
+            |t| t.raw().len(),
+            |t| t.value(),
+            "invalid canonical feature reference token",
+        )
     }
 
     pub(crate) fn value(self) -> u32 {
@@ -178,11 +185,14 @@ impl PayloadIndexToken {
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        let token = Self::read(raw).ok_or("raw_object_index: invalid payload reference token")?;
-        if token.raw().len() != raw.len() || token.value() != value {
-            return Err("object_index/raw_object_index: value or width mismatch");
-        }
-        Ok(token)
+        super::decode_slice_wire(
+            value,
+            raw,
+            Self::read,
+            |t| t.raw().len(),
+            |t| t.value(),
+            "invalid payload reference token",
+        )
     }
 
     pub(crate) fn value(self) -> u32 {

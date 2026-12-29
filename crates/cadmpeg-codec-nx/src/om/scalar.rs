@@ -33,11 +33,13 @@ impl ShiftedBinary64 {
     }
 
     pub(crate) fn from_wire(value: f64, raw: [u8; 8]) -> Result<Self, &'static str> {
-        let atom = Self::try_from(raw)?;
-        if value != atom.value().get() {
-            return Err("scalars must match raw_scalars");
-        }
-        Ok(atom)
+        super::decode_fixed_wire(
+            value,
+            raw,
+            |b| Self::try_from(b).ok(),
+            |a| a.value().get(),
+            "invalid shifted binary64",
+        )
     }
 }
 
@@ -89,11 +91,13 @@ impl Eq for ShiftedBinary32 {}
 
 impl ShiftedBinary32 {
     pub(crate) fn from_wire(value: f64, raw: [u8; 4]) -> Result<Self, &'static str> {
-        let scalar = Self::read(&raw).ok_or("raw_values must contain shifted binary32 atoms")?;
-        if scalar.value().get() != value {
-            return Err("values must match raw_values atoms");
-        }
-        Ok(scalar)
+        super::decode_fixed_wire(
+            value,
+            raw.as_slice(),
+            Self::read,
+            |s| s.value().get(),
+            "invalid shifted binary32",
+        )
     }
 
     pub(super) fn read(bytes: &[u8]) -> Option<Self> {
@@ -124,11 +128,14 @@ pub(crate) enum ShiftedScalar {
 
 impl ShiftedScalar {
     pub(crate) fn from_wire(value: f64, raw: &[u8]) -> Result<Self, &'static str> {
-        let scalar = Self::read(raw).ok_or("raw_values must contain shifted scalar atoms")?;
-        if scalar.raw().len() != raw.len() || scalar.value().get() != value {
-            return Err("values must match exact raw_values atoms");
-        }
-        Ok(scalar)
+        super::decode_slice_wire(
+            value,
+            raw,
+            Self::read,
+            |s| s.raw().len(),
+            |s| s.value().get(),
+            "invalid shifted scalar",
+        )
     }
 
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
@@ -210,20 +217,17 @@ impl PayloadScalarAtom {
 
     pub(crate) fn from_wire(
         value: f64,
-        encoding: PayloadScalarEncoding,
+        enc: PayloadScalarEncoding,
         raw: &[u8],
     ) -> Result<Self, &'static str> {
-        let atom = Self::read(raw).ok_or("raw_values must contain complete scalar atoms")?;
-        if atom.raw().len() != raw.len() {
-            return Err("raw_values must contain exactly one scalar atom per entry");
-        }
-        if atom.encoding() != encoding {
-            return Err("encodings must match raw_values");
-        }
-        if atom.value().get() != value {
-            return Err("values must match raw_values");
-        }
-        Ok(atom)
+        super::decode_slice_wire(
+            (value, enc),
+            raw,
+            Self::read,
+            |a| a.raw().len(),
+            |a| (a.value().get(), a.encoding()),
+            "invalid scalar atom",
+        )
     }
 }
 

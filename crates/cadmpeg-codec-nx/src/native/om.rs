@@ -2546,10 +2546,18 @@ pub(super) struct PartAttribute {
     /// XML schema type token.
     value_type: String,
     /// Whether product-data management owns the value when declared.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_opt_bool"
+    )]
     pdm_based: Option<bool>,
     /// Attribute record schema version when declared.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_opt_u32"
+    )]
     version: Option<u32>,
     /// Directory entry containing the attribute XML.
     source_entry: String,
@@ -3150,6 +3158,8 @@ pub(super) fn external_reference_record_children(
 
 pub(super) const ARRANGEMENTS_ENTRY: &str = "/Root/part/arrangements";
 pub(super) const PART_ATTRIBUTES_ENTRY: &str = "/Root/part/attrs";
+cadmpeg_core::named_optional_field!(deserialize_opt_bool, bool, "pdm_based");
+cadmpeg_core::named_optional_field!(deserialize_opt_u32, u32, "version");
 pub(super) const ASSET_CATALOG_ENTRY: &str = "/Root/qafmetadata";
 struct XmlStream<'a> {
     entry_index: usize,

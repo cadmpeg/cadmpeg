@@ -119,28 +119,23 @@ impl ColorComponent {
     }
 
     pub(crate) fn from_wire(value: f32, raw: &[u8]) -> Result<Self, &'static str> {
-        let component = Self::read(raw).ok_or("raw_components: invalid normalized color atom")?;
-        if component.raw().len() != raw.len() {
-            return Err("raw_components: trailing bytes after color atom");
-        }
-        if value != component.value() {
-            return Err("rgb: differs from raw_components");
-        }
-        Ok(component)
+        super::decode_slice_wire(
+            value,
+            raw,
+            Self::read,
+            |c| c.raw().len(),
+            |c| c.value(),
+            "invalid normalized color atom",
+        )
     }
 }
 
 fn color_components(bytes: &[u8], at: &mut usize) -> Option<[(ColorComponent, usize); 3]> {
-    (0..3)
-        .map(|_| {
-            let offset = *at;
-            let component = ColorComponent::read(bytes.get(offset..)?)?;
-            *at += component.raw().len();
-            Some((component, offset))
-        })
-        .collect::<Option<Vec<_>>>()?
-        .try_into()
-        .ok()
+    super::read_fixed_array(bytes, at, |bytes, offset| {
+        let component = ColorComponent::read(bytes.get(offset..)?)?;
+        let width = component.raw().len();
+        Some(((component, offset), width))
+    })
 }
 
 fn color_name_frame(bytes: &[u8], offset: usize) -> Option<(&str, usize)> {

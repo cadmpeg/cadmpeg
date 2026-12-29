@@ -1040,3 +1040,21 @@ fn expression_object_bytes_do_not_overlap_next_object() {
     assert_eq!(b0, e0.as_slice());
     assert!(b1.starts_with(e1.as_slice()));
 }
+
+#[test]
+fn fixed_object_table_handles_repeated_zero_words_before_monotone_run() {
+    let mut sec = vec![0u8; 32];
+    for i in 0..256u32 {
+        sec.extend_from_slice(&0u32.to_le_bytes());
+        sec.extend_from_slice(&(i + 1).to_le_bytes());
+    }
+    for i in 0..256u32 {
+        sec.extend_from_slice(&(300 + i).to_le_bytes());
+    }
+    sec.extend_from_slice(&999_999u32.to_le_bytes());
+    assert!(ModelObjectTable::parse(OmSectionSpan {
+        file_offset: 0,
+        bytes: &sec,
+    })
+    .is_none());
+}

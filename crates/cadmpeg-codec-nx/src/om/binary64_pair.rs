@@ -139,8 +139,11 @@ impl<F: Binary64PairForm, O: Copy + Add<Output = O> + From<u16>> Binary64Pair<F,
         self.values
     }
     pub(crate) fn value_offsets(&self) -> [O; 2] {
-        let first = self.offset + O::from(self.discriminator_byte_len);
-        [first, first + O::from(8 + self.separator_width)]
+        super::scalar_pair::value_offsets(
+            self.offset,
+            self.discriminator_byte_len,
+            8 + self.separator_width,
+        )
     }
 }
 
@@ -189,24 +192,24 @@ impl TryFrom<&[u8]> for SketchBinary64PairForm {
     }
 }
 
-pub(crate) fn datum_plane_pairs(bytes: &[u8]) -> Vec<Binary64Pair<DatumPlanePairForm>> {
-    let mut pairs = Vec::new();
+fn push_pairs<F: Binary64PairForm>(bytes: &[u8], form: F, pairs: &mut Vec<Binary64Pair<F>>) {
     for offset in 0..bytes.len() {
-        if let Some(pair) = Binary64Pair::read(bytes, offset, DatumPlanePairForm) {
+        if let Some(pair) = Binary64Pair::read(bytes, offset, form) {
             pairs.push(pair);
         }
     }
+}
+
+pub(crate) fn datum_plane_pairs(bytes: &[u8]) -> Vec<Binary64Pair<DatumPlanePairForm>> {
+    let mut pairs = Vec::new();
+    push_pairs(bytes, DatumPlanePairForm, &mut pairs);
     pairs
 }
 
 pub(crate) fn object_pairs(bytes: &[u8]) -> Vec<Binary64Pair<ObjectPairForm>> {
     let mut pairs = Vec::new();
     for form in ObjectPairForm::ALL {
-        for offset in 0..bytes.len() {
-            if let Some(pair) = Binary64Pair::read(bytes, offset, form) {
-                pairs.push(pair);
-            }
-        }
+        push_pairs(bytes, form, &mut pairs);
     }
     pairs.sort_by_key(Binary64Pair::offset);
     pairs

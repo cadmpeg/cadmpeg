@@ -70,24 +70,10 @@ impl<B> Extrude32Frame<B> {
         15 + 4 * cadmpeg_core::decode::u64_from_index(self.atoms.len())
     }
     fn second_position(&self) -> u64 {
-        self.first_position()
-            + self
-                .first
-                .as_slice()
-                .iter()
-                .map(|(token, _)| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-                .sum::<u64>()
-            + 2
+        self.first_position() + self.first.byte_len_sum(|(token, _)| token.raw().len()) + 2
     }
     fn terminal_position(&self) -> u64 {
-        self.second_position()
-            + self
-                .second
-                .as_slice()
-                .iter()
-                .map(|(token, _)| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-                .sum::<u64>()
-            + 2
+        self.second_position() + self.second.byte_len_sum(|(token, _)| token.raw().len()) + 2
     }
 
     pub(crate) fn atoms(&self) -> impl Iterator<Item = (WrappedCompactIndex, &B, u64)> + Clone {
