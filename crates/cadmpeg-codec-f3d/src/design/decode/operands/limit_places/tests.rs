@@ -217,18 +217,18 @@ fn malformed_wrapper_and_path_records_are_rejected() {
     let mut bad_zero = locator(3, None, &KEYS);
     let wrapper_at = bad_zero
         .windows(7)
-        .position(|w| w == b"3\x00\x00\x00258")
+        .position(|w| w == b"\x03\x00\x00\x00258")
         .unwrap();
     bad_zero[wrapper_at + 11] = 1;
     assert_eq!(reader(&bad_zero).place(SCOPE, 100), None);
     let mut bad_marker = locator(3, None, &KEYS);
-    bad_marker[wrapper_at + 21] = 0;
+    bad_marker[wrapper_at + 21] = 2;
     assert_eq!(reader(&bad_marker).place(SCOPE, 100), None);
 
     let mut bad_root = locator(3, None, &[]);
     let path_at = bad_root
         .windows(7)
-        .position(|w| w == b"3\x00\x00\x00259")
+        .position(|w| w == b"\x03\x00\x00\x00259")
         .unwrap();
     bad_root[path_at + 29] = b'1';
     assert_eq!(reader(&bad_root).place(SCOPE, 100), None);

@@ -159,7 +159,6 @@ fn grouped_recipe_prefix_predicate_skips_adjacent_recipes_run() {
     ] {
         prefix.extend_from_slice(&1u32.to_le_bytes());
         prefix.extend_from_slice(&selector.to_le_bytes());
-        prefix.extend_from_slice(&u32::try_from(token.len()).unwrap().to_le_bytes());
         prefix.extend_from_slice(token.as_bytes());
         prefix.extend_from_slice(&[0; 4]);
         prefix.extend_from_slice(&1u32.to_le_bytes());

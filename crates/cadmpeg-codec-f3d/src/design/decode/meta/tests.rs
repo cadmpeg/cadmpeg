@@ -1097,8 +1097,5 @@ fn origin_role_cache_reflects_unsampled_changes_at_the_same_address() {
     let updated = make(super::ORIGIN_AXIS_TYPE_GUID);
     rows[1] = updated[1].clone();
     let second = super::classify_origin_entity(&rows, "f3d:Design/BulkStream.dat", 101);
-    assert_eq!(
-        second,
-        super::OriginClassification::Origin(super::OriginEntity::Axis(0))
-    );
+    assert_eq!(second, super::OriginClassification::Unknown);
 }

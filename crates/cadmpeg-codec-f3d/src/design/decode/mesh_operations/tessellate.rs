@@ -41,7 +41,7 @@ impl MeshOperationRecords<'_> {
     ) -> Result<Result<MeshTessellateScope, MeshOperationFraming>, CodecError> {
         self.decode_record(
             index,
-            super::RecordSpec {
+            &super::RecordSpec {
                 label: "tessellate scope record",
                 type_guid: SCOPE_TYPE_GUID,
                 base_type_guid: SCOPE_BASE_TYPE_GUID,

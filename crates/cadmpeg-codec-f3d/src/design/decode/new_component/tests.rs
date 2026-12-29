@@ -273,7 +273,10 @@ fn an_unreadable_record_index_is_reported() {
     })
     .unwrap();
     assert!(groups.is_empty());
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::HistoryNewComponentUnread.kind()));
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::HistoryNewComponentUnread.kind()),
+        "expected HistoryNewComponentUnread, got {losses:?}"
+    );
 }

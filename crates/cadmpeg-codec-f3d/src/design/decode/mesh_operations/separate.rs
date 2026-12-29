@@ -300,7 +300,7 @@ impl<'a> MeshOperationRecords<'a> {
     ) -> Result<Result<SeparateScope<'a>, MeshOperationFraming>, CodecError> {
         self.decode_record(
             index,
-            super::RecordSpec {
+            &super::RecordSpec {
                 label: "Separate scope record",
                 type_guid: "6B6FDE2E-D9B9-4866-9D07-3123C919B0D2",
                 base_type_guid: "90B8D2C6-05BB-4D0F-89EF-83AAC46CA1FF",

@@ -116,7 +116,7 @@ fn a_mesh_record_with_a_broken_layout_is_reported() {
         let name = entry.name().unwrap().into_owned();
         let mut content = Vec::new();
         std::io::Read::read_to_end(&mut entry, &mut content).unwrap();
-        if name.ends_with("BulkStream.dat") {
+        if name.contains("Design") && name.ends_with("BulkStream.dat") {
             let needle = 1410_u32.to_le_bytes();
             let at = content
                 .windows(11)

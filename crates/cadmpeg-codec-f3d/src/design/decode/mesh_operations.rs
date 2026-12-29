@@ -195,7 +195,7 @@ pub(crate) fn read(
             }
             push_omitted_group_facts(
                 ctx,
-                &records,
+                records,
                 parsed.target.iter().chain(&parsed.tools),
                 "the combine group membership",
                 "the combine group body references",
@@ -249,7 +249,7 @@ pub(crate) fn read(
             }
             push_omitted_group_facts(
                 ctx,
-                &records,
+                records,
                 parsed.references[..2].iter().flatten(),
                 "the plane-cut group membership",
                 "the plane-cut group body references",
@@ -1052,7 +1052,7 @@ impl<'a> MeshOperationRecords<'a> {
     fn decode_record<T>(
         &self,
         index: u32,
-        spec: RecordSpec,
+        spec: &RecordSpec,
         parse: impl FnOnce(View<'a>) -> Result<Result<T, MeshOperationFraming>, CodecError>,
     ) -> Result<Result<T, MeshOperationFraming>, CodecError> {
         let record = match self.record(

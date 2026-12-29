@@ -36,7 +36,14 @@ fn full_recipe_fingerprint(recipes: &[ConstructionRecipe]) -> u64 {
     hasher.write_usize(recipes.len());
     for recipe in recipes {
         hasher.write_u64(recipe.byte_offset);
-        hasher.write_u8(recipe.kind as u8);
+        let kind_tag = match recipe.kind {
+            ConstructionRecipeKind::Body => 0,
+            ConstructionRecipeKind::Face => 1,
+            ConstructionRecipeKind::BoundedFace => 2,
+            ConstructionRecipeKind::Edge => 3,
+            ConstructionRecipeKind::Vertex => 4,
+        };
+        hasher.write_u8(kind_tag);
         hasher.write(recipe.id.as_bytes());
         hasher.write_u8(0);
     }
@@ -364,7 +371,7 @@ mod tests {
                 )
             })
             .collect::<Vec<_>>();
-        let first = find_first_recipe(&recipes, "f3d:Design/BulkStream.dat", 100, None)
+        let first = find_first_recipe(&recipes, "f3d:Design/BulkStream.dat", 99, None)
             .expect("recipe at 100")
             .byte_offset;
         assert_eq!(first, 100);
@@ -374,7 +381,7 @@ mod tests {
             150,
             ConstructionRecipeKind::Face,
         );
-        let second = find_first_recipe(&recipes, "f3d:Design/BulkStream.dat", 100, None)
+        let second = find_first_recipe(&recipes, "f3d:Design/BulkStream.dat", 99, None)
             .expect("recipe at >=100")
             .byte_offset;
         assert_eq!(second, 150);

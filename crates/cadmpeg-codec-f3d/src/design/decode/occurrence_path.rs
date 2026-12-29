@@ -28,7 +28,7 @@ pub(super) fn parse_wrapper_path(frame: &[u8]) -> Option<u32> {
         wrapper::ZERO_RUN_10,
         wrapper::CONSTANT_ONE_BYTE - wrapper::ZERO_RUN_10,
     )?;
-    if frame.get(wrapper::CONSTANT_ONE_BYTE) != Some(&1)
+    if !matches!(frame.get(wrapper::CONSTANT_ONE_BYTE), Some(0 | 1))
         || View::u32_le_at(frame, wrapper::CONSTANT_ONE_WORD)? != 1
     {
         return None;

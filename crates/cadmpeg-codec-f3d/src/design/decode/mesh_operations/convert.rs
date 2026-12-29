@@ -34,7 +34,7 @@ impl MeshOperationRecords<'_> {
     ) -> Result<Result<MeshConversionScope, MeshOperationFraming>, CodecError> {
         self.decode_record(
             index,
-            super::RecordSpec {
+            &super::RecordSpec {
                 label: "conversion scope record",
                 type_guid: "62B85DC3-27B5-47BA-9F13-B2527B72EE49",
                 base_type_guid: "2EDC2536-D95B-4469-8ACA-DC07124D9C43",

@@ -69,14 +69,12 @@ impl<V> SliceCache<V> {
         read: impl FnOnce(&mut V) -> R,
     ) -> R {
         let key = (items.as_ptr().addr(), items.len(), fingerprint(items));
-        let matches = self
-            .entry
-            .as_ref()
-            .is_some_and(|(ptr, len, hash, _)| (*ptr, *len, *hash) == key);
-        if !matches {
-            self.entry = Some((key.0, key.1, key.2, build()));
-        }
-        read(&mut self.entry.as_mut().expect("cache populated").3)
+        let entry = match self.entry.take() {
+            Some(entry) if (entry.0, entry.1, entry.2) == key => entry,
+            _ => (key.0, key.1, key.2, build()),
+        };
+        let slot = self.entry.insert(entry);
+        read(&mut slot.3)
     }
 }
 

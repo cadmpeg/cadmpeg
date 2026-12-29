@@ -1077,12 +1077,14 @@ fn parse_mesh_collection_record(
     parsed.ok_or_else(|| malformed_frame("mesh-collection", frame.entity_id))
 }
 
+type GuidKeyedTable<T> = (Vec<T>, HashSet<[u8; 36]>);
+
 fn read_guid_keyed_table<T>(
     record: &[u8],
     at: &mut usize,
     min_entry_bytes: usize,
     mut read_entry: impl FnMut(&[u8], &mut usize, u32, DesignGuidText) -> Option<T>,
-) -> Result<Option<(Vec<T>, HashSet<[u8; 36]>)>, CodecError> {
+) -> Result<Option<GuidKeyedTable<T>>, CodecError> {
     let Some(raw_count) = View::u32_le_at(record, *at) else {
         return Ok(None);
     };
@@ -3035,15 +3037,12 @@ pub(crate) fn decode_mesh_bodies(
                 .placement
                 .record()
                 .byte_offset();
-            let container = if remaining > 1 {
-                shared
-                    .as_ref()
-                    .expect("shared container retained while bodies remain")
-                    .clone()
+            let Some(container) = (if remaining > 1 {
+                shared.as_ref().cloned()
             } else {
-                shared
-                    .take()
-                    .expect("shared container retained for final body")
+                shared.take()
+            }) else {
+                break;
             };
             remaining -= 1;
             let body = design_records[design_ordinal][feature_ordinal]
