@@ -431,7 +431,10 @@ fn default_native_predicates_reject_non_default_and_unknown_fields() {
         .expect("rhino namespace");
     let layer = &ns.arenas()["layers"][0];
     let mut layer_fields = layer.fields().expect("layer fields");
-    layer_fields.insert("description".to_owned(), serde_json::json!("custom"));
+    layer_fields.insert(
+        "description".to_owned(),
+        serde_json::Value::String("custom".to_owned()),
+    );
     let modified_layer = cadmpeg_ir::NativeRecord::new(
         cadmpeg_ir::ids::Identity::new(layer.id().to_owned()).expect("id"),
         layer_fields,
@@ -444,7 +447,7 @@ fn default_native_predicates_reject_non_default_and_unknown_fields() {
 
     let pres = &ns.arenas()["object_presentation"][0];
     let mut pres_fields = pres.fields().expect("presentation fields");
-    pres_fields.insert("wire_density".to_owned(), serde_json::json!(5));
+    pres_fields.insert("wire_density".to_owned(), serde_json::Value::from(5_i64));
     let modified_pres = cadmpeg_ir::NativeRecord::new(
         cadmpeg_ir::ids::Identity::new(pres.id().to_owned()).expect("id"),
         pres_fields,

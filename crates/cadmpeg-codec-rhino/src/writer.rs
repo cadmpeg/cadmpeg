@@ -2795,11 +2795,11 @@ fn checked_native_len<T: TryFrom<usize>>(len: usize, max: u64) -> Result<T, Code
 }
 
 fn checked_i32_len(len: usize) -> Result<i32, CodecError> {
-    checked_native_len(len, i32::MAX as u64)
+    checked_native_len(len, 2_147_483_647)
 }
 
 fn checked_u32_len(len: usize) -> Result<u32, CodecError> {
-    checked_native_len(len, u32::MAX as u64)
+    checked_native_len(len, u64::from(u32::MAX))
 }
 
 fn polymorphic_array<'a>(
@@ -3196,7 +3196,7 @@ fn header(version: RhinoArchiveVersion) -> Vec<u8> {
 
 fn long_chunk(typecode: u32, body: &[u8]) -> Result<Vec<u8>, CodecError> {
     let mut bytes = typecode.to_le_bytes().to_vec();
-    bytes.extend(checked_native_len::<i64>(body.len(), i64::MAX as u64)?.to_le_bytes());
+    bytes.extend(checked_native_len::<i64>(body.len(), 9_223_372_036_854_775_807)?.to_le_bytes());
     bytes.extend(body);
     Ok(bytes)
 }
@@ -3367,13 +3367,13 @@ fn push_interior_knots(payload: &mut Vec<u8>, knots: &[f64]) -> Result<(), Codec
 fn write_nurbs_payload(
     header_ints: &[i32],
     dimension: i32,
-    rational: bool,
     knot_vectors: &[&[f64]],
     pole_count: i32,
     poles: &[cadmpeg_ir::scalar::FinitePoint3],
     weights: Option<&[cadmpeg_ir::scalar::NonZeroReal]>,
     pole_label: &str,
 ) -> Result<Vec<u8>, CodecError> {
+    let rational = weights.is_some();
     let mut payload = vec![0x10];
     for value in header_ints {
         payload.extend(value.to_le_bytes());
@@ -3405,14 +3405,12 @@ fn nurbs_curve_payload_dimension(
 ) -> Result<Vec<u8>, CodecError> {
     let poles = curve.control_points();
     let weights = curve.weights();
-    let rational = weights.is_some();
     let order = i32::try_from(curve.degree() + 1)
-        .map_err(|_| native_count_limit(i32::MAX as u64, u64::from(curve.degree() + 1)))?;
+        .map_err(|_| native_count_limit(2_147_483_647, u64::from(curve.degree() + 1)))?;
     let count = checked_i32_len(poles.len())?;
     write_nurbs_payload(
-        &[dimension, i32::from(rational), order, count, 0, 0],
+        &[dimension, i32::from(weights.is_some()), order, count, 0, 0],
         dimension,
-        rational,
         &[curve.knots()],
         count,
         &poles,
@@ -3463,14 +3461,13 @@ fn nurbs_surface_payload(
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     pole_count: i32,
 ) -> Result<Vec<u8>, CodecError> {
-    let rational = surface.weights().is_some();
     let header = [
         3,
-        i32::from(rational),
+        i32::from(surface.weights().is_some()),
         i32::try_from(surface.u_degree() + 1)
-            .map_err(|_| native_count_limit(i32::MAX as u64, u64::from(surface.u_degree() + 1)))?,
+            .map_err(|_| native_count_limit(2_147_483_647, u64::from(surface.u_degree() + 1)))?,
         i32::try_from(surface.v_degree() + 1)
-            .map_err(|_| native_count_limit(i32::MAX as u64, u64::from(surface.v_degree() + 1)))?,
+            .map_err(|_| native_count_limit(2_147_483_647, u64::from(surface.v_degree() + 1)))?,
         checked_i32_len(surface.u_count())?,
         checked_i32_len(surface.v_count())?,
         0,
@@ -3481,7 +3478,6 @@ fn nurbs_surface_payload(
     write_nurbs_payload(
         &header,
         3,
-        rational,
         &[surface.u_knots(), surface.v_knots()],
         pole_count,
         &poles,
@@ -3691,6 +3687,7 @@ fn mesh_buffer(data: &[u8]) -> Result<Vec<u8>, CodecError> {
     Ok(result)
 }
 
+#[derive(Clone, Copy)]
 enum ObjectPayload<'a> {
     Direct(&'a [u8]),
     Nested(&'a NestedPayload),

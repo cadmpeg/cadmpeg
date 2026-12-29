@@ -123,17 +123,20 @@ pub(crate) fn read_finite(
     finite(offset, value, label)
 }
 
-pub(crate) trait FiniteWireScalar: Sized {
+pub(crate) trait FiniteWireScalar: Sized + Copy {
+    const ZERO: Self;
     fn read_finite_option(reader: &mut BoundedReader<'_>) -> Result<Option<Self>, FramingError>;
 }
 
 impl FiniteWireScalar for FiniteReal {
+    const ZERO: Self = Self::ZERO;
     fn read_finite_option(reader: &mut BoundedReader<'_>) -> Result<Option<Self>, FramingError> {
         Ok(Self::new(reader.f64()?))
     }
 }
 
 impl FiniteWireScalar for FiniteBinary32 {
+    const ZERO: Self = Self::ZERO;
     fn read_finite_option(reader: &mut BoundedReader<'_>) -> Result<Option<Self>, FramingError> {
         Ok(Self::new(reader.f32()?))
     }
@@ -144,17 +147,21 @@ pub(crate) fn read_finite_array<const N: usize, T: FiniteWireScalar>(
     label: &str,
 ) -> Result<[T; N], FramingError> {
     let offset = reader.position();
-    let mut values = [const { None }; N];
+    let mut values = [T::ZERO; N];
+    let mut nonfinite = false;
     for slot in &mut values {
-        *slot = T::read_finite_option(reader)?;
+        match T::read_finite_option(reader)? {
+            Some(value) => *slot = value,
+            None => nonfinite = true,
+        }
     }
-    if values.iter().any(Option::is_none) {
+    if nonfinite {
         return Err(FramingError::structural(
             offset,
             format!("{label} is not finite"),
         ));
     }
-    Ok(values.map(|value| value.expect("checked non-empty")))
+    Ok(values)
 }
 
 pub(crate) fn increasing_interval(
