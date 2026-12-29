@@ -442,6 +442,15 @@ pub(crate) const GEOMETRY_ARRAY_LABELS: [&[u8]; 4] = [
     b"srf_array\0",
 ];
 
+/// An identifier in the canonical [`reference_id`] form, or in the packed form
+/// `c0..df XX YY` when the two-byte form cannot hold its value.
+pub(crate) fn wide_reference_id(data: &[u8], offset: usize) -> Option<(u32, usize)> {
+    match data.get(offset)? {
+        0xc0..=0xdf => packed_compact_int(data, offset).filter(|&(value, _)| value >= 0x4000),
+        _ => reference_id(data, offset).ok(),
+    }
+}
+
 pub(crate) fn reference_id(data: &[u8], offset: usize) -> Result<(u32, usize), &'static str> {
     let Some(&head) = data.get(offset) else {
         return Err("reference id is truncated");
@@ -606,7 +615,18 @@ mod tests {
             Err("control byte cannot start a reference id")
         );
     }
-    use super::{reference_id, short_form_float, tokens, Token, TokenKind};
+    use super::{reference_id, short_form_float, tokens, wide_reference_id, Token, TokenKind};
+
+    #[test]
+    fn wide_reference_ids_pack_only_values_beyond_the_two_byte_form() {
+        assert_eq!(wide_reference_id(&[0x7f], 0), Some((127, 1)));
+        assert_eq!(wide_reference_id(&[0xbf, 0xff], 0), Some((16_383, 2)));
+        assert_eq!(wide_reference_id(&[0xc0, 0x40, 0], 0), Some((16_384, 3)));
+        assert_eq!(wide_reference_id(&[0xc0, 0x3f, 0xff], 0), None);
+        assert_eq!(wide_reference_id(&[0xc0, 0x40], 0), None);
+        assert_eq!(wide_reference_id(&[0x80, 0x7f], 0), None);
+        assert_eq!(wide_reference_id(&[0xe1], 0), None);
+    }
 
     #[test]
     fn reference_ids_are_canonical_and_strict() {

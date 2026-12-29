@@ -91,9 +91,7 @@ pub(crate) mod composite;
 const EPS_FEATURE_PROJECT_HOLE_E10: f64 = 1.0e-10;
 
 pub(crate) const FLAT_PATTERN_DEFINITION_KIND: &str = "FlatPatternDefinition";
-pub(crate) const FEATURE_TYPE: [u8; 16] = [
-    0x91, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
+pub(crate) const FEATURE_TYPE: [u8; 16] = inventor_id(0x9087_4d91);
 const END_OF_FEATURES_TYPE: [u8; 16] = [
     0x24, 0xfd, 0x41, 0x8f, 0xd2, 0x11, 0xac, 0x6e, 0x00, 0x08, 0x2a, 0xab, 0x32, 0xa3, 0xdc, 0x09,
 ];
@@ -187,9 +185,7 @@ const PLATE_PROFILE_SELECTION_TYPE: [u8; 16] = [
 pub(crate) const KERNEL_ENTITY_LINK_TYPE: [u8; 16] = [
     0x21, 0x75, 0x0f, 0xcc, 0xd1, 0x11, 0x27, 0x80, 0xe3, 0x86, 0x19, 0x96, 0x22, 0x59, 0x01, 0x7a,
 ];
-pub(crate) const WORK_PLANE_TYPE: [u8; 16] = [
-    0x42, 0xdf, 0x52, 0xce, 0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
+pub(crate) const WORK_PLANE_TYPE: [u8; 16] = crate::sketch::sketch_entity_id(0xce52_df42);
 const TERMINATION_FLAG_TYPE: [u8; 16] = [
     0xfd, 0x24, 0x89, 0x3d, 0xd2, 0x11, 0xfa, 0x99, 0x00, 0x08, 0x40, 0xab, 0x06, 0x63, 0xdc, 0x09,
 ];
@@ -1057,100 +1053,112 @@ fn parse_pattern_feature(
     version: u8,
     family: PmDcPatternFamily,
 ) -> Result<PmDcPatternFeaturePayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.u32("pattern-feature state")?.cast_signed();
-    let outline_value = cursor.u32("pattern-feature outline value")?;
-    let properties = reference_list(&mut cursor, 2, "pattern-feature properties")?;
-    let value = cursor.u32("pattern-feature value")?;
-    let participants = reference_list(&mut cursor, 2, "pattern-feature participants")?;
-    let mut property_slots = Vec::new();
-    for _ in 0..6 {
-        property_slots.push(cursor.reference("pattern-feature property slot")?);
-    }
-    let control = cursor.u8("pattern-feature control")?;
-    let mut extension_values = Vec::new();
-    match family {
-        PmDcPatternFamily::Rectangular if version >= 29 => {
-            pattern_slots(&mut cursor, 12, &mut property_slots)?;
-            pattern_values(&mut cursor, 8, &mut extension_values)?;
-            pattern_slots(&mut cursor, 14, &mut property_slots)?;
-            if version >= 30 {
-                pattern_values(&mut cursor, 6, &mut extension_values)?;
+    crate::pmdc::parse_state_record(
+        source,
+        version,
+        "pattern-feature state",
+        "pattern feature",
+        |cursor, header, state| {
+            let outline_value = cursor.u32("pattern-feature outline value")?;
+            let properties = reference_list(cursor, 2, "pattern-feature properties")?;
+            let value = cursor.u32("pattern-feature value")?;
+            let participants = reference_list(cursor, 2, "pattern-feature participants")?;
+            let mut property_slots = Vec::new();
+            for _ in 0..6 {
+                property_slots.push(cursor.reference("pattern-feature property slot")?);
             }
-        }
-        PmDcPatternFamily::Rectangular => {
-            let remaining = if version > 20 { 26 } else { 20 };
-            pattern_slots(&mut cursor, remaining, &mut property_slots)?;
-        }
-        PmDcPatternFamily::Circular => {
-            let slots = cursor.remaining() / 4;
-            pattern_slots(&mut cursor, slots, &mut property_slots)?;
-        }
-        PmDcPatternFamily::Mirror => {
-            pattern_slots(&mut cursor, 5, &mut property_slots)?;
-            if version > 20 {
-                pattern_values(&mut cursor, 6, &mut extension_values)?;
+            let control = cursor.u8("pattern-feature control")?;
+            let mut extension_values = Vec::new();
+            match family {
+                PmDcPatternFamily::Rectangular if version >= 29 => {
+                    pattern_slots(cursor, 12, &mut property_slots)?;
+                    pattern_values(cursor, 8, &mut extension_values)?;
+                    pattern_slots(cursor, 14, &mut property_slots)?;
+                    if version >= 30 {
+                        pattern_values(cursor, 6, &mut extension_values)?;
+                    }
+                }
+                PmDcPatternFamily::Rectangular => {
+                    let remaining = if version > 20 { 26 } else { 20 };
+                    pattern_slots(cursor, remaining, &mut property_slots)?;
+                }
+                PmDcPatternFamily::Circular => {
+                    let slots = cursor.remaining() / 4;
+                    pattern_slots(cursor, slots, &mut property_slots)?;
+                }
+                PmDcPatternFamily::Mirror => {
+                    pattern_slots(cursor, 5, &mut property_slots)?;
+                    if version > 20 {
+                        pattern_values(cursor, 6, &mut extension_values)?;
+                    }
+                    if version >= 29 {
+                        pattern_slots(cursor, 1, &mut property_slots)?;
+                        pattern_values(cursor, 8, &mut extension_values)?;
+                        pattern_slots(cursor, 1, &mut property_slots)?;
+                    } else {
+                        pattern_slots(cursor, 2, &mut property_slots)?;
+                    }
+                }
             }
-            if version >= 29 {
-                pattern_slots(&mut cursor, 1, &mut property_slots)?;
-                pattern_values(&mut cursor, 8, &mut extension_values)?;
-                pattern_slots(&mut cursor, 1, &mut property_slots)?;
-            } else {
-                pattern_slots(&mut cursor, 2, &mut property_slots)?;
-            }
-        }
-    }
-    cursor.finish("pattern feature")?;
-    Ok(PmDcPatternFeaturePayload {
-        save_version_major: version,
-        header,
-        state,
-        outline_value,
-        properties,
-        value,
-        participants,
-        family,
-        property_slots,
-        control,
-        extension_values,
-    })
+            Ok(PmDcPatternFeaturePayload {
+                save_version_major: version,
+                header,
+                state,
+                outline_value,
+                properties,
+                value,
+                participants,
+                family,
+                property_slots,
+                control,
+                extension_values,
+            })
+        },
+    )
 }
 
 pub(crate) fn parse_feature(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.u32("feature state")?.cast_signed();
-    let outline_value = cursor.u32("feature outline value")?;
-    let properties = reference_list(&mut cursor, 2, "feature property list")?;
-    let value = cursor.u32("feature value")?;
-    cursor.finish("feature")?;
-    Ok(PmDcFeaturePayload {
-        save_version_major: version,
-        header,
-        state,
-        outline_value,
-        properties,
-        value,
-    })
+    crate::pmdc::parse_state_record(
+        source,
+        version,
+        "feature state",
+        "feature",
+        |cursor, header, state| {
+            let outline_value = cursor.u32("feature outline value")?;
+            let properties = reference_list(cursor, 2, "feature property list")?;
+            let value = cursor.u32("feature value")?;
+            Ok(PmDcFeaturePayload {
+                save_version_major: version,
+                header,
+                state,
+                outline_value,
+                properties,
+                value,
+            })
+        },
+    )
 }
 
 fn parse_terminator(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeatureTerminatorPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.u32("feature terminator state")?.cast_signed();
-    cursor.finish("feature terminator")?;
-    Ok(PmDcFeatureTerminatorPayload {
-        save_version_major: version,
-        header,
-        state,
-    })
+    crate::pmdc::parse_state_record(
+        source,
+        version,
+        "feature terminator state",
+        "feature terminator",
+        |_, header, state| {
+            Ok(PmDcFeatureTerminatorPayload {
+                save_version_major: version,
+                header,
+                state,
+            })
+        },
+    )
 }
 
 type PropertyParser =
@@ -2170,6 +2178,7 @@ pub(crate) struct ProjectionIndex<'a> {
     plate_sketches: HashMap<(&'a str, u32), u32>,
     operations: std::cell::RefCell<BTreeMap<String, operation::Operation>>,
     selection_reads: std::cell::RefCell<BTreeMap<String, loft_sweep::ResolvedSelection>>,
+    plate_operands: std::cell::RefCell<HashMap<String, sheet_metal::operands::PlateOperands>>,
 }
 
 #[derive(Default)]
@@ -2367,6 +2376,7 @@ pub(crate) fn project(
         plate_sketches: plate_sketches(inventory, sketch),
         operations: std::cell::RefCell::new(BTreeMap::new()),
         selection_reads: std::cell::RefCell::new(BTreeMap::new()),
+        plate_operands: std::cell::RefCell::new(HashMap::new()),
     };
     let labels = crate::label::labels_by_owner(&inventory.labels);
     let token = feature_tokens.iter().next().copied();
@@ -3109,6 +3119,7 @@ pub(crate) fn project(
             )
         })
         .collect::<HashMap<_, _>>();
+    let plates_by_key = sheet_metal::projection::plates_by_shared_key(inventory);
     for item in &mut projected {
         if item.neutral || !item.node.is_of(sheet_metal::BEND_CLASS) {
             continue;
@@ -3125,6 +3136,7 @@ pub(crate) fn project(
             ctx,
             source,
             &index,
+            &plates_by_key,
             inventory,
             |plate| {
                 let (id, place) = walls.get(&plate.id())?;
@@ -5796,6 +5808,7 @@ pub(crate) mod tests {
             plate_sketches: std::collections::HashMap::new(),
             operations: std::cell::RefCell::new(BTreeMap::new()),
             selection_reads: std::cell::RefCell::new(BTreeMap::new()),
+            plate_operands: std::cell::RefCell::new(std::collections::HashMap::new()),
         }
     }
 
