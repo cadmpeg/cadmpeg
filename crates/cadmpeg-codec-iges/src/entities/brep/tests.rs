@@ -1385,10 +1385,8 @@ fn overflowed_loop_vertex_use_is_not_silently_dropped() {
     assert!(
         result.report().losses.iter().any(|loss| {
             crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
-                && loss.message.contains("part entity \"D1\"")
-                && loss
-                    .message
-                    .contains("vertex-list coordinates are truncated or non-finite")
+                && loss.provenance.as_ref().and_then(|p| p.tag.as_deref())
+                    == Some("directory_entry:D1")
         }),
         "expected geometry.not-projected for D1 vertex list, got {:#?}",
         result.report().losses
