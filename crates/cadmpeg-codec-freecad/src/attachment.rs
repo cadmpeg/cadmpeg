@@ -25,19 +25,11 @@ pub(crate) fn transfer(
         let [current, former] = SUPPORT_NAMES;
         let support = stored_property(owned, current);
         let mode = stored_property(owned, "MapMode");
-        let primitive = crate::type_names::is_primitive(&object.type_name);
         // A sketch of an early version states no mode. A shape binder names its
         // own operand `Support`, so an object without a mode is taken only there.
         let attached = mode.is_some() || crate::type_names::is_sketch(&object.type_name);
-        let former = if attached && (primitive || support.is_none()) {
-            stored_property(owned, former)
-        } else {
-            None
-        };
-        let support = match (support, former) {
-            (Some(_), Some(_)) => continue,
-            (support, former) => support.or(former),
-        };
+        let support =
+            support.or_else(|| attached.then(|| stored_property(owned, former)).flatten());
         let placement = stored_property(owned, "Placement")
             .and_then(crate::placement::placement_matrix_unreported);
         let supports = readable_property(losses, support, support_links)?;

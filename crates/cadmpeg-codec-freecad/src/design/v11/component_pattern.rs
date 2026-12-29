@@ -30,7 +30,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
-use super::super::stored::{StoredParameter, StoredValue};
+use super::super::component_parameters;
+use super::super::stored::StoredParameter;
 use super::super::{feature_id, parameter_id, ParameterPlace};
 use super::operations::{dimension, linear_layout, Parameters};
 use super::{joints, Source};
@@ -78,13 +79,20 @@ pub(super) fn parameters(
             else {
                 continue;
             };
-            let Some(value) = value(property, component) else {
+            let component_path = match component {
+                Some(component) => vec![name, component],
+                None => vec![name],
+            };
+            let Some(read) =
+                component_parameters::component(&[property], &component_path, false, false, true)
+            else {
                 losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
                     "array {} binds {path}, which is no one number; the pattern states its stored value",
                     pattern.object
                 )));
                 continue;
             };
+            let value = read.value;
             let id = parameter_id(object, ParameterPlace::Property(path))?;
             if existing.contains(&id) || !stated.insert(path) {
                 continue;
@@ -107,38 +115,6 @@ pub(super) fn parameters(
         }
     }
     Ok(parameters)
-}
-
-fn value(property: &PropertyRecord, component: Option<&str>) -> Option<StoredValue> {
-    let number = |text: &str| text.parse::<f64>().ok();
-    match (property.type_name.as_str(), component) {
-        ("App::PropertyInteger", None) => property
-            .sole_value("Integer")?
-            .attributes
-            .get("value")?
-            .parse::<i64>()
-            .ok()
-            .map(StoredValue::Integer),
-        ("App::PropertyAngle", None) => {
-            Angle::new(number(property.sole_value("Float")?.attributes.get("value")?)?.to_radians())
-                .map(StoredValue::Angle)
-        }
-        (kind, Some(component)) => {
-            let stored = property.sole_value("PropertyVector")?;
-            let number = number(stored.attributes.get(match component {
-                "x" => "valueX",
-                "y" => "valueY",
-                "z" => "valueZ",
-                _ => return None,
-            })?)?;
-            match kind {
-                "App::PropertyVectorDistance" => Length::new(number).map(StoredValue::Length),
-                "App::PropertyVector" => FiniteReal::new(number).map(StoredValue::Real),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
 }
 
 impl CopyLayout {

@@ -77,7 +77,7 @@ fn hexadecimal(text: &str) -> Option<f64> {
 }
 
 pub(super) fn neutral_unit(text: &str) -> Option<(Quantity, IrUnit)> {
-    let mut cursor = Cursor { text, at: 0 };
+    let mut cursor = Cursor::new(text);
     cursor.skip_space();
     let unit = cursor.unit_expression(0)?;
     cursor.skip_space();
@@ -99,7 +99,7 @@ pub(super) fn neutral_unit(text: &str) -> Option<(Quantity, IrUnit)> {
 }
 
 fn value(text: &str) -> Option<CellValue> {
-    let mut cursor = Cursor { text, at: 0 };
+    let mut cursor = Cursor::new(text);
     let top = cursor.number()?;
     let numerator = cursor.term(top, 0);
     cursor.skip_space();
@@ -241,12 +241,51 @@ impl Unit {
     }
 }
 
+trait UnitSource {
+    fn open_group(&mut self) -> Option<bool>;
+    fn close_group(&mut self, inner: Option<Unit>) -> Option<Unit>;
+    fn atom(&mut self) -> Option<(Unit, bool)>;
+    /// `Some(None)` means no `^`; `None` means a malformed exponent.
+    fn power(&mut self) -> Option<Option<i8>>;
+    fn operator(&mut self) -> Option<i8>;
+}
+
+fn parse_unit_term<S: UnitSource>(source: &mut S) -> Option<(Unit, bool)> {
+    let (mut unit, mut bare) = if source.open_group()? {
+        let inner = parse_unit_expression(source);
+        (source.close_group(inner)?, false)
+    } else {
+        source.atom()?
+    };
+    while let Some(power) = source.power()? {
+        unit = unit.power(power)?;
+        bare = false;
+    }
+    Some((unit, bare))
+}
+
+fn parse_unit_expression<S: UnitSource>(source: &mut S) -> Option<Unit> {
+    let mut unit = parse_unit_term(source)?.0;
+    while let Some(sign) = source.operator() {
+        unit = unit.times(parse_unit_term(source)?.0, sign)?;
+    }
+    Some(unit)
+}
+
 struct Cursor<'a> {
     text: &'a str,
     at: usize,
+    nesting: usize,
 }
 
-impl Cursor<'_> {
+impl<'a> Cursor<'a> {
+    const fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            at: 0,
+            nesting: 0,
+        }
+    }
     fn peek(&self) -> Option<char> {
         self.text[self.at..].chars().next()
     }
@@ -346,65 +385,22 @@ impl Cursor<'_> {
 
     fn unit(&mut self, nesting: usize) -> Option<Unit> {
         let start = self.at;
-        let atom = if self.eat('(') {
-            if nesting == formula::MAX_NESTING {
-                self.at = start;
-                return None;
-            }
-            self.skip_space();
-            let inner = self.unit_expression(nesting + 1);
-            self.skip_space();
-            match inner {
-                Some(mut inner) if self.eat(')') => {
-                    inner.text = format!("({})", inner.text);
-                    Some(inner)
-                }
-                _ => None,
-            }
-        } else {
-            self.word()
-        };
-        let Some(atom) = atom else {
+        let saved = self.nesting;
+        self.nesting = nesting;
+        let result = parse_unit_term(self).map(|(unit, _)| unit);
+        self.nesting = saved;
+        if result.is_none() {
             self.at = start;
-            return None;
-        };
-        let before = self.at;
-        self.skip_space();
-        if !self.eat('^') {
-            self.at = before;
-            return Some(atom);
         }
-        self.skip_space();
-        let negative = self.eat('-');
-        if !negative {
-            self.eat('+');
-        }
-        let digits_start = self.at;
-        self.digits();
-        let power = self.text[digits_start..self.at].parse::<i8>().ok()?;
-        atom.power(if negative {
-            power.checked_neg()?
-        } else {
-            power
-        })
+        result
     }
 
     fn unit_expression(&mut self, nesting: usize) -> Option<Unit> {
-        let mut unit = self.unit(nesting)?;
-        loop {
-            let before = self.at;
-            self.skip_space();
-            let sign = if self.eat('*') {
-                1
-            } else if self.eat('/') {
-                -1
-            } else {
-                self.at = before;
-                return Some(unit);
-            };
-            self.skip_space();
-            unit = unit.times(self.unit(nesting)?, sign)?;
-        }
+        let saved = self.nesting;
+        self.nesting = nesting;
+        let result = parse_unit_expression(self);
+        self.nesting = saved;
+        result
     }
 
     fn word(&mut self) -> Option<Unit> {
@@ -421,6 +417,71 @@ impl Cursor<'_> {
         let unit = unit_word(word)?;
         self.at += length;
         Some(unit)
+    }
+}
+
+impl UnitSource for Cursor<'_> {
+    fn open_group(&mut self) -> Option<bool> {
+        if !self.eat('(') {
+            return Some(false);
+        }
+        if self.nesting == formula::MAX_NESTING {
+            return None;
+        }
+        self.nesting += 1;
+        self.skip_space();
+        Some(true)
+    }
+
+    fn close_group(&mut self, inner: Option<Unit>) -> Option<Unit> {
+        self.nesting -= 1;
+        self.skip_space();
+        let mut inner = inner?;
+        self.eat(')').then(|| {
+            inner.text = format!("({})", inner.text);
+            inner
+        })
+    }
+
+    fn atom(&mut self) -> Option<(Unit, bool)> {
+        self.word().map(|unit| (unit, false))
+    }
+
+    fn power(&mut self) -> Option<Option<i8>> {
+        let before = self.at;
+        self.skip_space();
+        if !self.eat('^') {
+            self.at = before;
+            return Some(None);
+        }
+        self.skip_space();
+        let negative = self.eat('-');
+        if !negative {
+            self.eat('+');
+        }
+        let digits_start = self.at;
+        self.digits();
+        let power = self.text[digits_start..self.at].parse::<i8>().ok()?;
+        Some(Some(if negative {
+            power.checked_neg()?
+        } else {
+            power
+        }))
+    }
+
+    fn operator(&mut self) -> Option<i8> {
+        let before = self.at;
+        self.skip_space();
+        let sign = if self.eat('*') {
+            1
+        } else if self.eat('/') {
+            -1
+        } else {
+            self.at = before;
+            return None;
+        };
+        self.skip_space();
+        Some(sign)
     }
 }
 

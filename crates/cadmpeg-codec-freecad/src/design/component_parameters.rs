@@ -18,13 +18,13 @@ use super::{feature_id, is_feature_object, parameter_id, ParameterPlace};
 use crate::native::property;
 use crate::native::{ObjectRecord, PropertyBody, PropertyRecord};
 
-struct Component<'a> {
-    source: &'a PropertyRecord,
-    value: StoredValue,
-    text: String,
+pub(super) struct Component<'a> {
+    pub(super) source: &'a PropertyRecord,
+    pub(super) value: StoredValue,
+    pub(super) text: String,
 }
 
-fn component<'a>(
+pub(super) fn component<'a>(
     owned: &[&'a PropertyRecord],
     path: &[&str],
     bound: bool,
@@ -246,7 +246,7 @@ pub(super) fn append<'a>(
                 .iter()
                 .filter(|property| property.name == "Proxy")
                 .any(|proxy| proxy.is_python_class("Draft", "_Array")))
-            || crate::product::copies::is_draft_path_array(object, owned)
+            || crate::product::copies::is_draft_array(object, owned)
     };
     let mut existing = HashSet::<ParameterId>::new();
     let mut existing_owned = HashSet::<(FeatureId, String)>::new();

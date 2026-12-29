@@ -1455,6 +1455,17 @@ mod give_up_cause;
 
 mod line_styles;
 
+#[test]
+fn requires_alpha_conversion_uses_parsed_program_version() {
+    use super::color::requires_alpha_conversion;
+    assert!(requires_alpha_conversion(Some("0.21.2")));
+    assert!(requires_alpha_conversion(Some("FreeCAD 0.21")));
+    assert!(requires_alpha_conversion(Some("1.0.2")));
+    assert!(!requires_alpha_conversion(Some("1.01")));
+    assert!(!requires_alpha_conversion(Some("1.1.0")));
+    assert!(!requires_alpha_conversion(None));
+}
+
 mod link_overrides;
 
 mod list_counts;

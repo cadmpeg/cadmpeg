@@ -100,9 +100,11 @@ pub(super) fn read(
     };
     let is_curve = match &read {
         ReadCurve::Line { start, end } => start != end,
-        ReadCurve::Circle { angles, .. } => angles[0] != angles[1],
+        ReadCurve::Circle { angles, .. } | ReadCurve::Ellipse { angles, .. } => {
+            angles[0] != angles[1]
+        }
         ReadCurve::RegularPolygon { sides, .. } => *sides >= 3,
-        ReadCurve::Vertex(_) | ReadCurve::Ellipse { .. } | ReadCurve::Polyline { .. } => true,
+        ReadCurve::Vertex(_) | ReadCurve::Polyline { .. } => true,
     };
     Ok(is_curve.then_some(read))
 }

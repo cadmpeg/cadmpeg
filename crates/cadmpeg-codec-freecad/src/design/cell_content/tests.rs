@@ -166,3 +166,14 @@ fn raw_fractions_accept_grouped_denominators_and_constants() {
         assert!(matches!(read(content), CellContent::Text(text) if text == content));
     }
 }
+
+#[test]
+fn unit_exponents_with_plus_and_chains_agree_with_formula_parser() {
+    for text in ["mm^+2", "mm^2^3"] {
+        assert!(neutral_unit(text).is_some(), "{text}");
+        assert!(
+            super::formula::parse(&format!("1 {text}")).is_ok(),
+            "{text}"
+        );
+    }
+}

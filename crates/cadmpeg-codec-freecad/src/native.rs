@@ -2109,6 +2109,19 @@ pub(crate) fn parse_finite(text: &str) -> Option<f64> {
     text.parse::<f64>().ok().filter(|value| value.is_finite())
 }
 
+pub(crate) fn freecad_program_version(value: &str) -> Option<(u64, u64)> {
+    value
+        .split(|character: char| !character.is_ascii_digit() && character != '.')
+        .filter(|part| part.contains('.'))
+        .find_map(|part| {
+            let mut components = part.split('.');
+            Some((
+                components.next()?.parse().ok()?,
+                components.next()?.parse().ok()?,
+            ))
+        })
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Binding<'a> {
     pub(crate) path: &'a str,
