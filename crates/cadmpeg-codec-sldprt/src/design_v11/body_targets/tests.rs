@@ -302,6 +302,7 @@ fn a_native_step_has_no_effect_only_with_a_marker() {
         let operation = FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("sldprt:synthetic"),
             marker,
+            geometry: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         };
