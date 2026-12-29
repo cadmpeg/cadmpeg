@@ -399,6 +399,7 @@ fn a_path_recipe_of_one_clause_binds_the_closed_edge_that_the_feature_keeps() {
             DesignFeatureKind::Sweep,
             DesignFeatureKind::Pipe,
             DesignFeatureKind::Loft,
+            DesignFeatureKind::PathPattern,
         ] {
             let (operand, notes) = bind_recipe(
                 kind,
@@ -420,6 +421,7 @@ fn a_path_recipe_without_clauses_binds_no_edge() {
         DesignFeatureKind::Sweep,
         DesignFeatureKind::Pipe,
         DesignFeatureKind::Loft,
+        DesignFeatureKind::PathPattern,
     ] {
         let (operand, notes) = bind_recipe(
             kind,

@@ -399,6 +399,7 @@ pub(crate) fn has_edge_recipe_operands(
             | Kind::Hole
             | Kind::RPattern
             | Kind::RectangularPattern
+            | Kind::PathPattern
             | Kind::WorkPoint
             | Kind::WorkPlane
             | Kind::WorkAxis
@@ -421,6 +422,7 @@ pub(crate) fn edge_recipe_terminal_delta(
     match design_feature_family(kind) {
         Some(DesignFeatureFamily::Sweep) => 7,
         Some(DesignFeatureFamily::RectangularPattern | DesignFeatureFamily::CircularPattern) => 5,
+        _ if matches!(kind, Kind::PathPattern) => 7,
         _ if matches!(kind, Kind::WorkPoint | Kind::Hole | Kind::Rip) => 5,
         _ => 4,
     }

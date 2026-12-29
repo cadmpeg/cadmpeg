@@ -1029,7 +1029,9 @@ fn bind_edge_operand_transition<'a>(
     if matches!(
         crate::design::design_feature_family(&scope.kind()),
         Some(crate::design::DesignFeatureFamily::Sweep | crate::design::DesignFeatureFamily::Loft)
-    ) {
+    ) || scope.kind()
+        == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::PathPattern
+    {
         return resolve_swept_edge_in_topology(operand, topology, topology_queries);
     }
     if crate::design::design_feature_family(&scope.kind())
