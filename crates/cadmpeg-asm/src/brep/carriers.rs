@@ -651,8 +651,8 @@ impl<T: Clone> Traced<T> {
         Ok((Some(Self { value, trace }), None))
     }
 
-    pub(super) fn replay(&self, ctx: &DecodeContext<'_>) -> Option<Option<T>> {
-        ctx.accept_trace(&self.trace).then(|| self.value.clone())
+    pub(super) fn accepted(&self, ctx: &DecodeContext<'_>) -> bool {
+        ctx.accept_trace(&self.trace)
     }
 
     pub(super) fn or_decode(
@@ -660,9 +660,9 @@ impl<T: Clone> Traced<T> {
         ctx: &DecodeContext<'_>,
         decode: impl FnOnce() -> Option<Result<T, CodecError>>,
     ) -> Option<Result<T, CodecError>> {
-        match recorded.and_then(|entry| entry.replay(ctx)) {
-            Some(value) => value.map(Ok),
-            None => decode(),
+        match recorded {
+            Some(entry) if entry.accepted(ctx) => entry.value.clone().map(Ok),
+            _ => decode(),
         }
     }
 }
@@ -712,14 +712,14 @@ fn decode_keyed<T: Clone>(
         {
             return run();
         }
-        if let Some(value) = kept.traced.replay(ctx) {
-            return value.map(Ok);
+        if kept.traced.accepted(ctx) {
+            return kept.traced.value.clone().map(Ok);
         }
         return run();
     }
     let reused = decoded.0.borrow_mut().get_mut(&key).map(|kept| {
         kept.table = table;
-        kept.traced.replay(ctx)
+        kept.traced.accepted(ctx).then(|| kept.traced.value.clone())
     });
     match reused {
         Some(Some(value)) => return value.map(Ok),
