@@ -1280,10 +1280,9 @@ fn group_wire(
     runs: &mut RunCache<'_>,
     bytes: &[u8],
     source: usize,
-    group: &ConsolidatedRecord,
+    (group, group_position): (&ConsolidatedRecord, usize),
     journal: Journal,
     extents: &LogicalExtents,
-    group_position: usize,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<super::wire_body::WireBody> {
     let slots = domain_slots(payload(bytes, group)?, false)?;
@@ -1507,10 +1506,9 @@ pub(super) fn patches(
                     &mut runs,
                     bytes,
                     source,
-                    &group,
+                    (&group, group_position),
                     journal,
                     extents,
-                    group_position,
                     refusal,
                 )
             });

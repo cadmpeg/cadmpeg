@@ -288,7 +288,7 @@ pub(in crate::families) fn transfer_groups(
         graph.complete = group.complete && graph.faces.len() == group.faces.len() && graph.closes();
         let plan = if graph.complete {
             match build_plan(admission.context(), graph, payload, refusal)? {
-                PlanOutcome::Planned(plan) => Some(plan),
+                PlanOutcome::Planned(plan) => Some(*plan),
                 PlanOutcome::Withheld(withheld) => {
                     refusal.push_b5_faces_withheld(&withheld);
                     None
@@ -363,7 +363,7 @@ pub(in crate::families) fn transfer(
     }
     match build_plan(admission.context(), graph, payload, refusal)? {
         PlanOutcome::Planned(plan) => {
-            emit(ir, annotations, graph, plan, payload, refusal, admission)
+            emit(ir, annotations, graph, *plan, payload, refusal, admission)
         }
         PlanOutcome::Withheld(withheld) => {
             refusal.push_b5_faces_withheld(&withheld);
@@ -385,7 +385,7 @@ pub(in crate::families) fn transfer(
                     ir,
                     annotations,
                     &filtered,
-                    plan,
+                    *plan,
                     payload,
                     refusal,
                     admission,
@@ -510,7 +510,7 @@ fn referenced_surface_ids(
 }
 
 enum PlanOutcome {
-    Planned(TransferPlan),
+    Planned(Box<TransferPlan>),
     Withheld(Vec<u32>),
     Refused,
 }
@@ -942,7 +942,7 @@ fn build_plan(
         if !unspanned_pcurves.is_empty() {
             refusal.push_b5_pcurves_unspanned(&Vec::from_iter(unspanned_pcurves));
         }
-        Some(Ok(PlanOutcome::Planned(TransferPlan {
+        Some(Ok(PlanOutcome::Planned(Box::new(TransferPlan {
             ownership,
             face_senses,
             surface_plan,
@@ -955,7 +955,7 @@ fn build_plan(
             exact_support_edges,
             exact_support_curves,
             used_vertices,
-        })))
+        }))))
     })() {
         Some(result) => result,
         None => Ok(PlanOutcome::Refused),
