@@ -5,8 +5,8 @@ use crate::reporting::{
     admit_report_destination, command_report_json, fidelity_diff, fidelity_differs,
     listing::FullReport, print_check_report, print_decode_report, print_dry_run,
     print_export_emission, print_fidelity_summary, print_id_delta, print_source_diff,
-    report_destination_refused, report_failure, report_failure_with, write_payload_report,
-    CommandReportBody, CommandResult, Outputs, Payload, ReportCommand, WrittenOutput,
+    report_destination_refused, report_failure, write_payload_report, CommandReportBody,
+    CommandResult, FailureOptions, Outputs, Payload, ReportCommand, WrittenOutput,
     REPORT_ON_STDOUT_ADVICE,
 };
 
@@ -77,7 +77,7 @@ pub(crate) struct ConversionArgs {
     pub(crate) strictness: StrictnessFlags,
     pub(crate) missing_states: cadmpeg_ir::codec::write::MissingStateForm,
     pub(crate) full_decode: bool,
-    pub(crate) geometry_findings: bool,
+    pub(crate) geometry: GeometryFindings,
     pub(crate) destination: DestinationPolicy,
     pub(crate) report: Option<ReportDestination>,
     pub(crate) forced_input: Option<ForcedInput>,
@@ -286,19 +286,24 @@ pub(crate) fn inspect(
         }
         Ok(())
     })();
-    report_failure_with(
-        result,
-        path,
-        report_path,
-        ReportCommand::Inspect,
-        json,
-        || match refusal_selection {
+    let refusal_payload = result.as_ref().err().and_then(|error| {
+        error.refusal()?;
+        Some(match refusal_selection {
             Some(selection) => cadmpeg_core::serde_erase::json::to_value(InspectPayload {
                 selection,
                 summary: None,
             })
             .unwrap_or_else(|_| cadmpeg_core::json!({ "summary": null })),
             None => cadmpeg_core::json!({ "summary": null }),
+        })
+    });
+    report_failure(
+        result,
+        path,
+        FailureOptions {
+            json,
+            refusal_payload: refusal_payload.as_ref(),
+            ..FailureOptions::new(report_path, ReportCommand::Inspect)
         },
     )
 }
@@ -383,12 +388,10 @@ pub(crate) fn dump(
     report_failure(
         result,
         path,
-        report_path,
-        ReportCommand::Dump,
-        false,
-        verbose,
-        false,
-        None,
+        FailureOptions {
+            verbose,
+            ..FailureOptions::new(report_path, ReportCommand::Dump)
+        },
     )
 }
 
@@ -463,12 +466,12 @@ pub(crate) fn check_cmd(
     report_failure(
         result,
         path,
-        report_path,
-        ReportCommand::Check,
-        json,
-        verbose,
-        false,
-        Some(&replay),
+        FailureOptions {
+            json,
+            verbose,
+            replay: Some(&replay),
+            ..FailureOptions::new(report_path, ReportCommand::Check)
+        },
     )
 }
 
@@ -529,11 +532,7 @@ pub(crate) fn convert(
                 ..options
             },
             work: args.policy.limits.profile.work_profile(),
-            geometry: if conversion.geometry_findings {
-                GeometryFindings::All
-            } else {
-                GeometryFindings::Declared
-            },
+            geometry: conversion.geometry,
         };
         let mut opened = transcoder::open_conversion(inputs, &source, &target, &policy)?;
         let edited = match edit {
@@ -654,12 +653,11 @@ pub(crate) fn convert(
     report_failure(
         result,
         path,
-        conversion.report.as_ref(),
-        command,
-        false,
-        conversion.verbose,
-        conversion.dry_run,
-        None,
+        FailureOptions {
+            verbose: conversion.verbose,
+            dry_run: conversion.dry_run,
+            ..FailureOptions::new(conversion.report.as_ref(), command)
+        },
     )
 }
 
@@ -815,12 +813,10 @@ pub(crate) fn diff(
     report_failure(
         result,
         a.path,
-        report_path,
-        ReportCommand::Diff,
-        json,
-        false,
-        false,
-        None,
+        FailureOptions {
+            json,
+            ..FailureOptions::new(report_path, ReportCommand::Diff)
+        },
     )
 }
 

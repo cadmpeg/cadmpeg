@@ -340,7 +340,11 @@ impl WriteArgs {
             },
             missing_states: self.missing_states.into(),
             full_decode,
-            geometry_findings: self.geometry_findings,
+            geometry: if self.geometry_findings {
+                cadmpeg_registry::GeometryFindings::All
+            } else {
+                cadmpeg_registry::GeometryFindings::Declared
+            },
             destination: self.destinations.destination,
             report: self.destinations.report,
             forced_input,

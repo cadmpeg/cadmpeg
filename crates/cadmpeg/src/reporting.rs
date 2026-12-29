@@ -809,29 +809,27 @@ pub(crate) fn print_check_report(
     writer.flush()
 }
 
-fn report_operational(
-    error: &ApplicationError,
-    input: &Path,
-    output: Option<&ReportDestination>,
-    command: ReportCommand,
-    json: bool,
-    dry_run: bool,
-    replay: Option<&CheckReplay>,
-) {
-    if let ApplicationError::Operational(operational) = error {
-        if operational
-            .downcast_ref::<ReportDestinationRefused>()
-            .is_none()
-        {
-            let message = format!("{operational:#}");
-            write_refusal(
-                input,
-                output,
-                command,
-                &CommandReportBody::Failed(&message, dry_run).payload(),
-                json,
-                replay,
-            );
+#[derive(Clone, Copy)]
+pub(crate) struct FailureOptions<'a> {
+    pub(crate) output: Option<&'a ReportDestination>,
+    pub(crate) command: ReportCommand,
+    pub(crate) json: bool,
+    pub(crate) verbose: bool,
+    pub(crate) dry_run: bool,
+    pub(crate) replay: Option<&'a CheckReplay>,
+    pub(crate) refusal_payload: Option<&'a serde_json::Value>,
+}
+
+impl<'a> FailureOptions<'a> {
+    pub(crate) const fn new(output: Option<&'a ReportDestination>, command: ReportCommand) -> Self {
+        Self {
+            output,
+            command,
+            json: false,
+            verbose: false,
+            dry_run: false,
+            replay: None,
+            refusal_payload: None,
         }
     }
 }
@@ -839,17 +837,36 @@ fn report_operational(
 pub(crate) fn report_failure<T>(
     result: CommandResult<T>,
     input: &Path,
-    output: Option<&ReportDestination>,
-    command: ReportCommand,
-    json: bool,
-    verbose: bool,
-    dry_run: bool,
-    replay: Option<&CheckReplay>,
+    options: FailureOptions<'_>,
 ) -> CommandResult<T> {
+    let FailureOptions {
+        output,
+        command,
+        json,
+        verbose,
+        dry_run,
+        replay,
+        refusal_payload,
+    } = options;
     let full = FullReport::of(output, verbose);
     result.inspect_err(|error| {
         let Some(refusal) = error.refusal() else {
-            report_operational(error, input, output, command, json, dry_run, replay);
+            if let ApplicationError::Operational(operational) = error {
+                if operational
+                    .downcast_ref::<ReportDestinationRefused>()
+                    .is_none()
+                {
+                    let message = format!("{operational:#}");
+                    write_refusal(
+                        input,
+                        output,
+                        command,
+                        &CommandReportBody::Failed(&message, dry_run).payload(),
+                        json,
+                        replay,
+                    );
+                }
+            }
             return;
         };
         let reports = refusal.evidence().reports;
@@ -879,39 +896,25 @@ pub(crate) fn report_failure<T>(
             }
             _ => {}
         }
-        write_refusal(
-            input,
-            output,
-            command,
-            &CommandReportBody::Refused(refusal, error.load_reports(), dry_run).payload(),
-            json,
-            replay,
-        );
-    })
-}
-
-pub(crate) fn report_failure_with<T>(
-    result: CommandResult<T>,
-    input: &Path,
-    output: Option<&ReportDestination>,
-    command: ReportCommand,
-    json: bool,
-    custom_refusal: impl FnOnce() -> serde_json::Value,
-) -> CommandResult<T> {
-    result.inspect_err(|error| {
-        let Some(refusal) = error.refusal() else {
-            report_operational(error, input, output, command, json, false, None);
-            return;
-        };
-        let payload = custom_refusal();
-        write_refusal(
-            input,
-            output,
-            command,
-            &Payload::Refused(&payload, refusal),
-            json,
-            None,
-        );
+        if let Some(payload) = refusal_payload {
+            write_refusal(
+                input,
+                output,
+                command,
+                &Payload::Refused(payload, refusal),
+                json,
+                replay,
+            );
+        } else {
+            write_refusal(
+                input,
+                output,
+                command,
+                &CommandReportBody::Refused(refusal, error.load_reports(), dry_run).payload(),
+                json,
+                replay,
+            );
+        }
     })
 }
 

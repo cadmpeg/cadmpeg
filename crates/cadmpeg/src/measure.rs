@@ -36,8 +36,8 @@ use crate::application::refusal::{ApplicationError, ConversionRefusal, DepthRepo
 use crate::loader;
 use crate::reporting::listing::FullReport;
 use crate::reporting::{
-    command_report_json, print_decode_report, report_failure, write_payload_report, Payload,
-    ReportCommand,
+    command_report_json, print_decode_report, report_failure, write_payload_report, FailureOptions,
+    Payload, ReportCommand,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,12 +224,11 @@ pub(crate) fn measure(
     report_failure(
         result,
         command.path,
-        command.report,
-        ReportCommand::Measure,
-        json,
-        command.verbose,
-        false,
-        None,
+        FailureOptions {
+            json,
+            verbose: command.verbose,
+            ..FailureOptions::new(command.report, ReportCommand::Measure)
+        },
     )
 }
 
