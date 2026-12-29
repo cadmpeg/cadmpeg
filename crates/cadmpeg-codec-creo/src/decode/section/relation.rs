@@ -428,7 +428,8 @@ impl SectionRelationKind {
             _ => return Ok(()),
         };
         for length in lengths {
-            crate::decode::build::units::scale_length(length, scale)?;
+            crate::decode::build::units::scale_checked(length, scale)
+                .map_err(crate::decode::build::units::LengthScaleOverflow::into_error)?;
         }
         Ok(())
     }

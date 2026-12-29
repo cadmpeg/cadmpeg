@@ -694,7 +694,13 @@ impl<'a> E5Graph<'a> {
                 pcurve.resolve_center(by_id.get(&surface)?)?;
             }
         }
-        if raw_faces.is_empty() || loops.is_empty() || edges.is_empty() {
+        let has_whole_face = raw_faces.iter().any(|face| {
+            face.loops.is_empty()
+                && carrier_of(by_id, aliases, face.surface)
+                    .and_then(|id| by_id.get(&id))
+                    .is_some_and(|record| matches!(record.class, 0xcb | 0xcc))
+        });
+        if raw_faces.is_empty() || ((loops.is_empty() || edges.is_empty()) && !has_whole_face) {
             return None;
         }
 

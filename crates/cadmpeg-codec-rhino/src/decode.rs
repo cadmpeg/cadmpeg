@@ -3224,6 +3224,11 @@ impl<'a> DecodeContext<'a> {
         };
         match staged {
             Ok(staged) => {
+                let staged = admit_brep_draft(
+                    self.expand.ctx(),
+                    self.session.document().tolerances,
+                    staged,
+                )?;
                 let BrepDraft {
                     kind,
                     draft,
@@ -4060,6 +4065,33 @@ impl BrepDraft {
         );
         self
     }
+}
+
+pub(crate) fn admit_brep_draft(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    tolerances: cadmpeg_ir::units::Tolerances,
+    staged: BrepDraft,
+) -> Result<BrepDraft, cadmpeg_core::CodecError> {
+    if !matches!(staged.kind, BrepTransferKind::FullTopology) {
+        return Ok(staged);
+    }
+    let mut candidate = CadIr::empty();
+    candidate.tolerances = tolerances;
+    candidate.geometry = staged.draft.geometry().clone();
+    candidate.model = staged.draft.model().clone();
+    let report = cadmpeg_check::validate::admit::admit_with_annotations(
+        ctx,
+        &candidate,
+        &cadmpeg_ir::Annotations::default(),
+        cadmpeg_check::validate::admit::DRAFT_CORE,
+    )?;
+    if report.is_ok() {
+        return Ok(staged);
+    }
+    let findings = validation_findings(&report);
+    Ok(staged.free_carrier_fallback(format_args!(
+        "Brep failed geometric consistency validation: {findings}"
+    )))
 }
 
 fn stage_brep_carriers(

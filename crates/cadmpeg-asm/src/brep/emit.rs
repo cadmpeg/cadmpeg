@@ -2932,6 +2932,15 @@ fn emit_blend_surface(
     parts: BlendSurfaceParts,
     format: IdFormat,
 ) -> Result<ProceduralSurfaceDefinition, cadmpeg_core::CodecError> {
+    emit_blend_surface_at(out, &brep_key!(i), parts, format)
+}
+
+fn emit_blend_surface_at(
+    out: &mut AsmBrep,
+    prefix: &cadmpeg_ir::ids::IdentityKey,
+    parts: BlendSurfaceParts,
+    format: IdFormat,
+) -> Result<ProceduralSurfaceDefinition, cadmpeg_core::CodecError> {
     let BlendSurfaceParts {
         supports,
         spine,
@@ -2946,7 +2955,7 @@ fn emit_blend_surface(
                 format,
                 SurfaceId,
                 "procedural_surface",
-                brep_key!(i, ":support", side)
+                brep_key!(prefix.clone(), ":support", side)
             );
             out.surfaces.push(Surface::new(support_id.clone(), support));
             resolved_supports[side] = Some(BlendSupport {
@@ -2962,7 +2971,7 @@ fn emit_blend_surface(
                     format,
                     CurveId,
                     "procedural_surface",
-                    brep_key!(i, ":spine")
+                    brep_key!(prefix.clone(), ":spine")
                 );
                 out.curves.push(Curve::new(
                     spine_id.clone(),
@@ -2978,12 +2987,12 @@ fn emit_blend_surface(
                 let [first_native, second_native] = *native.sides;
                 let resolved_sides = [
                     {
-                        let prefix = brep_key!(i, ":native_side0");
-                        emit_rolling_ball_side(out, format, prefix, first_native)?
+                        let side_prefix = brep_key!(prefix.clone(), ":native_side0");
+                        emit_rolling_ball_side(out, format, side_prefix, first_native)?
                     },
                     {
-                        let prefix = brep_key!(i, ":native_side1");
-                        emit_rolling_ball_side(out, format, prefix, second_native)?
+                        let side_prefix = brep_key!(prefix.clone(), ":native_side1");
+                        emit_rolling_ball_side(out, format, side_prefix, second_native)?
                     },
                 ];
                 for (side_index, side) in resolved_sides.iter().enumerate() {
@@ -2999,21 +3008,23 @@ fn emit_blend_surface(
                     format,
                     CurveId,
                     "procedural_surface",
-                    brep_key!(i, ":native_slice")
+                    brep_key!(prefix.clone(), ":native_slice")
                 );
                 out.curves.push(Curve::new(slice.clone(), native.slice));
                 let third = native
                     .third
                     .map(|side| -> Result<_, cadmpeg_core::CodecError> {
                         Ok({
-                            let prefix = brep_key!(i, ":native_third");
+                            let third_prefix = brep_key!(prefix.clone(), ":native_third");
                             let surface = {
                                 {
                                     Ok::<_, cadmpeg_core::CodecError>(brep_id!(
                                         format,
                                         SurfaceId,
                                         "procedural_surface",
-                                        prefix.clone().then(cadmpeg_ir::identity_key!(":surface"))
+                                        third_prefix
+                                            .clone()
+                                            .then(cadmpeg_ir::identity_key!(":surface"))
                                     ))
                                 }
                             }?;
@@ -3023,7 +3034,7 @@ fn emit_blend_surface(
                                 format,
                                 CurveId,
                                 "procedural_surface",
-                                prefix.then(cadmpeg_ir::identity_key!(":curve"))
+                                third_prefix.then(cadmpeg_ir::identity_key!(":curve"))
                             );
                             out.curves.push(Curve::new(
                                 curve.clone(),
@@ -3784,6 +3795,36 @@ fn emit_support_slot(
                 sum.second,
                 sum.basepoint,
                 sum.revision_form,
+            )
+            .ok()?;
+            out.procedural_surfaces.push((
+                id.clone(),
+                ProceduralSurface::new(construction_id.clone(), definition, None),
+            ));
+            SurfaceGeometry::Procedural {
+                construction: construction_id,
+                cache: None,
+            }
+        }
+        SupportSlot::Blend(blend) => {
+            let construction_key = brep_key!(key, ":construction");
+            let construction_id = brep_id!(
+                format,
+                ProceduralSurfaceId,
+                "procedural_curve",
+                construction_key.clone()
+            );
+            let definition = emit_blend_surface_at(
+                out,
+                &construction_key,
+                BlendSurfaceParts {
+                    supports: Box::new(blend.supports),
+                    spine: Some(blend.spine),
+                    radius_offsets: blend.radius_offsets,
+                    cross_section: blend.cross_section,
+                    native: None,
+                },
+                format,
             )
             .ok()?;
             out.procedural_surfaces.push((

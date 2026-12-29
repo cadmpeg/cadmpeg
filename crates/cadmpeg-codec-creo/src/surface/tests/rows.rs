@@ -129,6 +129,39 @@ fn a_header_inside_a_prototype_parameter_does_not_repeat_the_id_of_a_row() {
 }
 
 #[test]
+fn empty_surface_table_ignores_header_shaped_bytes_in_curve_table() {
+    let mut payload = b"srf_array\0\xf8\x00crv_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    assert!(rows(&payload).is_empty());
+}
+
+#[test]
+fn curve_table_collision_does_not_drop_real_surface_row() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(b"crv_array\0\xf8\x01");
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    let found = rows(&payload);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, 7);
+}
+
+#[test]
+fn overfull_surface_array_reports_overfull_reading() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(&[8, 0x24, 5, 0x01, 0, 0]);
+    payload.extend_from_slice(b"crv_array\0\xf8\x00");
+
+    let (found, readings) = crate::surface::rows_with_packed_readings(&payload);
+    assert!(found.is_empty());
+    assert!(readings.iter().any(|reading| {
+        reading.kept == crate::surface::KeptRowReading::Overfull { declared: 1 }
+            && reading.replaced == 2
+    }));
+}
+
+#[test]
 fn a_header_inside_a_prototype_parameter_gap_does_not_remove_a_real_row() {
     let payload = b"srf_array\0\xf8\x01srf_prim_ptr(torus)\0\xe3\
         \xe0\x02radius1\0\x0e\xe3\x07\x26\x04\x01\x00\x00\
