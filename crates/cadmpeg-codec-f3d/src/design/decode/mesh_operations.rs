@@ -998,7 +998,7 @@ pub(crate) struct MeshOperationRecords<'a> {
     registrations: cadmpeg_f3d_native::history_records::fast_map::FastMap<u64, Option<usize>>,
 }
 
-pub(super) fn seek_source_list<'a>(
+fn seek_source_list<'a>(
     mut frame: View<'a>,
     start_offset: usize,
     field: &'static str,
