@@ -1610,7 +1610,7 @@ pub(crate) use assembly::{
 mod flange;
 pub(crate) use flange::{flange_document, FlangeSpec};
 
-mod kinds;
+pub(crate) mod kinds;
 pub(crate) use kinds::{bends_proxy, edges_proxy, kind_document, BendSpec, EdgeSpec, Operand};
 
 mod helix;

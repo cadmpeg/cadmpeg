@@ -104,7 +104,6 @@ fn invalid_material_texture_tiff_retains_unknown_and_charges_loss() {
         result.report().losses
     );
 }
-
 #[test]
 fn material_texture_directory_entry_emits_no_loss() {
     let file = crate::test_support::test_prt::prt_with_named_payloads(&[]);

@@ -3087,6 +3087,10 @@ pub(super) fn external_reference_record_children(
     }
     let mut output = Vec::new();
     for record in records {
+        // String zero is the name of the part that owns the stream.
+        if record.id_slots[0] == 0 {
+            continue;
+        }
         let Some((record_uses, count, duplicate)) = uses_by_record.get(record.id.as_str()) else {
             continue;
         };
@@ -3145,7 +3149,6 @@ pub(super) fn external_reference_record_children(
 pub(super) const ARRANGEMENTS_ENTRY: &str = "/Root/part/arrangements";
 pub(super) const PART_ATTRIBUTES_ENTRY: &str = "/Root/part/attrs";
 pub(super) const ASSET_CATALOG_ENTRY: &str = "/Root/qafmetadata";
-
 struct XmlStream<'a> {
     entry_index: usize,
     source_entry: &'a str,

@@ -172,7 +172,6 @@ pub(in crate::native) fn is_material_texture_entry(entry: &crate::container::Dir
             .strip_prefix(TEXTURE_PREFIX)
             .is_some_and(|name| !name.is_empty())
 }
-
 pub(in crate::native) fn parse_material_texture_header(
     entry_name: &str,
     payload: &[u8],

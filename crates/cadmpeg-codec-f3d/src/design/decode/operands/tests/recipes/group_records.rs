@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::decode::operands::face_sources::indexed_operand_headers;
 use crate::test_support::indexed_header;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
@@ -154,7 +155,7 @@ fn terminal_face_member_cannot_borrow_the_next_group_recipe_in_any_family() {
                         scan,
                         std::slice::from_ref(&scope),
                         &groups,
-                        &headers,
+                        &indexed_operand_headers(&headers),
                         std::slice::from_ref(&recipe),
                         &[],
                     )
@@ -233,7 +234,7 @@ fn a_pattern_face_seed_group_member_is_a_face_operand() {
                     scan,
                     std::slice::from_ref(&scope),
                     std::slice::from_ref(&seed),
-                    std::slice::from_ref(&header),
+                    &indexed_operand_headers(std::slice::from_ref(&header)),
                     std::slice::from_ref(&recipe),
                     &[],
                 )
@@ -309,7 +310,7 @@ fn a_corner_member_has_an_id_in_the_stream_of_its_group() {
                 scan,
                 &[scope],
                 &[selection],
-                &[header],
+                &indexed_operand_headers(std::slice::from_ref(&header)),
                 &[recipe],
             )
             .unwrap();
@@ -443,7 +444,7 @@ fn terminal_member(before_recipe: &[u32], after_recipe: &[u32]) -> (usize, Vec<S
                 scan,
                 &scopes,
                 &[selection],
-                (&headers, &[]),
+                (&headers, &indexed_operand_headers(&headers), &[]),
                 &[recipe],
                 &mut losses,
             )
@@ -551,7 +552,7 @@ fn edge_members(kind: DesignFeatureKind, step: u32, prefix: &[u8]) -> Vec<(u32, 
                     scan,
                     std::slice::from_ref(&scope),
                     std::slice::from_ref(&selection),
-                    (&headers, &[]),
+                    (&headers, &indexed_operand_headers(&headers), &[]),
                     &recipes,
                     &mut losses,
                 )
