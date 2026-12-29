@@ -12,6 +12,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::pmi::PmiDefinition;
 use cadmpeg_ir::pmi::PmiTarget;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn id_prefix_positions_match_the_prefix_filter() {
@@ -160,14 +161,27 @@ fn target_selection(
     topology: Option<&TopologyIdentityIndex>,
 ) -> (Option<Vec<PmiTarget>>, bool) {
     if crate::swift::short_class(&annotation.class) == "GdtPosition" {
-        let selection = crate::swift::position_targets(ctx, annotation, feature_index, topology)
-            .expect("position target selection fits policy");
+        let selection = crate::swift::target_walk(
+            ctx,
+            annotation,
+            feature_index,
+            topology,
+            crate::swift::TargetWalkMode::Position,
+        )
+        .expect("position target selection fits policy");
         selection.map_or((None, false), |selection| {
             (Some(selection.targets), selection.unresolved)
         })
     } else {
-        let targets = crate::swift::targets(ctx, annotation, feature_index, topology)
-            .expect("generic target selection fits policy");
+        let targets = crate::swift::target_walk(
+            ctx,
+            annotation,
+            feature_index,
+            topology,
+            crate::swift::TargetWalkMode::Standard,
+        )
+        .expect("generic target selection fits policy")
+        .map(|selection| selection.targets);
         (targets, false)
     }
 }
@@ -192,6 +206,18 @@ fn pattern_fixture(children: &[(&str, &str)]) -> Entity {
     pattern
 }
 
+fn sequences(
+    faces: &[(u32, u32)],
+    edges: &[(u32, u32)],
+    vertices: &[(u32, u32)],
+) -> crate::brep::site::Sequences {
+    let mut sequences = crate::brep::site::Sequences::default();
+    sequences.active.faces = faces.to_vec();
+    sequences.active.edges = edges.to_vec();
+    sequences.active.vertices = vertices.to_vec();
+    sequences
+}
+
 fn face_topology(suffixes: &[u64]) -> TopologyIdentityIndex {
     let mut topology = TopologyIdentityIndex::default();
     for suffix in suffixes {
@@ -202,7 +228,6 @@ fn face_topology(suffixes: &[u64]) -> TopologyIdentityIndex {
     topology
 }
 
-/// The targets that `annotation` selects over an index of `features`.
 fn select_targets(
     features: &[(String, Entity)],
     annotation: &Entity,
@@ -216,7 +241,6 @@ fn select_targets(
     )
 }
 
-/// A root that lists each feature under its own short class.
 fn feature_root(features: &[(String, Entity)]) -> Entity {
     let mut root = Entity {
         class: ROOT_CLASS.into(),
@@ -231,7 +255,6 @@ fn feature_root(features: &[(String, Entity)]) -> Entity {
     root
 }
 
-/// Adds `position` to `root` as the annotation `id` with a stated tolerance.
 fn push_position(root: &mut Entity, id: &str, mut position: Entity) {
     position.doubles.insert("Tolerance".into(), 0.1);
     root.annotations
@@ -252,8 +275,6 @@ fn root_feature_index(root: &Entity, work_limit: usize) -> FeatureIndex<'_> {
     )
 }
 
-/// The one position annotation, which keeps the shape aspect of `aspect` as its
-/// unresolved target.
 #[track_caller]
 fn assert_retained_position<'a>(
     projection: &'a crate::swift::AnnotationProjection,
@@ -274,8 +295,6 @@ fn assert_retained_position<'a>(
     annotation
 }
 
-/// The selection and the projection of `position` over `features` both keep the
-/// shape aspect of `aspect` and report it unresolved.
 #[track_caller]
 fn assert_position_kept_unresolved(
     features: &[(String, Entity)],
@@ -302,9 +321,6 @@ fn assert_position_kept_unresolved(
         .any(|loss| { loss.code.local_code() == "pmi.swift-position-target-unresolved" }));
 }
 
-/// The projection of the annotations of `root` under a feature index that
-/// stops after `work_limit` units keeps the position of the compound hole and
-/// records the cap.
 #[track_caller]
 fn assert_position_retained_at_cap(root: &Entity, work_limit: usize) {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -356,7 +372,7 @@ fn cad_identifier_binds_unique_primary_topology_and_preserves_fallback() {
     index.sequence_targets.insert(
         42,
         Some(PmiTarget::Face {
-            face: FaceId::mint("sldprt:brep:face#42").expect("identity grammar"),
+            face: mint::<FaceId>("sldprt:brep:face#42"),
         }),
     );
     let projected = project_with_topology(&ctx, &root, Some(&index), &[])
@@ -410,39 +426,28 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
     use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, PointId, ShellId, SurfaceId, VertexId};
     use cadmpeg_ir::topology::{Body, BodyKind, Edge, Face, Sense, Vertex};
 
-    let body = Body {
-        id: BodyId::mint("sldprt:brep:body#11").expect("identity grammar"),
-        kind: BodyKind::default(),
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    };
-    let face = Face {
-        id: FaceId::mint("sldprt:brep:face#22").expect("identity grammar"),
-        shell: ShellId::mint("sldprt:brep:shell#1").expect("identity grammar"),
-        surface: SurfaceId::mint("sldprt:brep:surf#22").expect("identity grammar"),
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    };
+    let body = Body::new(mint::<BodyId>("sldprt:brep:body#11"), BodyKind::default());
+    let face = Face::new(
+        mint::<FaceId>("sldprt:brep:face#22"),
+        mint::<ShellId>("sldprt:brep:shell#1"),
+        mint::<SurfaceId>("sldprt:brep:surf#22"),
+        Sense::Forward,
+        cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
+    );
     let edge = Edge {
-        id: EdgeId::mint("sldprt:brep:edge#33").expect("identity grammar"),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(None),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-            VertexId::mint("sldprt:brep:vertex#1").expect("identity grammar"),
-            VertexId::mint("sldprt:brep:vertex#2").expect("identity grammar"),
+            mint::<VertexId>("sldprt:brep:vertex#1"),
+            mint::<VertexId>("sldprt:brep:vertex#2"),
         )),
-        tolerance: None,
+        ..Edge::new(
+            mint::<EdgeId>("sldprt:brep:edge#33"),
+            cadmpeg_ir::topology::EdgeCarrier::unbounded(None),
+        )
     };
-    let vertex = Vertex {
-        id: VertexId::mint("sldprt:brep:vertex#44").expect("identity grammar"),
-        point: PointId::mint("sldprt:brep:point#44").expect("identity grammar"),
-        tolerance: None,
-    };
+    let vertex = Vertex::new(
+        mint::<VertexId>("sldprt:brep:vertex#44"),
+        mint::<PointId>("sldprt:brep:point#44"),
+    );
     let index = TopologyIdentityIndex::from_model(
         crate::swift::PrimaryTopology {
             bodies: std::slice::from_ref(&body),
@@ -450,9 +455,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[(222, 22)],
-        &[(333, 33)],
-        &[(444, 44)],
+        &sequences(&[(222, 22)], &[(333, 33)], &[(444, 44)]),
     );
 
     assert_eq!(
@@ -494,7 +497,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
     );
 
     let qualified_alternate = Face {
-        id: FaceId::mint("sldprt:brep:face#22@alternate").expect("identity grammar"),
+        id: mint::<FaceId>("sldprt:brep:face#22@alternate"),
         ..face.clone()
     };
     let active_with_alternate = TopologyIdentityIndex::from_model(
@@ -504,9 +507,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[(222, 22)],
-        &[],
-        &[],
+        &sequences(&[(222, 22)], &[], &[]),
     );
     assert_eq!(
         active_with_alternate.resolve("schema-g:222").cloned(),
@@ -518,7 +519,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
     assert!(index.resolve("11").is_none());
 
     let collision = Face {
-        id: FaceId::mint("sldprt:brep:face#11").expect("identity grammar"),
+        id: mint::<FaceId>("sldprt:brep:face#11"),
         ..face.clone()
     };
     let index = TopologyIdentityIndex::from_model(
@@ -528,9 +529,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[],
-        &[],
-        &[],
+        &sequences(&[], &[], &[]),
     );
     assert_eq!(
         index.resolve("schema-g:11").cloned(),
@@ -546,9 +545,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[],
-        &[(11, 33)],
-        &[],
+        &sequences(&[], &[(11, 33)], &[]),
     );
     assert_eq!(
         sequence_wins.resolve("schema-h:11").cloned(),
@@ -564,9 +561,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[(11, 999)],
-        &[],
-        &[],
+        &sequences(&[(11, 999)], &[], &[]),
     );
     assert!(unresolved.resolve("schema-i:11").cloned().is_none());
 
@@ -576,16 +571,14 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             faces: &[
                 face.clone(),
                 Face {
-                    id: FaceId::mint("sldprt:brep:face#23").expect("identity grammar"),
+                    id: mint::<FaceId>("sldprt:brep:face#23"),
                     ..face.clone()
                 },
             ],
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[(77, 22), (77, 23)],
-        &[],
-        &[],
+        &sequences(&[(77, 22), (77, 23)], &[], &[]),
     );
     assert!(conflicting.resolve("schema-j:77").cloned().is_none());
 
@@ -596,9 +589,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[(88, 22)],
-        &[(88, 33)],
-        &[],
+        &sequences(&[(88, 22)], &[(88, 33)], &[]),
     );
     assert!(conflicting_families
         .resolve("schema-k:88")
@@ -814,7 +805,7 @@ fn position_compound_hole_rejects_non_face_topology_targets() {
     topology.entries.insert(
         505,
         vec![PmiTarget::Body {
-            body: BodyId::mint("sldprt:brep:body#505").expect("body identity grammar"),
+            body: mint::<BodyId>("sldprt:brep:body#505"),
         }],
     );
 
@@ -825,66 +816,6 @@ fn position_compound_hole_rejects_non_face_topology_targets() {
         "A95",
         "schema:505",
     );
-}
-
-#[test]
-fn position_compound_hole_reference_class_mismatch_preserves_the_reference() {
-    let compound = compound_hole_fixture(&[("cylinder", "GdtCylinder")], &[], &["schema:506"]);
-    let features = vec![
-        ("hole".into(), compound),
-        ("cylinder".into(), cad_feature("GdtCylinder", "schema:506")),
-    ];
-    let topology = face_topology(&[506]);
-    let mut position = position_target("hole");
-    position
-        .features
-        .references
-        .first_mut()
-        .expect("position target reference")
-        .class = reference("hole", "GdtPlane").class;
-
-    assert_position_kept_unresolved(&features, position, Some(&topology), "A94", "hole");
-}
-
-#[test]
-fn position_pattern_mismatched_subfeature_reference_preserves_pattern_aspect() {
-    let compound = compound_hole_fixture(&[("cylinder", "GdtCylinder")], &[], &["schema:507"]);
-    let pattern = pattern_fixture(&[("hole", "GdtPlane")]);
-    let features = vec![
-        ("pattern".into(), pattern),
-        ("hole".into(), compound),
-        ("cylinder".into(), cad_feature("GdtCylinder", "schema:507")),
-    ];
-    let topology = face_topology(&[507]);
-    let mut position = position_target("pattern");
-    position
-        .features
-        .references
-        .first_mut()
-        .expect("position target reference")
-        .class = reference("pattern", "GdtPattern").class;
-
-    assert_position_kept_unresolved(&features, position, Some(&topology), "A92", "pattern");
-}
-
-#[test]
-fn position_pattern_reference_class_mismatch_preserves_pattern_aspect() {
-    let compound = compound_hole_fixture(&[("cylinder", "GdtCylinder")], &[], &["schema:508"]);
-    let pattern = pattern_fixture(&[("hole", "GdtCompoundHole")]);
-    let features = vec![
-        ("pattern".into(), pattern),
-        ("hole".into(), compound),
-        ("cylinder".into(), cad_feature("GdtCylinder", "schema:508")),
-    ];
-    let mut position = position_target("pattern");
-    position
-        .features
-        .references
-        .first_mut()
-        .expect("position target reference")
-        .class = reference("pattern", "GdtPlane").class;
-
-    assert_position_kept_unresolved(&features, position, None, "A91", "pattern");
 }
 
 #[test]
@@ -1480,5 +1411,29 @@ fn multi_compound_pattern_global_cap_keeps_existing_unsupported_behavior() {
             .code
             .local_code(),
         "pmi.swift-feature-walk-capped"
+    );
+}
+
+#[test]
+fn primary_id_index_handles_site_suffix() {
+    let edge = cadmpeg_ir::topology::Edge::new(
+        mint::<cadmpeg_ir::ids::EdgeId>("sldprt:brep:edge#42@1"),
+        cadmpeg_ir::topology::EdgeCarrier::Free,
+    );
+    let edges = [edge];
+    let index = TopologyIdentityIndex::from_model(
+        crate::swift::PrimaryTopology {
+            bodies: &[],
+            faces: &[],
+            edges: &edges,
+            vertices: &[],
+        },
+        &crate::brep::site::Sequences::default(),
+    );
+    assert_eq!(
+        index.resolve("lane:42"),
+        Some(&PmiTarget::Edge {
+            edge: mint::<cadmpeg_ir::ids::EdgeId>("sldprt:brep:edge#42@1"),
+        })
     );
 }

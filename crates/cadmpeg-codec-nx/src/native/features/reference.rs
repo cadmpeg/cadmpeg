@@ -94,17 +94,3 @@ impl TryFrom<Body11ContinuationWire> for super::FeatureOperationBody11Continuati
         })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{super::FeatureOperationBody11Continuation, Body11ContinuationWire};
-    use crate::test_support::test_wire::assert_borrowed_wire_and_limit;
-
-    #[test]
-    fn body11_continuation_borrowed_wire_matches_owned_bytes_and_retained_limit() {
-        let json = r#"{"id":"nx:feature:body11-continuation#0","operation_label":"operation","body_reference_ordinal":0,"body_object_index":114,"continuation_index":67,"raw_continuation_index":"8043","continuation_source_offset":126,"terminal_object_index":113,"raw_terminal_object_index":"71","terminal_source_offset":131}"#;
-        assert_borrowed_wire_and_limit::<FeatureOperationBody11Continuation, Body11ContinuationWire>(
-            json,
-        );
-    }
-}

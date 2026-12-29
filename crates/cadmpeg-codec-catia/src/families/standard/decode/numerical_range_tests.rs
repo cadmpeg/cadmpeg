@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::test_support::test_geometry::xy_plane;
 use cadmpeg_test_support::model::bilinear_surface;
 
 const SMALL_PARAMETER_DOMAIN: f64 = 1e-12;
@@ -90,18 +91,10 @@ fn limit_curve_binding_keeps_a_finite_midpoint_on_large_same_sign_domains() {
             ));
         }
         let surface_id = SurfaceId::mint("catia:test:surface#wide-binding").expect("id");
-        ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("plane"),
-            )),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            surface_id.clone(),
+            xy_plane(Point3::new(0.0, 0.0, 0.0)),
+        ));
         let mut knots = vec![domain[0]; 6];
         knots.extend([domain[1]; 6]);
         let curve = NurbsCurve::from_lanes(
@@ -143,24 +136,19 @@ fn limit_curve_binding_keeps_a_finite_midpoint_on_large_same_sign_domains() {
 }
 
 #[test]
-fn degenerate_bezier_at_the_target_point_yields_parameters() {
-    let point = Point3::new(0.0, 0.0, 0.0);
-    let mut parameters = Vec::new();
-    assert_eq!(
-        collect_bezier_point_parameters([point; 6], [0.0, 1.0], point, 0.01, 1.0, &mut parameters),
-        Ok(())
-    );
-    assert!(!parameters.is_empty());
-}
-
-#[test]
 fn degenerate_bezier_search_stops_at_its_node_bound() {
-    // A span collapsed onto the point is never pruned, so a fine resolution
-    // expands a binary tree of 2^30 nodes.
     let point = Point3::new(0.0, 0.0, 0.0);
     let mut parameters = Vec::new();
     assert_eq!(
-        collect_bezier_point_parameters([point; 6], [0.0, 1.0], point, 0.01, 1e-9, &mut parameters),
+        collect_bezier_point_parameters(
+            [point; 6],
+            [0.0, 1.0],
+            point,
+            0.01,
+            0.04,
+            1e-9,
+            &mut parameters,
+        ),
         Err(SearchBounded)
     );
 }

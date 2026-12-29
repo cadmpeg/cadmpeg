@@ -3,7 +3,7 @@
 
 use super::{fill_scalar_runs, ieee8, rotation_plane_axes, ScalarCache, StatefulScalarKind};
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 pub(crate) fn prefix(
     body: &[u8],
@@ -49,7 +49,6 @@ fn prefix_in_stream(
     )
 }
 
-/// Require a rotation in the direction slots and read the remaining slots.
 fn complete_rotation(
     body: &[u8],
     cache: &ScalarCache,
@@ -174,7 +173,7 @@ pub(crate) fn cylinder_prefix(
         },
     )?;
     repeated.then_some(())?;
-    super::orthogonal_plane_columns(&values)?;
+    super::has_orthonormal_columns(&values).then_some(())?;
     Some(
         complete_rotation(
             body,

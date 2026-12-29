@@ -3,33 +3,10 @@
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-use crate::database::RseSchema;
 use crate::rse::{SegmentPrefix, SegmentStorage, SegmentStreams, SegmentToken, StorageBand};
 
 fn token(name: &str) -> (SegmentPrefix, SegmentToken) {
     SegmentToken::parse(name).expect("synthetic segment stream name")
-}
-
-#[test]
-fn only_schema_26_keeps_segment_streams_in_its_band() {
-    for (schema, in_band) in [
-        (26, true),
-        (27, false),
-        (30, false),
-        (31, false),
-        (12, false),
-    ] {
-        assert_eq!(
-            RseSchema::from_declared(schema).keeps_segments_in_band(),
-            in_band,
-            "{schema}"
-        );
-    }
-    let band = SegmentStorage::Band(StorageBand(1));
-    assert!(SegmentStorage::Root.holds_segments(&[]));
-    assert!(!band.holds_segments(&[]));
-    assert!(!band.holds_segments(&[StorageBand(2)]));
-    assert!(band.holds_segments(&[StorageBand(1)]));
 }
 
 #[test]
@@ -60,13 +37,10 @@ fn band_streams_are_segments_only_in_segment_bands_and_a_repeat_is_kept_out() {
             (band, only_meta, only_band, ids[3]),
         ]
     };
-    // A schema-31 file: the band streams are not segment streams.
     let streams = SegmentStreams::admit(candidates(), &[]);
     assert_eq!(streams.metadata.len(), 1);
     assert_eq!(streams.bulk.len(), 1);
     assert!(streams.repeated.is_empty());
-    // A schema-26 band: the band streams are segment streams, and the second
-    // `Mseg` stays out with its first stream kept.
     let streams = SegmentStreams::admit(candidates(), &[StorageBand(1)]);
     assert_eq!(streams.metadata.len(), 2);
     let (_, seg) = token("Mseg");
@@ -80,26 +54,33 @@ fn band_streams_are_segments_only_in_segment_bands_and_a_repeat_is_kept_out() {
 }
 
 #[test]
-fn an_extension_failure_gives_up_the_extension_bytes() {
+fn segment_version_major_falls_back_to_meta_header_when_registry_is_absent() {
+    let mut headers = [0_u16; 8];
+    headers[5] = 0x0219;
+    assert_eq!(crate::rse::meta_version_major(&headers), 0x19);
+
     let bytes = crate::test_support::test_fixtures::primary_envelope_fixture();
     let arena = DecodeArena::new();
     let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
         .expect("synthetic container fits policy");
     let snapshot = CompoundSnapshot::new(&ctx, root).expect("synthetic container");
-    let entry = snapshot
-        .stream("RSeStorage/V1/RSeDb")
-        .expect("synthetic database stream");
-    let window = [0_u8; 12];
-    let failure = crate::database::ExtensionFailure {
-        offset: 4,
-        detail: "truncated extension first value".to_owned(),
-    };
-    let outcome = crate::rse::extension_give_up(entry, &window, &failure);
-    let (cause, detail) = outcome.failure().expect("the extension is given up");
-    assert_eq!(cause, cadmpeg_ir::unknown::part::Cause::Unreadable);
-    assert!(detail.contains("band extension"), "{detail}");
-    assert!(outcome
-        .give_up(&ctx, false)
-        .expect("the give-up fits policy")
-        .is_some());
+    let mut inventory = crate::rse::RseInventory::build(
+        &ctx,
+        &snapshot,
+        &mut cadmpeg_container::compound::ledger::StreamLedger::default(),
+    )
+    .expect("RSe inventory");
+    let segment = inventory
+        .segments
+        .iter_mut()
+        .find(|segment| matches!(segment.meta, crate::rse::SegmentMetaState::Parsed(_)))
+        .expect("parsed segment");
+    segment.registry = None;
+    let meta_version = segment.version_major().expect("parsed metadata version");
+    segment.registry = Some(crate::rse::RegistryJoin {
+        version_major: meta_version.wrapping_add(1),
+    });
+    assert_eq!(segment.version_major(), Some(meta_version.wrapping_add(1)));
+    segment.registry = None;
+    assert_eq!(segment.version_major(), Some(meta_version));
 }

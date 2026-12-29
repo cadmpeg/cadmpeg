@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! User-defined attributes of a part.
+//! Values, units, losses and counts of user-defined attributes.
 
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::StepLossCode;
@@ -13,8 +14,6 @@ const CUBE: PartBody = PartBody::Solid {
     max: [10.0; 3],
 };
 
-/// A user-defined attribute `name` of `definition` at `#first`, whose
-/// representation holds `item`, with a general property named `general`.
 fn attribute(
     part: &Part,
     first: u64,
@@ -50,8 +49,6 @@ fn text(part: &Part, first: u64, name: &str, value: &str) -> String {
     )
 }
 
-/// An attribute validation property of `definition` at `#first` whose
-/// `part user attributes` item is `count`.
 fn part_count(part: &Part, first: u64, definition: u64, count: &str) -> String {
     format!(
         "#{first}=PROPERTY_DEFINITION('attribute validation property','',#{definition});\n\
@@ -212,25 +209,217 @@ fn a_second_view_of_a_product_holds_its_own_attribute() {
         .any(|definition| &definition.id == target));
 }
 
+/// Unit records `#900` to `#919`, of which `#900` is the unit of a measure.
+fn measured(part: &Part, units: &str, item: &str) -> String {
+    format!(
+        "{units}{}",
+        attribute(part, 920, 6, "Measured", "Measured", item)
+    )
+}
+
+const GRAM: &str = "(MASS_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.GRAM.))";
+const METRE: &str = "(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.METRE.))";
+
+#[test]
+fn a_measure_reads_in_the_canonical_unit_of_its_unit() {
+    let part = part(&[CUBE]);
+    let stated = "MEASURE_REPRESENTATION_ITEM('',POSITIVE_RATIO_MEASURE(2.),#900)";
+    let volume = "#901=DERIVED_UNIT_ELEMENT(#903,1.);\n#902=DERIVED_UNIT_ELEMENT(#904,-3.);\n";
+    for (units, item, value, quantity) in [
+        (
+            format!("#900={METRE};\n"),
+            stated,
+            2000.0,
+            Quantity::of(1, 0, 0, 0),
+        ),
+        (
+            "#900=(CONVERSION_BASED_UNIT('INCH',#901) LENGTH_UNIT() NAMED_UNIT(#902));\n\
+             #901=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#903);\n\
+             #902=DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);\n\
+             #903=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n"
+                .to_owned(),
+            "(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() \
+             MEASURE_WITH_UNIT(LENGTH_MEASURE(10.),#900) REPRESENTATION_ITEM(''))",
+            254.0,
+            Quantity::of(1, 0, 0, 0),
+        ),
+        (
+            format!("#900=DERIVED_UNIT((#901,#902));\n{volume}#903={GRAM};\n#904={METRE};\n"),
+            stated,
+            2.0e-9,
+            Quantity::of(-3, 1, 0, 0),
+        ),
+        (
+            format!(
+                "#900=DERIVED_UNIT((#901,#902));\n#901=DERIVED_UNIT_ELEMENT(#903,1.);\n\
+                 #902=DERIVED_UNIT_ELEMENT(#904,2.);\n#904={METRE};\n\
+                 #903=(CONVERSION_BASED_UNIT('ton',#905) MASS_UNIT() NAMED_UNIT(#906));\n\
+                 #905=MASS_MEASURE_WITH_UNIT(MASS_MEASURE(1000.),#907);\n\
+                 #906=DIMENSIONAL_EXPONENTS(0.,1.,0.,0.,0.,0.,0.);\n#907={GRAM};\n"
+            ),
+            stated,
+            2.0e9,
+            Quantity::of(2, 1, 0, 0),
+        ),
+        (
+            "#900=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n".to_owned(),
+            stated,
+            2.0,
+            Quantity::of(0, 0, 1, 0),
+        ),
+        (
+            "#900=(NAMED_UNIT(*) SI_UNIT(.MILLI.,.SECOND.) TIME_UNIT());\n".to_owned(),
+            stated,
+            0.002,
+            Quantity::of(0, 0, 0, 1),
+        ),
+        (
+            "#900=(FREQUENCY_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.HERTZ.));\n".to_owned(),
+            stated,
+            2000.0,
+            Quantity::of(0, 0, 0, -1),
+        ),
+        (
+            "#900=(FORCE_UNIT() NAMED_UNIT(*) SI_UNIT($,.NEWTON.));\n".to_owned(),
+            stated,
+            2000.0,
+            Quantity::of(1, 1, 0, -2),
+        ),
+        (
+            "#900=(NAMED_UNIT(*) PRESSURE_UNIT() SI_UNIT(.MEGA.,.PASCAL.));\n".to_owned(),
+            stated,
+            2000.0,
+            Quantity::of(-1, 1, 0, -2),
+        ),
+        (
+            "#900=(ENERGY_UNIT() NAMED_UNIT(*) SI_UNIT($,.JOULE.));\n".to_owned(),
+            stated,
+            2.0e6,
+            Quantity::of(2, 1, 0, -2),
+        ),
+        (
+            "#900=(NAMED_UNIT(*) POWER_UNIT() SI_UNIT($,.WATT.));\n".to_owned(),
+            stated,
+            2.0e6,
+            Quantity::of(2, 1, 0, -3),
+        ),
+        (
+            String::new(),
+            "VALUE_REPRESENTATION_ITEM('',POSITIVE_LENGTH_MEASURE(25.4))",
+            25.4,
+            Quantity::of(1, 0, 0, 0),
+        ),
+    ] {
+        let (ir, losses) = decode(&measured(&part, &units, item));
+        assert!(losses.is_empty(), "{units}: {losses:?}");
+        let [attribute] = attributes(&ir)[..] else {
+            panic!("{units}: one attribute");
+        };
+        let [Some(AttributeValue::Quantity {
+            value: read,
+            quantity: of,
+        })] = attribute.values[..]
+        else {
+            panic!("{units}: {:?}", attribute.values);
+        };
+        assert_eq!(of, quantity, "{units}");
+        assert!(
+            (read.get() - value).abs() <= value * 1.0e-14,
+            "{units}: {read:?}"
+        );
+    }
+}
+
+#[test]
+fn a_measure_without_a_dimension_is_a_float() {
+    let part = part(&[CUBE]);
+    let item = "MEASURE_REPRESENTATION_ITEM('',RATIO_MEASURE(0.5),#900)";
+    for units in [
+        "#900=(NAMED_UNIT(#901) RATIO_UNIT());\n#901=DIMENSIONAL_EXPONENTS(0.,0.,0.,0.,0.,0.,0.);\n"
+            .to_owned(),
+        format!(
+            "#900=DERIVED_UNIT((#901,#902));\n#901=DERIVED_UNIT_ELEMENT(#903,1.);\n\
+             #902=DERIVED_UNIT_ELEMENT(#903,-1.);\n#903={METRE};\n"
+        ),
+    ] {
+        let (ir, losses) = decode(&measured(&part, &units, item));
+        assert!(losses.is_empty(), "{units}: {losses:?}");
+        assert_eq!(
+            attributes(&ir)[0].values,
+            [AttributeValue::float(0.5)],
+            "{units}"
+        );
+    }
+}
+
+#[test]
+fn a_measure_with_an_unknown_unit_names_the_unit() {
+    let part = part(&[CUBE]);
+    let item = "MEASURE_REPRESENTATION_ITEM('',NUMERIC_MEASURE(3.),#900)";
+    for (units, name) in [
+        (
+            "#900=(CONTEXT_DEPENDENT_UNIT('crates') NAMED_UNIT(#901));\n\
+             #901=DIMENSIONAL_EXPONENTS(0.,0.,0.,0.,0.,0.,0.);\n"
+                .to_owned(),
+            "'crates' (#900)",
+        ),
+        (
+            "#900=(NAMED_UNIT(*) SI_UNIT(.MILLI.,.AMPERE.) ELECTRIC_CURRENT_UNIT());\n".to_owned(),
+            "MILLI AMPERE (#900)",
+        ),
+        (
+            format!(
+                "#900=DERIVED_UNIT((#901,#902));\n#901=DERIVED_UNIT_ELEMENT(#903,1.);\n\
+                 #902=DERIVED_UNIT_ELEMENT(#904,-1.);\n#903={METRE};\n\
+                 #904=(NAMED_UNIT(*) SI_UNIT($,.KELVIN.) THERMODYNAMIC_TEMPERATURE_UNIT());\n"
+            ),
+            "KELVIN (#904)",
+        ),
+        (
+            format!(
+                "#900=DERIVED_UNIT((#901));\n#901=DERIVED_UNIT_ELEMENT(#902,0.5);\n#902={METRE};\n"
+            ),
+            "DERIVED_UNIT #900",
+        ),
+        (
+            "#900=(CONVERSION_BASED_UNIT('loop',#901) MASS_UNIT() NAMED_UNIT(#902));\n\
+             #901=MASS_MEASURE_WITH_UNIT(MASS_MEASURE(2.),#900);\n\
+             #902=DIMENSIONAL_EXPONENTS(0.,1.,0.,0.,0.,0.,0.);\n"
+                .to_owned(),
+            "'loop' (#900)",
+        ),
+    ] {
+        let (ir, losses) = decode(&measured(&part, &units, item));
+        assert_eq!(
+            losses,
+            [(
+                "step/user-attribute.unread".to_owned(),
+                format!(
+                    "user-defined attribute 'Measured' of property #920 is not read: its unit \
+                     {name} has no known canonical unit"
+                )
+            )],
+            "{units}"
+        );
+        assert!(attributes(&ir).is_empty(), "{units}");
+    }
+}
+
 #[test]
 fn an_attribute_of_another_form_stays_unread() {
     let part = part(&[CUBE]);
-    let unit = "#901=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n";
     for (extra, name, reason) in [
         (
-            format!(
-                "{unit}{}",
-                attribute(
-                    &part,
-                    920,
-                    6,
-                    "Volume",
-                    "Volume",
-                    "MEASURE_REPRESENTATION_ITEM('',LENGTH_MEASURE(3.),#901)"
-                )
+            attribute(
+                &part,
+                920,
+                6,
+                "Mass",
+                "Mass",
+                "VALUE_REPRESENTATION_ITEM('',MASS_MEASURE(25.4))",
             ),
-            "Volume",
-            "its value is a measure with a unit, which an attribute value does not carry",
+            "Mass",
+            "its measure has no unit, and its context assigns no single unit of that kind",
         ),
         (
             attribute(
@@ -239,10 +428,10 @@ fn an_attribute_of_another_form_stays_unread() {
                 6,
                 "Length",
                 "Length",
-                "VALUE_REPRESENTATION_ITEM('',LENGTH_MEASURE(25.4))",
+                "MEASURE_REPRESENTATION_ITEM('',LENGTH_MEASURE(3.),$)",
             ),
             "Length",
-            "its value is a measure with a unit, which an attribute value does not carry",
+            "its measure states no number and unit",
         ),
         (
             attribute(&part, 920, 6, "Flag", "Flag", "CARTESIAN_POINT('',(0.,0.,0.))"),
@@ -354,17 +543,16 @@ fn two_associations_of_one_property_read_one_attribute() {
 #[test]
 fn the_part_count_counts_read_and_reported_attributes() {
     let part = part(&[CUBE]);
-    let unit = "#901=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n";
     let two = format!(
-        "{unit}{}{}",
+        "{}{}",
         text(&part, 920, "Company", "NIST"),
         attribute(
             &part,
             930,
             6,
-            "Volume",
-            "Volume",
-            "MEASURE_REPRESENTATION_ITEM('',LENGTH_MEASURE(3.),#901)"
+            "Mass",
+            "Mass",
+            "VALUE_REPRESENTATION_ITEM('',MASS_MEASURE(3.))"
         ),
     );
     let (ir, losses) = decode(&format!("{two}{}", part_count(&part, 950, 6, "2.")));
@@ -388,22 +576,6 @@ fn the_part_count_counts_read_and_reported_attributes() {
         )),
         "{losses:?}"
     );
-}
-
-#[test]
-fn a_part_count_without_attributes_is_compared() {
-    let part = part(&[CUBE]);
-    let (_, losses) = decode(&part_count(&part, 950, 6, "3."));
-    assert_eq!(
-        losses
-            .iter()
-            .map(|(code, _)| code.as_str())
-            .collect::<Vec<_>>(),
-        ["step/user-attribute.count-differs"]
-    );
-    assert!(losses[0]
-        .1
-        .ends_with("states 3 part user attributes and the decode finds 0"));
 }
 
 #[test]

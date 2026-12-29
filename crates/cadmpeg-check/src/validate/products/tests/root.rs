@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Part 10: exactly one root definition, which no occurrence places (§8.1).
+
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::report::check::{Check, Finding};
+use cadmpeg_ir::test_support::root_file_source;
+use cadmpeg_ir::ExternalDocument;
+
+fn decoded() -> CadIr {
+    CadIr::decoded(root_file_source())
+}
+
+fn root(id: &str) -> ProductDefinition {
+    ProductDefinition::root(id.try_into().unwrap(), ExternalDocument::default())
+}
+
+fn root_findings(ir: &CadIr) -> Vec<Finding> {
+    const RULES: &[&str] = &[
+        "products.document-states-no-root-definition",
+        "products.document-states-more-one-root-definition",
+    ];
+    let mut findings = Vec::new();
+    super::super::check_products(ir, &mut findings);
+    findings
+        .into_iter()
+        .filter(|finding| RULES.contains(&finding.rule.as_str()))
+        .collect()
+}
+
+fn summary(ir: &CadIr) -> Vec<(Check, Option<String>, String)> {
+    root_findings(ir)
+        .into_iter()
+        .map(|finding| {
+            (
+                finding.check,
+                finding.entity,
+                finding.rule.as_str().to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn with_model_record(mut ir: CadIr) -> CadIr {
+    let mut part = ProductDefinition::new(
+        "test:model:product-definition#part".try_into().unwrap(),
+        Storage::Embedded,
+    );
+    part.occurrences
+        .push("test:model:occurrence#bolt".try_into().unwrap());
+    ir.model.product_definitions.push(part);
+    ir.model.occurrences.push(Occurrence::new(
+        "test:model:occurrence#bolt".try_into().unwrap(),
+        "test:model:product-definition#part".try_into().unwrap(),
+        None,
+    ));
+    ir
+}
+
+#[test]
+fn a_document_that_holds_a_model_record_states_exactly_one_root_definition() {
+    assert!(summary(&CadIr::empty()).is_empty());
+    assert!(summary(&decoded()).is_empty());
+    let mut container = decoded();
+    container.set_scope(cadmpeg_core::decode::ContentScope::container());
+    assert!(summary(&container).is_empty());
+    assert_eq!(
+        summary(&with_model_record(CadIr::empty())),
+        [(
+            Check::Counts,
+            None,
+            "products.document-states-no-root-definition".to_owned()
+        )]
+    );
+    let mut ir = with_model_record(decoded());
+    assert_eq!(
+        summary(&ir),
+        [(
+            Check::Counts,
+            None,
+            "products.document-states-no-root-definition".to_owned()
+        )]
+    );
+    ir.model
+        .product_definitions
+        .insert(0, root("test:model:product-definition#root"));
+    assert!(summary(&ir).is_empty());
+
+    ir.model
+        .product_definitions
+        .insert(1, root("test:model:product-definition#second"));
+    let found = root_findings(&ir);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].check, Check::Counts);
+    assert_eq!(
+        found[0].rule.as_str(),
+        "products.document-states-more-one-root-definition"
+    );
+    assert_eq!(
+        found[0].entity.as_deref(),
+        Some("test:model:product-definition#second")
+    );
+    assert_eq!(found[0].related, ["test:model:product-definition#root"]);
+    assert_eq!(found[0].severity, cadmpeg_ir::report::Severity::Error);
+}
+
+#[test]
+fn a_fragment_may_hold_no_root_but_never_two() {
+    let mut ir = decoded();
+    ir.fragment = true;
+    assert!(summary(&ir).is_empty());
+
+    ir.model
+        .product_definitions
+        .push(root("test:model:product-definition#one"));
+    ir.model
+        .product_definitions
+        .push(root("test:model:product-definition#two"));
+    assert_eq!(root_findings(&ir).len(), 1);
+}
+
+#[test]
+fn a_component_file_or_an_embedded_top_is_no_root() {
+    for storage in [
+        Storage::Embedded,
+        Storage::File {
+            document: ExternalDocument::path("pin.f3d"),
+            source: Some(root_file_source()),
+        },
+    ] {
+        let mut ir = decoded();
+        let mut top = ProductDefinition::new(
+            "test:model:product-definition#top".try_into().unwrap(),
+            storage,
+        );
+        top.bodies.push("test:model:body#top".try_into().unwrap());
+        ir.model.product_definitions.push(top);
+        assert_eq!(
+            summary(&ir),
+            [(
+                Check::Counts,
+                None,
+                "products.document-states-no-root-definition".to_owned()
+            )]
+        );
+    }
+}
+
+#[test]
+fn the_root_rule_rolls_back_no_decoder_candidate() {
+    let ir = decoded();
+    for allowed in [
+        crate::validate::admit::DRAFT_CORE,
+        crate::validate::admit::ANNOTATED_DRAFT,
+    ] {
+        let report = crate::validate::admit::admit(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &ir,
+            allowed,
+        )
+        .unwrap();
+        assert!(report.is_ok(), "{:?}", report.findings);
+    }
+}

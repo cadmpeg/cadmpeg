@@ -2,17 +2,17 @@
 
 use super::*;
 use crate::design::profile_select::{
-    bind_extrude_profile_selections, SketchCurveSelectionResolution,
+    bind_extrude_profile_selections, EntitySelectionPathResolution, SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use crate::design::scope_members::Operands;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 
-/// The profile that an Extrude with a native profile on the fixture group
-/// binds from `selections`, and its count of
-/// `feature.profile-member-reference-lost` notes.
 fn bind(selections: &[DesignProfileCurveSelection]) -> (ProfileRef, usize) {
     let (group, placements, _, curves, entities, sketches) = two_circle_profile_fixture();
-    let scope = DesignParameterScope::empty("stream:scope#7", DesignScopePayload::Extrude(None), 7);
+    let scope =
+        DesignParameterScope::try_empty("stream:scope#7", DesignScopePayload::Extrude(None), 7)
+            .unwrap();
     let profile = ProfileRef::Planar(PlanarProfileRef::Native(group.id.clone()));
     let groups = [group];
     let scopes = [scope];
@@ -27,14 +27,16 @@ fn bind(selections: &[DesignProfileCurveSelection]) -> (ProfileRef, usize) {
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &groups,
-                    operands: &[],
-                    profile_curves: selections,
-                    placements: &placements,
-                    curve_identities: &curves,
-                    sketches: &sketches,
-                    sketch_entities: &entities,
-                    spatial_sketches: &[],
-                    spatial_sketch_entities: &[],
+                    paths: EntitySelectionPathResolution {
+                        operands: Operands::held(&[]),
+                        profile_curves: selections,
+                        placements: &placements,
+                        curve_identities: &curves,
+                        sketches: &sketches,
+                        sketch_entities: &entities,
+                        spatial_sketches: &[],
+                        spatial_sketch_entities: &[],
+                    },
                 },
                 resolution: ExtrudeProfileResolution {
                     entities: &[],
@@ -76,8 +78,6 @@ fn regions(profiles: &[u32]) -> ProfileRef {
 
 #[test]
 fn a_lost_member_joins_the_complete_group_before_the_live_members() {
-    // Both members name Sketch curves: the complete group resolves and keeps
-    // the lost member, which carries its note.
     let mut selections = [
         loop_selection(10, 0, &[11], true),
         loop_selection(11, 1, &[12], true),
@@ -85,12 +85,9 @@ fn a_lost_member_joins_the_complete_group_before_the_live_members() {
     selections[1].lost_reference_records = vec![120];
     assert_eq!(bind(&selections), (regions(&[0, 1]), 1));
 
-    // The lost member names an absent curve: the live member alone resolves.
     selections[1].groups[0].region[0].entries[0].primary_id = 99;
     assert_eq!(bind(&selections), (regions(&[0]), 1));
 
-    // Every member is lost and names an absent curve: the profile stays
-    // native, and each member carries its note.
     selections[0].groups[0].region[0].entries[0].primary_id = 98;
     selections[0].lost_reference_records = vec![121];
     let (profile, lost) = bind(&selections);
@@ -100,8 +97,6 @@ fn a_lost_member_joins_the_complete_group_before_the_live_members() {
     ));
     assert_eq!(lost, 2);
 
-    // A live member that does not resolve leaves the profile native, and the
-    // lost member still carries its note.
     selections[0].lost_reference_records.clear();
     let (profile, lost) = bind(&selections);
     assert!(matches!(

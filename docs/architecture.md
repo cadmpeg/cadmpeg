@@ -156,9 +156,10 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 8. **Honest write targets.** `ExportReport.target` always identifies the exact dialect re-classified when the written bytes are decoded back.
 9. **Orthogonal fidelity resolution.** `NotProvided`, `NotConsumed`, `Replayed`, and `Degraded` describe sidecar usage only. Dialect changes emit `target.source-dialect-displaced` or `target.request-displaced` without marking fidelity degraded.
 10. **Structural refusal only.** `read = "refused"` in [`dialect-support.toml`](../crates/cadmpeg-registry/docs/dialect-support.toml) requires a typed structural `refusal` cause (alternate unparsed encoding or missing framing evidence). Unlisted version numbers decode via `Admission::Unverified` (identifying the substituted grammar in `using`) or `Admission::Residual` with a dialect-unverified loss.
-11. **Measurement as oracle.** Decoders and encoders never branch on `cadmpeg-measure`. Source policy permits production `cadmpeg-measure` dependencies only in `cadmpeg`, `cadmpeg-registry`, and `cadmpeg-codec-f3d` (exclusively under [`crates/cadmpeg-codec-f3d/src/writer/`](../crates/cadmpeg-codec-f3d/src/writer/mod.rs) for body boxes).
+11. **Measurement as oracle.** Decoders and encoders never branch on `cadmpeg-measure`. Source policy permits production `cadmpeg-measure` dependencies only in `cadmpeg`, `cadmpeg-registry`, and `cadmpeg-codec-f3d` (exclusively under [`crates/cadmpeg-codec-f3d/src/writer/`](../crates/cadmpeg-codec-f3d/src/writer/mod.rs) for body boxes). `cadmpeg-registry` measures the shells of each solid region that states more than one, and passes the outer, void, and separate-solid roles to the STEP writer as an option.
 12. **Two separate registries.** [`dialects.toml`](../crates/cadmpeg-registry/docs/dialects.toml) describes vendor formats; [`dialect-support.toml`](../crates/cadmpeg-registry/docs/dialect-support.toml) describes cadmpeg's implementation.
 13. **Single-authored dialect constants.** `scripts/check-dialects.py --write-generated` generates private Rust dialect-ID modules from [`dialects.toml`](../crates/cadmpeg-registry/docs/dialects.toml); codecs never duplicate dialect ID literals.
+14. **One manifest per format.** `crates/cadmpeg-codec-*/format.toml` states a format's id, name, codec type and extensions. [`scripts/format_manifests.py`](../scripts/format_manifests.py) writes the registry's descriptor rows and the format features of both Cargo manifests from it, and the CI, release and dialect scripts read it. A new format adds a manifest and runs the script; no list names every format by hand.
 
 ## Crate map
 
@@ -166,12 +167,14 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | --- | --- |
 | `cadmpeg` | CLI orchestration, conversion workflow, inspection, querying, and output dispatch. |
 | `cadmpeg-registry` | Codec registration, content detection, `resolve_and_inspect_with`, output catalog, compiled dialect registries, composed validation, and repro bundles. |
-| `cadmpeg-ir` | `CadIr` v11 data model, validation, diff, codec/encoder traits, reports, and source-fidelity sidecars. |
+| `cadmpeg-ir` | `CadIr` v11 data model, diff, codec/encoder traits, reports, and source-fidelity sidecars. |
+| `cadmpeg-check` | Validation of a `CadIr` document, the `ModelDraft` builders that codecs admit through, and the `Editor` session that validates each edit. It depends on no codec. |
+| `cadmpeg-lower` | Lowering that every writer shares: freeze boundaries, parameter tables, edits of retained sources, and restated edge ranges, parameter-space curves, and subset curves. It depends on no codec. The sealed `Encoder` contract stays in `cadmpeg-ir`. |
 | `cadmpeg-measure` | Geometric measurement oracle and ID-free geometric diffing. |
 | `cadmpeg-tessellate` | Display tessellation and derived parameter-space boundary traces for B-rep faces. |
 | `cadmpeg-core` | Decode budgets, arenas, views, container entries, checked conversions, text/JSON helpers, and `CodecError`. |
 | `cadmpeg-derive` | `DeserializeName`, `DeserializeTagged`, and `StructuralOrd` proc-macros for wire types. |
-| `cadmpeg-container` | Budgeted ZIP, CFB, and compression primitives. |
+| `cadmpeg-container` | Budgeted ZIP, CFB, and compression primitives, and the read outcome of each CFB stream. |
 | `cadmpeg-asm` | Shared ShapeManager (ASM) and Spatial ACIS header, SAB/SAT framing, B-rep, and patch primitives. |
 | `cadmpeg-parasolid` | Shared Parasolid schema tokens, dialect identity, XMT pointers, neutral-binary record and Deltas grammar, fixed-record layout, carrier and topology model, neutral IR projection, decode driver, and stream emitter. |
 | `cadmpeg-protein` | Schema-driven decoder for Autodesk Protein appearance/material packages. |
@@ -179,10 +182,12 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-test-features` | Dependency features that let a per-crate test build reuse a workspace build. It has no code and is not a workspace member. |
 | `cadmpeg-test-support` | Shared fixtures, admissibility builders, depth checks, and golden helpers. |
 | `cadmpeg-codec-alibre` | Alibre Design `.AD_PRT`/`.AD_SMP` compound, ACIS body, and `STEP_DATA` history decode; `.AD_ASM` assembly expansion. |
+| `cadmpeg-codec-brep` | Open CASCADE `.brep`/`.brp` decode via `cadmpeg-brep` and text V3 writing via the planner supplied from `cadmpeg-codec-freecad`. |
 | `cadmpeg-codec-catia` | CATIA V5 `.CATPart` `V5_CFV2` inspection and decode. |
 | `cadmpeg-codec-creo` | PTC Creo `.prt` PSB inspection and decode. |
 | `cadmpeg-codec-edrawings` | SolidWorks eDrawings `.eprt`/`.easm` ZIP/HSF inspection and faceted B-rep decode. |
 | `cadmpeg-codec-f3d` | Autodesk Fusion `.f3d`/`.f3z` decode, parallel member composition, patching, and synthesis. |
+| `cadmpeg-f3d-native` | Internal Autodesk Fusion `.f3d` native record, construction-history, identifier, byte-reading, and arena serialization types for `cadmpeg-codec-f3d`. |
 | `cadmpeg-codec-freecad` | FreeCAD `.FCStd` decode, retained-document patching, and schema-4 synthesis of bodies, product structure, and supported parametric histories. |
 | `cadmpeg-codec-iges` | IGES Fixed/Compressed ASCII and Binary decode, replay, and Fixed ASCII writing. |
 | `cadmpeg-codec-inventor` | Autodesk Inventor `.ipt`/`.iam` CFB/RSe, ASM/ACIS body, assembly, and design decode. |
@@ -197,7 +202,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-codec-solidedge` | Solid Edge `.par`/`.psm`/`.asm` compound and Parasolid decode. |
 | `cadmpeg-codec-step` | STEP Part 21 (AP203/AP214/AP242) decode and semantic writing. |
 | `cadmpeg-codec-usd` | OpenUSD USDA/USDC/USDZ decode, composition, physics, materials, and writing. |
-| `cadmpeg-codec-xt` | Standalone Parasolid `.x_b` and `.x_t` transmit-file decode through the shared XT driver, and `.x_b` writing. |
+| `cadmpeg-codec-xt` | Standalone Parasolid `.x_b`/`.xmt_bin` and `.x_t`/`.xmt_txt` transmit-file decode through the shared XT driver, and `.x_b`/`.xmt_bin` writing. |
 | `cadmpeg-fuzz` | Nightly `cargo-fuzz` targets (excluded from default workspace). |
 
 ### Shared Parasolid boundary

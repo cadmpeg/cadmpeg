@@ -8,10 +8,10 @@ use cadmpeg_ir::eval::{admission::EvaluationAdmission, decode, model_surface_poi
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{EdgeCarrier, PcurveUse};
 
 #[test]
@@ -105,7 +105,7 @@ fn tolerant_pcurves_recover_and_parse_on_plane_cylinder_and_nurbs() {
                     .iter_mut()
                     .find(|p| p.id == vertex.point)
                     .unwrap()
-                    .set_position(cadmpeg_ir::units::FinitePoint3::new(point).unwrap());
+                    .set_position(cadmpeg_ir::scalar::FinitePoint3::new(point).unwrap());
             }
             let id: cadmpeg_ir::ids::PcurveId = "test:tolerant:pcurve#0".try_into().unwrap();
             ir.geometry.pcurves.push(Pcurve {
@@ -114,9 +114,8 @@ fn tolerant_pcurves_recover_and_parse_on_plane_cylinder_and_nurbs() {
                 metadata: PcurveMetadata::default(),
             });
             ir.geometry.coedges[coedge].pcurves.push(PcurveUse {
-                pcurve: id,
-                isoparametric: None,
                 parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+                ..PcurveUse::new(id)
             });
             if mode == 0 {
                 ir.geometry.edges[0].carrier = EdgeCarrier::Free;
@@ -149,11 +148,9 @@ fn tolerant_pcurves_recover_and_parse_on_plane_cylinder_and_nurbs() {
                                 ir.geometry.pcurves.last().unwrap().geometry.clone(),
                                 Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
                             )),
+                            ..IntcurveSupportSide::new()
                         },
-                        IntcurveSupportSide {
-                            surface: None,
-                            pcurve: None,
-                        },
+                        IntcurveSupportSide::new(),
                     ],
                     [0.0, 1.0],
                 )
@@ -219,15 +216,15 @@ fn tolerant_pcurves_recover_and_parse_on_plane_cylinder_and_nurbs() {
                 .find(|point| point.id == end_point)
                 .unwrap()
                 .set_position(
-                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(100.0, 100.0, 100.0)).unwrap(),
+                    cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(100.0, 100.0, 100.0))
+                        .unwrap(),
                 );
-            let refusal =
-                crate::writer::target::recover_tolerant_edges(&refused, &context).unwrap();
+            let refusal = crate::target::recover_tolerant_edges(&refused, &context).unwrap();
             assert_eq!(
                 refusal.document.geometry.edges[0].carrier,
                 refused.geometry.edges[0].carrier
             );
-            let recovered = crate::writer::target::recover_tolerant_edges(&ir, &context).unwrap();
+            let recovered = crate::target::recover_tolerant_edges(&ir, &context).unwrap();
             if mode == 2 {
                 assert_ne!(
                     recovered.document.geometry.edges[0].carrier,
@@ -276,15 +273,17 @@ fn recover_tolerant_edges_hoisted_index_handles_mixed_restored_kept_and_sampled_
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let tolerance = 1.0e-5;
 
-    // Attach pcurves and set tolerance on edges 0 (Unknown), 1 (agrees -> restored), and 2 (disagrees -> kept).
-    let setup_edge = |ir: &mut cadmpeg_ir::CadIr, edge_idx: usize, tag: &str| {
+    let setup_edge = |ir: &mut cadmpeg_ir::CadIr, edge_idx: usize, nth_coedge: usize, tag: &str| {
         let edge_id = ir.geometry.edges[edge_idx].id.clone();
         let coedge_idx = ir
             .geometry
             .coedges
             .iter()
-            .position(|c| c.edge == edge_id)
-            .unwrap();
+            .enumerate()
+            .filter(|(_, c)| c.edge == edge_id)
+            .nth(nth_coedge)
+            .unwrap()
+            .0;
         let lp_face = ir
             .geometry
             .loops
@@ -373,15 +372,14 @@ fn recover_tolerant_edges_hoisted_index_handles_mixed_restored_kept_and_sampled_
                 [range[1], range[0]]
             };
         ir.geometry.coedges[coedge_idx].pcurves.push(PcurveUse {
-            pcurve: pcurve_id,
-            isoparametric: None,
             parameter_range: Some(DirectedParameterRange::new(dir_range).unwrap()),
+            ..PcurveUse::new(pcurve_id)
         });
         ir.geometry.edges[edge_idx].tolerance = cadmpeg_ir::scalar::PositiveLength::new(tolerance);
         (surface_id, pcurve_geom, start_pt, end_pt, range, dir_range)
     };
 
-    let _ = setup_edge(&mut ir, 0, "e0");
+    let _ = setup_edge(&mut ir, 0, 0, "e0");
     let c0 = ir.geometry.edges[0].curve().unwrap().clone();
     ir.geometry
         .curves
@@ -390,8 +388,10 @@ fn recover_tolerant_edges_hoisted_index_handles_mixed_restored_kept_and_sampled_
         .unwrap()
         .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
 
-    let (surf1, pc1, s1, e1, r1, dr1) = setup_edge(&mut ir, 1, "e1");
-    let (surf2, pc2, s2, _e2, r2, dr2) = setup_edge(&mut ir, 2, "e2");
+    let _ = setup_edge(&mut ir, 1, 1, "e1-other");
+    let _ = setup_edge(&mut ir, 2, 1, "e2-other");
+    let (surf1, pc1, s1, e1, r1, dr1) = setup_edge(&mut ir, 1, 0, "e1");
+    let (surf2, pc2, s2, _e2, r2, dr2) = setup_edge(&mut ir, 2, 0, "e2");
 
     for (edge_idx, surf_id, pc_geom, cache_pts, range, dir_range, tag) in [
         (1_usize, surf1, pc1, [s1, e1], r1, dr1, "e1"),
@@ -417,11 +417,9 @@ fn recover_tolerant_edges_hoisted_index_handles_mixed_restored_kept_and_sampled_
                         pc_geom,
                         Some(DirectedParameterRange::new(dir_range).unwrap()),
                     )),
+                    ..IntcurveSupportSide::new()
                 },
-                IntcurveSupportSide {
-                    surface: None,
-                    pcurve: None,
-                },
+                IntcurveSupportSide::new(),
             ],
             range,
         )
@@ -464,7 +462,7 @@ fn recover_tolerant_edges_hoisted_index_handles_mixed_restored_kept_and_sampled_
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let context = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let recovered = crate::writer::target::recover_tolerant_edges(&ir, &context).unwrap();
+    let recovered = crate::target::recover_tolerant_edges(&ir, &context).unwrap();
 
     assert!(recovered.recovered_edges.contains(&ir.geometry.edges[0].id));
     assert!(!recovered.recovered_edges.contains(&ir.geometry.edges[1].id));
@@ -476,5 +474,18 @@ fn recover_tolerant_edges_hoisted_index_handles_mixed_restored_kept_and_sampled_
     assert_ne!(
         recovered.document.geometry.edges[2].carrier,
         ir.geometry.edges[2].carrier
+    );
+    assert_eq!(
+        recovered.sampled.agreements,
+        [ir.geometry.edges[2].id.clone()]
+    );
+
+    let plan = StepCodec::default()
+        .plan(EncodeInput::new(&ir, None))
+        .unwrap();
+    let losses = &plan.report().losses;
+    assert!(
+        (losses.iter()).all(|loss| !loss.message.contains("cadmpeg:export:curve")),
+        "{losses:#?}"
     );
 }

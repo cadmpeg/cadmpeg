@@ -19,35 +19,32 @@ fn the_ownership_chains_of_a_solid_end_at_its_body() {
             .chain(vertices.map(|id| (EntityKind::Vertex, id)))
             .collect::<Vec<_>>()
     };
-    let owners = Owners::new(&[&solid]);
+    let owners = EntityOwners::from_topologies(&[&solid]);
     let entities = entities(&solid);
     assert!(!entities.is_empty());
     for (kind, id) in &entities {
-        assert_eq!(owners.body(*kind, id), Some(body), "{id}");
+        assert_eq!(owning_bodies(&owners, *kind, id), [body], "{id}");
     }
 
-    // A chain that ends before a body gives no owner, unless another topology
-    // has the rest of it.
     let mut faces = solid.clone();
     faces.shells.clear();
     let mut shells = Topology::default();
     shells.shells.clone_from(&solid.shells);
-    let owners = Owners::new(&[&faces]);
-    let joined = Owners::new(&[&faces, &shells]);
+    let owners = EntityOwners::from_topologies(&[&faces]);
+    let joined = EntityOwners::from_topologies(&[&faces, &shells]);
     for (kind, id) in &entities {
-        assert_eq!(owners.body(*kind, id), None, "{id}");
-        assert_eq!(joined.body(*kind, id), Some(body), "{id}");
+        assert!(owning_bodies(&owners, *kind, id).is_empty(), "{id}");
+        assert_eq!(owning_bodies(&joined, *kind, id), [body], "{id}");
     }
 
-    // Two owners are none.
     let mut moved = Topology::default();
     moved.regions.clone_from(&solid.regions);
     for region in &mut moved.regions {
         region.body = BodyId::mint("f3d:brep:entity#900").unwrap();
     }
-    let owners = Owners::new(&[&solid, &moved]);
+    let owners = EntityOwners::from_topologies(&[&solid, &moved]);
     for (kind, id) in &entities {
-        assert_eq!(owners.body(*kind, id), None, "{id}");
+        assert_eq!(owning_bodies(&owners, *kind, id).len(), 2, "{id}");
     }
 }
 
@@ -69,9 +66,38 @@ fn the_wire_edges_and_free_vertices_of_a_shell_belong_to_its_body() {
         vec![edge.clone()],
         vec![vertex.clone()],
     ));
-    let owners = Owners::new(&[&wire]);
-    let body = Some("f3d:brep:entity#1");
-    assert_eq!(owners.body(EntityKind::Edge, edge.as_str()), body);
-    assert_eq!(owners.body(EntityKind::Vertex, vertex.as_str()), body);
-    assert_eq!(owners.body(EntityKind::Face, edge.as_str()), None);
+    let owners = EntityOwners::from_topologies(&[&wire]);
+    let body = ["f3d:brep:entity#1"];
+    assert_eq!(
+        owning_bodies(&owners, EntityKind::Edge, edge.as_str()),
+        body
+    );
+    assert_eq!(
+        owning_bodies(&owners, EntityKind::Vertex, vertex.as_str()),
+        body
+    );
+    assert!(owning_bodies(&owners, EntityKind::Face, edge.as_str()).is_empty());
+}
+
+#[test]
+fn edge_with_dangling_coedge_still_reports_intact_owning_body() {
+    use cadmpeg_ir::ids::{CoedgeId, LoopId};
+    use cadmpeg_ir::topology::{Coedge, Sense};
+
+    let mut solid = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
+    let body = solid.bodies[0].id.as_str().to_owned();
+    let edge = solid.edges[0].id.clone();
+    let dangling_coedge = CoedgeId::mint("f3d:brep:entity#dangling-coedge").unwrap();
+    solid.coedges.push(Coedge::new(
+        dangling_coedge.clone(),
+        LoopId::mint("f3d:brep:entity#missing-loop").unwrap(),
+        edge.clone(),
+        dangling_coedge,
+        Sense::Forward,
+    ));
+    let owners = EntityOwners::from_topologies(&[&solid]);
+    assert_eq!(
+        owning_bodies(&owners, EntityKind::Edge, edge.as_str()),
+        [body.as_str()]
+    );
 }

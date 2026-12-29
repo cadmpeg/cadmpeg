@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Piecewise parametric spline projection.
 
-use super::geometry::{entry_transform, source_object, DeclaredInterval, WireProjectionOutcome};
+use super::free_edge::{FreeEdge, FreeSpan};
+use super::geometry::{points_coincide, source_object, DeclaredInterval, WireProjectionOutcome};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::directory::DirectoryEntry;
@@ -13,17 +14,16 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::{
     nurbs::{KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis},
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{Edge, IncreasingParameterInterval, Point, Vertex};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::CadIr;
 use std::collections::BTreeSet;
 
-const EPS_SPLINE_DEGENERATE: f64 = 1.0e-10;
+const EPS_SPLINE_JOINT_ROUNDING: f64 = 1.0e-10;
 
 // resource-cap: MAX_SPLINE_SEGMENTS = 2
 const MAX_SPLINE_SEGMENTS: usize = 100_000;
@@ -110,20 +110,15 @@ fn intervals_overlap(left: IntervalVector, right: IntervalVector) -> bool {
         .all(|(left, right)| left.overlaps(right))
 }
 
-fn points_within_resolution(left: Point3, right: Point3, resolution: f64) -> bool {
-    let distance = left.distance(right);
-    if resolution == 0.0 {
-        distance == 0.0
-    } else {
-        distance < resolution
-    }
-}
-
-fn surface_point_close(left: Point3, right: Point3) -> bool {
-    let close = |left: f64, right: f64| {
-        (left - right).abs() <= left.abs().max(right.abs()).max(1.0) * EPS_SPLINE_DEGENERATE
-    };
-    close(left.x, right.x) && close(left.y, right.y) && close(left.z, right.z)
+/// Whether the end of one piece and the start of the next are one point: the
+/// Global resolution does not tell them apart, or they differ only by the
+/// rounding of the power series that gives the end.
+fn pieces_meet(end: Point3, start: Point3, resolution: f64) -> bool {
+    let rounding = [end.x, end.y, end.z]
+        .into_iter()
+        .fold(1.0, |extent: f64, value| extent.max(value.abs()))
+        * EPS_SPLINE_JOINT_ROUNDING;
+    points_coincide(end, start, resolution) || end.distance(start) <= rounding
 }
 
 fn power_to_bezier(coefficients: [f64; 4], width: f64) -> [f64; 4] {
@@ -159,14 +154,13 @@ fn patch_bezier(coefficients: &[f64], u_width: f64, v_width: f64) -> [[f64; 4]; 
     result
 }
 
-fn add_edge(
-    ir: &mut CadIr,
+fn stage_edge(
+    ctx: &DecodeContext<'_>,
     entry: &DirectoryEntry,
     nurbs: NurbsCurve,
     parameter_range: [FiniteReal; 2],
-    sequences: &mut super::geometry::SourceSequences,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<EdgeId>, CodecError> {
+    resolution: f64,
+) -> Result<Option<FreeEdge>, CodecError> {
     let Some(parameter_range) =
         IncreasingParameterInterval::between(parameter_range[0], parameter_range[1])
     else {
@@ -185,62 +179,20 @@ fn add_edge(
     else {
         return Ok(None);
     };
-    let stem = crate::ids::Stem::directory(entry.sequence);
-    let start_point = crate::ids::point(&stem.tail(crate::ids::Word::Start));
-    sequences.record_point(&start_point, &stem);
-    let end_point = crate::ids::point(&stem.tail(crate::ids::Word::End));
-    sequences.record_point(&end_point, &stem);
-    let start_vertex = crate::ids::vertex(&stem.tail(crate::ids::Word::Start));
-    let end_vertex = crate::ids::vertex(&stem.tail(crate::ids::Word::End));
-    let curve = crate::ids::curve(&stem);
-    let edge = crate::ids::edge(&stem);
-
-    ctx.charge_entities(2, "iges_geometry_splines")?;
-    ir.geometry.points.extend([
-        Point::new(start_point.clone(), start, None),
-        Point::new(end_point.clone(), end, None),
-    ]);
-
-    ctx.charge_entities(2, "iges_geometry_splines")?;
-    ir.geometry.vertices.extend([
-        Vertex {
-            id: start_vertex.clone(),
-            point: start_point,
+    let closed = super::geometry::points_coincide(start.get(), end.get(), resolution);
+    FreeEdge::stage(
+        ctx,
+        "iges_geometry_splines",
+        entry,
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+        FreeSpan {
+            start,
+            end: (!closed).then_some(end),
+            parameter_range: Some(parameter_range.endpoints()),
             tolerance: None,
         },
-        Vertex {
-            id: end_vertex.clone(),
-            point: end_point,
-            tolerance: None,
-        },
-    ]);
-    sequences.record_curve(&curve, entry.sequence);
-
-    ctx.charge_entities(1, "iges_geometry_splines")?;
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
-        source_object: Some(match source_object(entry) {
-            Ok(source) => source,
-            Err(error) => {
-                super::non_resource_error(error)?;
-                return Ok(None);
-            }
-        }),
-    });
-
-    ctx.charge_entities(1, "iges_geometry_splines")?;
-    ir.geometry.edges.push(Edge {
-        id: edge.clone(),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::Bounded(curve, parameter_range.into()),
-        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-            start_vertex,
-            end_vertex,
-        )),
-        tolerance: None,
-    });
-    Ok(Some(edge))
+    )
+    .map(Some)
 }
 
 pub(super) fn project(
@@ -262,13 +214,7 @@ pub(super) fn project(
         .filter(|entry| entry.entity_type == 112 && entry.form == 0)
     {
         let factor = global.length_factor_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let curve_type = record.integer(1);
@@ -360,26 +306,10 @@ pub(super) fn project(
             );
             continue;
         };
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                super::push_geometry_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
+            continue;
         };
         let mut control_points = Vec::new();
         let mut continuous = true;
@@ -475,9 +405,9 @@ pub(super) fn project(
                 break;
             };
             // GE-03: IGES §2.2.4.3.19 supplies the positional comparison only.
-            if previous_terminal_point.is_some_and(|previous| {
-                !points_within_resolution(previous.get(), start_point.get(), resolution)
-            }) {
+            if previous_terminal_point
+                .is_some_and(|previous| !pieces_meet(previous.get(), start_point.get(), resolution))
+            {
                 continuous = false;
                 break;
             }
@@ -621,13 +551,12 @@ pub(super) fn project(
                 continue;
             }
         };
-        let Some(edge) = add_edge(
-            ir,
+        let Some(staged) = stage_edge(
+            ctx,
             entry,
             nurbs,
             [breakpoints[0], breakpoints[segment_count]],
-            sequences,
-            ctx,
+            global.minimum_resolution_mm(),
         )?
         else {
             super::push_geometry_loss(
@@ -639,7 +568,7 @@ pub(super) fn project(
             continue;
         };
 
-        wire_edges.push(edge);
+        wire_edges.push(staged.push(ir, sequences));
         for reason in [
             claim_inconsistent.then_some(
                 "spline type, continuity, or dimensionality claim is unusable or inconsistent",
@@ -666,13 +595,7 @@ pub(super) fn project(
         .filter(|entry| entry.entity_type == 114 && entry.form == 0)
     {
         let factor = global.length_factor_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let (Some(curve_type), Some(patch_type)) = (record.integer(1), record.integer(2)) else {
@@ -800,26 +723,10 @@ pub(super) fn project(
             );
             continue;
         }
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                super::push_geometry_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
+            continue;
         };
         let coefficient_start = v_breakpoint_start + v_breakpoint_count;
         let Some(block_columns) = v_segments.checked_add(1) else {
@@ -906,7 +813,11 @@ pub(super) fn project(
                         let v_index = v_patch * 3 + v_local;
                         let index = u_index * v_count + v_index;
                         if grid[index].is_some_and(|existing: FinitePoint3| {
-                            !surface_point_close(existing.get(), point.get())
+                            !pieces_meet(
+                                existing.get(),
+                                point.get(),
+                                global.minimum_resolution_mm(),
+                            )
                         }) {
                             valid = false;
                             break 'patches;
@@ -998,9 +909,11 @@ pub(super) fn project(
 
         ctx.charge_entities(1, "iges_geometry_splines")?;
         ir.geometry.surfaces.push(Surface {
-            id: crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
             source_object: Some(source_object(entry)?),
+            ..Surface::new(
+                crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+            )
         });
         if placeholders_truncated {
             super::push_attributed_loss(&mut losses, entry, IgesLossCode::SplineClaimRecovered,

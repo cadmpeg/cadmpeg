@@ -7,9 +7,10 @@ use cadmpeg_ir::design::construction::{
     kinds, AxisValue, Construction, ConstructionInput, PlaneValue,
 };
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput, Targets};
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, SolidOutput, Targets};
+use cadmpeg_ir::design::selection::Picked;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 
 use crate::feature::operation::{BodyBoolean, PlaneSource};
 
@@ -48,7 +49,7 @@ pub(super) fn axis(
 pub(super) fn datum_plane(id: &FeatureId) -> Projected<Construction<kinds::Plane>> {
     Ok(Construction {
         inputs: vec![ConstructionInput::coincident(selections::selection(vec![
-            selections::picked(cadmpeg_ir::design::selection::PickTarget::Datum {
+            Picked::new(cadmpeg_ir::design::selection::PickTarget::Datum {
                 feature: id.clone(),
                 part: None,
             }),
@@ -85,10 +86,8 @@ pub(super) fn plane(
         }),
         resolved: Some(PlaneValue {
             origin: value.origin,
-            normal: UnitVector3::normalized_nonzero(value.normal.into())
-                .ok_or("the plane normal is degenerate")?,
-            x_axis: UnitVector3::normalized_nonzero(value.u_axis.into())
-                .ok_or("the plane x axis is degenerate")?,
+            normal: value.normal,
+            x_axis: value.u_axis,
         }),
         after: Vec::new(),
         solution: None,
@@ -99,26 +98,21 @@ pub(super) fn plane(
 fn source_mode(
     method: cadmpeg_core::text::NonBlankString,
 ) -> cadmpeg_ir::design::construction::SourceMode {
-    cadmpeg_ir::design::construction::SourceMode {
-        codec: cadmpeg_ir::codec_id!("inventor"),
-        method: cadmpeg_ir::design::names::NativeNameValue::Text(method),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    }
+    cadmpeg_ir::design::construction::SourceMode::new(
+        cadmpeg_ir::codec_id!("inventor"),
+        cadmpeg_ir::design::names::NativeNameValue::Text(method),
+    )
 }
 
-fn boolean(op: BodyBoolean) -> Boolean {
-    let apply = |op| Boolean::Apply {
-        op,
-        targets: Some(cadmpeg_ir::design::options::Targets::unread(
-            cadmpeg_ir::design::selection::Anchor::Input,
-        )),
-    };
-    match op {
-        BodyBoolean::NewBody => Boolean::NewBody,
-        BodyBoolean::Join => apply(BooleanOp::Join),
-        BodyBoolean::Cut => apply(BooleanOp::Cut),
-        BodyBoolean::Intersect => apply(BooleanOp::Intersect),
+pub(in crate::design_v11) fn boolean(op: BodyBoolean) -> Boolean {
+    match op.boolean_op() {
+        None => Boolean::NewBody,
+        Some(op) => Boolean::Apply {
+            op,
+            targets: Some(cadmpeg_ir::design::options::Targets::unread(
+                cadmpeg_ir::design::selection::Anchor::Input,
+            )),
+        },
     }
 }
 
@@ -132,10 +126,10 @@ pub(super) fn output(op: BodyBoolean, solid: Option<bool>) -> SolidOutput {
             }
         }),
         boolean: Some(boolean(op)),
+        ..SolidOutput::new()
     }
 }
 
-/// The output of a profile operation whose record names the bodies it changes.
 pub(super) fn output_over_bodies(
     op: BodyBoolean,
     solid: Option<bool>,
@@ -150,9 +144,6 @@ pub(super) fn output_over_bodies(
     Ok(output)
 }
 
-/// The bodies a boolean changes. A body list whose every member joins a body of
-/// the current model names those bodies; any other list keeps the unread
-/// targets of a boolean that names no body.
 fn stated_targets(bodies: &crate::feature::maps::BodyOperand) -> Projected<Option<Targets>> {
     if !matches!(
         bodies.decision,

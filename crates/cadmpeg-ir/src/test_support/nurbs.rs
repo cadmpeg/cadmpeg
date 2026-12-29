@@ -5,7 +5,7 @@ use crate::geometry::{
 };
 use crate::math::{Point2, Point3};
 
-pub(crate) fn curve() -> NurbsCurve {
+pub fn curve() -> NurbsCurve {
     NurbsCurve::from_lanes(
         1,
         vec![2.0, 2.0, 5.0, 5.0],
@@ -16,7 +16,26 @@ pub(crate) fn curve() -> NurbsCurve {
     .unwrap()
 }
 
-pub(crate) fn surface() -> NurbsSurface {
+pub fn bilinear_surface(u_knots: [f64; 4], x_side: f64, y_side: f64) -> NurbsSurface {
+    NurbsSurface::from_lanes(
+        crate::geometry::nurbs::NurbsSurfaceAxis::new(1, u_knots.to_vec(), false),
+        crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        crate::geometry::nurbs::NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, y_side, 0.0)],
+                vec![
+                    Point3::new(x_side, 0.0, 0.0),
+                    Point3::new(x_side, y_side, 0.0),
+                ],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("bilinear NURBS surface fixture")
+}
+
+pub fn surface() -> NurbsSurface {
     NurbsSurface::from_lanes(
         crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], true),
         crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![2.0, 2.0, 5.0, 5.0], false),
@@ -33,7 +52,7 @@ pub(crate) fn surface() -> NurbsSurface {
     .unwrap()
 }
 
-pub(crate) fn pcurve() -> PcurveNurbs {
+pub fn pcurve() -> PcurveNurbs {
     PcurveNurbs::from_lanes(
         1,
         vec![2.0, 2.0, 5.0, 5.0],
@@ -44,7 +63,7 @@ pub(crate) fn pcurve() -> PcurveNurbs {
     .unwrap()
 }
 
-pub(crate) fn polar() -> PolarPcurveNurbs {
+pub fn polar() -> PolarPcurveNurbs {
     PolarPcurveNurbs::from_lanes(
         1,
         vec![2.0, 2.0, 5.0, 5.0],

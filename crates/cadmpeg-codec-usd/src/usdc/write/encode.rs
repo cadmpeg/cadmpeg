@@ -9,28 +9,20 @@ use cadmpeg_core::CodecError;
 
 use crate::usdc::integers::Width;
 
-/// The most bytes one chunk of a compressed buffer expands to.
 // resource-cap: MAX_CHUNK = N
 const MAX_CHUNK: usize = 0x7E00_0000;
-/// A length nibble that continues in the following bytes.
 const LENGTH_CONTINUES: usize = 15;
-/// The shortest match.
 const MIN_MATCH: usize = 4;
-/// The bytes at the end of a block that are literals.
 const LAST_LITERALS: usize = 5;
-/// The least distance from the start of a match to the end of its block.
 const MATCH_LIMIT: usize = 12;
-/// The farthest match offset.
 // resource-cap: MAX_OFFSET = N
 const MAX_OFFSET: usize = 0xFFFF;
-/// The multiplier of the match-finder hash.
 const HASH_FACTOR: u64 = 2_654_435_761;
 
 fn too_large() -> CodecError {
     CodecError::NotImplemented("a USDC section above the format's size limits".to_owned())
 }
 
-/// `length` as a length extension after a nibble of 15.
 fn extension(length: usize, out: &mut Vec<u8>) -> Result<(), CodecError> {
     let mut rest = length - LENGTH_CONTINUES;
     while rest >= usize::from(u8::MAX) {
@@ -41,8 +33,6 @@ fn extension(length: usize, out: &mut Vec<u8>) -> Result<(), CodecError> {
     Ok(())
 }
 
-/// One sequence: `literals`, then the match of `length` bytes at
-/// `offset` bytes back, if any.
 fn sequence(
     literals: &[u8],
     copy: Option<(usize, usize)>,
@@ -128,7 +118,6 @@ fn block(data: &[u8], out: &mut Vec<u8>, scratch: &mut Lz4Scratch) -> Result<(),
     sequence(&data[anchor..], None, out)
 }
 
-/// `data` as a compressed buffer.
 pub(super) fn compress(data: &[u8]) -> Result<Vec<u8>, CodecError> {
     let mut out = Vec::with_capacity(data.len() + data.len() / 255 + 16);
     append(data, &mut out)?;
@@ -157,8 +146,6 @@ fn append(data: &[u8], out: &mut Vec<u8>) -> Result<(), CodecError> {
     })
 }
 
-/// The bytes of the narrowest difference of a `width` sequence that
-/// holds `value`, and its code.
 fn narrowest(value: i64, width: Width) -> (u8, usize) {
     let (narrow, middle, wide) = match width {
         Width::Bits32 => (1, 2, 4),
@@ -219,8 +206,6 @@ fn coded(differences: impl ExactSizeIterator<Item = i64> + Clone, width: Width) 
     out
 }
 
-/// `coded` as a compressed integer sequence: its `uint64` byte size, then
-/// the compressed buffer.
 fn sequence_of(coded: &[u8], out: &mut Vec<u8>) -> Result<(), CodecError> {
     let at = out.len();
     out.extend_from_slice(&[0; 8]);
@@ -230,45 +215,34 @@ fn sequence_of(coded: &[u8], out: &mut Vec<u8>) -> Result<(), CodecError> {
     Ok(())
 }
 
-pub(super) fn integers(values: &[i32], out: &mut Vec<u8>) -> Result<(), CodecError> {
-    sequence32(values.iter().copied(), out)
+/// Appends 32-bit integers, signed or unsigned.
+pub(super) fn integers<T: Copy + Into<i64>>(
+    values: &[T],
+    out: &mut Vec<u8>,
+) -> Result<(), CodecError> {
+    deltas(values.iter().copied(), Width::Bits32, out)
 }
 
-pub(super) fn sequence32(
-    values: impl ExactSizeIterator<Item = i32> + Clone,
+pub(super) fn deltas<T: Into<i64>>(
+    values: impl ExactSizeIterator<Item = T> + Clone,
+    width: Width,
     out: &mut Vec<u8>,
 ) -> Result<(), CodecError> {
     if values.len() == 0 {
         return sequence_of(&[], out);
     }
-    let mut previous = 0_i32;
+    let mut previous = 0_i64;
     let differences = values.map(move |value| {
-        // wrapping-exception: integer differences are modulo 2^32 (spec §9.4)
+        let value = value.into();
+        // wrapping-exception: differences are modulo the integer width (spec §9.4)
         let difference = value.wrapping_sub(previous);
         previous = value;
-        i64::from(difference)
+        match width {
+            Width::Bits32 => (difference << 32) >> 32,
+            Width::Bits64 => difference,
+        }
     });
-    sequence_of(&coded(differences, Width::Bits32), out)
-}
-
-/// `values` as a compressed 64-bit integer sequence.
-pub(super) fn wide_integers(values: &[i64], out: &mut Vec<u8>) -> Result<(), CodecError> {
-    if values.is_empty() {
-        return sequence_of(&[], out);
-    }
-    let mut previous = 0_i64;
-    let differences = values.iter().map(move |value| {
-        // wrapping-exception: integer differences are modulo 2^64 (spec §9.4)
-        let difference = value.wrapping_sub(previous);
-        previous = *value;
-        difference
-    });
-    sequence_of(&coded(differences, Width::Bits64), out)
-}
-
-/// `values` as indices of a compressed 32-bit sequence.
-pub(super) fn indices(values: &[u32], out: &mut Vec<u8>) -> Result<(), CodecError> {
-    sequence32(values.iter().map(|value| value.cast_signed()), out)
+    sequence_of(&coded(differences, width), out)
 }
 
 #[cfg(test)]

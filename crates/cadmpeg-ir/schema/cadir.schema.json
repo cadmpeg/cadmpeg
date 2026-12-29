@@ -586,7 +586,7 @@
                   "$ref": "#/$defs/Dimension_Boolean_ParameterId"
                 },
                 "far": {
-                  "description": "Where `target` picks bodies, whether the limit is the far side of\nthe body the profile meets.",
+                  "description": "Whether the limit is the farthest of the places where the profile\nmeets the target along the travel, or the nearest. On a body these\nare its far side and its near side.",
                   "$ref": "#/$defs/Dimension_Boolean_ParameterId"
                 }
               },
@@ -1167,7 +1167,7 @@
               "$ref": "#/$defs/SymmetricMeasure"
             },
             "limit": {
-              "description": "The limit on both sides where no `amount` is stated, such as\n`ThroughAll`.",
+              "description": "The limit on both sides where no `amount` is stated: the source\nfinds it on one side and mirrors it, as for a `ToPoint`.",
               "$ref": "#/$defs/AngleLimit"
             }
           },
@@ -2057,6 +2057,11 @@
       "required": [
         "entity"
       ]
+    },
+    "Area": {
+      "description": "A finite area in square millimetres.",
+      "type": "number",
+      "format": "double"
     },
     "AreaStation": {
       "description": "A section of a stated area placed along a loft's centerline.",
@@ -2972,6 +2977,40 @@
           "additionalProperties": false
         },
         {
+          "description": "A number with a dimension.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "quantity"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "description": "The number, in the canonical unit of `quantity`.",
+                  "type": "number",
+                  "format": "double"
+                },
+                "quantity": {
+                  "description": "The exponents of the number's dimension.",
+                  "$ref": "#/$defs/Quantity"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "quantity"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
           "description": "A text value.",
           "type": "object",
           "properties": {
@@ -3456,7 +3495,7 @@
       "contentEncoding": "base64"
     },
     "BendAllowance": {
-      "description": "How the flat length of a governed bend is found.",
+      "description": "How the flat length of a bend is found.",
       "oneOf": [
         {
           "description": "By one K-factor.",
@@ -3970,7 +4009,7 @@
     "BlankText": {
       "description": "A text of white space only, the empty text included.",
       "type": "string",
-      "pattern": "^\\s*$"
+      "pattern": "^[\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*$"
     },
     "BlendControls": {
       "description": "The controls that a fillet's or a chamfer's sets share.",
@@ -4296,7 +4335,7 @@
           "const": "sheet"
         },
         {
-          "description": "A one-dimensional body composed of wires.",
+          "description": "A body of loose edges and vertices, which no face uses. A body that\nholds points alone is of this kind.",
           "type": "string",
           "const": "wire"
         },
@@ -8616,7 +8655,7 @@
       ]
     },
     "CornerRelief": {
-      "description": "The relief a corner seam cuts through the sheet where the two walls' bends\nmeet. Its centre is the corner point: in the flat state, the point where the\ncentre lines of the two bends' developed zones meet.",
+      "description": "The relief cut through the sheet where the bends of two walls meet. Its\ncentre is the corner point: in the flat state, the point where the centre\nlines of the two bends' developed zones meet.",
       "oneOf": [
         {
           "description": "No relief: the walls and bends stay as the seam leaves them.",
@@ -8730,6 +8769,21 @@
         }
       ]
     },
+    "CornerReliefCentre": {
+      "description": "The point that a corner relief is cut about, in the flat state.",
+      "oneOf": [
+        {
+          "description": "The corner point: where the centre lines of the two bends' developed\nzones meet.",
+          "type": "string",
+          "const": "bend_centre_lines"
+        },
+        {
+          "description": "Where the lines of the two walls' end faces at the corner meet.",
+          "type": "string",
+          "const": "wall_end_lines"
+        }
+      ]
+    },
     "CornerRound": {
       "description": "The corners of a thin wall.",
       "oneOf": [
@@ -8768,7 +8822,7 @@
       ]
     },
     "CornerSeamForm": {
-      "description": "How the two walls of a corner seam meet.",
+      "description": "How two walls meet at a corner.",
       "oneOf": [
         {
           "description": "Each wall extended to a plane parallel to the plane that bisects the\ncorner, half of `gap` from it, so their end faces lie `gap` apart.",
@@ -8813,6 +8867,31 @@
                 "over": {
                   "description": "The member of each corner whose wall overlaps. `None` does not\nstate which.",
                   "$ref": "#/$defs/PairElement"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Neither wall extended past the other: the end face of each wall is\nparallel to the other wall's inner face and lies `gap` short of the\nplane of that face.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "open"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "gap": {
+                  "description": "The distance from each wall's end face to the plane of the other\nwall's inner face.",
+                  "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
                 }
               },
               "additionalProperties": false
@@ -14037,6 +14116,65 @@
         }
       ]
     },
+    "Dimension_Area_ParameterId": {
+      "description": "A value that a parameter can drive: a literal, or a binding to a\nparameter. A bound dimension stores no value.",
+      "oneOf": [
+        {
+          "description": "The value itself.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "literal"
+            },
+            "value": {
+              "$ref": "#/$defs/Area"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A binding to a parameter of the scope that holds the dimension.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "parameter"
+            },
+            "value": {
+              "$ref": "#/$defs/ParameterId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "negated"
+            },
+            "value": {
+              "$ref": "#/$defs/ParameterId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "Dimension_Boolean_ParamRef": {
       "description": "A value that a parameter can drive: a literal, or a binding to a\nparameter. A bound dimension stores no value.",
       "oneOf": [
@@ -17195,7 +17333,7 @@
       "$ref": "#/$defs/Identity"
     },
     "EvaluationStatus": {
-      "description": "The status of stored solved values.",
+      "description": "The status of stored solved values, in order of severity.",
       "oneOf": [
         {
           "description": "The source does not flag the values.",
@@ -19584,6 +19722,10 @@
                   "description": "The known effect of a non-modeling timeline item, if established.",
                   "$ref": "#/$defs/TimelineMarker"
                 },
+                "geometry": {
+                  "description": "What the source states about the feature's geometry, including\nbodies, faces, edges, and sketches. An absent field means unknown.",
+                  "$ref": "#/$defs/NativeGeometry"
+                },
                 "native_options": {
                   "description": "Options whose meaning is not established.",
                   "type": "object",
@@ -20642,6 +20784,10 @@
         "position": {
           "description": "Where the bend lies against the selected edge.",
           "$ref": "#/$defs/BendPosition"
+        },
+        "corner": {
+          "description": "How the walls of two of `edges` that have a common end meet at that\ncorner. `None` does not state it.",
+          "$ref": "#/$defs/CornerSeamForm"
         },
         "outline": {
           "description": "The wall's outline, an open chain sketched in the wall's own plane, on\nthe face `height_datum` names, its two free ends on that sharp. It gives\nthe wall's height, width, and sweep, so a flange with an outline states\nnone of the three, on its one edge.",
@@ -25699,18 +25845,19 @@
       ]
     },
     "IntersectionAsm": {
-      "description": "ASM intersection record: the boolean that follows the discontinuity arrays.\n\nAn intersection states it only where the source did. A stated `false`\nstays `false`.",
+      "description": "The field that an ASM intersection record states beside its support context.\n\nAn intersection states it only where the source did. A stated `false`\nstays `false`.",
       "type": "object",
       "properties": {
         "discontinuity_flag": {
-          "description": "Native boolean following the discontinuity arrays.",
+          "description": "Native boolean following the discontinuity arrays, in the layout whose\nsupport context precedes the solved cache.",
           "type": "boolean"
+        },
+        "cache_first": {
+          "description": "Serializer fields of the layout whose solved cache precedes the support\ncontext, with the solved-cache tolerance.",
+          "$ref": "#/$defs/CacheFirstCurveForm"
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "discontinuity_flag"
-      ]
+      "additionalProperties": false
     },
     "IrVersion": {
       "description": "The current IR wire version.",
@@ -28239,7 +28386,7 @@
                   "$ref": "#/$defs/Dimension_Boolean_ParameterId"
                 },
                 "far": {
-                  "description": "Where `target` picks bodies, whether the limit is the far side of\nthe body the profile meets.",
+                  "description": "Whether the limit is the farthest of the places where the profile\nmeets the target along the travel, or the nearest. On a body these\nare its far side and its near side.",
                   "$ref": "#/$defs/Dimension_Boolean_ParameterId"
                 }
               },
@@ -28682,7 +28829,7 @@
               "$ref": "#/$defs/SymmetricMeasure"
             },
             "limit": {
-              "description": "The limit on both sides where no `amount` is stated, such as\n`ThroughAll`.",
+              "description": "The limit on both sides where no `amount` is stated: the source\nfinds it on one side and mirrors it, as for a `ToPoint`.",
               "$ref": "#/$defs/LengthLimit"
             }
           },
@@ -33661,6 +33808,21 @@
         }
       }
     },
+    "NativeGeometry": {
+      "description": "What the source states about a native feature's geometric result.",
+      "oneOf": [
+        {
+          "description": "The source states no geometry for the feature.",
+          "type": "string",
+          "const": "none"
+        },
+        {
+          "description": "The source states geometry for the feature that the decoder did not read.",
+          "type": "string",
+          "const": "unread"
+        }
+      ]
+    },
     "NativeName": {
       "description": "The source's own name for an entity or a state, tagged with its codec.",
       "type": "object",
@@ -33841,6 +34003,24 @@
             },
             "value": {
               "$ref": "#/$defs/Dimension_Angle_ParameterId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "An area.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "area"
+            },
+            "value": {
+              "$ref": "#/$defs/Dimension_Area_ParameterId"
             }
           },
           "required": [
@@ -38529,7 +38709,7 @@
       "description": "The part of an entity that a pick is restricted to.",
       "oneOf": [
         {
-          "description": "An interval in the parameter of the edge's carrier.",
+          "description": "An interval in the parameter of the carrier of an edge or of a spatial-sketch curve.",
           "type": "object",
           "properties": {
             "kind": {
@@ -42158,6 +42338,25 @@
           ]
         },
         {
+          "description": "A requirement that the source states as text.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "note"
+            },
+            "text": {
+              "description": "The text as the source states it, lines separated by LF. It is not\nempty.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
           "description": "Graphical annotation retained independently of semantic PMI.",
           "type": "object",
           "properties": {
@@ -45264,7 +45463,7 @@
               "$ref": "#/$defs/IntcurveSupportContext"
             },
             "asm": {
-              "description": "ASM intersection record, absent when the source states none.",
+              "description": "ASM record fields, absent when the source states none. A cache-first\nform excludes `cache`.",
               "$ref": "#/$defs/IntersectionAsm"
             },
             "cache": {
@@ -45323,6 +45522,11 @@
             "third": {
               "description": "Third support side of the intersection.",
               "$ref": "#/$defs/IntcurveSupportSide"
+            },
+            "cache": {
+              "description": "Solved-cache fit contract this construction states itself.",
+              "default": null,
+              "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
@@ -45378,6 +45582,11 @@
             "light_direction": {
               "description": "Native model-space light direction.",
               "$ref": "#/$defs/Vector3"
+            },
+            "cache": {
+              "description": "Solved-cache fit contract this construction states itself.",
+              "default": null,
+              "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
@@ -45583,6 +45792,11 @@
             "tail": {
               "description": "Native projection tail.",
               "$ref": "#/$defs/ProjectionTail"
+            },
+            "cache": {
+              "description": "Solved-cache fit contract this construction states itself.",
+              "default": null,
+              "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
@@ -45653,6 +45867,11 @@
               "description": "Whether the source classifies the result as self-intersecting.",
               "type": "boolean",
               "default": null
+            },
+            "cache": {
+              "description": "Solved-cache fit contract this construction states itself.",
+              "default": null,
+              "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
@@ -46093,6 +46312,7 @@
               "$ref": "#/$defs/RevisionCompoundLoftConstruction"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "construction"
@@ -46159,6 +46379,7 @@
               "$ref": "#/$defs/RevisionSkinConstruction"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "construction"
@@ -46244,6 +46465,7 @@
               "$ref": "#/$defs/RevisionG2BlendConstruction"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "construction"
@@ -46404,7 +46626,7 @@
               "maxItems": 2
             },
             "transposed": {
-              "description": "Whether the source parameter directions are transposed.",
+              "description": "Whether the first surface parameter turns about the axis and the second\nruns along the directrix. When false, the first runs along the\ndirectrix.",
               "type": "boolean"
             },
             "cache": {
@@ -46525,6 +46747,7 @@
               "$ref": "#/$defs/TSplineSurfaceConstruction"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "construction"
@@ -46543,6 +46766,7 @@
               "$ref": "#/$defs/HelixSurfaceConstruction"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "construction"
@@ -46669,6 +46893,7 @@
               "$ref": "#/$defs/Transform"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "source",
@@ -46718,6 +46943,7 @@
               "type": "boolean"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "select_outer"
@@ -46754,6 +46980,7 @@
               "type": "boolean"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "support",
@@ -46783,6 +47010,7 @@
               "$ref": "#/$defs/LegacyCache"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "first",
@@ -46884,6 +47112,7 @@
               "$ref": "#/$defs/LegacyCache"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind"
           ]
@@ -49233,7 +49462,7 @@
       ]
     },
     "Region": {
-      "description": "A connected region of a body.\n\nIts shell list is read through [`Region::stated_shells`] or\n[`crate::document::Topology::complete_shells`], so every reader states\nwhether it accepts a region whose shells are not all stated.",
+      "description": "A connected region of a body.\n\nIts shell list is read through [`Region::stated_shells`] or\n[`ChildLists::complete_shells`], so every reader states\nwhether it accepts a region whose shells are not all stated.",
       "type": "object",
       "properties": {
         "id": {
@@ -51587,7 +51816,7 @@
           "$ref": "#/$defs/CurveId"
         },
         "slice_range": {
-          "description": "Optional native slice-curve parameter endpoints.",
+          "description": "Optional parameter endpoints of the slice curve.",
           "type": "array",
           "items": {
             "type": [
@@ -51955,7 +52184,7 @@
           "$ref": "#/$defs/CurveId"
         },
         "parameter_range": {
-          "description": "Optional native parameter endpoints.",
+          "description": "Optional endpoints in the parameter of `curve`. On a line, they are\ndistances in millimetres from its origin.",
           "type": "array",
           "items": {
             "type": [
@@ -53822,6 +54051,10 @@
           "description": "What the feature does.",
           "$ref": "#/$defs/SheetMetalKind"
         },
+        "allowance": {
+          "description": "How the flat length of each bend that the feature makes, flattens, or\ncuts is found, where the feature states its own. It holds for this\nfeature in place of the governing rule's.",
+          "$ref": "#/$defs/BendAllowance"
+        },
         "native_options": {
           "description": "Source options whose effect is not established.",
           "type": "object",
@@ -53940,6 +54173,34 @@
                 "relief",
                 "transition_form",
                 "transition_radius"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A bend child that joins its preceding wall to no edge and leaves the\nbody unchanged.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unchanged_bend"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "plate": {
+                  "description": "The preceding wall.",
+                  "$ref": "#/$defs/FeatureId"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "plate"
               ]
             }
           },
@@ -54355,6 +54616,52 @@
               "required": [
                 "corners",
                 "seam"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A relief cut where the bends of two walls meet, with the walls left as\nthey are.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "corner_relief"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "corners": {
+                  "description": "The corners, each a pair of sheet edges, one at the bend of each\nwall, that meet at the corner.",
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/UnorderedSelection"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "relief": {
+                  "description": "The relief.",
+                  "$ref": "#/$defs/CornerRelief"
+                },
+                "centre": {
+                  "description": "The point the relief is cut about.",
+                  "$ref": "#/$defs/CornerReliefCentre"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "corners",
+                "relief",
+                "centre"
               ]
             }
           },
@@ -63244,10 +63551,13 @@
       "type": "object",
       "properties": {
         "parameter_ranges": {
-          "description": "Ordered U and V native parameter intervals.",
+          "description": "U and V native parameter intervals, `None` in a direction where the\nsource records none.",
           "type": "array",
           "items": {
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
               "type": "number",
               "format": "double"
@@ -64025,6 +64335,10 @@
         "height": {
           "description": "Font em size in millimetres, when the source states one.",
           "$ref": "#/$defs/PositiveLength"
+        },
+        "field": {
+          "description": "The name of the title-block field of this template whose value the\ntext shows. Absent for a text that shows no field.",
+          "$ref": "#/$defs/NonBlankString"
         }
       },
       "additionalProperties": false,
@@ -64902,6 +65216,10 @@
         "thickness": {
           "description": "The thickness. `Outside` is along the face normal and `Inside`\nagainst it; `Offsets` holds both offsets.",
           "$ref": "#/$defs/Thickness"
+        },
+        "join": {
+          "description": "The corner law between the offset faces of adjacent faces.",
+          "$ref": "#/$defs/OffsetJoin"
         },
         "boolean": {
           "description": "How the thickened body combines with existing bodies.",
@@ -68329,7 +68647,7 @@
       ]
     },
     "UnknownId": {
-      "description": "Identifies a passthrough [`crate::unknown::UnknownRecord`].",
+      "description": "Identifies a passthrough [`crate::native::unknown::UnknownRecord`].",
       "$ref": "#/$defs/Identity"
     },
     "UnorderedKind": {
@@ -68814,7 +69132,7 @@
           "$ref": "#/$defs/CurveId"
         },
         "slice_range": {
-          "description": "Optional native slice-curve parameter endpoints.",
+          "description": "Optional parameter endpoints of the slice curve.",
           "type": "array",
           "items": {
             "type": [
@@ -69906,6 +70224,58 @@
             "parameters",
             "curve",
             "curve_endpoints"
+          ]
+        },
+        {
+          "description": "Exact 3D boundary curve paired with its unit-offset normal curve.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "exact"
+            },
+            "curve": {
+              "description": "Boundary curve.",
+              "$ref": "#/$defs/CurveId"
+            },
+            "curve_endpoints": {
+              "description": "Optional native curve parameter endpoints stored by the\nrevision-gated layout.",
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "offset_curve": {
+              "description": "Offset curve displaced along the adjacent surface normal\n(`curve + normal`).",
+              "$ref": "#/$defs/CurveId"
+            },
+            "offset_curve_endpoints": {
+              "description": "Optional native offset-curve parameter endpoints stored by the\nrevision-gated layout.",
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "curve",
+            "curve_endpoints",
+            "offset_curve",
+            "offset_curve_endpoints"
           ]
         }
       ]

@@ -90,14 +90,38 @@ fn variable_blend_edge_offset_rejects_wrong_arity_and_discriminators() {
     }
 }
 
-#[test]
-fn variable_blend_functional_terminal_rejects_unrelated_token_classes() {
-    for terminal in [
-        json!({"kind": "boolean", "value": true}),
-        json!({"kind": "integer", "value": 2}),
-        json!({"kind": "enum", "value": 3}),
-    ] {
-        let wire = json!({"modern_flag": true, "calibrated": 0, "payload": {"kind": "functional", "discriminator": 1, "parameter": 0.0, "radius": 1.0, "function": {"kind": "line", "origin": {"u": 0.0, "v": 1.0}, "direction": {"u": 2.0, "v": 3.0}}, "terminal": terminal}});
-        assert!(json::from_value::<VariableBlendValue>(wire).is_err());
+fn nested_constant_value(depth: usize) -> VariableBlendValue {
+    use crate::geometry::variable_blends::VariableBlendValuePayload;
+
+    let mut value = VariableBlendValue {
+        modern_flag: false,
+        calibrated: 0,
+        payload: VariableBlendValuePayload::TwoEnds {
+            discriminator: 0,
+            parameters: [0.0, 1.0],
+            radii: [1.0, 1.0],
+        },
+    };
+    for _ in 0..depth {
+        value = VariableBlendValue {
+            modern_flag: false,
+            calibrated: 0,
+            payload: VariableBlendValuePayload::Constant {
+                discriminator: 0,
+                parameters: [0.0, 1.0],
+                radius: 1.0,
+                variable_chamfer: 0,
+                chamfer_type: 0,
+                nested: Box::new(value),
+            },
+        };
     }
+    value
+}
+
+#[test]
+fn variable_blend_constant_nesting_past_depth_limit_is_refused() {
+    const LIMIT: usize = 64;
+    assert!(nested_constant_value(LIMIT).admit().is_some());
+    assert!(nested_constant_value(LIMIT + 1).admit().is_none());
 }

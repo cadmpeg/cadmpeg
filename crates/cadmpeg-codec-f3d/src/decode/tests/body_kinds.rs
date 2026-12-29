@@ -6,11 +6,11 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, PointId, VertexId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     BodyKind, Coedge, Edge, EdgeCarrier, FaceLoops, Loop, LoopBoundary, LoopRing, Point, Sense,
     Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::polyhedron::{box_faces, edge_touching_cubes, polyhedron};
 use std::io::Cursor;
@@ -20,7 +20,7 @@ use crate::F3dCodec;
 fn source_less_round_trip(ir: &CadIr) -> cadmpeg_ir::codec::DecodeResult {
     let mut rooted = ir.clone();
     cadmpeg_ir::examples::add_document_root(&mut rooted);
-    let checked = cadmpeg_ir::validate::validate_neutral(&rooted).unwrap();
+    let checked = cadmpeg_check::validate::validate_neutral(&rooted).unwrap();
     assert!(checked.is_ok(), "fixture findings: {:?}", checked.findings);
     let mut encoded = Vec::new();
     F3dCodec
@@ -79,26 +79,20 @@ fn a_solid_with_a_collapsed_edge_loop_round_trips_as_a_solid() {
         FinitePoint3::new(Point3::new(5.0, 5.0, 10.0)).unwrap(),
         None,
     ));
-    ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point,
-        tolerance: None,
-    });
+    ir.geometry
+        .vertices
+        .push(Vertex::new(vertex.clone(), point));
     ir.geometry.edges.push(Edge {
-        id: edge.clone(),
-        carrier: EdgeCarrier::Free,
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
-        tolerance: None,
+        ..Edge::new(edge.clone(), EdgeCarrier::Free)
     });
-    ir.geometry.coedges.push(Coedge {
-        id: coedge.clone(),
-        owner_loop: apex_loop.clone(),
+    ir.geometry.coedges.push(Coedge::new(
+        coedge.clone(),
+        apex_loop.clone(),
         edge,
-        radial_next: coedge.clone(),
-        sense: Sense::Forward,
-        pcurves: Vec::new(),
-        use_curve: None,
-    });
+        coedge.clone(),
+        Sense::Forward,
+    ));
     ir.geometry.loops.push(Loop {
         id: apex_loop,
         face: top,

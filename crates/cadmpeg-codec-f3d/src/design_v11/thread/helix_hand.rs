@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hand of a modeled Thread, read from the final helical faces.
 
+use cadmpeg_core::agreement::unanimous;
 use cadmpeg_ir::design::options::Hand;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::ProceduralSurface;
 use cadmpeg_ir::math::Vector3;
 
-use crate::records::feature::thread::DesignThreadConstruction;
+use cadmpeg_f3d_native::records::feature::thread::DesignThreadConstruction;
 
-/// Relative tolerance between a helix pitch and the stored thread pitch.
 const EPS_PITCH_RELATIVE: f64 = 1.0e-6;
 
 const MILLIMETRES_PER_CENTIMETRE: f64 = 10.0;
 
-/// Path radius, pitch length and turning sense of one helical surface.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct HelicalPath {
     radius: f64,
@@ -21,7 +20,7 @@ pub(super) struct HelicalPath {
     hand: Hand,
 }
 
-/// The helical paths of the procedural surfaces of the final model.
+/// The helical paths of procedural surfaces of the final model.
 ///
 /// Rotation from the major to the minor vector turns about `major × minor`;
 /// the pitch vector points along that direction for a right-handed helix and
@@ -56,11 +55,6 @@ pub(super) fn paths<'a>(
         .collect()
 }
 
-/// The hand that every helical surface of the thread's pitch and radius band
-/// states, when at least one exists and all agree.
-///
-/// A thread face has a path radius between the minor radius less one pitch and
-/// the major radius plus one pitch.
 pub(super) fn hand(paths: &[HelicalPath], construction: &DesignThreadConstruction) -> Option<Hand> {
     if !construction.modeled {
         return None;
@@ -68,13 +62,12 @@ pub(super) fn hand(paths: &[HelicalPath], construction: &DesignThreadConstructio
     let pitch = construction.pitch.get() * MILLIMETRES_PER_CENTIMETRE;
     let minor = construction.diameters.minor() * MILLIMETRES_PER_CENTIMETRE / 2.0;
     let major = construction.diameters.major() * MILLIMETRES_PER_CENTIMETRE / 2.0;
-    let mut matching = paths.iter().filter(|path| {
+    let matching = paths.iter().filter(|path| {
         (path.pitch - pitch).abs() <= EPS_PITCH_RELATIVE * pitch
             && path.radius >= minor - pitch
             && path.radius <= major + pitch
     });
-    let first = matching.next()?.hand;
-    matching.all(|path| path.hand == first).then_some(first)
+    unanimous(matching.map(|path| path.hand))
 }
 
 #[cfg(test)]

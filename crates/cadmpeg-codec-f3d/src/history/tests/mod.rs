@@ -13,6 +13,7 @@ mod header_index;
 mod mirror;
 mod one_side_recipes;
 mod open_boundary_loft;
+mod own_edge;
 mod planes;
 mod recipe_projection;
 mod recipes;
@@ -22,6 +23,7 @@ mod state_pairs;
 mod state_visits;
 mod stored_chain;
 mod surface_stitch;
+mod tagged_edges;
 mod terminal_operands;
 
 mod recipe_transitions;

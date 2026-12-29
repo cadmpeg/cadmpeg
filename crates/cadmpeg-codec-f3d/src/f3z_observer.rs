@@ -79,24 +79,32 @@ pub fn observe_f3z_members<R>(observer: Rc<dyn F3zMemberObserver>, work: impl Fn
     work()
 }
 
-/// Notifies the installed observer around one member decode.
+fn bracket<T>(
+    start: impl FnOnce(&dyn F3zMemberObserver),
+    finish: impl FnOnce(&dyn F3zMemberObserver, Result<(), &CodecError>),
+    work: impl FnOnce() -> Result<T, CodecError>,
+) -> Result<T, CodecError> {
+    let observer = OBSERVER.with(|slot| slot.borrow().clone());
+    let Some(observer) = observer else {
+        return work();
+    };
+    start(observer.as_ref());
+    let result = work();
+    finish(observer.as_ref(), result.as_ref().map(|_| ()));
+    result
+}
+
 pub(super) fn observed<T>(
     path: &str,
     decode: impl FnOnce() -> Result<T, CodecError>,
 ) -> Result<T, CodecError> {
-    let observer = OBSERVER.with(|slot| slot.borrow().clone());
-    let Some(observer) = observer else {
-        return decode();
-    };
-    observer.member_started(path);
-    let result = decode();
-    observer.member_finished(path, result.as_ref().map(|_| ()));
-    result
+    bracket(
+        |observer| observer.member_started(path),
+        |observer, outcome| observer.member_finished(path, outcome),
+        decode,
+    )
 }
 
-/// Notifies preparation progress before the archive kind is known.
-/// A single-document F3D input also emits the scan pair.
-/// Whether an observer is installed on this thread.
 pub(super) fn installed() -> bool {
     OBSERVER.with(|slot| slot.borrow().is_some())
 }
@@ -112,14 +120,11 @@ pub(crate) fn phase<T>(
     phase: F3zPhase,
     work: impl FnOnce() -> Result<T, CodecError>,
 ) -> Result<T, CodecError> {
-    let observer = OBSERVER.with(|slot| slot.borrow().clone());
-    let Some(observer) = observer else {
-        return work();
-    };
-    observer.phase_started(phase);
-    let result = work();
-    observer.phase_finished(phase, result.as_ref().map(|_| ()));
-    result
+    bracket(
+        |observer| observer.phase_started(phase),
+        |observer, outcome| observer.phase_finished(phase, outcome),
+        work,
+    )
 }
 
 #[cfg(test)]

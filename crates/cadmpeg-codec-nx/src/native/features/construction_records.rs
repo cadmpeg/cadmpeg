@@ -3,7 +3,9 @@
 use super::block_reference::{BlockReferencePosition, FeatureBlockConstructionReference};
 use super::body_scalar_triple::FeatureOperationBodyScalarTriple;
 use super::extrude_32::{FeatureExtrude32Construction, FeatureExtrudePayload32Branch};
-use super::joined_payload::JoinedPayload;
+use super::named_interval::{
+    bit_identical_point_groups, name_intervals, point_name, point_scalars,
+};
 use super::object_frame::DataBlockObjectFrame;
 use super::payload_content::blocks_share_one_store;
 use super::payload_content::FeaturePayloadContent;
@@ -13,12 +15,13 @@ use super::reference::ConstructionReference;
 use super::surface_allocation::FeatureSurfaceConstructionPayload;
 use super::swp104_branch::FeatureSwp104LeadingBranch;
 use super::{
-    construction_payload_frames, format_feature_child_id, format_feature_history_id,
-    offset_data_block_bytes, parse_sketch_point_name, try_visit_feature_history_operation_records,
-    visit_feature_history_operation_records, FeatureBlockConstruction, FeatureBlockDimension,
-    FeatureBlockDimensions, FeatureBlockPayloadNamedRecord, FeatureBlockPayloadPoint,
-    FeatureBlockPayloadPointGroup, FeatureBodyReference, FeatureConstructionMember,
-    FeatureConstructionOwner, FeatureConstructionPayload, FeatureExtrudeConstructionProfile,
+    construction_payload_frames, construction_payload_names, construction_payload_strings,
+    format_feature_child_id, format_feature_history_id, offset_data_block_bytes, printable_strings,
+    try_visit_feature_history_operation_records, visit_feature_history_operation_records,
+    FeatureBlockConstruction, FeatureBlockDimension, FeatureBlockDimensions,
+    FeatureBlockPayloadNamedRecord, FeatureBlockPayloadPoint, FeatureBlockPayloadPointGroup,
+    FeatureBodyReference, FeatureConstructionMember, FeatureConstructionOwner,
+    FeatureConstructionPayload, FeatureExtrudeConstructionProfile,
     FeatureExtrudeConstructionProfileReference, FeatureExtrudePayloadHeader,
     FeatureExtrudeProfileReference, FeatureOperationBody11Continuation, FeatureOperationBodyMember,
     FeatureOperationBodyOperand, FeatureOperationBodyReferenceLane, FeatureOperationBodyReferences,
@@ -26,32 +29,55 @@ use super::{
     FeaturePointConstructionHeader, FeatureProjectedCurveConstructionString,
     FeatureProjectedCurveKind, FeatureProjectedCurveReference, FeatureScalarPairPayload,
     FeatureScalarPayload, FeatureSurfaceConstructionReference, FeatureSurfaceConstructionString,
-    FeatureThruCurveConstructionEnvelope, OperationStores,
+    FeatureThruCurveConstructionEnvelope, OperationStores, PayloadNameOwner,
 };
 use crate::container::Container;
 use crate::native::om::{ExpressionDeclaration, ParameterFormula};
 use crate::native::segments::SegmentBodyBinding;
 use crate::om::compact::LocatedCompactIndex;
-use crate::om::reference_index::PayloadIndexToken;
+use crate::om::delete_references::DeleteReferences;
+use crate::om::reference_index::{PayloadIndexToken, ReferenceIndexToken};
 use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) struct ResolvedFeaturePayloadReference {
+pub(super) trait ReferenceEntry: Copy {
+    fn block_index(self) -> u32;
+}
+
+impl ReferenceEntry for PayloadIndexToken {
+    fn block_index(self) -> u32 {
+        self.value()
+    }
+}
+
+impl<T: Copy> ReferenceEntry for (PayloadIndexToken, T) {
+    fn block_index(self) -> u32 {
+        self.0.value()
+    }
+}
+
+impl<T: Copy> ReferenceEntry for (ReferenceIndexToken, T) {
+    fn block_index(self) -> u32 {
+        self.0.value()
+    }
+}
+
+pub(super) struct ResolvedFeaturePayloadReference<E = PayloadIndexToken> {
     pub(super) section_key: String,
     pub(super) operation_ordinal: usize,
     pub(super) ordinal: usize,
-    pub(super) token: PayloadIndexToken,
+    pub(super) token: E,
     pub(super) data_block: Option<String>,
     pub(super) source_offset: u64,
 }
 
-pub(super) fn resolved_feature_payload_references(
+pub(super) fn resolved_feature_payload_references<E: ReferenceEntry>(
     container: &Container,
     decode: impl Fn(
         crate::om::operation_record::OperationPayload<'_>,
         u64,
-    ) -> Result<Option<Vec<(PayloadIndexToken, u64)>>, CodecError>,
-) -> Result<Vec<ResolvedFeaturePayloadReference>, cadmpeg_core::CodecError> {
+    ) -> Result<Option<Vec<(E, u64)>>, CodecError>,
+) -> Result<Vec<ResolvedFeaturePayloadReference<E>>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
     let mut references = Vec::new();
     try_visit_feature_history_operation_records(
@@ -61,7 +87,7 @@ pub(super) fn resolved_feature_payload_references(
                 return Ok(());
             };
             for (ordinal, (token, source_offset)) in decoded.into_iter().enumerate() {
-                let data_block = unique_offset_data_block_id(&indexed, token.value());
+                let data_block = unique_offset_data_block_id(&indexed, token.block_index());
                 let section_key = section_key.to_owned();
 
                 references.push(ResolvedFeaturePayloadReference {
@@ -79,8 +105,6 @@ pub(super) fn resolved_feature_payload_references(
     Ok(references)
 }
 
-/// Decode and resolve the exact ordered construction-reference field in
-/// projected-curve payloads without assigning semantic roles to its slots.
 pub(in crate::native) fn feature_projected_curve_references(
     container: &Container,
 ) -> Result<Vec<FeatureProjectedCurveReference>, CodecError> {
@@ -133,7 +157,6 @@ pub(in crate::native) fn feature_projected_curve_references(
     Ok(output)
 }
 
-/// Reconstruct ordered logical payloads from projected-curve reference fields.
 pub(in crate::native) fn feature_projected_curve_construction_payloads(
     container: &Container,
     labels: &[FeatureOperationLabel],
@@ -231,49 +254,31 @@ pub(in crate::native) fn feature_projected_curve_construction_payloads(
     Ok(payloads)
 }
 
-/// Decode canonical printable strings from reconstructed projected-curve payloads.
 pub(in crate::native) fn feature_projected_curve_construction_strings(
     container: &Container,
     payloads: &[FeatureConstructionPayload],
-) -> Result<Vec<FeatureProjectedCurveConstructionString>, cadmpeg_core::CodecError> {
-    let blocks = offset_data_block_bytes(container)?;
-    let mut strings = Vec::new();
-    for payload in payloads {
-        let Some(joined) = JoinedPayload::from_source(payload.content.block_ids(), &blocks) else {
-            continue;
-        };
-        for (ordinal, value) in crate::om::string_values(joined.bytes(), 0)
-            .into_iter()
-            .enumerate()
-        {
-            let payload_offset = cadmpeg_core::decode::u64_from_index(value.offset);
-            let Some(source_offset) = joined.source_offset(payload_offset) else {
-                continue;
-            };
-            let id = format!("{}-string-{ordinal:010}", payload.id);
-            let operation_label = payload.operation_label.clone();
-            let construction_payload = payload.id.clone();
-            let text = value.value.as_str().to_owned();
-            let value = cadmpeg_core::printable::PrintableString::new(text)
-                .map_err(|error| CodecError::Malformed(error.into()))?;
-
-            strings.push(FeatureProjectedCurveConstructionString {
-                id,
-                operation_label,
-                construction_payload,
-                ordinal: u32::try_from(ordinal).map_err(|_| {
-                    CodecError::malformed("NX projected curve string ordinal exceeds u32")
-                })?,
-                value,
-                payload_offset,
-                source_offset,
-            });
-        }
-    }
-    Ok(strings)
+) -> Result<Vec<FeatureProjectedCurveConstructionString>, CodecError> {
+    construction_payload_strings(
+        container,
+        payloads,
+        |payload| payload.content.block_ids(),
+        printable_strings,
+        |payload| &payload.id,
+        |payload, string| {
+            Ok(FeatureProjectedCurveConstructionString {
+                id: string.id,
+                operation_label: payload.operation_label.clone(),
+                construction_payload: payload.id.clone(),
+                ordinal: string.ordinal,
+                value: cadmpeg_core::printable::PrintableString::new(string.text)
+                    .map_err(|error| CodecError::Malformed(error.into()))?,
+                payload_offset: string.payload_offset,
+                source_offset: string.source_offset,
+            })
+        },
+    )
 }
 
-/// Decode exact point-feature construction headers without assigning coordinate semantics.
 pub(in crate::native) fn feature_point_construction_headers(
     container: &Container,
 ) -> Result<Vec<FeaturePointConstructionHeader>, cadmpeg_core::CodecError> {
@@ -317,7 +322,6 @@ pub(in crate::native) fn feature_point_construction_headers(
     Ok(headers)
 }
 
-/// Decode exact scalar lanes selected by uniquely resolved point-feature headers.
 pub(in crate::native) fn feature_point_construction_scalar_lanes(
     container: &Container,
     headers: &[FeaturePointConstructionHeader],
@@ -334,58 +338,30 @@ pub(in crate::native) fn feature_point_construction_scalar_lanes(
         if target_ordinal < 2 {
             continue;
         }
-        let Some((expected_section, expected_block)) = expected_target
-            .strip_prefix("nx:om-data-blocks-")
-            .and_then(|tail| tail.split_once(":block#"))
+        let Some((section_ordinal, block_ordinal)) =
+            crate::container::OffsetBlockId::parse_canonical(expected_target)
         else {
             continue;
         };
-        let section_ordinal = expected_section.parse::<usize>().ok();
-        let block_ordinal = expected_block.parse::<usize>().ok();
-        let canonical = section_ordinal.is_some_and(|section| {
-            expected_section.len()
-                == section
-                    .checked_ilog10()
-                    .map_or(1, |digits| cadmpeg_core::decode::index_from_u32(digits) + 1)
-        }) && block_ordinal.is_some_and(|block| {
-            expected_block.len()
-                == block
-                    .checked_ilog10()
-                    .map_or(1, |digits| cadmpeg_core::decode::index_from_u32(digits) + 1)
-        });
-        if !canonical || block_ordinal != Some(target_ordinal) {
+        if block_ordinal != target_ordinal {
             continue;
         }
+        let section_ordinal = Some(section_ordinal);
 
-        let mut candidate = None;
-        let mut ambiguous = false;
-        for (ordinal, (entry, section)) in indexed.iter().enumerate() {
-            if section_ordinal != Some(ordinal) {
-                continue;
-            }
-            let Some((_, _, records)) = section.as_offset_only() else {
-                continue;
-            };
-            let (Some(preceding), Some(target)) = (
-                records.get(target_ordinal - 2),
-                records.get(target_ordinal - 1),
-            ) else {
-                continue;
-            };
-            let Some(lane) = crate::om::point_feature_scalar_lane(preceding.bytes, target.bytes)
-            else {
-                continue;
-            };
-            if candidate.is_some() {
-                ambiguous = true;
-                break;
-            }
-            candidate = Some((ordinal, *entry, preceding, target, lane));
-        }
-        if ambiguous {
-            continue;
-        }
-        let Some((section_ordinal, entry, preceding, target, lane)) = candidate else {
+        let Some((section_ordinal, entry, preceding, target, lane)) =
+            crate::om::unique_candidate(indexed.iter().enumerate().filter_map(
+                |(ordinal, (entry, section))| {
+                    if section_ordinal != Some(ordinal) {
+                        return None;
+                    }
+                    let (_, _, records) = section.as_offset_only()?;
+                    let preceding = records.get(target_ordinal - 2)?;
+                    let target = records.get(target_ordinal - 1)?;
+                    let lane = crate::om::point_feature_scalar_lane(preceding.bytes, target.bytes)?;
+                    Some((ordinal, *entry, preceding, target, lane))
+                },
+            ))
+        else {
             continue;
         };
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
@@ -415,11 +391,9 @@ pub(in crate::native) fn feature_point_construction_scalar_lanes(
         );
         let operation_label = header.operation_label.clone();
         let construction_header = header.id.clone();
-        let first_block = format!(
-            "nx:om-data-blocks-{section_ordinal}:block#{}",
-            target_ordinal - 1
-        );
-        let second_block = format!("nx:om-data-blocks-{section_ordinal}:block#{target_ordinal}");
+        let first_block =
+            crate::container::OffsetBlockId::mint(section_ordinal, target_ordinal - 1);
+        let second_block = crate::container::OffsetBlockId::mint(section_ordinal, target_ordinal);
         let data_blocks = [first_block, second_block];
 
         lanes.push(FeaturePointConstructionScalarLane {
@@ -434,8 +408,6 @@ pub(in crate::native) fn feature_point_construction_scalar_lanes(
     lanes
 }
 
-/// Decode and resolve the exact common reference envelope in surface-feature
-/// payloads without assigning section or guide semantics to its slots.
 pub(in crate::native) fn feature_surface_construction_references(
     container: &Container,
 ) -> Result<Vec<FeatureSurfaceConstructionReference>, CodecError> {
@@ -454,7 +426,6 @@ pub(in crate::native) fn feature_surface_construction_references(
     surface_reference_records(references, "surface-construction-reference")
 }
 
-/// Preserve the eight exactly bounded post-branch Studio storage selectors.
 pub(in crate::native) fn feature_studio_post_branch_references(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -509,7 +480,6 @@ fn surface_reference_records(
     Ok(output)
 }
 
-/// Decode the exact leading construction envelope in each `THRU_CURVE` payload.
 pub(in crate::native) fn feature_thru_curve_construction_envelopes(
     container: &Container,
 ) -> Result<Vec<FeatureThruCurveConstructionEnvelope>, cadmpeg_core::CodecError> {
@@ -559,10 +529,6 @@ fn class_declared_once<'a>(
         .then_some(class.name)
 }
 
-/// The parameter-class name that a `SKIN` record's one-based class index
-/// selects, when that class name is declared once in the owning section. A
-/// reference-list run that a fallback registry scan keeps shifts class
-/// ordinals; a name declared twice leaves the shift undecided.
 pub(in crate::native) fn skin_parameter_class<'a>(
     types: &[crate::om::TypeDefinition<'a>],
     parameter: std::num::NonZeroU8,
@@ -570,8 +536,6 @@ pub(in crate::native) fn skin_parameter_class<'a>(
     class_declared_once(types, parameter)
 }
 
-/// The parameter-class name of each bounded `SKIN` record, by the
-/// operation-label id of its operation.
 pub(in crate::native) fn feature_skin_parameter_classes(
     container: &Container,
 ) -> Result<std::collections::BTreeMap<String, String>, cadmpeg_core::CodecError> {
@@ -596,10 +560,44 @@ pub(in crate::native) fn feature_skin_parameter_classes(
     Ok(classes)
 }
 
-/// The parameter-class name that a `SWP104` branch's one-based class indices
-/// select, when the profile class is `UGS::CM_profile` and each selected name
-/// is declared once. A reference-list run that a fallback registry scan keeps
-/// shifts class ordinals; a name declared twice leaves the shift undecided.
+/// Whether `record` is the stand-in record of a part: a `DELETE` of the class
+/// `UGS::CM_STUB_PARMS` that names no body and writes none.
+pub(in crate::native) fn is_delete_stand_in(
+    types: &[crate::om::TypeDefinition<'_>],
+    record: crate::om::operation_record::OperationRecord<'_>,
+) -> bool {
+    let class = DeleteReferences::read(record.payload_view())
+        .and_then(|references| std::num::NonZeroU8::new(references.control()))
+        .and_then(|index| class_declared_once(types, index));
+    record.label().value == "DELETE"
+        && class == Some("UGS::CM_STUB_PARMS")
+        && crate::om::operation_body_references(record.body_view()).is_empty()
+        && !crate::om::operation_body_write_frames(record.payload_view())
+            .iter()
+            .any(|write| write.selects_body_image_class(types))
+}
+
+/// The operation labels of the stand-in records.
+pub(in crate::native) fn feature_delete_stand_ins(
+    container: &Container,
+) -> Result<BTreeSet<String>, CodecError> {
+    let mut stand_ins = BTreeSet::new();
+    visit_feature_history_operation_records(
+        container,
+        |section, section_key, _entry_offset, operation_ordinal, record| {
+            if is_delete_stand_in(&section.types, record) {
+                stand_ins.insert(format_feature_history_id(
+                    "operation-label",
+                    section_key,
+                    operation_ordinal,
+                    None,
+                ));
+            }
+        },
+    )?;
+    Ok(stand_ins)
+}
+
 pub(in crate::native) fn swp104_parameter_class<'a>(
     types: &[crate::om::TypeDefinition<'a>],
     parameter: std::num::NonZeroU8,
@@ -611,8 +609,6 @@ pub(in crate::native) fn swp104_parameter_class<'a>(
         .flatten()
 }
 
-/// The parameter-class name of each exact leading `SWP104` construction
-/// branch, by the operation-label id of its operation.
 pub(in crate::native) fn feature_swp104_parameter_classes(
     container: &Container,
 ) -> Result<std::collections::BTreeMap<String, String>, cadmpeg_core::CodecError> {
@@ -620,7 +616,7 @@ pub(in crate::native) fn feature_swp104_parameter_classes(
     try_visit_feature_history_operation_records(
         container,
         |section, section_key, _entry_offset, operation_ordinal, record| {
-            let Some(branch) = crate::om::swp104_payload_leading_branch(record.payload_view())?
+            let Some(branch) = crate::om::swp104_payload_leading_branch(record.payload_view())
             else {
                 return Ok(());
             };
@@ -641,7 +637,6 @@ pub(in crate::native) fn feature_swp104_parameter_classes(
     Ok(classes)
 }
 
-/// Decode and resolve each exact leading `SWP104` construction branch.
 pub(in crate::native) fn feature_swp104_leading_branches(
     container: &Container,
 ) -> Result<Vec<FeatureSwp104LeadingBranch>, cadmpeg_core::CodecError> {
@@ -650,7 +645,7 @@ pub(in crate::native) fn feature_swp104_leading_branches(
     try_visit_feature_history_operation_records(
         container,
         |_section, section_key, entry_offset, operation_ordinal, record| {
-            let Some(branch) = crate::om::swp104_payload_leading_branch(record.payload_view())?
+            let Some(branch) = crate::om::swp104_payload_leading_branch(record.payload_view())
             else {
                 return Ok(());
             };
@@ -682,7 +677,6 @@ pub(in crate::native) fn feature_swp104_leading_branches(
     Ok(branches)
 }
 
-/// Decode exact scalar-pair frames from reconstructed surface payloads.
 pub(in crate::native) fn feature_surface_construction_scalar_pairs(
     container: &Container,
     payloads: &[FeatureSurfaceConstructionPayload],
@@ -690,7 +684,7 @@ pub(in crate::native) fn feature_surface_construction_scalar_pairs(
     construction_payload_frames(
         container,
         payloads,
-        |payload| payload.content.blocks(),
+        |payload| payload.content.block_ids(),
         crate::om::binary64_pair::object_pairs,
         |payload, ordinal, pair, joined| {
             let (Some(frame), Some((source, value_source_offsets))) = (
@@ -717,48 +711,36 @@ pub(in crate::native) fn feature_surface_construction_scalar_pairs(
     )
 }
 
-/// Decode exact printable string frames from reconstructed surface payloads.
 pub(in crate::native) fn feature_surface_construction_strings(
     container: &Container,
     payloads: &[FeatureSurfaceConstructionPayload],
 ) -> Result<Vec<FeatureSurfaceConstructionString>, CodecError> {
-    let blocks = offset_data_block_bytes(container)?;
-    let mut strings = Vec::new();
-    for payload in payloads {
-        let Some(joined) = JoinedPayload::from_source(payload.content.block_ids(), &blocks) else {
-            continue;
-        };
-        for (ordinal, value) in crate::om::surface_payload_strings(joined.bytes())
-            .into_iter()
-            .enumerate()
-        {
-            let payload_offset = cadmpeg_core::decode::u64_from_index(value.offset);
-            let Some(source_offset) = joined.source_offset(payload_offset) else {
-                continue;
-            };
-            let ordinal_u32 = u32::try_from(ordinal).map_err(|_| {
-                CodecError::malformed("NX surface payload string ordinal exceeds u32")
-            })?;
-            let id = format_feature_child_id(&payload.id, "-string-", ordinal);
-            let text = value.value.as_str().to_owned();
-            let value = crate::payload_text::PayloadText::new(text)
-                .map_err(|error| CodecError::Malformed(error.to_owned()))?;
-
-            strings.push(FeatureSurfaceConstructionString {
-                id,
+    construction_payload_strings(
+        container,
+        payloads,
+        |payload| payload.content.block_ids(),
+        |bytes| {
+            crate::om::surface_payload_strings(bytes)
+                .into_iter()
+                .map(|string| (string.offset, string.value.as_str().to_owned()))
+                .collect()
+        },
+        |payload| &payload.id,
+        |payload, string| {
+            Ok(FeatureSurfaceConstructionString {
+                id: string.id,
                 operation_label: payload.operation_label.clone(),
                 surface_construction_payload: payload.id.clone(),
-                ordinal: ordinal_u32,
-                value,
-                payload_offset,
-                source_offset,
-            });
-        }
-    }
-    Ok(strings)
+                ordinal: string.ordinal,
+                value: crate::payload_text::PayloadText::new(string.text)
+                    .map_err(|error| CodecError::Malformed(error.to_owned()))?,
+                payload_offset: string.payload_offset,
+                source_offset: string.source_offset,
+            })
+        },
+    )
 }
 
-/// Decode and resolve the witnessed ordered profile list in extrusion payloads.
 pub(in crate::native) fn feature_extrude_profile_references(
     container: &Container,
 ) -> Result<Vec<FeatureExtrudeProfileReference>, cadmpeg_core::CodecError> {
@@ -810,7 +792,6 @@ pub(in crate::native) fn feature_extrude_profile_references(
     Ok(references)
 }
 
-/// Decode fixed scalar headers from bounded extrusion payloads.
 pub(in crate::native) fn feature_extrude_payload_headers(
     container: &Container,
 ) -> Result<Vec<FeatureExtrudePayloadHeader>, cadmpeg_core::CodecError> {
@@ -847,7 +828,6 @@ pub(in crate::native) fn feature_extrude_payload_headers(
     Ok(headers)
 }
 
-/// Decode typed scalar clauses anchored to operation body-reference fields.
 pub(in crate::native) fn feature_operation_body_scalar_triples(
     container: &Container,
 ) -> Result<Vec<FeatureOperationBodyScalarTriple>, cadmpeg_core::CodecError> {
@@ -885,7 +865,6 @@ pub(in crate::native) fn feature_operation_body_scalar_triples(
     Ok(triples)
 }
 
-/// Decode ordered member lanes following branch-`11` operation body clauses.
 pub(in crate::native) fn feature_operation_body_members(
     container: &Container,
 ) -> Result<Vec<FeatureOperationBodyMember>, cadmpeg_core::CodecError> {
@@ -934,7 +913,6 @@ pub(in crate::native) fn feature_operation_body_members(
     Ok(members)
 }
 
-/// Resolve wrapped operation members that name known feature-body identities.
 pub(in crate::native) fn feature_operation_body_operands(
     members: &[FeatureOperationBodyMember],
     references: &[FeatureBodyReference],
@@ -961,12 +939,13 @@ pub(in crate::native) fn feature_operation_body_operands(
             continue;
         }
         let operand_data_block = member_store
-            .map(|store| format!("{store}:block#{}", member.member.atom.value()))
+            .map(|store| {
+                crate::container::OffsetBlockId::mint_in_store(store, member.member.atom.value())
+            })
             .filter(|id| block_ids.contains(id.as_str()));
         if member_store.is_some() && operand_data_block.is_none() {
             continue;
         }
-        // Without a store, the member's operation has no inputs either.
         let same_namespace_reference =
             reference_stores.contains(&(member_store.is_some(), member_store));
         let mut segment_body_bindings = Vec::new();
@@ -998,7 +977,6 @@ pub(in crate::native) fn feature_operation_body_operands(
     operands
 }
 
-/// Decode exact continuations following `TRIM BODY` branch-`11` member lanes.
 pub(in crate::native) fn feature_operation_body_11_continuations(
     container: &Container,
 ) -> Result<Vec<FeatureOperationBody11Continuation>, cadmpeg_core::CodecError> {
@@ -1050,7 +1028,6 @@ pub(in crate::native) fn feature_operation_body_11_continuations(
     Ok(continuations)
 }
 
-/// Decode complete unwrapped counted reference lanes following body scalar clauses.
 pub(in crate::native) fn feature_operation_body_reference_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureOperationBodyReferenceLane>, cadmpeg_core::CodecError> {
@@ -1129,7 +1106,6 @@ pub(in crate::native) fn feature_operation_body_reference_lanes(
     Ok(lanes)
 }
 
-/// Join the two exact encodings of an extrusion construction profile.
 pub(in crate::native) fn feature_extrude_construction_profiles(
     references: &[FeatureExtrudeProfileReference],
 ) -> Vec<FeatureExtrudeConstructionProfile> {
@@ -1186,7 +1162,6 @@ pub(in crate::native) fn feature_extrude_construction_profiles(
     profiles
 }
 
-/// Decode structured `32` branches following extrusion body-reference fields.
 pub(in crate::native) fn feature_extrude_payload_32_branches(
     container: &Container,
 ) -> Result<Vec<FeatureExtrudePayload32Branch>, cadmpeg_core::CodecError> {
@@ -1220,7 +1195,6 @@ pub(in crate::native) fn feature_extrude_payload_32_branches(
     Ok(branches)
 }
 
-/// Join exact profile fields to self-witnessed structured extrusion branches.
 pub(in crate::native) fn feature_extrude_32_constructions(
     references: &[FeatureExtrudeProfileReference],
     branches: &[FeatureExtrudePayload32Branch],
@@ -1247,15 +1221,13 @@ pub(in crate::native) fn feature_extrude_32_constructions(
         .collect::<BTreeSet<_>>();
     let mut constructions = Vec::new();
     for operation_label in operations {
-        let mut matching = branches
-            .iter()
-            .filter(|branch| branch.operation_label == operation_label);
-        let Some(branch) = matching.next() else {
+        let Some(branch) = crate::om::unique_candidate(
+            branches
+                .iter()
+                .filter(|branch| branch.operation_label == operation_label),
+        ) else {
             continue;
         };
-        if matching.next().is_some() {
-            continue;
-        }
 
         let mut profile = references
             .iter()
@@ -1313,7 +1285,6 @@ pub(in crate::native) fn feature_extrude_32_constructions(
     Ok(constructions)
 }
 
-/// Decode and resolve ordered construction references in `BLOCK` payloads.
 pub(in crate::native) fn feature_block_construction_references(
     container: &Container,
 ) -> Result<Vec<FeatureBlockConstructionReference>, cadmpeg_core::CodecError> {
@@ -1364,7 +1335,6 @@ pub(in crate::native) fn feature_block_construction_references(
     Ok(references)
 }
 
-/// Join complete, uniquely resolved `BLOCK` construction-reference fields.
 pub(in crate::native) fn feature_block_constructions(
     references: &[FeatureBlockConstructionReference],
 ) -> Vec<FeatureBlockConstruction> {
@@ -1426,7 +1396,6 @@ pub(in crate::native) fn feature_block_constructions(
     constructions
 }
 
-/// Reconstruct complete `BLOCK` construction payloads in reference order.
 pub(in crate::native) fn feature_block_construction_payloads(
     container: &Container,
     constructions: &[FeatureBlockConstruction],
@@ -1461,7 +1430,6 @@ pub(in crate::native) fn feature_block_construction_payloads(
     Ok(payloads)
 }
 
-/// Decode exact framed scalar fields across reconstructed `BLOCK` payloads.
 pub(in crate::native) fn feature_block_payload_scalars(
     container: &Container,
     payloads: &[FeatureConstructionPayload],
@@ -1469,7 +1437,7 @@ pub(in crate::native) fn feature_block_payload_scalars(
     construction_payload_frames(
         container,
         payloads,
-        |payload| payload.content.blocks(),
+        |payload| payload.content.block_ids(),
         crate::om::construction_payload_scalar_fields,
         |payload, ordinal, field, joined| {
             let payload_offset = cadmpeg_core::decode::u64_from_index(field.offset);
@@ -1498,49 +1466,22 @@ pub(in crate::native) fn feature_block_payload_scalars(
     )
 }
 
-/// Decode exact compact-code name fields across reconstructed `BLOCK` payloads.
 pub(in crate::native) fn feature_block_payload_names(
     container: &Container,
     payloads: &[FeatureConstructionPayload],
-) -> Result<Vec<FeaturePayloadName>, cadmpeg_core::CodecError> {
-    let blocks = offset_data_block_bytes(container)?;
-    let mut names = Vec::new();
-    for payload in payloads {
-        let Some(joined) = JoinedPayload::from_source(payload.content.block_ids(), &blocks) else {
-            continue;
-        };
-        for (ordinal, field) in crate::om::name_field::scan(joined.bytes())
-            .into_iter()
-            .enumerate()
-        {
-            let Some(source_offset) =
-                joined.source_offset(cadmpeg_core::decode::u64_from_index(field.offset()))
-            else {
-                continue;
-            };
-            let Some(frame) = field.into_native(|offset| joined.source_offset(offset)) else {
-                continue;
-            };
-            let id = format!("{}-name-{ordinal}", payload.id);
-            let operation_label = payload.operation_label.clone();
-            let construction_payload = payload.id.clone();
-            let ordinal = u32::try_from(ordinal)
-                .map_err(|_| CodecError::malformed("NX block payload name ordinal exceeds u32"))?;
-
-            names.push(FeaturePayloadName {
-                id,
-                operation_label,
-                construction_payload,
-                ordinal,
-                frame,
-                source_offset,
-            });
-        }
-    }
-    Ok(names)
+) -> Result<Vec<FeaturePayloadName>, CodecError> {
+    construction_payload_names(
+        container,
+        payloads,
+        |payload| payload.content.block_ids(),
+        |payload, ordinal| PayloadNameOwner {
+            id: format!("{}-name-{ordinal}", payload.id),
+            operation_label: payload.operation_label.clone(),
+            construction_payload: payload.id.clone(),
+        },
+    )
 }
 
-/// Join complete `BLOCK` payload names to scalar fields in their intervals.
 pub(in crate::native) fn feature_block_payload_named_records(
     payloads: &[FeatureConstructionPayload],
     names: &[FeaturePayloadName],
@@ -1548,48 +1489,31 @@ pub(in crate::native) fn feature_block_payload_named_records(
 ) -> Vec<FeatureBlockPayloadNamedRecord> {
     let mut records = Vec::new();
     for payload in payloads {
-        let mut payload_names = names
-            .iter()
-            .filter(|name| name.construction_payload == payload.id)
-            .collect::<Vec<_>>();
-        payload_names.sort_by_key(|first| first.frame.offset());
-        for (ordinal, name) in payload_names.iter().enumerate() {
-            let end = payload_names
-                .get(ordinal + 1)
-                .map_or(payload.content.byte_len(), |next| next.frame.offset());
-            let mut scalar_fields = scalars
-                .iter()
-                .filter(|scalar| {
-                    scalar.payload.id() == payload.id
-                        && scalar.payload_offset > name.frame.offset()
-                        && scalar.payload_offset < end
-                })
-                .collect::<Vec<_>>();
-            scalar_fields.sort_by_key(|first| first.payload_offset);
-            let id = format!("{}-record-{ordinal}", payload.id);
-            let operation_label = payload.operation_label.clone();
-            let construction_payload = payload.id.clone();
-            let name_field = name.id.clone();
-            let scalar_ids = scalar_fields
+        for (ordinal, interval) in name_intervals(payload, names).enumerate() {
+            let scalar_fields = interval
+                .members(
+                    scalars,
+                    |scalar| scalar.payload.id(),
+                    |scalar| scalar.payload_offset,
+                )
                 .into_iter()
                 .map(|scalar| scalar.id.clone())
                 .collect();
 
             records.push(FeatureBlockPayloadNamedRecord {
-                id,
-                operation_label,
-                construction_payload,
-                name_field,
-                scalar_fields: scalar_ids,
-                payload_start_offset: name.frame.offset(),
-                payload_end_offset: end,
+                id: format!("{}-record-{ordinal}", payload.id),
+                operation_label: payload.operation_label.clone(),
+                construction_payload: payload.id.clone(),
+                name_field: interval.name.id.clone(),
+                scalar_fields,
+                payload_start_offset: interval.name.frame.offset(),
+                payload_end_offset: interval.end,
             });
         }
     }
     records
 }
 
-/// Type exact two-scalar `Point<positive decimal>` `BLOCK` payload intervals.
 pub(in crate::native) fn feature_block_payload_points(
     records: &[FeatureBlockPayloadNamedRecord],
     names: &[FeaturePayloadName],
@@ -1598,26 +1522,26 @@ pub(in crate::native) fn feature_block_payload_points(
     let mut points = Vec::new();
 
     for record in records {
-        let Some(name) = names.iter().rev().find(|name| name.id == record.name_field) else {
+        let Some(name) = point_name(
+            names,
+            &record.name_field,
+            &record.operation_label,
+            &record.construction_payload,
+        ) else {
             continue;
         };
-
-        if parse_sketch_point_name(name.frame.value()).is_none() {
-            continue;
-        }
-        let [first_id, second_id] = record.scalar_fields.as_slice() else {
-            continue;
-        };
-        let Some(first) = scalars.iter().rev().find(|scalar| scalar.id == *first_id) else {
-            continue;
-        };
-        let Some(second) = scalars.iter().rev().find(|scalar| scalar.id == *second_id) else {
+        let Some([first, second]) = point_scalars(
+            scalars,
+            &record.scalar_fields,
+            &record.operation_label,
+            &record.construction_payload,
+        ) else {
             continue;
         };
         let id = format!("{}-point", record.id);
         let operation_label = record.operation_label.clone();
         let named_record = record.id.clone();
-        let name = name.frame.value().to_owned();
+        let name = name.to_owned();
         let first_id = first.id.clone();
         let second_id = second.id.clone();
 
@@ -1633,57 +1557,25 @@ pub(in crate::native) fn feature_block_payload_points(
     points
 }
 
-/// Group every bit-identical same-name `BLOCK` construction-point witness.
 pub(in crate::native) fn feature_block_payload_point_groups(
     points: &[FeatureBlockPayloadPoint],
 ) -> Vec<FeatureBlockPayloadPointGroup> {
-    let mut groups = Vec::new();
-
-    for (ordinal, point) in points.iter().enumerate() {
-        if points[..ordinal].iter().any(|candidate| {
-            candidate.operation_label == point.operation_label && candidate.name == point.name
-        }) {
-            continue;
-        }
-        if points
-            .iter()
-            .filter(|candidate| {
-                candidate.operation_label == point.operation_label && candidate.name == point.name
-            })
-            .any(|candidate| {
-                candidate
-                    .coordinates
-                    .iter()
-                    .zip(point.coordinates)
-                    .any(|(first, second)| first.to_bits() != second.to_bits())
-            })
-        {
-            continue;
-        }
-        let mut witnesses = Vec::new();
-        for witness in points.iter().filter(|candidate| {
-            candidate.operation_label == point.operation_label && candidate.name == point.name
-        }) {
-            let id = witness.id.clone();
-
-            witnesses.push(id);
-        }
-        let id = format!("{}-group", point.id);
-        let operation_label = point.operation_label.clone();
-        let name = point.name.clone();
-
-        groups.push(FeatureBlockPayloadPointGroup {
-            id,
-            operation_label,
-            name,
-            points: witnesses,
-            coordinates: point.coordinates,
-        });
-    }
-    groups
+    bit_identical_point_groups(
+        points,
+        |point| (&point.operation_label, &point.name),
+        |point| point.coordinates,
+    )
+    .into_iter()
+    .map(|(point, witnesses)| FeatureBlockPayloadPointGroup {
+        id: format!("{}-group", point.id),
+        operation_label: point.operation_label.clone(),
+        name: point.name.clone(),
+        points: witnesses.iter().map(|witness| witness.id.clone()).collect(),
+        coordinates: point.coordinates,
+    })
+    .collect()
 }
 
-/// Resolve the consecutive three-parameter dimension run of `BLOCK` features.
 pub(in crate::native) fn feature_block_dimensions(
     constructions: &[FeatureBlockConstruction],
     bindings: &[FeatureParameterBinding],
@@ -1739,13 +1631,10 @@ pub(in crate::native) fn feature_block_dimensions(
             continue;
         }
         let resolve = |declaration: &ExpressionDeclaration| {
-            let mut matches = expressions
-                .iter()
-                .filter(|expression| expression.declaration.as_deref() == Some(&declaration.id));
-            let expression = matches.next()?;
-            if matches.next().is_some() {
-                return None;
-            }
+            let expression =
+                crate::om::unique_candidate(expressions.iter().filter(|expression| {
+                    expression.declaration.as_deref() == Some(&declaration.id)
+                }))?;
             Some((
                 expression,
                 cadmpeg_ir::scalar::FiniteReal::new(
@@ -1802,7 +1691,6 @@ pub(in crate::native) fn feature_block_dimensions(
     dimensions
 }
 
-/// Decode persistent object frames from bounded offset-store blocks.
 pub(in crate::native) fn data_block_object_frames(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     container: &Container,
@@ -1833,7 +1721,8 @@ pub(in crate::native) fn data_block_object_frames(
                 object: LocatedCompactIndex {
                     atom: frame.atom,
                     offset,
-                },
+                }
+                .into(),
             });
         }
     }
@@ -1844,10 +1733,7 @@ pub(super) fn data_block_object_frame_id(
     data_block: &str,
     ordinal: usize,
 ) -> Result<String, cadmpeg_core::CodecError> {
-    let Some((section, block)) = data_block
-        .strip_prefix("nx:om-data-blocks-")
-        .and_then(|rest| rest.split_once(":block#"))
-    else {
+    let Some((section, block)) = crate::container::OffsetBlockId::split_section(data_block) else {
         return Err(cadmpeg_core::CodecError::Malformed(
             "invalid NX data block object frame source".into(),
         ));
@@ -1869,7 +1755,10 @@ pub(super) fn unique_offset_data_block_id(
 }
 
 pub(super) fn format_offset_data_block_id(section_ordinal: usize, object_index: u32) -> String {
-    format!("nx:om-data-blocks-{section_ordinal}:block#{object_index}")
+    crate::container::OffsetBlockId::mint(
+        section_ordinal,
+        cadmpeg_core::decode::index_from_u32(object_index),
+    )
 }
 
 pub(super) fn unique_offset_data_store(
@@ -1882,23 +1771,20 @@ pub(super) fn unique_offset_data_store(
     if object_indices.is_empty() || object_indices.contains(&0) {
         return None;
     }
-    let mut unique = None;
-    for (section_ordinal, (_, candidate)) in indexed.iter().enumerate() {
-        let matches = candidate.as_offset_only().is_some_and(|(_, _, records)| {
-            object_indices.iter().all(|object_index| {
-                usize::try_from(*object_index)
-                    .ok()
-                    .is_some_and(|ordinal| ordinal <= records.len())
-            })
-        });
-        if !matches {
-            continue;
-        }
-        if unique.replace(section_ordinal).is_some() {
-            return None;
-        }
-    }
-    unique
+    crate::om::unique_candidate(indexed.iter().enumerate().filter_map(
+        |(section_ordinal, (_, candidate))| {
+            candidate
+                .as_offset_only()
+                .is_some_and(|(_, _, records)| {
+                    object_indices.iter().all(|object_index| {
+                        usize::try_from(*object_index)
+                            .ok()
+                            .is_some_and(|ordinal| ordinal <= records.len())
+                    })
+                })
+                .then_some(section_ordinal)
+        },
+    ))
 }
 
 use cadmpeg_core::decode::DecodeContext;

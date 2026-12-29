@@ -1,18 +1,16 @@
 //! Component path resolution and selection value encoding.
 use super::feature_sources::{FeatureIndex, Lookup, SourcedFeature};
 use super::operations::feature_inline_operation_fields;
-use super::scalars::FeatureObjectNames;
+use super::scalars::FeatureObjects;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::{Node, Role};
 use crate::layout::component_edge_type_signature as signature;
-use crate::records::{
-    FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane, FeatureInputName,
-};
+use crate::records::is_dissected_profile_feature;
+use crate::records::{FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane};
+use crate::sole::unanimous;
 use cadmpeg_core::decode::View;
-use cadmpeg_core::text::is_decimal_digits;
 use std::collections::{HashMap, HashSet};
 
-/// The object source of the feature that `component` names.
 fn component_source(component: &FeatureInputComponentPathEntry) -> Option<u32> {
     View::u32_le_at(
         component.type_signature.as_ref(),
@@ -20,7 +18,17 @@ fn component_source(component: &FeatureInputComponentPathEntry) -> Option<u32> {
     )
 }
 
-pub(super) fn component_path_features(
+pub(super) fn same_component_path_semantics(
+    left: &[FeatureInputComponentPathEntry],
+    right: &[FeatureInputComponentPathEntry],
+) -> bool {
+    left.len() == right.len()
+        && left.iter().zip(right).all(|(left, right)| {
+            component_source(left) == component_source(right) && left.local_id == right.local_id
+        })
+}
+
+pub(crate) fn component_path_features(
     components: &[FeatureInputComponentPathEntry],
     features: &FeatureIndex<'_>,
 ) -> Vec<String> {
@@ -37,7 +45,6 @@ pub(super) fn component_path_features(
     result
 }
 
-/// The features of the last component of the path that names any.
 pub(super) fn path_terminal<'a>(
     components: &[FeatureInputComponentPathEntry],
     features: &FeatureIndex<'a>,
@@ -65,9 +72,7 @@ pub(super) fn component_feature_precedes(
     }
 }
 
-/// The features that `components` name and that precede the consumer, in path
-/// order.
-pub(super) fn component_path_input_features(
+pub(crate) fn component_path_input_features(
     components: &[FeatureInputComponentPathEntry],
     features: &FeatureIndex<'_>,
     consumer_ref: &str,
@@ -92,16 +97,11 @@ pub(super) fn component_path_input_features(
     producers
 }
 
-pub(crate) fn surface_selection_producer_features(
-    components: &[FeatureInputComponentPathEntry],
-    terminal_feature_ref: Option<&str>,
-    features: &FeatureIndex<'_>,
-) -> Vec<String> {
-    let mut producers = component_path_features(components, features);
-    if let Some(terminal) = terminal_feature_ref {
-        if !producers.iter().any(|producer| producer == terminal) {
-            producers.push(terminal.to_owned());
-        }
+/// `producers` with the feature `named` that the selection names besides its
+/// path.
+pub(crate) fn with_named_producer(mut producers: Vec<String>, named: Option<&str>) -> Vec<String> {
+    if let Some(named) = named.filter(|named| producers.iter().all(|producer| producer != named)) {
+        producers.push(named.to_owned());
     }
     producers
 }
@@ -114,8 +114,6 @@ pub(crate) fn component_path_terminal_feature(
     Some(terminal.feature.id.clone())
 }
 
-/// The record of the profile of each extrusion that every lane places beside
-/// the same profile, by record id.
 pub(crate) fn adjacent_extrusion_profiles<'a>(
     histories: &'a [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -137,30 +135,25 @@ pub(crate) fn adjacent_extrusion_profiles<'a>(
     }
     let mut profiles = HashMap::<&str, Vec<ProfileVote<'_>>>::new();
     for lane in lanes {
-        let names = FeatureObjectNames::new(&lane.names);
-        let mut objects = native_features
+        let counted = native_features
             .iter()
             .filter(|feature| feature.input_class.as_deref() != Some("moSketchBitmap_c"))
-            .filter_map(|feature| Some((names.of(feature)?, feature)))
-            .filter(|(_, feature)| {
+            .filter(|feature| {
                 !history_metadata
                     .get(feature.parent.as_str())
                     .is_some_and(|metadata| metadata.contains(feature))
-            })
-            .enumerate()
-            .collect::<Vec<_>>();
-        objects.sort_unstable_by(
-            |(left_index, (left_name, _)), (right_index, (right_name, _))| {
-                (left_name.offset, *left_index).cmp(&(right_name.offset, *right_index))
-            },
-        );
-        let object_kind = |name: &FeatureInputName, feature: &crate::records::Feature| {
+            });
+        let objects = FeatureObjects::among(counted, lane);
+        let object_kind = |feature: &crate::records::Feature| {
             let kind = native_object_class(feature.input_class.as_deref().unwrap_or_default());
             if is_profile_feature_object(feature) {
                 NativeClassKind::ProfileFeature
-            } else if kind == NativeClassKind::Unknown
-                && (matches!(feature.xml_tag.as_str(), "Extrusion" | "Cut")
-                    || feature_inline_operation_fields(lane, name).is_some())
+            } else if kind == NativeClassKind::SurfaceExtrusion
+                || kind == NativeClassKind::Unknown
+                    && (matches!(feature.xml_tag.as_str(), "Extrusion" | "Cut")
+                        || objects.names().of(feature).is_some_and(|name| {
+                            feature_inline_operation_fields(lane, name).is_some()
+                        }))
             {
                 NativeClassKind::Extrusion
             } else {
@@ -171,8 +164,9 @@ pub(crate) fn adjacent_extrusion_profiles<'a>(
             feature.properties.contains_key("DissectableChildren")
                 || feature.properties.get("Dissectable").map(String::as_str) == Some("true")
         };
-        for (_, (name, feature)) in &objects {
-            if object_kind(name, feature) == NativeClassKind::Extrusion {
+        let objects = objects.in_order();
+        for (_, feature) in objects {
+            if object_kind(feature) == NativeClassKind::Extrusion {
                 profiles
                     .entry(feature.id.as_str())
                     .or_default()
@@ -181,11 +175,11 @@ pub(crate) fn adjacent_extrusion_profiles<'a>(
         }
         let mut associations = Vec::new();
         for pair in objects.windows(2) {
-            let [(_, (first_name, first)), (_, (second_name, second))] = pair else {
+            let [(_, first), (_, second)] = pair else {
                 continue;
             };
-            let first_kind = object_kind(first_name, first);
-            let second_kind = object_kind(second_name, second);
+            let first_kind = object_kind(first);
+            let second_kind = object_kind(second);
             let association = match (first_kind, second_kind) {
                 (NativeClassKind::ProfileFeature, NativeClassKind::Extrusion) => {
                     Some((*first, *second, 0))
@@ -202,19 +196,19 @@ pub(crate) fn adjacent_extrusion_profiles<'a>(
             }
         }
         for extrusion_index in 1..objects.len() {
-            let (_, (extrusion_name, extrusion)) = objects[extrusion_index];
-            if object_kind(extrusion_name, extrusion) != NativeClassKind::Extrusion {
+            let (_, extrusion) = objects[extrusion_index];
+            if object_kind(extrusion) != NativeClassKind::Extrusion {
                 continue;
             }
             let mut selected = None;
             for profile_index in (0..extrusion_index).rev() {
-                let (_, (profile_name, profile)) = objects[profile_index];
-                if object_kind(profile_name, profile) == NativeClassKind::ProfileFeature
+                let (_, profile) = objects[profile_index];
+                if object_kind(profile) == NativeClassKind::ProfileFeature
                     && profile_owns_intervening_sketch_blocks(
                         profile,
                         objects[profile_index + 1..extrusion_index]
                             .iter()
-                            .map(|(_, (_, feature))| *feature),
+                            .map(|(_, feature)| *feature),
                     )
                 {
                     selected = Some(profile);
@@ -344,8 +338,6 @@ pub(super) fn profile_owns_intervening_sketch_blocks<'a>(
     referenced_definitions.is_empty() || referenced_definitions == definitions
 }
 
-/// A block instance's profile feature where each lane that names the
-/// instance places it in a uniquely owned block sequence before an extrusion.
 pub(crate) fn sketch_block_hosts<'a>(
     histories: &'a [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -359,13 +351,8 @@ pub(crate) fn sketch_block_hosts<'a>(
             continue;
         }
         for lane in lanes {
-            let names = FeatureObjectNames::new(&lane.names);
-            let mut objects = history
-                .features
-                .iter()
-                .filter_map(|feature| Some((names.of(feature)?.offset, feature)))
-                .collect::<Vec<_>>();
-            objects.sort_unstable_by_key(|(offset, _)| *offset);
+            let objects = FeatureObjects::among(&history.features, lane);
+            let objects = objects.in_order();
             let mut hosts = HashMap::new();
             for (index, (_, profile)) in objects.iter().enumerate() {
                 if !is_profile_feature_object(profile) {
@@ -383,13 +370,12 @@ pub(crate) fn sketch_block_hosts<'a>(
                     })
                     .unwrap_or(objects.len());
                 let blocks = &objects[index + 1..end];
-                // A profile that lists its block definitions owns them whatever feature follows.
                 let listed =
                     !blocks.is_empty() && profile.properties.contains_key("DissectableChildren");
                 if !listed
                     && objects
                         .get(end)
-                        .and_then(|(_, feature)| crate::classification::classify(feature))
+                        .and_then(|(_, feature)| crate::records::classify(feature))
                         != Some(crate::classification::FeatureClass::Extrude)
                     || objects
                         .get(index + 1)
@@ -450,17 +436,6 @@ pub(crate) fn sketch_block_hosts<'a>(
         .collect()
 }
 
-pub(crate) fn is_dissected_profile_feature(feature: &crate::records::Feature) -> bool {
-    feature.properties.get("Description") == Some(&feature.name)
-        && feature
-            .name
-            .rsplit_once('<')
-            .and_then(|(_, suffix)| suffix.strip_suffix('>'))
-            .is_some_and(is_decimal_digits)
-}
-
-/// Mark each unbound sketch that repeats the profile of the one sketch feature
-/// it names.
 pub(crate) fn project_dissected_sketches(
     nodes: &mut [Node],
     histories: &[crate::records::FeatureHistory],
@@ -479,14 +454,11 @@ pub(crate) fn project_dissected_sketches(
         {
             continue;
         }
-        let mut owners = node
+        let owners = node
             .references
             .iter()
             .filter(|reference| planar.contains(*reference));
-        let Some(owner) = owners.next() else {
-            continue;
-        };
-        if owners.all(|other| other == owner) {
+        if let Some(owner) = unanimous(owners) {
             node.role = Role::Dissected(owner.clone());
         }
     }
@@ -550,9 +522,6 @@ pub(crate) fn compact_edge_selection_set_value(
     }
     value
 }
-
-#[cfg(test)]
-mod component_paths_tests;
 
 #[cfg(test)]
 mod tests;

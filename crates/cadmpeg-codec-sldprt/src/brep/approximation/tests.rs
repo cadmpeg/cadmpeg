@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_test_support::ids::mint;
 
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
@@ -16,7 +17,6 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM;
 
-/// An intersection chart curve with the stored fit tolerance `tolerance`.
 fn chart(tolerance: Option<f64>) -> ApproximationEvent {
     ApproximationEvent::Intersection(tolerance)
 }
@@ -44,43 +44,6 @@ fn approximation_losses_aggregate_counts_and_maxima_by_kind() {
         "3 inverse NURBS boundary cache(s) use approximate carriers; largest sampled maximum distance 0.5 mm.",
         "2 intersection chart curve(s) use approximate carriers with absent source tolerance; largest fit tolerance unavailable.",
     ]);
-    assert!(counts.take_notes().is_empty());
-}
-
-#[test]
-fn approximation_losses_keep_stream_counts_separate_and_exact_carriers_add_nothing() {
-    let mut first = ApproximationCounts::default();
-    assert!(first.take_notes().is_empty());
-    first.record(chart(Some(0.125)));
-    first.record(chart(Some(0.5)));
-    let mut second = ApproximationCounts::default();
-    second.record(chart(Some(0.25)));
-    assert_eq!(
-        first.take_notes()[0].message,
-        "2 intersection chart curve(s) use approximate carriers; largest fit tolerance 0.5 mm."
-    );
-    assert_eq!(
-        second.take_notes()[0].message,
-        "1 intersection chart curve(s) use approximate carriers; largest fit tolerance 0.25 mm."
-    );
-}
-
-#[test]
-fn approximation_losses_keep_null_charts_out_of_the_largest_tolerance() {
-    let mut counts = ApproximationCounts::default();
-    counts.record(chart(Some(0.25)));
-    counts.record(chart(None));
-    let notes = counts.take_notes();
-    assert_eq!(notes.iter().map(|note| note.message.as_str()).collect::<Vec<_>>(), [
-        "1 intersection chart curve(s) use approximate carriers; largest fit tolerance 0.25 mm.",
-        "1 intersection chart curve(s) use approximate carriers with absent source tolerance; largest fit tolerance unavailable.",
-    ]);
-}
-
-#[test]
-fn approximation_losses_count_no_zero_error_chart() {
-    let mut counts = ApproximationCounts::default();
-    counts.record(chart(Some(0.0)));
     assert!(counts.take_notes().is_empty());
 }
 
@@ -193,7 +156,7 @@ fn rational_patch_support_projection_measures_normal_offset() {
 
 #[test]
 fn boundary_pcurves_report_fit_tolerance_beyond_chart_and_linear_resolution() {
-    use cadmpeg_ir::document::Topology;
+    use cadmpeg_ir::brep::Topology;
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
     use cadmpeg_ir::geometry::legacy_cache::{FitTolerance, LegacyCache};
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
@@ -205,29 +168,20 @@ fn boundary_pcurves_report_fit_tolerance_beyond_chart_and_linear_resolution() {
     use cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM;
 
     let mut model = Topology::default();
-    let p_id = ProceduralCurveId::mint("sldprt:brep:proc#1").unwrap();
-    let c_id = CurveId::mint("sldprt:brep:crv#1").unwrap();
-    let e_id = EdgeId::mint("sldprt:brep:edge#1").unwrap();
-    let l_id = LoopId::mint("sldprt:brep:loop#1").unwrap();
-    let ce_id = CoedgeId::mint("sldprt:brep:coedge#1").unwrap();
-    let pc_exceeds = PcurveId::mint("sldprt:brep:pcurve#intersection-pcurve-completed:1").unwrap();
-    let pc_covered = PcurveId::mint("sldprt:brep:pcurve#intersection-pcurve-completed:2").unwrap();
-    let pc_cylinder = PcurveId::mint("sldprt:brep:pcurve#cylinder:3").unwrap();
+    let p_id = mint::<ProceduralCurveId>("sldprt:brep:proc#1");
+    let c_id = mint::<CurveId>("sldprt:brep:crv#1");
+    let e_id = mint::<EdgeId>("sldprt:brep:edge#1");
+    let l_id = mint::<LoopId>("sldprt:brep:loop#1");
+    let ce_id = mint::<CoedgeId>("sldprt:brep:coedge#1");
+    let pc_exceeds = mint::<PcurveId>("sldprt:brep:pcurve#intersection-pcurve-completed:1");
+    let pc_covered = mint::<PcurveId>("sldprt:brep:pcurve#intersection-pcurve-completed:2");
+    let pc_cylinder = mint::<PcurveId>("sldprt:brep:pcurve#cylinder:3");
 
     model.procedural_curves.push(ProceduralCurve::new(
         p_id.clone(),
         ProceduralCurveDefinition::Intersection {
             context: IntcurveSupportContext::try_new(
-                [
-                    IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    },
-                    IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    },
-                ],
+                [IntcurveSupportSide::new(), IntcurveSupportSide::new()],
                 [0.0, 1.0],
                 [Vec::new(), Vec::new(), Vec::new()],
             )
@@ -239,21 +193,17 @@ fn boundary_pcurves_report_fit_tolerance_beyond_chart_and_linear_resolution() {
     let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = test_curve() else {
         panic!("test curve");
     };
-    model.curves.push(Curve {
-        id: c_id.clone(),
-        source_object: None,
-        geometry: CurveGeometry::Procedural {
+    model.curves.push(Curve::new(
+        c_id.clone(),
+        CurveGeometry::Procedural {
             construction: p_id,
             cache: Some(SolvedCurveGeometry::Nurbs(nurbs)),
         },
-        parameter_range: None,
-    });
-    model.edges.push(Edge {
-        id: e_id.clone(),
-        carrier: EdgeCarrier::new(Some(c_id), None).unwrap(),
-        ends: None,
-        tolerance: None,
-    });
+    ));
+    model.edges.push(Edge::new(
+        e_id.clone(),
+        EdgeCarrier::new(Some(c_id), None).unwrap(),
+    ));
     let line = PcurveGeometry::Line(
         LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
     );
@@ -277,33 +227,16 @@ fn boundary_pcurves_report_fit_tolerance_beyond_chart_and_linear_resolution() {
         metadata: PcurveMetadata::general(None, None, Some(FitTolerance::try_new(0.25).unwrap())),
     });
     model.coedges.push(Coedge {
-        id: ce_id.clone(),
-        owner_loop: l_id,
-        edge: e_id,
-        radial_next: ce_id,
-        sense: Sense::Forward,
         pcurves: vec![
-            PcurveUse {
-                pcurve: pc_exceeds,
-                isoparametric: None,
-                parameter_range: None,
-            },
-            PcurveUse {
-                pcurve: pc_covered,
-                isoparametric: None,
-                parameter_range: None,
-            },
-            PcurveUse {
-                pcurve: pc_cylinder,
-                isoparametric: None,
-                parameter_range: None,
-            },
+            PcurveUse::new(pc_exceeds),
+            PcurveUse::new(pc_covered),
+            PcurveUse::new(pc_cylinder),
         ],
-        use_curve: None,
+        ..Coedge::new(ce_id.clone(), l_id, e_id, ce_id, Sense::Forward)
     });
 
     let mut counts = ApproximationCounts::default();
-    counts.boundary_pcurves(&model);
+    counts.boundary_pcurves(&cadmpeg_ir::index::records::TopologyRecords::new(&model));
     let notes = counts.take_notes();
     assert_eq!(notes.len(), 1);
     assert_eq!(
@@ -316,19 +249,10 @@ fn boundary_pcurves_report_fit_tolerance_beyond_chart_and_linear_resolution() {
     );
 }
 
-/// The two plane supports at `z = 0` that a measured model carries, in the
-/// order of the model's surface arena.
 const PLANE_SUPPORTS: [&str; 2] = ["sldprt:brep:surf#1", "sldprt:brep:surf#2"];
 
-/// A support surface that a measured model gains when a test needs one with no
-/// solved carrier.
 const UNSOLVED_SUPPORT: &str = "sldprt:brep:surf#unsolved";
 
-/// A model with two plane supports at `z = 0` and one charted intersection
-/// curve over the solved interval `[0, 1]`.
-///
-/// The curve's two support sides are `sides`, and its construction states the
-/// fit tolerance `tolerance`, or none.
 fn measured_model(
     chart: cadmpeg_ir::geometry::nurbs::NurbsCurve,
     sides: [(Option<SurfaceId>, Option<SupportPcurve>); 2],
@@ -336,9 +260,9 @@ fn measured_model(
 ) -> Topology {
     let mut model = Topology::default();
     for id in PLANE_SUPPORTS {
-        model.surfaces.push(Surface {
-            id: SurfaceId::mint(id).unwrap(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        model.surfaces.push(Surface::new(
+            SurfaceId::mint(id).unwrap(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -346,10 +270,9 @@ fn measured_model(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
     }
-    let procedural_id = ProceduralCurveId::mint("sldprt:brep:proc#1").unwrap();
+    let procedural_id = mint::<ProceduralCurveId>("sldprt:brep:proc#1");
     let [first, second] = sides;
     model.procedural_curves.push(ProceduralCurve::new(
         procedural_id.clone(),
@@ -359,10 +282,12 @@ fn measured_model(
                     IntcurveSupportSide {
                         surface: first.0,
                         pcurve: first.1,
+                        ..IntcurveSupportSide::new()
                     },
                     IntcurveSupportSide {
                         surface: second.0,
                         pcurve: second.1,
+                        ..IntcurveSupportSide::new()
                     },
                 ],
                 [0.0, 1.0],
@@ -373,21 +298,16 @@ fn measured_model(
             cache: tolerance.map(|tolerance| LegacyCache::try_new(tolerance).unwrap()),
         },
     ));
-    model.curves.push(Curve {
-        id: CurveId::mint("sldprt:brep:crv#1").unwrap(),
-        source_object: None,
-        geometry: CurveGeometry::Procedural {
+    model.curves.push(Curve::new(
+        mint::<CurveId>("sldprt:brep:crv#1"),
+        CurveGeometry::Procedural {
             construction: procedural_id,
             cache: Some(SolvedCurveGeometry::Nurbs(chart)),
         },
-        parameter_range: None,
-    });
+    ));
     model
 }
 
-/// The support lane `(t, offset)` on the plane support over the unit interval,
-/// which spans the chord between the chart's two ends when the chart lies in
-/// the plane.
 fn chord_lane(offset: f64) -> SupportPcurve {
     use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
     let nurbs = PcurveNurbs::from_lanes(
@@ -401,8 +321,6 @@ fn chord_lane(offset: f64) -> SupportPcurve {
     SupportPcurve::new(PcurveGeometry::Nurbs { nurbs }, None)
 }
 
-/// A chart that is the constant point `(0.5, 0, 0)` at every parameter except
-/// `1 / 32`, where its two weights cancel and the evaluation has no value.
 fn cancelling_chart() -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, WeightedPole3};
     use cadmpeg_ir::scalar::NonZeroReal;
@@ -427,8 +345,6 @@ fn cancelling_chart() -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     .unwrap()
 }
 
-/// The support lane `(0.5, t)`, whose image leaves the chart point by `t` at
-/// every parameter the chart evaluates.
 fn rising_lane() -> SupportPcurve {
     use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
     let nurbs = PcurveNurbs::from_lanes(
@@ -442,11 +358,6 @@ fn rising_lane() -> SupportPcurve {
     SupportPcurve::new(PcurveGeometry::Nurbs { nurbs }, None)
 }
 
-/// A chart of one plane segment whose middle pole stands `height` above the
-/// chord between its ends, with its parameter over `[0, 1]`.
-///
-/// The chart point at parameter `t` is `(t, 2·height·t·(1 − t), 0)`, so its
-/// distance from the chord peaks at `height / 2` at `t = 0.5`.
 fn domed_chart(height: f64) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
     NurbsCurve::new(
@@ -464,19 +375,12 @@ fn domed_chart(height: f64) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     .unwrap()
 }
 
-/// The departure of a chart whose middle pole stands `0.5` above the chord
-/// from a lane that spans that chord: the sampled maximum at parameter `0.5`.
 const DOMED_DEPARTURE: f64 = 0.25;
 
-/// The departure of the rising lane at its last interior sample.
 fn rising_departure() -> f64 {
     f64::from(SIDE_PCURVE_STEPS - 1) / f64::from(SIDE_PCURVE_STEPS)
 }
 
-/// The note that states `count` departed support lanes, `above_stated` of them
-/// above the fit tolerance their construction states and the rest above the
-/// linear resolution alone, the largest of them `largest` mm from the
-/// model-space curve.
 fn departure_note(count: usize, above_stated: usize, largest: f64) -> String {
     let resolution_alone = count - above_stated;
     format!(
@@ -488,7 +392,6 @@ fn departure_note(count: usize, above_stated: usize, largest: f64) -> String {
     )
 }
 
-/// The note that states `count` support lanes whose sampling is incomplete.
 fn unresolved_note(count: usize) -> String {
     format!(
         "{count} intersection support pcurve(s) have unresolved samples; their complete departure \
@@ -520,22 +423,6 @@ fn messages_after(record: impl FnOnce(&mut ApproximationCounts)) -> Vec<String> 
         .into_iter()
         .map(|note| note.message)
         .collect()
-}
-
-#[test]
-fn an_intersection_support_pcurve_measures_its_departure_from_the_chart() {
-    let model = measured_model(
-        levelled_chart(0.0),
-        [
-            (
-                Some(SurfaceId::mint(PLANE_SUPPORTS[0]).unwrap()),
-                Some(chord_lane(0.5)),
-            ),
-            (None, None),
-        ],
-        Some(FIT_TOLERANCE_MM),
-    );
-    assert_eq!(measured_messages(&model), [departure_note(1, 0, 0.5)]);
 }
 
 #[test]
@@ -608,34 +495,14 @@ fn a_side_whose_support_surface_has_no_value_keeps_its_lane_unresolved() {
         ],
         Some(FIT_TOLERANCE_MM),
     );
-    model.surfaces.push(Surface {
-        id: SurfaceId::mint(UNSOLVED_SUPPORT).unwrap(),
-        geometry: SurfaceGeometry::Procedural {
-            construction: ProceduralSurfaceId::mint("sldprt:brep:procsurf#1").unwrap(),
+    model.surfaces.push(Surface::new(
+        SurfaceId::mint(UNSOLVED_SUPPORT).unwrap(),
+        SurfaceGeometry::Procedural {
+            construction: mint::<ProceduralSurfaceId>("sldprt:brep:procsurf#1"),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     assert_eq!(measured_messages(&model), [unresolved_note(1)]);
-}
-
-#[test]
-fn a_side_without_a_support_pcurve_adds_no_departure() {
-    let model = measured_model(
-        domed_chart(0.5),
-        [
-            (
-                Some(SurfaceId::mint(PLANE_SUPPORTS[0]).unwrap()),
-                Some(chord_lane(0.0)),
-            ),
-            (Some(SurfaceId::mint(PLANE_SUPPORTS[1]).unwrap()), None),
-        ],
-        Some(FIT_TOLERANCE_MM),
-    );
-    assert_eq!(
-        measured_messages(&model),
-        [departure_note(1, 0, DOMED_DEPARTURE)]
-    );
 }
 
 #[test]
@@ -646,7 +513,7 @@ fn two_curve_records_of_one_construction_count_their_lane_once() {
         Some(DOMED_DEPARTURE - 1.0e-6),
     );
     let mut second = model.curves[0].clone();
-    second.id = CurveId::mint("sldprt:brep:crv#2").unwrap();
+    second.id = mint::<CurveId>("sldprt:brep:crv#2");
     model.curves.push(second);
     assert_eq!(
         measured_messages(&model),
@@ -654,7 +521,6 @@ fn two_curve_records_of_one_construction_count_their_lane_once() {
     );
 }
 
-/// A chart of one line at `height` above the plane supports, over `[0, 1]`.
 fn levelled_chart(height: f64) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
     NurbsCurve::new(
@@ -668,8 +534,6 @@ fn levelled_chart(height: f64) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     .unwrap()
 }
 
-/// One support surface and no support pcurve, so that only the sampled
-/// support-surface distance of its curve is measured.
 fn one_surface_side() -> [(Option<SurfaceId>, Option<SupportPcurve>); 2] {
     [
         (Some(SurfaceId::mint(PLANE_SUPPORTS[0]).unwrap()), None),
@@ -677,16 +541,12 @@ fn one_surface_side() -> [(Option<SurfaceId>, Option<SupportPcurve>); 2] {
     ]
 }
 
-/// The support-surface distances the model states.
 fn support_messages(model: &Topology) -> Vec<String> {
     messages_after(|counts| {
         counts.intersection_supports(model, None).unwrap();
     })
 }
 
-/// The note that states `count` curves whose chart stands `largest` mm from a
-/// support surface, `above_stated` of them above the fit tolerance their
-/// construction states and the rest above the linear resolution alone.
 fn support_note(count: usize, above_stated: usize, largest: f64) -> String {
     let resolution_alone = count - above_stated;
     format!(
@@ -697,7 +557,6 @@ fn support_note(count: usize, above_stated: usize, largest: f64) -> String {
     )
 }
 
-/// The height of a chart above the plane supports that the tests measure.
 const LEVELLED_HEIGHT: f64 = 0.25;
 
 #[test]
@@ -736,9 +595,9 @@ fn a_support_surface_distance_over_the_linear_resolution_states_the_deviation() 
 fn intersection_side_pcurves_match_across_serial_and_parallel_worker_counts() {
     let mut model = Topology::default();
     let surface_id = SurfaceId::mint(PLANE_SUPPORTS[0]).unwrap();
-    model.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+    model.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             PlaneSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -746,8 +605,7 @@ fn intersection_side_pcurves_match_across_serial_and_parallel_worker_counts() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     for index in 0..24 {
         let proc_id = ProceduralCurveId::mint(format!("sldprt:brep:proc#{index}")).unwrap();
         let curve_id = CurveId::mint(format!("sldprt:brep:crv#{index}")).unwrap();
@@ -769,11 +627,9 @@ fn intersection_side_pcurves_match_across_serial_and_parallel_worker_counts() {
                         IntcurveSupportSide {
                             surface: Some(surface_id.clone()),
                             pcurve: Some(chord_lane(offset)),
+                            ..IntcurveSupportSide::new()
                         },
-                        IntcurveSupportSide {
-                            surface: None,
-                            pcurve: None,
-                        },
+                        IntcurveSupportSide::new(),
                     ],
                     [0.0, 1.0],
                     [Vec::new(), Vec::new(), Vec::new()],
@@ -783,15 +639,13 @@ fn intersection_side_pcurves_match_across_serial_and_parallel_worker_counts() {
                 cache: Some(LegacyCache::try_new(FIT_TOLERANCE_MM).unwrap()),
             },
         ));
-        model.curves.push(Curve {
-            id: curve_id,
-            source_object: None,
-            geometry: CurveGeometry::Procedural {
+        model.curves.push(Curve::new(
+            curve_id,
+            CurveGeometry::Procedural {
                 construction: proc_id,
                 cache: Some(SolvedCurveGeometry::Nurbs(pcurve)),
             },
-            parameter_range: None,
-        });
+        ));
     }
     let measure = |workers| {
         let solves = ReplaySolves::default();

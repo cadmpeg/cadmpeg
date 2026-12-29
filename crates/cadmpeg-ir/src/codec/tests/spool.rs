@@ -40,13 +40,13 @@ fn decode(spool: Option<&dyn Spool>) -> DecodeResult {
         decoded(unit_cube().expect("valid unit cube fixture")),
         crate::format_id!("test"),
         &Strictness::default(),
+        crate::codec::ContentDigest::Record,
     )
     .unwrap();
     ctx.finish_session().unwrap();
     result
 }
 
-/// The payload of a CADIR plan that holds it.
 fn held_payload(result: &DecodeResult) -> Vec<u8> {
     let plan = CadirEncoder
         .plan(EncodeInput::new(
@@ -138,7 +138,7 @@ fn a_spooled_decode_that_gives_up_a_record_leaves_the_json_of_the_document_it_re
     assert_eq!(
         result
             .rendering()
-            .map(crate::hash::Rendering::content_digest),
+            .map(crate::document_digest::Rendering::content_digest),
         Some(Sha256Digest::digest(&spooled))
     );
     let mut held = held_payload(&result);
@@ -170,7 +170,6 @@ fn a_cadir_stream_plan_matches_held_and_refuses_before_writing_bytes() {
         .clone();
     assert_eq!(stream_report, held_report);
 
-    // Owned/modified document path (deep curve restated/dropped by bounds)
     let mut deep_ir = unit_cube().unwrap();
     super::add_procedural_curve(&mut deep_ir, "deep", None, Some(super::deep_line()));
     let deep_held_plan = CadirEncoder
@@ -194,7 +193,6 @@ fn a_cadir_stream_plan_matches_held_and_refuses_before_writing_bytes() {
     assert_eq!(deep_streamed, deep_held);
     assert_eq!(deep_stream_report, deep_held_report);
 
-    // Strictness refusal must happen in plan_stream before any bytes are written.
     let strict = Strictness::default().with_code("export:value.unwritable");
     let refused = CadirEncoder.plan_stream(
         EncodeInput::new(&deep_ir, None)

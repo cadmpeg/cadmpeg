@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -16,17 +16,17 @@ use serde::{Deserialize, Serialize};
 
 use super::ids::EvaluationId;
 use super::names::NameEntry;
-use super::read;
 use super::refs::{EntityRef, Evaluated, Position, RecordRef};
 use super::selection::OccurrencePath;
+use super::state_chain;
+use crate::brep::Topology;
 use crate::design::ids::ConfigurationId;
-use crate::document::Topology;
 use crate::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use crate::transform::Transform;
 
 /// A state of a scope under one configuration: the model at a position, or a
 /// feature's tool body.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -64,6 +64,8 @@ pub struct Evaluation {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(Evaluation, DesignEvaluation, id);
+
 /// A stored state: its base with a delta applied.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -76,8 +78,8 @@ pub struct StateContent {
     pub delta: StateDelta,
 }
 
-/// The status of stored solved values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+/// The status of stored solved values, in order of severity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -88,6 +90,18 @@ pub enum EvaluationStatus {
     Stale,
     /// The source records a failure to compute the values.
     Failed,
+}
+
+impl EvaluationStatus {
+    /// The status as the wire names it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Current => "current",
+            Self::Stale => "stale",
+            Self::Failed => "failed",
+        }
+    }
 }
 
 /// The state a delta applies to. Bases form a forest: no evaluation is its own
@@ -111,11 +125,15 @@ pub enum StateBase {
     Evaluation(EvaluationId),
 }
 
+impl crate::arena_records::RecordWeight for RecordRef {
+    const HEAVY: bool = false;
+}
+
 /// A state's difference from its base. The state is the base's records, minus
 /// `removed`, with each record of `records` inserted or replacing the base's
 /// record of the same id; each map sets (`Some`) or removes (`None`) entries
 /// relative to the base's.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -123,9 +141,13 @@ pub struct StateDelta {
     /// The records the state inserts or replaces.
     pub records: Topology,
     /// The base's records the state does not hold.
+    #[serde(serialize_with = "crate::arena_records::records")]
     pub removed: Vec<RecordRef>,
     /// The state's name table entries.
-    #[serde(with = "cadmpeg_core::distinct_keys::pairs")]
+    #[serde(
+        serialize_with = "crate::arena_records::serialize_pairs",
+        deserialize_with = "cadmpeg_core::distinct_keys::pairs::deserialize"
+    )]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "std::collections::BTreeSet<(EntityRef, Option<NameEntry>)>")
@@ -138,7 +160,10 @@ pub struct StateDelta {
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub members: BTreeMap<OccurrenceId, Option<ProductDefinitionId>>,
     /// An instance's bodies, keyed by the instance's path.
-    #[serde(with = "cadmpeg_core::distinct_keys::pairs")]
+    #[serde(
+        serialize_with = "crate::arena_records::serialize_pairs",
+        deserialize_with = "cadmpeg_core::distinct_keys::pairs::deserialize"
+    )]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "std::collections::BTreeSet<(OccurrencePath, Option<Vec<BodyId>>)>")
@@ -146,7 +171,10 @@ pub struct StateDelta {
     pub instance_bodies: BTreeMap<OccurrencePath, Option<Vec<BodyId>>>,
     /// A placed instance's placement in the state, only where it differs from
     /// the placement the state's configuration resolves to.
-    #[serde(with = "cadmpeg_core::distinct_keys::pairs")]
+    #[serde(
+        serialize_with = "crate::arena_records::serialize_pairs",
+        deserialize_with = "cadmpeg_core::distinct_keys::pairs::deserialize"
+    )]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "std::collections::BTreeSet<(OccurrencePath, Option<Transform>)>")
@@ -155,7 +183,7 @@ pub struct StateDelta {
 }
 
 /// A state held in full: its records and its name table.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, cadmpeg_derive::New)]
 pub struct HeldState {
     /// The state's records, each arena sorted by id.
     pub records: Topology,
@@ -174,97 +202,146 @@ impl StateDelta {
     /// needs its construction.
     #[must_use]
     pub fn between(state: &HeldState, base: &HeldState) -> Self {
-        let mut names = state
-            .names
-            .iter()
-            .filter(|(entity, entry)| base.names.get(*entity) != Some(*entry))
-            .map(|(entity, entry)| (entity.clone(), Some(entry.clone())))
-            .collect::<BTreeMap<_, _>>();
-        names.extend(
-            base.names
-                .keys()
-                .filter(|entity| !state.names.contains_key(*entity))
-                .map(|entity| (entity.clone(), None)),
-        );
         Self {
-            names,
+            names: Self::entries_between(&state.names, &base.names),
             ..Self::between_topologies(&state.records, &base.records)
         }
     }
 
-    /// The topology delta that turns `base` into `state`, including the
-    /// procedural carriers and constructions needed to write changed records.
+    /// The entries that turn the map `base` into the map `state`: each entry
+    /// of `state` that `base` does not hold with an equal value, and `None`
+    /// for each key that only `base` holds.
     #[must_use]
-    pub fn between_topologies(state: &Topology, base: &Topology) -> Self {
-        let (records, removed) = super::edit::states::difference(state, base);
-        Self {
-            records,
-            removed,
-            ..Self::default()
-        }
+    pub fn entries_between<K: Ord + Clone, V: PartialEq + Clone>(
+        state: &BTreeMap<K, V>,
+        base: &BTreeMap<K, V>,
+    ) -> BTreeMap<K, Option<V>> {
+        let mut entries = state
+            .iter()
+            .filter(|(key, value)| base.get(*key) != Some(*value))
+            .map(|(key, value)| (key.clone(), Some(value.clone())))
+            .collect::<BTreeMap<_, _>>();
+        entries.extend(
+            base.keys()
+                .filter(|key| !state.contains_key(*key))
+                .map(|key| (key.clone(), None)),
+        );
+        entries
     }
 }
 
-/// The states of one kernel index space of a format that chains back from
-/// its latest state (§5.4), stated from the latest to the earliest. Each
-/// state is based on the state stated before it, and the first on the base
-/// of the chain. The chain holds one state in full: the latest it stated.
+/// A chain of state bases that grows by one evaluation at a time, each based
+/// on the one before it, up to the ceiling
+/// [`ResourceLimits::max_state_chain_depth`] (§2.5).
 #[derive(Debug, Clone)]
-pub struct ChainBack {
+pub struct BaseChain {
     base: StateBase,
-    later: HeldState,
+    limit: u64,
+    room: u64,
 }
 
-impl ChainBack {
-    /// A chain whose latest state is based on `base`, the state `held` holds
-    /// in full: `Current(p)` with the extent of the current state at `p`, or
-    /// an evaluation with its resolved state.
+impl BaseChain {
+    /// A chain whose next evaluation is based on `base`, whose own chain
+    /// holds `length` evaluations: none where `base` is no evaluation.
     #[must_use]
-    pub fn new(base: StateBase, held: HeldState) -> Self {
-        Self { base, later: held }
-    }
-
-    /// The content of `state`, the next earlier state of the chain, which
-    /// the evaluation `id` holds. `state` is the base of the next state.
-    pub fn push(&mut self, id: EvaluationId, state: HeldState) -> StateContent {
-        let delta = StateDelta::between(&state, &self.later);
-        self.later = state;
-        StateContent {
-            base: std::mem::replace(&mut self.base, StateBase::Evaluation(id)),
-            delta,
+    pub fn new(base: StateBase, length: u64, limits: &ResourceLimits) -> Self {
+        let limit = limits.max_state_chain_depth;
+        Self {
+            base,
+            limit,
+            room: limit - length.min(limit),
         }
     }
 
-    /// The state held at the last stated position.
+    /// The number of evaluations that the chain can still take.
+    #[must_use]
+    pub const fn room(&self) -> u64 {
+        self.room
+    }
+
+    /// The base of the evaluation `id`, which is the base of the next one.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal of the session where the chain has no room for
+    /// the evaluation.
+    pub fn link(&mut self, id: EvaluationId) -> Result<StateBase, ResourceLimit> {
+        self.room = self
+            .room
+            .checked_sub(1)
+            .ok_or_else(|| state_chain::refusal(self.limit, 1))?;
+        Ok(std::mem::replace(&mut self.base, StateBase::Evaluation(id)))
+    }
+}
+
+/// Stored states, each read in full and stated over the state stated before
+/// it, and the first over the base of the chain (§5.4). A format that chains
+/// back states them from the latest to the earliest. The chain holds one
+/// state in full: the last it stated.
+#[derive(Debug, Clone)]
+pub struct HeldChain {
+    bases: BaseChain,
+    held: HeldState,
+}
+
+impl HeldChain {
+    /// A chain whose first state takes its base from `bases`, the state that
+    /// `held` holds in full: nothing, `Current(p)` with the extent of the
+    /// current state at `p`, or an evaluation with its resolved state.
+    #[must_use]
+    pub const fn new(bases: BaseChain, held: HeldState) -> Self {
+        Self { bases, held }
+    }
+
+    /// The content of `state`, the next state of the chain, which the
+    /// evaluation `id` holds. `state` is the base of the next state.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal of [`BaseChain::link`].
+    pub fn push(
+        &mut self,
+        id: EvaluationId,
+        state: HeldState,
+    ) -> Result<StateContent, ResourceLimit> {
+        let base = self.bases.link(id)?;
+        let delta = StateDelta::between(&state, &self.held);
+        self.held = state;
+        Ok(StateContent { base, delta })
+    }
+
+    /// The last stated state.
     pub fn state(&self) -> &HeldState {
-        &self.later
+        &self.held
     }
 
     /// Advance through an unchanged kernel partition. Clear structured names
     /// of the supplied entities while retaining their native name data.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal of [`BaseChain::link`].
     pub fn push_shared(
         &mut self,
         id: EvaluationId,
         clear: impl IntoIterator<Item = EntityRef>,
-    ) -> StateContent {
+    ) -> Result<StateContent, ResourceLimit> {
+        let base = self.bases.link(id)?;
         let mut delta = StateDelta::default();
         for entity in clear {
-            if let Some(entry) = self.later.names.get_mut(&entity) {
+            if let Some(entry) = self.held.names.get_mut(&entity) {
                 if entry.name.take().is_some() {
                     delta.names.insert(entity, Some(entry.clone()));
                 }
             }
         }
-        StateContent {
-            base: std::mem::replace(&mut self.base, StateBase::Evaluation(id)),
-            delta,
-        }
+        Ok(StateContent { base, delta })
     }
 }
 
 /// A current state of a scope: a position and the bodies of `CadIr.geometry`
 /// that belong to the state there.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -291,133 +368,6 @@ pub struct CurrentState {
         deserialize_with = "deserialize_native_ref"
     )]
     pub native_ref: Option<Identity>,
-}
-
-/// Walks every chain of state bases of `evaluations` and refuses one deeper
-/// than
-/// [`max_state_chain_depth`](cadmpeg_core::decode::ResourceLimits::max_state_chain_depth)
-/// or one that is a cycle.
-///
-/// An evaluation with content has depth one more than the evaluation its
-/// `StateBase::Evaluation` base names, or one where its base is another arm or
-/// names no evaluation of `evaluations`. An evaluation without content has
-/// depth zero. Returns the depth of each evaluation by its id; of two
-/// evaluations with one id, the first keeps it.
-pub(crate) fn admit_state_chains(
-    evaluations: &[Evaluation],
-    cycles: Cycles,
-) -> Result<BTreeMap<&str, u64>, String> {
-    let mut index = BTreeMap::new();
-    for (at, evaluation) in evaluations.iter().enumerate() {
-        index.entry(evaluation.id.as_str()).or_insert(at);
-    }
-    let depths = chain_depths(
-        evaluations,
-        |evaluation| match &evaluation.content {
-            None => ChainLink::Unstored,
-            Some(StateContent {
-                base: StateBase::Evaluation(base),
-                ..
-            }) => index
-                .get(base.as_str())
-                .map_or(ChainLink::Below(0), |&base| ChainLink::Within(base)),
-            Some(_) => ChainLink::Below(0),
-        },
-        |evaluation| format!("evaluation {}", evaluation.id.as_str()),
-        cycles,
-    )?;
-    Ok(index.into_iter().map(|(id, at)| (id, depths[at])).collect())
-}
-
-/// What a state of one arena rests on in a chain of state bases.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum ChainLink {
-    /// The state holds no content, and has depth zero.
-    Unstored,
-    /// The state's base is the state of the arena at this index.
-    Within(usize),
-    /// The state's base lies outside the arena and has this depth.
-    Below(u64),
-}
-
-/// What a walk of state bases does at a state it has already passed through.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Cycles {
-    /// Refuses the chain.
-    Refuse,
-    /// Ends the chain there (§2.5, Resource ceilings); part 10 reports it.
-    End,
-}
-
-/// The depth of each of the `states` of one arena, whose bases `link`
-/// states, refusing a chain deeper than
-/// [`max_state_chain_depth`](cadmpeg_core::decode::ResourceLimits::max_state_chain_depth),
-/// and one that is a cycle where `cycles` refuses it.
-///
-/// A state with content has depth one more than its base. `name` names a
-/// state in the refusal of a cycle. The walk is iterative, and visits each
-/// state once.
-pub(crate) fn chain_depths<T>(
-    states: &[T],
-    link: impl Fn(&T) -> ChainLink,
-    name: impl Fn(&T) -> String,
-    cycles: Cycles,
-) -> Result<Vec<u64>, String> {
-    #[derive(Clone, Copy)]
-    enum Mark {
-        Unseen,
-        OnChain,
-        Depth(u64),
-    }
-
-    let mut marks = vec![Mark::Unseen; states.len()];
-    let mut chain = Vec::new();
-    for start in 0..states.len() {
-        let mut at = start;
-        let tail = loop {
-            match marks[at] {
-                Mark::Depth(depth) => break depth,
-                Mark::OnChain if cycles == Cycles::End => break 0,
-                Mark::OnChain => {
-                    return Err(format!(
-                        "{} is its own ancestor through its state bases",
-                        name(&states[at])
-                    ));
-                }
-                Mark::Unseen => {}
-            }
-            let base = match link(&states[at]) {
-                ChainLink::Unstored => {
-                    marks[at] = Mark::Depth(0);
-                    break 0;
-                }
-                ChainLink::Within(base) => Ok(base),
-                ChainLink::Below(depth) => Err(depth),
-            };
-            marks[at] = Mark::OnChain;
-            chain.push(at);
-            read::within_state_chain(u64_from_index(chain.len()))?;
-            match base {
-                Ok(base) => at = base,
-                Err(depth) => break depth,
-            }
-        };
-        let mut depth = tail;
-        for at in chain.drain(..).rev() {
-            depth = depth
-                .checked_add(1)
-                .ok_or("the depth of a chain of state bases overflows")?;
-            marks[at] = Mark::Depth(depth);
-        }
-        read::within_state_chain(depth)?;
-    }
-    Ok(marks
-        .into_iter()
-        .map(|mark| match mark {
-            Mark::Depth(depth) => depth,
-            Mark::Unseen | Mark::OnChain => 0,
-        })
-        .collect())
 }
 
 #[cfg(test)]

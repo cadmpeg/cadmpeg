@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 use serde::{Deserialize, Serialize};
 
 use crate::families::consolidated::a5_chart::{
@@ -198,7 +198,6 @@ pub(super) fn derive(
     Ok(result)
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_reverse_interval,
     FiniteVector<2>,

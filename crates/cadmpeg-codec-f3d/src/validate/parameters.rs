@@ -5,9 +5,6 @@ use super::{design_stream, push_constant_finding, Ctx};
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::HashSet;
 
-/// Validate parameter owner frames and their indexed parameter links. The
-/// companion links resolve into design-intent records, so a document without
-/// them has nothing to check.
 pub(super) fn validate_parameter_owners(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     if !ctx.holds_design_intent() {
         return;
@@ -33,8 +30,6 @@ pub(super) fn validate_parameter_owners(ctx: &Ctx<'_, '_>, findings: &mut Vec<Fi
             || parameter.is_some_and(|parameter| {
                 owner.evaluated_value_offset() == parameter.evaluated_value_offset()
             });
-        // A text parameter's owner stores the parameter's text and takes its
-        // evaluated scalar, and only a text parameter has such an owner.
         let text_link = parameter.is_some_and(|parameter| {
             parameter.text_value() == owner.text_value()
                 && (owner.text_value().is_none()
@@ -54,7 +49,8 @@ pub(super) fn validate_parameter_owners(ctx: &Ctx<'_, '_>, findings: &mut Vec<Fi
             && matches!(owner.frame_length(), 103 | 104)
             && owner.local_ordinal() <= 1
             && ctx.scopes_by_index.get(&scope_key).is_some_and(|scope| {
-                scope.kind() == crate::records::feature::scope::DesignFeatureKind::Thread
+                scope.kind()
+                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Thread
                     && scope.names_owner(owner)
             });
         let linked = text_link
@@ -81,7 +77,6 @@ pub(super) fn validate_parameter_owners(ctx: &Ctx<'_, '_>, findings: &mut Vec<Fi
     }
 }
 
-/// Validate parameter companion prefixes and owned recipe runs.
 pub(super) fn validate_parameter_companions(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let records_by_index = &ctx.records_by_index;
@@ -109,8 +104,6 @@ pub(super) fn validate_parameter_companions(ctx: &Ctx<'_, '_>, findings: &mut Ve
         let unique_index = companion_indices.insert((native_stream, companion.record_index()));
         let unique_owner = companion_owners.insert((native_stream, companion.owner_record_index()));
         let owner = owners_by_index.get(&(native_stream, companion.owner_record_index()));
-        // The timestamp follows a plain (offset 42) or typed (offset 82)
-        // owner reference.
         let valid = [42, 82].into_iter().any(|relative| {
             companion
                 .byte_offset()
@@ -126,7 +119,7 @@ pub(super) fn validate_parameter_companions(ctx: &Ctx<'_, '_>, findings: &mut Ve
             && payload
                 .map_or(
                     &[][..],
-                    crate::records::parameters::DesignCompanionPayload::owned_recipe_ids,
+                    cadmpeg_f3d_native::records::parameters::DesignCompanionPayload::owned_recipe_ids,
                 )
                 .iter()
                 .map(String::as_str)
@@ -147,7 +140,6 @@ pub(super) fn validate_parameter_companions(ctx: &Ctx<'_, '_>, findings: &mut Ve
     }
 }
 
-/// Validate parameter record identity uniqueness.
 pub(super) fn validate_parameters(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let mut parameter_indices = HashSet::new();

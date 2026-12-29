@@ -4,8 +4,6 @@
 use super::*;
 use cadmpeg_core::serde_erase::json;
 
-/// Plans a CADIR write of `ir`, which must not refuse, and returns the
-/// messages of its losses of `code` and the document its bytes read back as.
 fn written_with_losses(ir: &CadIr, code: &str) -> (Vec<String>, CadIr) {
     let plan = CadirEncoder
         .plan(EncodeInput::new(ir, None))
@@ -117,7 +115,7 @@ fn the_cadir_writer_keeps_a_stored_state_whose_delta_holds_an_unowned_constructi
 
     const ORPHAN: &str = "test:writer:curve-construction#orphan";
     const SHARED: &str = "test:writer:curve-construction#shared";
-    let mut ir = crate::validate::design::fixture::document();
+    let mut ir = crate::test_support::design::document();
     let mut curves = ir.geometry.curves[..2].to_vec();
     let mut solved = Vec::new();
     for curve in &mut curves {
@@ -221,7 +219,7 @@ fn the_cadir_writer_copies_the_base_owner_of_a_delta_construction() {
     use crate::ids::ProceduralCurveId;
 
     const REPLACED: &str = "test:writer:curve-construction#replaced";
-    let mut ir = crate::validate::design::fixture::document();
+    let mut ir = crate::test_support::design::document();
     let carrier = &mut ir.geometry.curves[0];
     let CurveGeometry::Solved(line) = carrier.geometry.clone() else {
         panic!("the fixture's curves are solved");
@@ -274,10 +272,6 @@ fn the_cadir_writer_copies_the_base_owner_of_a_delta_construction() {
     assert_eq!(read.geometry.procedural_curves, [base]);
 }
 
-/// A construction the document does not hold has no row to keep: the wire
-/// writes each carrier that names it from its cache, so two such carriers
-/// charge no loss. The construction that no carrier names is dropped and
-/// named alone.
 #[test]
 fn the_cadir_writer_charges_nothing_for_carriers_of_a_construction_it_does_not_hold() {
     use crate::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -358,8 +352,6 @@ fn the_cadir_writer_drops_a_record_whose_expression_does_not_print() {
     assert_eq!(kept, ["test:design:parameter#kept"]);
 }
 
-/// Sets each document-level field of `ir` to a value other than its default:
-/// `fragment`, source metadata, tolerances and up axis.
 fn state_document_fields(ir: &mut CadIr) {
     ir.fragment = true;
     ir.up_axis = Some(crate::up_axis::UpAxis::Y);
@@ -420,7 +412,7 @@ fn the_cadir_writer_writes_the_empty_document_where_the_scope_excludes_every_rec
     value["scope"] = cadmpeg_core::json!({"model": true, "design": false, "process": false});
     let (read, _, _) = CadIr::read(
         value.to_string().as_bytes(),
-        &crate::document::read::ReadOptions::default(),
+        &crate::read::ReadOptions::default(),
     )
     .expect("the read keeps the scope as written")
     .without_sidecar();
@@ -432,9 +424,6 @@ fn the_cadir_writer_writes_the_empty_document_where_the_scope_excludes_every_rec
     assert_document_fields_without_records(&read, &written);
 }
 
-/// A native record that names a record the scope excludes leaves the file
-/// with it, and the write declares it dropped, so the report names it as an
-/// omitted native record (Rule W3).
 #[test]
 fn the_cadir_writer_names_a_native_record_dropped_with_an_excluded_record() {
     const NEEDS: &str = "test:native:needs#1";
@@ -458,7 +447,7 @@ fn the_cadir_writer_names_a_native_record_dropped_with_an_excluded_record() {
     value["scope"] = cadmpeg_core::json!({"model": true, "design": false, "process": false});
     let (read, _, _) = CadIr::read(
         value.to_string().as_bytes(),
-        &crate::document::read::ReadOptions::default(),
+        &crate::read::ReadOptions::default(),
     )
     .expect("the read keeps the scope as written")
     .without_sidecar();
@@ -485,7 +474,7 @@ fn the_cadir_writer_names_a_native_record_dropped_with_an_excluded_record() {
 #[test]
 fn the_cadir_writer_drops_the_annotations_of_the_records_it_leaves_out() {
     use crate::annotations::{AnnotationKey, StreamHandle};
-    let mut ir = crate::validate::design::fixture::document();
+    let mut ir = crate::test_support::design::document();
     let face = ir.geometry.faces[0].id.clone();
     let copy = ir.geometry.faces[0].clone();
     let evaluation = ir.design.evaluations[0].id.clone();
@@ -538,7 +527,7 @@ fn a_cadir_rewrite_names_records_lost_in_the_read_and_omits_its_stubs() {
     point.insert("future_position".into(), cadmpeg_core::json!([0, 0, 0]));
     let read = CadIr::read(
         wire.to_string().as_bytes(),
-        &crate::document::read::ReadOptions::default(),
+        &crate::read::ReadOptions::default(),
     )
     .unwrap();
     let (mut ir, report, fidelity) = read.without_sidecar();
@@ -582,7 +571,7 @@ fn a_cadir_rewrite_drops_stubs_from_repeated_records() {
     points.insert(1, duplicate);
     let (ir, _, fidelity) = CadIr::read(
         wire.to_string().as_bytes(),
-        &crate::document::read::ReadOptions::default(),
+        &crate::read::ReadOptions::default(),
     )
     .unwrap()
     .without_sidecar();
@@ -609,7 +598,7 @@ fn a_cadir_rewrite_names_a_given_up_record_without_an_id_by_its_path() {
     point.insert("future_member".into(), cadmpeg_core::json!(true));
     let (ir, _, fidelity) = CadIr::read(
         wire.to_string().as_bytes(),
-        &crate::document::read::ReadOptions::default(),
+        &crate::read::ReadOptions::default(),
     )
     .unwrap()
     .without_sidecar();
@@ -642,7 +631,6 @@ fn borrowed_annotations_skips_clone_only_when_ir_is_unchanged() {
     assert!(unchanged_plan.annotations_unchanged());
     assert!(unchanged_plan.annotations().is_none());
 
-    // Put points out of id order so canonical_form clones and rewrites the document.
     ir.geometry.points.swap(0, 1);
     let changed_plan = CadirEncoder
         .plan(EncodeInput::new(&ir, Some(&fidelity)).with_borrowed_annotations())

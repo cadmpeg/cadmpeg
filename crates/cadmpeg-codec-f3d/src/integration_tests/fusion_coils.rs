@@ -18,7 +18,7 @@ fn coil(bytes: &[u8]) -> Value {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     operation(
         feature(&wire(result.ir()), "CoilPrimitive1"),
@@ -27,7 +27,6 @@ fn coil(bytes: &[u8]) -> Value {
     .clone()
 }
 
-/// The origin, start direction, and axis of the coil frame, and its hand.
 fn assert_frame(coil: &Value, origin: [f64; 3], start: [f64; 3], hand: &str) {
     let frame = &coil["helix"]["placement"]["resolved"];
     for (name, expected) in [

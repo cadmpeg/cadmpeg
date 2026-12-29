@@ -4,9 +4,8 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::eval::{admission::EvaluationAdmission, model_surface_point_by_id};
-use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
+use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SurfaceGeometry,
@@ -16,12 +15,13 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::{
-    BodyKind, Coedge, Edge, EdgeCarrier, IncreasingParameterInterval, LoopBoundary, LoopRing,
-    PcurveUse, Point, Sense, Vertex,
+    BodyKind, Coedge, Edge, EdgeCarrier, LoopBoundary, LoopRing, PcurveUse, Point, Sense, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::StepLossCode;
@@ -29,27 +29,16 @@ use crate::test_support::cylinder_on_spline::attach_cylinder_on_spline_edge;
 use crate::test_support::exchange::decode_source;
 use crate::test_support::exchange::written_with_losses;
 use crate::{StepCodec, StepSchema};
-use cadmpeg_ir::codec::write::approximation::Approximator;
+use cadmpeg_ir::eval::approximation::Approximator;
 
 const BOTTOM_RADIUS: f64 = 10.0;
 const TOP_RADIUS: f64 = 5.0;
 const HEIGHT: f64 = 10.0;
 
 fn circle(z: f64, radius: f64) -> SolvedCurveGeometry {
-    SolvedCurveGeometry::Circle(
-        CircleCurve::try_new(
-            Point3::new(0.0, 0.0, z),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-        )
-        .unwrap(),
-    )
+    cadmpeg_test_support::model::xy_circle_at(Point3::new(0.0, 0.0, z), radius)
 }
 
-/// A ruled face between two circles: both rims, and the line seam that both
-/// sides of the face share. `top_v` is the `v` of the top-rim trim pcurve;
-/// any value but one puts that trim off its edge.
 fn ruled(top_v: f64) -> CadIr {
     let mut ir = super::reports::edgeless_doc();
     ir.geometry.bodies[0].kind = BodyKind::Sheet;
@@ -68,11 +57,9 @@ fn ruled(top_v: f64) -> CadIr {
             FinitePoint3::new(position).unwrap(),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: vertices[i].clone(),
-            point,
-            tolerance: None,
-        });
+        ir.geometry
+            .vertices
+            .push(Vertex::new(vertices[i].clone(), point));
     }
     let seam_length = bottom.distance(top);
     let curves: [CurveId; 3] = std::array::from_fn(|i| CurveId::mint(id("curve", i)).unwrap());
@@ -86,12 +73,10 @@ fn ruled(top_v: f64) -> CadIr {
     ];
     for (i, geometry) in geometries.into_iter().enumerate() {
         ir.geometry.curves.push(Curve {
-            id: curves[i].clone(),
-            geometry: CurveGeometry::Solved(geometry),
             parameter_range: (i < 2)
                 .then(|| IncreasingParameterInterval::new([0.0, TAU]))
                 .flatten(),
-            source_object: None,
+            ..Curve::new(curves[i].clone(), CurveGeometry::Solved(geometry))
         });
     }
     let edges: [EdgeId; 3] = std::array::from_fn(|i| EdgeId::mint(id("edge", i)).unwrap());
@@ -104,13 +89,14 @@ fn ruled(top_v: f64) -> CadIr {
     .enumerate()
     {
         ir.geometry.edges.push(Edge {
-            id: edges[i].clone(),
-            carrier: EdgeCarrier::new(Some(curves[i].clone()), Some(range)).unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 vertices[start].clone(),
                 vertices[end].clone(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                edges[i].clone(),
+                EdgeCarrier::new(Some(curves[i].clone()), Some(range)).unwrap(),
+            )
         });
     }
     let loop_id = ir.geometry.loops[0].id.clone();
@@ -153,17 +139,18 @@ fn ruled(top_v: f64) -> CadIr {
             _ => i,
         };
         ir.geometry.coedges.push(Coedge {
-            id: coedges[i].clone(),
-            owner_loop: loop_id.clone(),
-            edge: edges[edge].clone(),
-            radial_next: coedges[radial_next].clone(),
-            sense,
             pcurves: vec![PcurveUse {
-                pcurve,
                 isoparametric: Some(true),
                 parameter_range: Some(DirectedParameterRange::new(range).unwrap()),
+                ..PcurveUse::new(pcurve)
             }],
-            use_curve: None,
+            ..Coedge::new(
+                coedges[i].clone(),
+                loop_id.clone(),
+                edges[edge].clone(),
+                coedges[radial_next].clone(),
+                sense,
+            )
         });
     }
     ir.geometry.loops[0].boundary =
@@ -256,7 +243,6 @@ fn a_surface_fitted_ahead_is_the_surface_fitted_when_asked() {
         let surface = ir.geometry.surfaces[0].id.as_str();
         let mut asked = Approximator::new(&ir, crate::test_support::write_context());
         let mut ahead = Approximator::new(&ir, crate::test_support::write_context());
-        // Two items, so that the fits run on forks; the second names no surface.
         ahead.fit_ahead(&[surface, "no-surface"]);
         let fitted = asked.surface(surface);
         assert_eq!(fitted.is_some(), fits);
@@ -290,9 +276,6 @@ fn surface_with_a_trim_off_its_edge_keeps_the_omission_report() {
     }));
 }
 
-/// A cube whose first edge lies on the intersection of a unit cylinder about the Z axis and the
-/// bicubic spline surface `z = 0.3 x y`. The curve's coarse degree-one chart samples the
-/// intersection. The linear tolerance is `1e-5`.
 fn cylinder_on_spline_edge() -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     attach_cylinder_on_spline_edge(&mut ir, "fit");
@@ -304,7 +287,6 @@ fn a_cylinder_spline_intersection_edge_is_written_within_the_document_tolerance(
     let ir = cylinder_on_spline_edge();
     let (text, losses) = written_with_losses(&ir, StepSchema::Ap214);
     assert!(text.contains("B_SPLINE_CURVE_WITH_KNOTS"));
-    // Every fit reaches the strict limit, so no curve is reported as sampled at a looser one.
     assert!(!losses
         .iter()
         .any(|loss| loss.message.contains("lie on free-form surfaces")));
@@ -318,7 +300,7 @@ fn a_cylinder_spline_intersection_edge_is_written_within_the_document_tolerance(
         if spline.degree() != 3 {
             continue;
         }
-        let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(spline)
+        let domain = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(spline)
             .map(IncreasingParameterInterval::endpoints)
             .unwrap();
         for i in 0..=2000 {
@@ -388,8 +370,6 @@ fn an_encode_refuses_under_the_callers_depth_limit() {
     assert_eq!(limit.limit, 1);
 }
 
-/// The support surfaces of a written intersection curve construct it only;
-/// the solved curve stands in their place.
 #[test]
 fn intersection_support_surfaces_are_construction_only_carriers() {
     let ir = cylinder_on_spline_edge();

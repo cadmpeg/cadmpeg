@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Redundant native configuration identities across Features and Keywords.
 
+use crate::sole::sole;
+use cadmpeg_core::decode::{insert_unique, insert_unique_with, unique_btree_index};
 use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_core::text::decimal_number;
 
 use super::ManifestConfigurationIndex;
 
@@ -41,8 +45,7 @@ struct Model {
 }
 
 fn decimal(value: Option<&str>) -> Option<usize> {
-    let value = value.filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))?;
-    value.parse().ok()
+    value.and_then(decimal_number)
 }
 
 impl ConfigurationBindings {
@@ -85,6 +88,28 @@ impl ConfigurationBindings {
         self.documents.iter().any(|d| !d.configurations.is_empty())
     }
 
+    /// The names of the configurations beside the one with `index`. A document
+    /// that names one configuration names no other one.
+    pub(super) fn names_beside(&self, index: usize) -> super::OtherConfigurations<'_> {
+        let mut others = super::OtherConfigurations::default();
+        if self.resolved.len() < 2 {
+            return others;
+        }
+        // When no name has `index`, one of those without an index can have it.
+        let known = self
+            .resolved
+            .values()
+            .any(|resolved| *resolved == Some(index));
+        for (name, resolved) in &self.resolved {
+            match resolved {
+                Some(own) if *own == index => {}
+                None if !known => others.unresolved.push(name),
+                _ => others.beside.push(name),
+            }
+        }
+        others
+    }
+
     fn rows(&self) -> impl Iterator<Item = (&Manifest, &Configuration)> {
         self.documents.iter().flat_map(|document| {
             document
@@ -95,37 +120,32 @@ impl ConfigurationBindings {
     }
 
     pub(super) fn finish(&mut self) {
-        let mut keywords = BTreeMap::<&str, Vec<&Keyword>>::new();
-        let mut explicit_counts = BTreeMap::<usize, usize>::new();
+        let mut keywords = BTreeMap::new();
         let mut explicit_names = BTreeMap::new();
         for keyword in &self.keywords {
             if let Some(index) = decimal(keyword.source_index.as_deref()) {
-                *explicit_counts.entry(index).or_default() += 1;
-                explicit_names.insert(index, keyword.name.as_deref());
+                insert_unique(&mut explicit_names, index, keyword.name.as_deref());
             }
             if let Some(name) = keyword.name.as_deref() {
-                keywords.entry(name).or_default().push(keyword);
+                insert_unique(&mut keywords, name, keyword);
             }
         }
-        let mut rows = BTreeMap::<&str, Vec<(usize, &Configuration)>>::new();
-        let mut counts = BTreeMap::<usize, usize>::new();
+        let mut rows = BTreeMap::new();
         let mut row_names = BTreeMap::new();
         let mut models = Vec::new();
         for (document_index, document) in self.documents.iter().enumerate() {
-            let mut by_id = BTreeMap::<&str, Vec<&Model>>::new();
-            for model in &document.models {
-                if let Some(id) = model.id.as_deref() {
-                    by_id.entry(id).or_default().push(model);
-                }
-            }
-            models.push(by_id);
+            models.push(unique_btree_index(
+                document
+                    .models
+                    .iter()
+                    .filter_map(|model| Some((model.id.as_deref()?, model))),
+            ));
             for row in &document.configurations {
                 if let Some(name) = row.name.as_deref() {
-                    rows.entry(name).or_default().push((document_index, row));
+                    insert_unique(&mut rows, name, (document_index, row));
                 }
                 if let Some(index) = decimal(row.index.as_deref()) {
-                    *counts.entry(index).or_default() += 1;
-                    row_names.insert(index, row.name.as_deref());
+                    insert_unique(&mut row_names, index, row.name.as_deref());
                 }
             }
         }
@@ -133,31 +153,25 @@ impl ConfigurationBindings {
         let names: BTreeSet<_> = keywords.keys().chain(rows.keys()).copied().collect();
         for name in names {
             let index = (|| {
-                let keyword = match keywords.get(name).map(Vec::as_slice) {
+                let keyword = match keywords.get(name) {
                     None => None,
-                    Some([keyword]) => Some(*keyword),
-                    Some(_) => return None,
+                    Some(keyword) => Some((*keyword)?),
                 };
                 if name.is_empty() {
                     return None;
                 }
                 let manifest_index = (|| {
-                    let [(document, row)] = rows.get(name)?.as_slice() else {
-                        return None;
-                    };
+                    let (document, row) = (*rows.get(name)?)?;
                     let index = decimal(row.index.as_deref())?;
-                    if counts.get(&index) != Some(&1)
-                        || explicit_counts.get(&index).is_some_and(|count| *count > 1)
+                    if !matches!(row_names.get(&index), Some(Some(_)))
                         || explicit_names
                             .get(&index)
-                            .is_some_and(|other| *other != Some(name))
+                            .is_some_and(|held| *held != Some(Some(name)))
                     {
                         return None;
                     }
                     let reference = row.model.as_deref().filter(|s| !s.is_empty())?;
-                    let [model] = models[*document].get(reference)?.as_slice() else {
-                        return None;
-                    };
+                    let model = (*models[document].get(reference)?)?;
                     if model.name.as_deref() != Some(name)
                         || model.index.as_deref() != row.index.as_deref()
                     {
@@ -170,12 +184,13 @@ impl ConfigurationBindings {
                     return manifest_index;
                 };
                 let index = decimal(Some(raw_index))?;
-                if explicit_counts.get(&index) != Some(&1)
-                    || counts.get(&index).is_some_and(|count| *count > 1)
-                    || rows.get(name).is_some_and(|rows| rows.len() > 1)
+                if !matches!(explicit_names.get(&index), Some(Some(_)))
+                    || row_names.get(&index) == Some(&None)
+                    || matches!(rows.get(name), Some(None))
                     || row_names
                         .get(&index)
                         .copied()
+                        .flatten()
                         .flatten()
                         .is_some_and(|other| other != name)
                     || manifest_index.is_some_and(|manifest| manifest != index)
@@ -189,10 +204,7 @@ impl ConfigurationBindings {
         let mut names_by_index = BTreeMap::new();
         for (name, index) in &resolved {
             if let Some(index) = index {
-                names_by_index
-                    .entry(*index)
-                    .and_modify(|value| *value = None)
-                    .or_insert_with(|| Some(name.clone()));
+                insert_unique_with(&mut names_by_index, *index, || Some(name.clone()));
             }
         }
         self.resolved = resolved;
@@ -217,15 +229,12 @@ impl ConfigurationBindings {
         if !self.has_manifest_rows() {
             return super::ManifestActiveConfiguration::Absent;
         }
-        let mut rows = self
-            .rows()
-            .filter(|(_, r)| r.most_recent.as_deref() == Some("YES"));
-        let Some((document, row)) = rows.next() else {
+        let Some((document, row)) = sole(
+            self.rows()
+                .filter(|(_, r)| r.most_recent.as_deref() == Some("YES")),
+        ) else {
             return super::ManifestActiveConfiguration::Ambiguous;
         };
-        if rows.next().is_some() {
-            return super::ManifestActiveConfiguration::Ambiguous;
-        }
         let Some(index) = decimal(row.index.as_deref()) else {
             return super::ManifestActiveConfiguration::Ambiguous;
         };
@@ -247,15 +256,14 @@ impl ConfigurationBindings {
             if reference.is_empty() {
                 return super::ManifestActiveConfiguration::Ambiguous;
             }
-            let mut models = document
+            let models = document
                 .models
                 .iter()
                 .filter(|model| model.id.as_deref() == Some(reference));
-            let Some(model) = models.next() else {
+            let Some(model) = sole(models) else {
                 return super::ManifestActiveConfiguration::Ambiguous;
             };
-            if models.next().is_some()
-                || model.name.as_deref().is_some_and(|value| value != name)
+            if model.name.as_deref().is_some_and(|value| value != name)
                 || model
                     .index
                     .as_deref()

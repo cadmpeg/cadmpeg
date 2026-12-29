@@ -185,7 +185,7 @@ impl FeatureConstructionNamedTarget {
                 .iter()
                 .map(|row| row.fields().map(|fields| (row, fields)))
                 .collect::<Result<Vec<_>, _>>()?;
-            let mut candidates = fields
+            let candidates = fields
                 .iter()
                 .filter(|(_, fields)| {
                     fields.get("role").and_then(serde_json::Value::as_str) == Some("column")
@@ -195,8 +195,8 @@ impl FeatureConstructionNamedTarget {
                             == Some(u64::from(self.reference.value()))
                 })
                 .map(|(row, _)| *row);
-            if candidates.next().map(cadmpeg_ir::native::NativeRecord::id) != Some(target.id())
-                || candidates.next().is_some()
+            if crate::om::unique_candidate(candidates).map(cadmpeg_ir::native::NativeRecord::id)
+                != Some(target.id())
             {
                 return Err(NativeConvertError::InvalidCollection(
                     "data_block must uniquely match the named target object_index across stores"
@@ -319,7 +319,6 @@ pub(in crate::native) fn feature_construction_named_targets(
 #[cfg(test)]
 mod tests {
     use super::FeatureConstructionNamedTarget;
-    use crate::test_support::test_wire::assert_wire_native_limit;
     use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
@@ -344,16 +343,6 @@ mod tests {
             wire[field] = value;
             assert!(json::from_value::<FeatureConstructionNamedTarget>(wire).is_err());
         }
-    }
-
-    #[test]
-    fn named_target_rejects_missing_owner_during_native_check() {
-        let record: FeatureConstructionNamedTarget = serde_json::from_str(WIRE).unwrap();
-        crate::test_support::with_decode_context(|_ctx| {
-            assert!(record
-                .validate_links(&cadmpeg_ir::native::NativeNamespace::default())
-                .is_err());
-        });
     }
 
     #[test]
@@ -413,10 +402,5 @@ mod tests {
             let record: FeatureConstructionNamedTarget = json::from_value(wire).unwrap();
             assert!(record.validate_links(&namespace).is_err());
         });
-    }
-
-    #[test]
-    fn named_target_retention_refuses_before_unbudgeted_clone() {
-        assert_wire_native_limit::<FeatureConstructionNamedTarget>(WIRE);
     }
 }

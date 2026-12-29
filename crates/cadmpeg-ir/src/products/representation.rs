@@ -8,15 +8,16 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::ExternalDocument;
 use crate::design::ids::FeatureId;
 use crate::design::selection::OccurrencePath;
 use crate::ids::{BodyId, OccurrenceId};
+use crate::provenance::ExternalDocument;
 
 /// A named content of a definition. Its name is unique in the definition.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Representation {
     /// The representation's name, by which an occurrence names it.
     pub name: NonBlankString,
@@ -34,6 +35,7 @@ pub struct Representation {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum RepresentationContent {
     /// The listed records of the definition, and nothing else of it.
     Listed(ListedContent),
@@ -44,9 +46,10 @@ pub enum RepresentationContent {
 }
 
 /// The records of a definition that a representation shows.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ListedContent {
     /// Bodies the definition owns, in the current geometry or in a stored
     /// state.
@@ -58,27 +61,11 @@ pub struct ListedContent {
     pub occurrences: Vec<OccurrenceId>,
 }
 
-/// The content of its prototype that an occurrence shows.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
-pub enum RepresentationRef {
-    /// The prototype's full content.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    Full,
-    /// The prototype's representation of this name.
-    Named(NonBlankString),
-}
-
 /// A rule over the instances inside a definition.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct MemberRule {
     /// The action applied to an instance no member names; `None` does not
     /// state it. Not `Substitute` or `ReplaceBy`.
@@ -96,6 +83,7 @@ pub struct MemberRule {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct RepresentationMember {
     /// The instance, by its path from the definition.
     pub path: OccurrencePath,
@@ -112,6 +100,7 @@ pub struct RepresentationMember {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum MemberAction {
     /// The representation includes the instance as its own state states it.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -134,6 +123,7 @@ pub enum MemberAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum RepresentationDetail {
     /// Its complete geometry.
     Geometry,

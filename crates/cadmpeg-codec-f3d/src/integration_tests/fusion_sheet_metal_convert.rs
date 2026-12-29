@@ -6,11 +6,11 @@ use cadmpeg_ir::report::Severity;
 use crate::test_support::design_facts::{feature, operation, picks, rows, scalar, wire};
 
 #[test]
-fn a_converted_plate_passes_the_check_and_states_its_rule_and_fixed_face() {
+fn a_converted_plate_passes_the_check_and_states_its_rule_body_and_fixed_face() {
     let result = super::corpus_decode(include_bytes!(
         "../../../../corpus/f3d/convert_to_sheet_metal.f3d"
     ));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let findings = crate::test_support::with_decode_context(|ctx| {
         crate::validate::validate_native(ctx, result.ir()).expect("validate the native namespace")
@@ -28,7 +28,13 @@ fn a_converted_plate_passes_the_check_and_states_its_rule_and_fixed_face() {
     let second = picks(&sheet["source_settings"]["f3d:convert_second_face"]["value"]);
     assert_eq!((fixed.len(), second.len()), (1, 1), "{sheet}");
     assert_ne!(fixed[0], second[0]);
-    // The conversion keeps the top face of the plate in place.
+    let body = &convert["body"];
+    assert_eq!(body["at"], convert["fixed"]["at"], "{sheet}");
+    let [term] = rows(&body["picks"]["value"]["terms"]) else {
+        panic!("one term in {body}")
+    };
+    assert_eq!(term["rule"]["value"]["kind"], "body", "{body}");
+    assert_eq!(rows(&term["seeds"]), fixed, "{sheet}");
     let plane = &fixed[0]["witness"]["surface"];
     assert_eq!(plane["kind"], "plane", "{sheet}");
     let height = plane["origin"]["z"].as_f64().expect("origin z");
@@ -48,4 +54,6 @@ fn a_converted_plate_passes_the_check_and_states_its_rule_and_fixed_face() {
     };
     assert!(charged("feature.convert-rule-assumed"));
     assert!(!charged("feature.convert-face-order-assumed"));
+    let mut losses = result.report().losses.iter();
+    assert!(!losses.any(|loss| loss.message.contains("the converted body")));
 }

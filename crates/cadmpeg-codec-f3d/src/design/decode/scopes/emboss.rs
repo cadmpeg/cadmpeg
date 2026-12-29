@@ -4,11 +4,13 @@
 use crate::layout::{
     emboss_counted_suffix as suffix, emboss_native_pair as pair, emboss_two_control_head as head,
 };
-use crate::records::feature::emboss::{DesignEmbossConstruction, DesignEmbossControlWords};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::Located;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::emboss::{
+    DesignEmbossConstruction, DesignEmbossControlWords,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::Located;
 
 struct ParsedEmboss<'a> {
     construction: DesignEmbossConstruction,
@@ -142,13 +144,6 @@ fn reference(view: &mut View<'_>) -> Option<Located<u32>> {
     if view.u8()? != 1 {
         return None;
     }
-    let offset = u64_from_index(view.position());
-    let value = u32::try_from(view.u64_le()?).ok()?;
-    if value == 0 || view.take(2)? != [0; 2] {
-        return None;
-    }
-    Some(Located { value, offset })
+    let target = Located::read(view, |view| u32::try_from(view.u64_le()?).ok())?;
+    (target.value != 0 && view.take(2)? == [0; 2]).then_some(target)
 }
-
-#[cfg(test)]
-mod tests;

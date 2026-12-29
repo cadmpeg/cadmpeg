@@ -6,7 +6,7 @@
 //! walk the graph. It finds each mate by the shape of its head and reads the
 //! fields at fixed distances from the end of the mate name.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -14,7 +14,8 @@ use cadmpeg_ir::ids::{IdentityKey, OccurrenceId};
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::Serialize;
 
-use crate::framed_string::read_framed_string;
+use crate::declaration::declarations;
+use crate::framed_string::{string_at, text_range, MARKER as STRING_MARKER};
 use crate::layout::mate_angle_tail as angle_tail;
 use crate::layout::mate_concentric_tail as concentric_tail;
 use crate::layout::mate_distance_tail as distance_tail;
@@ -23,31 +24,19 @@ use crate::layout::mate_list_header as list_header;
 use crate::layout::mate_name_tail as name_tail;
 use crate::layout::mate_operand_head as operand_head;
 use crate::layout::mate_parameter_value as parameter_value;
-
-use super::METRES_TO_MILLIMETRES;
+use crate::sole::sole;
+use crate::stored::NATIVE_TO_IR;
+use crate::word::{is_class_token, CLASS_TAG_BIT};
 
 pub(super) mod sides;
 
-/// The native arena that holds the mate records.
 pub(super) const ARENA: &str = "assembly_mates";
 
-/// Class-name prefix of a mate record.
-const CLASS_PREFIX: &[u8] = b"moMate";
-/// The longest class name the reader admits.
-// resource-cap: MAX_CLASS_NAME = 1
-const MAX_CLASS_NAME: usize = 64;
-/// Opening of a new-class tag.
+const CLASS_PREFIX: &str = "moMate";
 const NEW_CLASS: [u8; 2] = [0xff, 0xff];
-/// Marker of a framed string.
-const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
-/// The bit that marks a class reference tag.
-const CLASS_REFERENCE: u16 = 0x8000;
-/// The mate classes whose value is the record's `D1` parameter.
 const DISTANCE_CLASS: &str = "moMateDistanceDim_c";
 const ANGLE_CLASS: &str = "moMatePlanarAngleDim_c";
-/// The mate class whose record ends with the rotation lock.
 const CONCENTRIC_CLASS: &str = "moMateConcentric";
-/// A framed string that holds `D1`.
 const VALUE_PARAMETER_NAME: [u8; 8] = [0xff, 0xfe, 0xff, 0x02, b'D', 0, b'1', 0];
 
 /// The relative sense a mate states for its references.
@@ -113,46 +102,33 @@ pub(super) struct MateRecord {
     pub(super) sides: Vec<sides::MateSide>,
 }
 
-/// The mates read from the mate lists of a document.
 #[derive(Debug, Default)]
 pub(super) struct Mates {
     pub(super) records: Vec<MateRecord>,
-    /// Each fact the reader did not read, in section order.
     pub(super) unread: Vec<String>,
-    /// The mates whose dimension flip is read, in section order.
     pub(super) flips_assumed: Vec<String>,
 }
 
-/// The occurrence of each instance name that the assembly of the document
-/// places, or `None` where two instances share the name.
 pub(super) type InstanceNames = BTreeMap<String, Option<OccurrenceId>>;
 
-/// The head of one mate record in a list.
 struct Head {
-    /// The offset of the record's class tag.
     start: usize,
-    /// The offset after the mate name.
     name_end: usize,
     name: String,
     source_id: u32,
     class: ClassTag,
 }
 
-/// How a record states its class.
 enum ClassTag {
-    /// The class is declared here, with this name.
     Declared(String),
-    /// A reference to a class declared earlier, by its map index.
     Reference(u16),
 }
 
-/// The operand-list head of a record.
 struct Operands {
     alignment: u16,
     count: u32,
 }
 
-/// Read the mates of the list of configuration `configuration` into `mates`.
 pub(super) fn read_list(
     ctx: &DecodeContext<'_>,
     configuration: u32,
@@ -190,22 +166,16 @@ pub(super) fn read_list(
             heads.len()
         ));
     }
-    // The first record declares the first class of the list, which takes the
-    // map index that the header states. A later declaration takes an index the
-    // reader does not count, so a reference resolves only to the first class,
-    // or to the one other mate class declared before it.
     let first_reference = heads
         .first()
         .filter(|head| head.start == header_len)
         .and_then(|head| match &head.class {
             ClassTag::Declared(name) => base
                 .and_then(|base| u16::try_from(base).ok())
-                .filter(|base| *base < CLASS_REFERENCE - 1)
-                .map(|base| (base | CLASS_REFERENCE, name.clone())),
+                .filter(|base| *base < CLASS_TAG_BIT - 1)
+                .map(|base| (base | CLASS_TAG_BIT, name.clone())),
             ClassTag::Reference(_) => None,
         });
-    // A compact list states no class-map index, so the reader finds and reads
-    // its sides but resolves no class reference to the first wrapper class.
     let mut sides = heads
         .first()
         .and_then(|head| sides::SideReader::new(bytes, base, head));
@@ -284,8 +254,6 @@ pub(super) fn read_list(
                 }
             })
             .collect::<Vec<_>>();
-        // An operand without a component name is geometry of the assembly or
-        // a form the reader does not know.
         if let Some(count) = operand_count {
             let named = u64_from_index(components.len());
             if named != u64::from(count) {
@@ -301,7 +269,7 @@ pub(super) fn read_list(
         match class.as_deref() {
             Some(DISTANCE_CLASS) => {
                 distance = parameter(bytes, head.name_end, end)
-                    .and_then(|metres| FiniteReal::new(metres * METRES_TO_MILLIMETRES));
+                    .and_then(|metres| FiniteReal::new(metres * NATIVE_TO_IR));
                 if distance.is_none() {
                     mates.unread.push(format!("{label}: distance"));
                 }
@@ -367,7 +335,6 @@ pub(super) fn read_list(
     Ok(())
 }
 
-/// The offsets of the framed-string markers in `start..end`.
 fn markers(bytes: &[u8], start: usize, end: usize) -> impl Iterator<Item = usize> + '_ {
     bytes
         .get(start..end)
@@ -378,64 +345,42 @@ fn markers(bytes: &[u8], start: usize, end: usize) -> impl Iterator<Item = usize
         .map(move |(offset, _)| start + offset)
 }
 
-/// The framed string at `offset` and the offset after it, or `None` for bytes
-/// that frame no string.
-fn string_at(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    offset: usize,
-) -> Result<Option<(String, usize)>, CodecError> {
-    let Some(rest) = bytes.get(offset..) else {
-        return Ok(None);
-    };
-    let mut view = View::over_retained(rest);
-    match read_framed_string(ctx, &mut view) {
-        Ok(Some(text)) => Ok(Some((text.value, offset + view.position()))),
-        Ok(None) => Ok(None),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(None),
-    }
-}
-
-/// The record heads of a list, in stored order.
-///
-/// A head is a class tag, a class reference to the name object, the mate name,
-/// and the name tail. A record whose class is a reference must also hold the
-/// operand-list head, which tells it from another named object.
 fn heads(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<Head>, CodecError> {
     let mut heads = Vec::new();
+    let declared = declarations(bytes)
+        .filter(|declaration| declaration.name.starts_with(CLASS_PREFIX))
+        .map(|declaration| (declaration.body(), declaration))
+        .collect::<HashMap<_, _>>();
     for offset in markers(bytes, 0, bytes.len()) {
         let Some(tag_end) = offset.checked_sub(2) else {
             continue;
         };
-        if !View::u16_le_at(bytes, tag_end).is_some_and(is_class_reference) {
+        if !View::u16_le_at(bytes, tag_end).is_some_and(is_class_token) {
             continue;
         }
-        let Some(&units) = bytes.get(offset + STRING_MARKER.len()) else {
+        let Some(text) = text_range(bytes, offset).filter(|text| !text.is_empty()) else {
             continue;
         };
-        if units == 0 || units == u8::MAX {
-            continue;
-        }
-        let name_end = offset + STRING_MARKER.len() + 1 + 2 * usize::from(units);
+        let name_end = text.end;
         if !has_name_tail(bytes, name_end) {
             continue;
         }
         let Some(source_id) = View::u32_le_at(bytes, name_end + name_tail::SOURCE_ID) else {
             continue;
         };
-        // A parameter has the same name tail and the identifier `-1`.
         if source_id == u32::MAX {
             continue;
         }
-        let (start, class) = if let Some((start, name)) = declaration_ending_at(bytes, tag_end) {
-            (start, ClassTag::Declared(name))
+        let (start, class) = if let Some(declaration) = declared.get(&tag_end) {
+            (
+                declaration.offset,
+                ClassTag::Declared(declaration.name.to_owned()),
+            )
         } else {
             let Some(start) = tag_end.checked_sub(2) else {
                 continue;
             };
-            let Some(tag) = View::u16_le_at(bytes, start).filter(|tag| is_class_reference(*tag))
-            else {
+            let Some(tag) = View::u16_le_at(bytes, start).filter(|tag| is_class_token(*tag)) else {
                 continue;
             };
             if operands(bytes, name_end, bytes.len()).is_none() {
@@ -457,36 +402,9 @@ fn heads(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<Head>, CodecError>
     Ok(heads)
 }
 
-fn is_class_reference(tag: u16) -> bool {
-    tag & CLASS_REFERENCE != 0 && tag != u16::MAX
-}
-
 fn has_name_tail(bytes: &[u8], name_end: usize) -> bool {
     View::u32_le_at(bytes, name_end + name_tail::MARK) == Some(name_tail::MARK_VALUE)
         && View::u32_le_at(bytes, name_end + name_tail::ZERO) == Some(name_tail::ZERO_VALUE)
-}
-
-/// The mate class declared by the new-class tag that ends at `end`, with the
-/// offset of the tag.
-fn declaration_ending_at(bytes: &[u8], end: usize) -> Option<(usize, String)> {
-    (CLASS_PREFIX.len()..=MAX_CLASS_NAME).find_map(|length| {
-        // The tag is `ff ff`, a schema word, a length word, and the name.
-        let start = end.checked_sub(length + 6)?;
-        if bytes.get(start..start + NEW_CLASS.len())? != NEW_CLASS
-            || usize::from(View::u16_le_at(bytes, start + 4)?) != length
-        {
-            return None;
-        }
-        let name = bytes.get(start + 6..end)?;
-        if !name.starts_with(CLASS_PREFIX)
-            || !name
-                .iter()
-                .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-        {
-            return None;
-        }
-        Some((start, std::str::from_utf8(name).ok()?.to_owned()))
-    })
 }
 
 /// The operand-list head of the record whose name ends at `name_end`, or
@@ -499,13 +417,11 @@ fn operands(bytes: &[u8], name_end: usize, end: usize) -> Option<Operands> {
         != operand_head::ZERO_PAIR_VALUE
         || *record.get(head + operand_head::FLAG)? > 1
         || View::u32_le_at(record, head + operand_head::ZERO)? != operand_head::ZERO_VALUE
-        // The first operand follows the head.
         || record.len() <= head + operand_head::LEN
     {
         return None;
     }
     let count = View::u32_le_at(record, head + operand_head::COUNT)?;
-    // Each operand holds at least its two-byte class tag.
     if count == 0 || u64::from(count) > u64_from_index((end - head) / 2) {
         return None;
     }
@@ -515,9 +431,6 @@ fn operands(bytes: &[u8], name_end: usize, end: usize) -> Option<Operands> {
     })
 }
 
-/// The component instance texts of a record: each framed string with one `@`
-/// whose instance name ends in `-<number>`. A text with two `@` names a
-/// feature of an instance.
 fn instance_texts(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -536,8 +449,6 @@ fn instance_texts(
     Ok(texts)
 }
 
-/// Whether `text` is `<instance name>@<assembly name>` with an instance name
-/// that ends in `-<number>`.
 fn is_instance_text(text: &str) -> bool {
     let Some((instance, assembly)) = text.split_once('@') else {
         return false;
@@ -548,10 +459,9 @@ fn is_instance_text(text: &str) -> bool {
     numbered && !assembly.is_empty() && !assembly.contains('@')
 }
 
-/// The value of the one `D1` parameter of a record.
 fn parameter(bytes: &[u8], start: usize, end: usize) -> Option<f64> {
     let record = bytes.get(..end)?;
-    let mut values = markers(record, start, end).filter_map(|offset| {
+    let values = markers(record, start, end).filter_map(|offset| {
         if record.get(offset..offset + VALUE_PARAMETER_NAME.len())? != VALUE_PARAMETER_NAME {
             return None;
         }
@@ -563,16 +473,13 @@ fn parameter(bytes: &[u8], start: usize, end: usize) -> Option<f64> {
         }
         View::f64_le_at(record, name_end + parameter_value::VALUE)
     });
-    let value = values.next()?;
-    values.next().is_none().then_some(value)
+    sole(values)
 }
 
-/// The last `length` bytes of a record.
 fn tail(record: &[u8], length: usize) -> Option<&[u8]> {
     record.get(record.len().checked_sub(length)?..)
 }
 
-/// The rotation lock at the end of a concentric record.
 fn rotation_lock(record: &[u8]) -> Option<bool> {
     let tail = tail(record, concentric_tail::LEN)?;
     if tail.get(concentric_tail::EMPTY_STRINGS..concentric_tail::LOCK_ROTATION)?
@@ -588,8 +495,6 @@ fn rotation_lock(record: &[u8]) -> Option<bool> {
     }
 }
 
-/// The dimension flip near the end of a distance record. The stored word is
-/// `1` for a dimension that is not flipped.
 fn distance_flip(record: &[u8]) -> Option<bool> {
     let tail = tail(record, distance_tail::LEN)?;
     if tail.get(distance_tail::CLOSE..distance_tail::LEN)? != distance_tail::CLOSE_VALUE {
@@ -598,8 +503,6 @@ fn distance_flip(record: &[u8]) -> Option<bool> {
     flipped(u32::from(View::u16_le_at(tail, distance_tail::UNFLIPPED)?))
 }
 
-/// The dimension flip near the end of an angle record. The stored word is
-/// `1` for a dimension that is not flipped.
 fn angle_flip(record: &[u8]) -> Option<bool> {
     let tail = tail(record, angle_tail::LEN)?;
     if View::u32_le_at(tail, angle_tail::LEAD)? != angle_tail::LEAD_VALUE

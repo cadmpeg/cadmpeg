@@ -3,15 +3,15 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::native::F3dNative;
-use crate::records::{
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::{
     recipes::CreationTimestamp,
     sketch_links::{
         PersistentDesignLink, PersistentSubentityTag, SketchCurveLink,
         SKETCH_LINK_SENSE_UNCONSTRAINED,
     },
 };
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::topology::{Body, Color, Edge, Face};
@@ -36,7 +36,6 @@ pub(super) enum LinkOwner {
 }
 
 impl LinkOwner {
-    /// The owner kind and entity id of `target`, where it can own a link.
     pub(super) fn of(target: &AttributeTarget) -> Option<(Self, &str)> {
         match target {
             AttributeTarget::Edge(id) => Some((Self::Edge, id.as_str())),
@@ -47,15 +46,10 @@ impl LinkOwner {
     }
 }
 
-/// The number of attribute records before each entity's own in the sections
-/// of the record table: the colors, the names, then the persistent groups and
-/// the sketch-curve links.
 struct RecordCounts<'a> {
-    /// The color records before each body's and each face's, by position.
     body_colors: Vec<usize>,
     face_colors: Vec<usize>,
     colors: usize,
-    /// The name records before the first body and the first face of each id.
     body_names: HashMap<&'a str, usize>,
     face_names: HashMap<&'a str, usize>,
     names: usize,
@@ -110,7 +104,6 @@ pub(super) struct AttributeIndex<'a> {
     body_group_ordinals: HashMap<String, usize>,
     face_group_ordinals: HashMap<String, usize>,
     edge_group_ordinals: HashMap<String, usize>,
-    /// The ordinal among the link records of the first link of each owner.
     sketch_ordinals: HashMap<(LinkOwner, &'a str), usize>,
     body_links: HashMap<&'a str, Vec<&'a PersistentDesignLink>>,
     face_tags: HashMap<&'a str, Vec<&'a PersistentSubentityTag>>,
@@ -124,20 +117,11 @@ pub(super) struct AttributeIndex<'a> {
     body_keys: HashMap<&'a str, i64>,
 }
 
-/// Record-table starts of the face and coedge sections, which only a solid
-/// body target writes.
-#[derive(Clone, Copy)]
-pub(super) struct SurfaceOwnerStarts {
-    pub(super) face: i64,
-    pub(super) coedge: i64,
-}
-
-/// Record-table starts used to write the owner field of generated attributes.
 #[derive(Clone, Copy)]
 pub(super) struct AttributeOwnerStarts {
     pub(super) body: i64,
-    /// Present only when the target has a face/coedge section.
-    pub(super) surface: Option<SurfaceOwnerStarts>,
+    pub(super) face: i64,
+    pub(super) coedge: i64,
     pub(super) edge: i64,
     pub(super) vertex: i64,
 }
@@ -180,7 +164,7 @@ impl<'a> AttributeIndex<'a> {
             }
         }
         for group in face_tags.values_mut().chain(edge_tags.values_mut()) {
-            group.sort_by_key(|tag| tag.ordinal);
+            group.sort_by_key(|tag| (tag.attribute_id(), tag.ordinal));
         }
         let mut body_timestamps = HashMap::new();
         let mut face_timestamps = HashMap::new();
@@ -335,7 +319,6 @@ impl<'a> AttributeIndex<'a> {
         }
     }
 
-    /// The attribute records before the first body group.
     fn before_body_groups(&self) -> usize {
         self.counts.colors + self.counts.names
     }
@@ -397,10 +380,6 @@ pub(super) fn source_less_body_key(
         })
 }
 
-/// The distinct ASM body key each body is written with. A body keeps its
-/// retained key unless an earlier body holds it. Any other body takes its
-/// ordinal plus one where that is free, and otherwise the next key above every
-/// retained key and every ordinal.
 fn emitted_body_keys<'a>(target: &'a CadIr, native: &'a F3dNative) -> HashMap<&'a str, i64> {
     let mut retained = HashMap::new();
     for key in &native.body_native_keys {
@@ -549,7 +528,6 @@ fn body_name_attribute_ref(
     native_record_index(attribute_start, index.counts.colors + ordinal).map(Some)
 }
 
-/// A source-less attribute owner with a color/name/tag chain.
 #[derive(Clone, Copy)]
 pub(super) enum AttributeOwner<'a> {
     Body(&'a Body),
@@ -627,8 +605,6 @@ pub(super) fn edge_persistent_attribute_ref(
     native_record_index(attribute_start, index.before_edge_groups() + ordinal).map(Some)
 }
 
-/// The sketch-curve links of the entity `id` of kind `owner`, in the order of
-/// its attribute chain.
 fn sketch_links<'i, 'n>(
     index: &'i AttributeIndex<'n>,
     owner: LinkOwner,
@@ -641,8 +617,6 @@ fn sketch_links<'i, 'n>(
         .map_or(&[], Vec::as_slice)
 }
 
-/// The record of the `link`th sketch-curve link of the entity `id` of kind
-/// `owner`.
 fn sketch_link_ref(
     index: &AttributeIndex<'_>,
     owner: LinkOwner,
@@ -656,8 +630,6 @@ fn sketch_link_ref(
     )
 }
 
-/// The record of the last sketch-curve link of the entity `id` of kind
-/// `owner`, which the timestamp follows.
 fn last_sketch_link_ref(
     index: &AttributeIndex<'_>,
     owner: LinkOwner,
@@ -670,8 +642,6 @@ fn last_sketch_link_ref(
     }
 }
 
-/// The first record of the link chain of `entity`, an edge, coedge or
-/// vertex: its first sketch-curve link, else its timestamp, else `-1`.
 pub(super) fn link_chain_attribute_ref(
     index: &AttributeIndex<'_>,
     entity: &AttributeTarget,
@@ -862,7 +832,7 @@ fn native_persistent_subentity_attribute(
         for reference in &tag.design_references {
             native_i64(records, *reference);
         }
-        native_i64(records, 0);
+        native_i64(records, i64::from(tag.discriminator));
     }
     Ok(())
 }
@@ -903,39 +873,6 @@ pub(super) fn encode_source_less_attributes(
     owners: AttributeOwnerStarts,
 ) -> Result<(), CodecError> {
     let geometry = &target.geometry;
-    let (faces, coedges) = match owners.surface {
-        Some(surface) => (
-            geometry
-                .faces
-                .iter()
-                .enumerate()
-                .map(|(ordinal, face)| (ordinal, face, surface.face))
-                .collect::<Vec<_>>(),
-            geometry
-                .coedges
-                .iter()
-                .enumerate()
-                .map(|(ordinal, coedge)| (ordinal, coedge, surface.coedge))
-                .collect::<Vec<_>>(),
-        ),
-        None => {
-            if geometry.faces.iter().any(|face| {
-                face.color.is_some()
-                    || face.name.is_some()
-                    || !face_persistent_tags(index, face).is_empty()
-                    || creation_timestamp(index, &AttributeTarget::Face(face.id.clone())).is_some()
-            }) || geometry.coedges.iter().any(|coedge| {
-                !sketch_links(index, LinkOwner::Coedge, coedge.id.as_str()).is_empty()
-                    || creation_timestamp(index, &AttributeTarget::Coedge(coedge.id.clone()))
-                        .is_some()
-            }) {
-                return Err(CodecError::NotImplemented(
-                    "source-less F3D attribute target has no native owner section".into(),
-                ));
-            }
-            (Vec::new(), Vec::new())
-        }
-    };
     let mut timestamped = BTreeSet::new();
     for timestamp in index.creation_timestamps {
         if !timestamped.insert(&timestamp.target) {
@@ -974,10 +911,11 @@ pub(super) fn encode_source_less_attributes(
         )?;
         records.push(0x11);
     }
-    for (face_ordinal, face, face_start, color) in faces
+    for (face_ordinal, face, color) in geometry
+        .faces
         .iter()
-        .copied()
-        .filter_map(|(ordinal, face, start)| Some((ordinal, face, start, face.color?)))
+        .enumerate()
+        .filter_map(|(ordinal, face)| Some((ordinal, face, face.color?)))
     {
         let owner_target = AttributeTarget::Face(face.id.clone());
         let next = if let Some(reference) = face_name_attribute_ref(index, face, attribute_start)? {
@@ -992,7 +930,7 @@ pub(super) fn encode_source_less_attributes(
             records,
             color,
             next,
-            native_record_index(face_start, face_ordinal)?,
+            native_record_index(owners.face, face_ordinal)?,
         )?;
         records.push(0x11);
     }
@@ -1023,10 +961,11 @@ pub(super) fn encode_source_less_attributes(
         )?;
         records.push(0x11);
     }
-    for (face_ordinal, face, face_start, name) in faces
+    for (face_ordinal, face, name) in geometry
+        .faces
         .iter()
-        .copied()
-        .filter_map(|(ordinal, face, start)| Some((ordinal, face, start, face.name.as_deref()?)))
+        .enumerate()
+        .filter_map(|(ordinal, face)| Some((ordinal, face, face.name.as_deref()?)))
     {
         let owner_target = AttributeTarget::Face(face.id.clone());
         let next =
@@ -1045,7 +984,7 @@ pub(super) fn encode_source_less_attributes(
             name,
             next,
             previous,
-            native_record_index(face_start, face_ordinal)?,
+            native_record_index(owners.face, face_ordinal)?,
         )?;
         records.push(0x11);
     }
@@ -1077,7 +1016,7 @@ pub(super) fn encode_source_less_attributes(
         )?;
         records.push(0x11);
     }
-    for (face_ordinal, face, face_start) in faces.iter().copied() {
+    for (face_ordinal, face) in geometry.faces.iter().enumerate() {
         let tags = face_persistent_tags(index, face);
         if tags.is_empty() {
             continue;
@@ -1101,7 +1040,7 @@ pub(super) fn encode_source_less_attributes(
             tags,
             next,
             previous,
-            native_record_index(face_start, face_ordinal)?,
+            native_record_index(owners.face, face_ordinal)?,
         )?;
         records.push(0x11);
     }
@@ -1124,9 +1063,6 @@ pub(super) fn encode_source_less_attributes(
         )?;
         records.push(0x11);
     }
-    // The link records of the edges, then the coedges, then the vertices,
-    // as `AttributeIndex::sketch_ordinals` counts them. An edge's links
-    // follow its persistent group.
     let link_owners = geometry
         .edges
         .iter()
@@ -1138,11 +1074,11 @@ pub(super) fn encode_source_less_attributes(
                 edge_persistent_attribute_ref(index, edge, ordinal, attribute_start)?.unwrap_or(-1),
             ))
         })
-        .chain(coedges.iter().map(
-            |&(ordinal, coedge, coedge_start)| -> Result<_, CodecError> {
+        .chain(geometry.coedges.iter().enumerate().map(
+            |(ordinal, coedge)| -> Result<_, CodecError> {
                 Ok((
                     AttributeTarget::Coedge(coedge.id.clone()),
-                    native_record_index(coedge_start, ordinal)?,
+                    native_record_index(owners.coedge, ordinal)?,
                     -1,
                 ))
             },
@@ -1186,24 +1122,19 @@ pub(super) fn encode_source_less_attributes(
             .iter()
             .enumerate()
             .map(|(ordinal, item)| (AttributeTarget::Body(item.id.clone()), owners.body, ordinal))
-            .chain(faces.iter().copied().map(|(ordinal, item, face_start)| {
-                (AttributeTarget::Face(item.id.clone()), face_start, ordinal)
+            .chain(geometry.faces.iter().enumerate().map(|(ordinal, item)| {
+                (AttributeTarget::Face(item.id.clone()), owners.face, ordinal)
             }))
             .chain(geometry.edges.iter().enumerate().map(|(ordinal, item)| {
                 (AttributeTarget::Edge(item.id.clone()), owners.edge, ordinal)
             }))
-            .chain(
-                coedges
-                    .iter()
-                    .copied()
-                    .map(|(ordinal, item, coedge_start)| {
-                        (
-                            AttributeTarget::Coedge(item.id.clone()),
-                            coedge_start,
-                            ordinal,
-                        )
-                    }),
-            )
+            .chain(geometry.coedges.iter().enumerate().map(|(ordinal, item)| {
+                (
+                    AttributeTarget::Coedge(item.id.clone()),
+                    owners.coedge,
+                    ordinal,
+                )
+            }))
             .chain(geometry.vertices.iter().enumerate().map(|(ordinal, item)| {
                 (
                     AttributeTarget::Vertex(item.id.clone()),

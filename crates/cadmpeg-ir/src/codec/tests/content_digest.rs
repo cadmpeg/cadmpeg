@@ -3,28 +3,10 @@
 use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_core::serde_erase::json;
 
 use super::{Codec, ContentDigest, DecodeOptions, DecodeResult};
 use super::{LargePastTheBoundCodec, PastTheBoundCodec};
-
-/// `omitted`, decoded without a digest, holds the document, report and
-/// retained records of `recorded`, and records no content digest.
-pub(super) fn assert_same_give_ups(recorded: &DecodeResult, omitted: &DecodeResult) {
-    assert_eq!(
-        json::to_string(omitted.ir()).unwrap(),
-        json::to_string(recorded.ir()).unwrap()
-    );
-    assert_eq!(
-        format!("{:?}", omitted.report()),
-        format!("{:?}", recorded.report())
-    );
-    assert!(recorded.source_fidelity().content_digest.is_some());
-    assert_eq!(omitted.source_fidelity().content_digest, None);
-    let mut fidelity = recorded.source_fidelity().clone();
-    fidelity.content_digest = None;
-    assert_eq!(omitted.source_fidelity(), &fidelity);
-}
+use crate::test_support::codec::assert_same_give_ups;
 
 fn decode(
     codec: &impl Codec,

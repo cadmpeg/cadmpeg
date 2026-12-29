@@ -41,6 +41,7 @@ mod surface_extrude;
 mod sweep;
 mod thin_scope;
 mod thin_wall;
+mod unused_rows;
 mod up_to_next;
 
 mod face_edit;

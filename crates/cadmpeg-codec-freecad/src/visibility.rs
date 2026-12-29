@@ -6,10 +6,17 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::tessellation::Meshed;
 
+use crate::brep::ShapePayloadMeta;
 use crate::gui::Graph;
-use crate::native::parse_bool;
+use crate::native::{parse_bool, PropertyRecord};
 
-pub(crate) fn project(ir: &mut CadIr, gui: &Graph, parents: &HashMap<OccurrenceId, OccurrenceId>) {
+pub(crate) fn project(
+    ir: &mut CadIr,
+    gui: &Graph,
+    properties: &[PropertyRecord],
+    payloads: &[ShapePayloadMeta],
+    parents: &HashMap<OccurrenceId, OccurrenceId>,
+) {
     let providers = gui
         .providers
         .iter()
@@ -20,7 +27,7 @@ pub(crate) fn project(ir: &mut CadIr, gui: &Graph, parents: &HashMap<OccurrenceI
                 .map(|object| (provider.id.as_str(), object.as_str()))
         })
         .collect::<HashMap<_, _>>();
-    let visible = gui
+    let mut visible = gui
         .properties
         .iter()
         .filter(|property| {
@@ -35,6 +42,9 @@ pub(crate) fn project(ir: &mut CadIr, gui: &Graph, parents: &HashMap<OccurrenceI
             Some((*object, parse_bool(value.attributes.get("value")?)?))
         })
         .collect::<HashMap<_, _>>();
+    let hidden_objects = application_hidden(properties, &visible);
+    hide_shapes(ir, properties, payloads, &hidden_objects);
+    visible.extend(hidden_objects.into_iter().map(|object| (object, false)));
 
     for occurrence in ir
         .model
@@ -147,6 +157,52 @@ pub(crate) fn project(ir: &mut CadIr, gui: &Graph, parents: &HashMap<OccurrenceI
             if is_hidden {
                 *visible = Some(false);
             }
+        }
+    }
+}
+
+fn application_hidden<'p>(
+    properties: &'p [PropertyRecord],
+    provided: &HashMap<&str, bool>,
+) -> HashSet<&'p str> {
+    properties
+        .iter()
+        .filter(|property| {
+            property.name == "Visibility"
+                && property.type_name == "App::PropertyBool"
+                && !provided.contains_key(property.owner.as_str())
+                && property.sole_flag() == Some(false)
+        })
+        .map(|property| property.owner.as_str())
+        .collect()
+}
+
+fn hide_shapes(
+    ir: &mut CadIr,
+    properties: &[PropertyRecord],
+    payloads: &[ShapePayloadMeta],
+    objects: &HashSet<&str>,
+) {
+    if objects.is_empty() {
+        return;
+    }
+    let shapes = properties
+        .iter()
+        .filter(|property| property.name == "Shape" && objects.contains(property.owner.as_str()))
+        .map(|property| property.id.as_str())
+        .collect::<HashSet<_>>();
+    let hidden = crate::gui::shape_index::select_shape_bodies(
+        ir,
+        payloads
+            .iter()
+            .filter(|payload| shapes.contains(payload.property.as_str()))
+            .map(|payload| payload.id.as_str()),
+    )
+    .into_iter()
+    .collect::<HashSet<_>>();
+    for body in &mut ir.geometry.bodies {
+        if hidden.contains(&body.id) {
+            body.visible = Some(false);
         }
     }
 }

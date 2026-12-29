@@ -4,9 +4,9 @@
 
 use cadmpeg_ir::physics::solver::{SolverSettings, SolverTarget, SolverValue};
 
-use crate::test_support::{decode, encode, solver_value};
+use crate::loss::UsdLossCode;
+use crate::test_support::{decode, decode_with, encode, solver_value, Files};
 
-/// Relative agreement of a binary32 attribute with its scaled value.
 const FLOAT_TOLERANCE: f64 = 1e-6;
 
 fn close(found: f64, expected: f64) -> bool {
@@ -91,7 +91,6 @@ def Xform "Arm" (
 }
 "#;
 
-/// The settings record of schema `schema` and the solver it names.
 fn settings_of<'ir>(ir: &'ir cadmpeg_ir::CadIr, schema: &str) -> &'ir SolverSettings {
     ir.model
         .solver_settings
@@ -100,8 +99,6 @@ fn settings_of<'ir>(ir: &'ir cadmpeg_ir::CadIr, schema: &str) -> &'ir SolverSett
         .unwrap_or_else(|| panic!("no {schema} settings"))
 }
 
-/// The Newton and `MuJoCo` schemas decode as the settings of their solvers in
-/// IR units, and the mimic relationship names the leader joint feature.
 #[test]
 fn newton_and_mujoco_settings_decode_in_ir_units() {
     let result = decode(NEWTON_ARM);
@@ -141,8 +138,6 @@ fn newton_and_mujoco_settings_decode_in_ir_units() {
         solver_value(ir, "NewtonSceneAPI", "newton:timeStepsPerSecond"),
         Some(SolverValue::Integer { value: 500 })
     );
-    // Kilogram square centimetres to kilogram square millimetres; degrees
-    // to radians.
     assert!(close(
         real(solver_value(ir, "NewtonJointAPI", "newton:armature")),
         1.0
@@ -183,8 +178,6 @@ fn newton_and_mujoco_settings_decode_in_ir_units() {
     );
 }
 
-/// A write keeps the Newton and `MuJoCo` schemas on the joint prims, in layer
-/// units, and a read of the written layer gives the same settings.
 #[test]
 fn newton_and_mujoco_settings_survive_a_write() {
     let first = decode(NEWTON_ARM);
@@ -312,9 +305,6 @@ def Xform "Arm" (
 }
 "#;
 
-/// `NewtonArticulationRootAPI` applies `PhysicsArticulationRootAPI`: the
-/// prim is an articulation root, and its Newton settings target the
-/// articulation.
 #[test]
 fn a_newton_articulation_root_is_an_articulation() {
     let result = decode(BUILT_INS);
@@ -334,8 +324,6 @@ fn a_newton_articulation_root_is_an_articulation() {
     );
 }
 
-/// `MjcJointAPI` applies `NewtonJointAPI` and `MjcEqualityJointAPI` applies
-/// `NewtonMimicAPI`: the properties of the built-in schemas are read.
 #[test]
 fn the_newton_properties_of_mujoco_joint_schemas_are_read() {
     let result = decode(BUILT_INS);
@@ -369,4 +357,43 @@ fn the_newton_properties_of_mujoco_joint_schemas_are_read() {
         real(solver_value(ir, "NewtonMimicAPI", "newton:mimicCoef1")),
         2.0
     ));
+}
+
+#[test]
+fn unmapped_solver_relationship_target_in_referenced_layer_is_reported() {
+    let referenced = r#"#usda 1.0
+def Xform "Sub"
+{
+    def Xform "A" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
+    def Xform "B" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
+    def PhysicsRevoluteJoint "J" (
+        prepend apiSchemas = ["NewtonMimicAPI", "PhysxMimicJointAPI:rotZ"]
+    )
+    {
+        rel physics:body0 = </Sub/A>
+        rel physics:body1 = </Sub/B>
+        rel newton:mimicJoint = </Other/Leader>
+        rel physxMimicJoint:rotZ:referenceJoint = </Other/Leader>
+    }
+}
+"#;
+    let root = r#"#usda 1.0
+def Xform "Placed" (
+    references = @./sub.usda@</Sub>
+)
+{
+}
+"#;
+    let files = Files(vec![("sub.usda", referenced.as_bytes())]);
+    let decoded = decode_with(root, &files);
+    let losses = &decoded.report().losses;
+    for name in ["newton:mimicJoint", "physxMimicJoint:rotZ:referenceJoint"] {
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == UsdLossCode::SolverPropertyNotTransferred.kind()
+                    && loss.message.contains(name)
+            }),
+            "missing loss for {name}: {losses:#?}"
+        );
+    }
 }

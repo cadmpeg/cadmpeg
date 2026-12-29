@@ -7,9 +7,6 @@ use std::fmt::Write as _;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_inline;
 
-/// A plant item in a context that declares the foot, with one end-to-end
-/// length of `length` millimetres between two connectors for each of
-/// `distances`, the connect points `distance` foot units apart.
 fn plant_item(length: f64, distances: &[f64]) -> String {
     let mut records = String::from(
         "#1=APPLICATION_CONTEXT('plant');\n\
@@ -70,7 +67,6 @@ fn plant_item(length: f64, distances: &[f64]) -> String {
     records
 }
 
-/// The messages of the `geometry.length-unit-contradicted` losses.
 fn contradictions(records: &str) -> Vec<String> {
     decode_inline(records)
         .report()
@@ -81,8 +77,6 @@ fn contradictions(records: &str) -> Vec<String> {
         .collect()
 }
 
-/// A length of 100 mm whose connect points lie 100 declared feet apart
-/// implies a unit of 1 mm.
 #[test]
 fn a_foot_context_with_millimetre_dimensions_reports_its_implied_unit() {
     let messages = contradictions(&plant_item(100.0, &[100.0]));
@@ -97,13 +91,17 @@ fn a_foot_context_with_millimetre_dimensions_reports_its_implied_unit() {
     );
 }
 
-/// Connect points `100 / 304.8` feet apart agree with the declared foot.
+#[test]
+fn a_context_of_two_length_units_reports_nothing() {
+    let records = plant_item(100.0, &[100.0]).replace("((#15,#11))", "((#15,#10,#11))");
+    assert!(contradictions(&records).is_empty());
+}
+
 #[test]
 fn dimensions_that_agree_with_the_declared_unit_report_nothing() {
     assert!(contradictions(&plant_item(100.0, &[100.0 / 304.8])).is_empty());
 }
 
-/// Two dimensions with different ratios share no clear majority.
 #[test]
 fn inconsistent_dimensions_report_nothing() {
     assert!(contradictions(&plant_item(100.0, &[100.0, 50.0])).is_empty());

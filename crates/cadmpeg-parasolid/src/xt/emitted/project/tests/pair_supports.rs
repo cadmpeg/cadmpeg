@@ -14,10 +14,10 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use super::{key, plane};
-use crate::xt::emitted::blend_fit::{Side, SolvedSpines};
+use crate::xt::emitted::blend_fit::{FacePoints, Side, SolvedSpines};
 use crate::xt::emitted::project::site::{RollingIndex, RollingMemo, RollingSides};
 use crate::xt::emitted::project::ProjectedBrep;
 
@@ -28,8 +28,6 @@ fn line(origin: Point3) -> CurveGeometry {
     )))
 }
 
-/// Add an uncached constant-radius blend of `radius` on `supports` along
-/// the spine `spine`, and return its surface.
 fn add_blend(
     brep: &mut ProjectedBrep,
     name: &str,
@@ -41,12 +39,7 @@ fn add_blend(
     let surface = SurfaceId::mint(key(name)).unwrap();
     let spine = spine.map(|geometry| {
         let id = CurveId::mint(key(&format!("{name}-spine"))).unwrap();
-        brep.curves.push(Curve {
-            id: id.clone(),
-            geometry,
-            parameter_range: None,
-            source_object: None,
-        });
+        brep.curves.push(Curve::new(id.clone(), geometry));
         id
     });
     let blend = BlendSurfacePayload::try_new(
@@ -69,19 +62,16 @@ fn add_blend(
         ProceduralSurfaceDefinition::Blend(blend),
         None,
     ));
-    brep.surfaces.push(Surface {
-        id: surface.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Procedural {
+    brep.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Procedural {
             construction,
             cache: None,
         },
-    });
+    ));
     surface
 }
 
-/// The floor `z = 0`, the wall `y = 0`, a unit blend between them along x,
-/// and the support pair of the wall and that blend.
 fn wall_and_corner_pair() -> (ProjectedBrep, [SurfaceId; 2], SurfaceId) {
     let floor = plane("floor", Vector3::new(0.0, 0.0, 1.0));
     let wall = plane("wall", Vector3::new(0.0, 1.0, 0.0));
@@ -117,14 +107,18 @@ fn a_support_pair_with_a_blend_member_takes_the_member_the_face_meets() {
     let spine = line(Point3::new(0.0, 3.0, 3.0));
     let radius = cadmpeg_ir::scalar::Length::new(2.0).unwrap();
     let vertices = [Point3::new(0.0, 3.0, 1.0), Point3::new(4.0, 3.0, 1.0)];
+    let points = FacePoints {
+        vertices: &vertices,
+        boundary: &vertices,
+    };
     for (meets, expected) in [(&wall, Some(&wall)), (&corner, Some(&corner))] {
         let member = rolling
-            .pair_support(&pair, &spine, radius, &vertices, |member| member == meets)
+            .pair_support(&pair, &spine, radius, points, |member| member == meets)
             .unwrap();
         assert_eq!(member, expected);
     }
     let both = rolling
-        .pair_support(&pair, &spine, radius, &vertices, |_| true)
+        .pair_support(&pair, &spine, radius, points, |_| true)
         .unwrap();
     assert_eq!(both, None);
 }
@@ -144,9 +138,13 @@ fn a_nested_support_pair_with_a_blend_member_rolls_on_each_member() {
     };
     let spine = line(Point3::new(0.0, 3.0, 3.0));
     let vertices = [Point3::new(0.0, 3.0, 1.0), Point3::new(4.0, 3.0, 1.0)];
+    let points = FacePoints {
+        vertices: &vertices,
+        boundary: &vertices,
+    };
     let memo: RollingMemo<'_, '_> = std::cell::RefCell::new(HashMap::new());
     let candidates = rolling
-        .candidates(&pair, &spine, &vertices, 0, &memo)
+        .candidates(&pair, &spine, points, 0, &memo)
         .unwrap()
         .expect("each member is a side");
     assert_eq!(candidates.len(), 2);

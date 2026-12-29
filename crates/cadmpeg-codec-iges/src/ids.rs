@@ -11,11 +11,10 @@ use std::fmt;
 
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey,
-    LoopId, PcurveId, PmiId, PointId, ProceduralCurveId, ProceduralSurfaceId, RegionId, ShellId,
-    SurfaceId, VertexId,
+    LoopId, OccurrenceId, PcurveId, PmiId, PointId, ProceduralCurveId, ProceduralSurfaceId,
+    ProductDefinitionId, RegionId, ShellId, SurfaceId, VertexId,
 };
 
-/// Format a directory-derived lookup key in caller-owned stack storage.
 pub(crate) fn directory_lookup_key<'a>(
     prefix: &str,
     sequence: u32,
@@ -39,7 +38,6 @@ pub(crate) fn directory_lookup_key<'a>(
     std::str::from_utf8(result).ok()
 }
 
-/// A decoded number an identity key may be spelled with.
 pub(crate) trait Ordinal: Copy {
     /// The number retained without allocating its decimal spelling.
     fn piece(self) -> Piece;
@@ -78,7 +76,6 @@ impl Ordinal for i64 {
     }
 }
 
-/// A fixed word this crate spells identity keys with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Word {
     Body,
@@ -89,14 +86,16 @@ pub(crate) enum Word {
     ImplicitOuter,
     LegacySingleParent,
     PlacedDirectrix,
+    PlacedFirstRail,
     PlacedGeneratrix,
+    PlacedSecondRail,
     PlacedSource,
+    ReversedRail,
     Start,
 }
 
 impl Word {
-    /// The fixed spelling of this word.
-    const fn text(self) -> &'static str {
+    pub(crate) const fn text(self) -> &'static str {
         match self {
             Self::Body => "body",
             Self::BoundedPlane => "bounded-plane",
@@ -106,8 +105,11 @@ impl Word {
             Self::ImplicitOuter => "implicit-outer",
             Self::LegacySingleParent => "legacy-single-parent",
             Self::PlacedDirectrix => "placed-directrix",
+            Self::PlacedFirstRail => "placed-first-rail",
             Self::PlacedGeneratrix => "placed-generatrix",
+            Self::PlacedSecondRail => "placed-second-rail",
             Self::PlacedSource => "placed-source",
+            Self::ReversedRail => "reversed-rail",
             Self::Start => "start",
         }
     }
@@ -174,11 +176,6 @@ impl StemPieces {
     }
 }
 
-/// An identity key built only from decoded numbers and [`Word`]s.
-///
-/// A key rooted at a Directory sequence carries that sequence as its origin,
-/// and every derivation keeps it, so a reader that needs the entry a record
-/// came from asks the stem instead of parsing the minted text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Stem {
     pieces: StemPieces,
@@ -186,7 +183,6 @@ pub(crate) struct Stem {
 }
 
 impl Stem {
-    /// The key of one Directory entry: `D{sequence}`.
     pub(crate) fn directory(sequence: impl Ordinal) -> Self {
         let mut stem = Self {
             pieces: StemPieces::new(Piece::Text("D")),
@@ -196,7 +192,6 @@ impl Stem {
         stem
     }
 
-    /// A key that is one fixed word.
     pub(crate) fn word(word: Word) -> Self {
         Self {
             pieces: StemPieces::new(Piece::Text(word.text())),
@@ -204,10 +199,6 @@ impl Stem {
         }
     }
 
-    /// A fixed word qualified by a Directory sequence: `{word}-D{sequence}`.
-    ///
-    /// The key is rooted at the word, not at the sequence, so it has no origin:
-    /// such a record is a derivation of the entry, not its whole neutral form.
     pub(crate) fn word_directory(word: Word, sequence: impl Ordinal) -> Self {
         let mut stem = Self::word(word);
         stem.pieces.push(Piece::Text("-D"));
@@ -215,7 +206,6 @@ impl Stem {
         stem
     }
 
-    /// A key that is one decoded number.
     pub(crate) fn number(value: impl Ordinal) -> Self {
         Self {
             pieces: StemPieces::new(value.piece()),
@@ -223,37 +213,30 @@ impl Stem {
         }
     }
 
-    /// The Directory entry this key is rooted at, if it is rooted at one.
     pub(crate) const fn origin(&self) -> Option<u32> {
         self.origin
     }
 
-    /// This stem's identity key.
     fn key(&self) -> IdentityKey {
         IdentityKey::encode_key_text(&self.to_string())
     }
 
-    /// A child keyed by a Directory sequence: `{self}:D{sequence}`.
     pub(crate) fn child(&self, sequence: impl Ordinal) -> Self {
         self.derive(Piece::Text(":D"), sequence.piece())
     }
 
-    /// A child keyed by an ordinal: `{self}:{index}`.
     pub(crate) fn slot(&self, index: impl Ordinal) -> Self {
         self.derive(Piece::Text(":"), index.piece())
     }
 
-    /// A named part of this key: `{self}:{word}`.
     pub(crate) fn part(&self, word: Word) -> Self {
         self.derive(Piece::Text(":"), Piece::Text(word.text()))
     }
 
-    /// A named derivation of this key: `{self}-{word}`.
     pub(crate) fn tail(&self, word: Word) -> Self {
         self.derive(Piece::Text("-"), Piece::Text(word.text()))
     }
 
-    /// A numbered derivation of this key: `{self}-{index}`.
     pub(crate) fn tail_index(&self, index: impl Ordinal) -> Self {
         self.derive(Piece::Text("-"), index.piece())
     }
@@ -272,6 +255,52 @@ impl fmt::Display for Stem {
             piece.fmt(formatter)?;
         }
         Ok(())
+    }
+}
+
+/// One part of a key that a [`Stem`] spells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeyPart<'a> {
+    Directory(u32),
+    Number(usize),
+    Text(&'a str),
+}
+
+impl<'a> KeyPart<'a> {
+    pub(crate) fn all(key: &'a str) -> impl Iterator<Item = Self> {
+        key.split([':', '-']).map(|text| {
+            if let Some(sequence) = text.strip_prefix('D').and_then(|text| text.parse().ok()) {
+                Self::Directory(sequence)
+            } else if let Ok(number) = text.parse() {
+                Self::Number(number)
+            } else {
+                Self::Text(text)
+            }
+        })
+    }
+}
+
+/// The id of a record of `kind` that the writer derives from the record
+/// `source`. A `part` that starts with `@` tells one copy from another.
+pub(crate) fn writer_id(kind: &str, source: &str, part: impl fmt::Display) -> String {
+    format!("iges:writer:{kind}#{}{part}", source.replace('#', "/"))
+}
+
+/// The decoded record of which `id` is a copy, through the copies that
+/// [`writer_id`] names, or `id` itself.
+pub(crate) fn decoded_source(id: &str) -> Option<String> {
+    let mut id = id.to_owned();
+    loop {
+        if id.starts_with("iges:model:") {
+            return Some(id);
+        }
+        let (kind, copied) = id.strip_prefix("iges:writer:")?.split_once('#')?;
+        let copied = copied.rsplit_once('@').map_or(copied, |(copied, _)| copied);
+        let source = copied.replacen('/', "#", 1);
+        if source.split(':').nth(2)?.split_once('#')?.0 != kind {
+            return None;
+        }
+        id = source;
     }
 }
 
@@ -312,7 +341,7 @@ minter!(
 minter!(
     /// The drawing record named by this key.
     drawing,
-    cadmpeg_ir::drawings::DrawingId,
+    cadmpeg_ir::ids::DrawingId,
     "model",
     "drawing"
 );
@@ -336,6 +365,13 @@ minter!(
     LoopId,
     "model",
     "loop"
+);
+minter!(
+    /// The occurrence named by this key.
+    occurrence,
+    OccurrenceId,
+    "model",
+    "occurrence"
 );
 minter!(
     /// The pcurve named by this key.
@@ -364,6 +400,13 @@ minter!(
     ProceduralSurfaceId,
     "model",
     "procedural-surface"
+);
+minter!(
+    /// The product definition named by this key.
+    product_definition,
+    ProductDefinitionId,
+    "model",
+    "product-definition"
 );
 minter!(
     /// The region named by this key.
@@ -422,9 +465,38 @@ minter!(
     "appearance-binding"
 );
 
+/// The id of the native record of the Directory Entry at this sequence.
+#[derive(Clone, Copy)]
+pub(crate) struct DirectoryId(pub(crate) u32);
+
+impl DirectoryId {
+    const NAMESPACE: &str = "iges:entity:directory#";
+
+    /// The sequence that `id` names, where it is such an id.
+    pub(crate) fn sequence(id: &str) -> Option<u32> {
+        id.strip_prefix(Self::NAMESPACE)?.parse().ok()
+    }
+}
+
+impl fmt::Display for DirectoryId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}{}", Self::NAMESPACE, self.0)
+    }
+}
+
+impl serde::Serialize for DirectoryId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+pub(crate) fn directory_entity(sequence: u32) -> String {
+    DirectoryId(sequence).to_string()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{directory_lookup_key, Stem, StemPieces, Word};
+    use super::{curve, decoded_source, directory_lookup_key, writer_id, KeyPart, Stem, Word};
 
     #[test]
     fn directory_lookup_key_uses_stack_storage_for_full_u32_range() {
@@ -445,25 +517,41 @@ mod tests {
     }
 
     #[test]
-    fn decoded_stem_derivations_use_inline_parts_without_changing_keys() {
-        let stem = Stem::directory(u32::MAX)
-            .child(u32::MAX)
-            .slot(usize::MAX)
-            .slot(usize::MAX);
-        assert!(matches!(stem.pieces, StemPieces::Inline { .. }));
-        assert_eq!(stem.origin(), Some(u32::MAX));
+    fn the_parts_of_a_key_are_those_of_its_stem() {
+        let parts = |stem: Stem| {
+            let key = stem.to_string();
+            KeyPart::all(&key)
+                .map(|part| match part {
+                    KeyPart::Directory(sequence) => format!("directory {sequence}"),
+                    KeyPart::Number(number) => format!("number {number}"),
+                    KeyPart::Text(text) => format!("text {text}"),
+                })
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
-            stem.to_string(),
-            format!("D4294967295:D4294967295:{0}:{0}", usize::MAX)
+            parts(
+                Stem::directory(1_u32)
+                    .child(3_u32)
+                    .slot(2_usize)
+                    .tail(Word::End)
+            ),
+            ["directory 1", "directory 3", "number 2", "text end"]
         );
-        assert!(matches!(
-            Stem::directory(1_u32).tail(Word::End).pieces,
-            StemPieces::Inline { .. }
-        ));
         assert_eq!(
-            Stem::word_directory(Word::Face, 1_u32).to_string(),
-            "face-D1"
+            parts(Stem::word_directory(Word::BoundedPlane, 5_u32).tail_index(1_usize)),
+            ["text bounded", "text plane", "directory 5", "number 1"]
         );
-        assert_eq!(Stem::number(-1_i64).to_string(), "-1");
+    }
+
+    #[test]
+    fn a_copy_of_a_copy_has_the_source_of_the_first() {
+        let source = curve(&Stem::directory(7_u32));
+        let copy = writer_id("curve", source.as_str(), "@use0");
+        let again = writer_id("curve", &copy, "@use1");
+        assert_eq!(decoded_source(&again).as_deref(), Some(source.as_str()));
+        assert_eq!(
+            decoded_source(&writer_id("pcurve", source.as_str(), "")),
+            None
+        );
     }
 }

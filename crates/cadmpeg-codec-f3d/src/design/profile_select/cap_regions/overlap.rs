@@ -4,19 +4,17 @@ use crate::design::sketches::{SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::f64::consts::TAU;
 
-use super::{
-    boundary_use_samples, clearance, point_in_polygon, ScanRing, CURVE_SAMPLES, MAX_SCANLINES,
-};
-use crate::design::geometry::sketch_geometry_point;
+use super::{boundary_use_samples, clearance, ScanRing, CURVE_SAMPLES};
+use crate::design::geometry::{sketch_geometry_point, ProfileGeometryWork};
 use crate::design::profiles::SketchProfileRegion;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::encloses;
 
-/// The sampled rings of each region, the exterior ring first. `None` when a
-/// region is not trimmed or a boundary use cannot be evaluated.
 fn sampled_rings(
     regions: &[SketchProfileRegion],
     entities: &[SketchEntity],
+    work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<Vec<Vec<Point2>>>>, CodecError> {
     let mut sampled = Vec::new();
@@ -32,7 +30,8 @@ fn sampled_rings(
         for boundary in std::iter::once(outer_boundary).chain(hole_boundaries) {
             let mut ring = Vec::new();
             for use_ in boundary {
-                let Some(mut points) = boundary_use_samples(use_, entities, CURVE_SAMPLES, ctx)?
+                let Some(mut points) =
+                    boundary_use_samples(use_, entities, Some(work), CURVE_SAMPLES, ctx)?
                 else {
                     return Ok(None);
                 };
@@ -52,9 +51,10 @@ pub(in crate::design::profile_select) fn regions_are_disjoint(
     regions: &[SketchProfileRegion],
     entities: &[SketchEntity],
     tolerance: f64,
+    work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    let Some(sampled) = sampled_rings(regions, entities, ctx)? else {
+    let Some(sampled) = sampled_rings(regions, entities, work, ctx)? else {
         return Ok(false);
     };
     let rings: Vec<Vec<&[Point2]>> = sampled
@@ -64,19 +64,12 @@ pub(in crate::design::profile_select) fn regions_are_disjoint(
     Ok(interiors_are_disjoint(&rings, &[], tolerance))
 }
 
-/// Whether a point of the line, circle, or circular arc `curve` lies in the
-/// interior of one of the trimmed `regions`. The point is inside the sampled
-/// exterior ring, outside each sampled hole ring, and farther from every ring
-/// of that region than its longest sampled chord. A boundary arc stays within
-/// its chord length of the chord that samples it, so the sampled rings and
-/// the region boundary put such a point on the same side. `false` for any
-/// other curve, a region that is not trimmed, or a curve or boundary that
-/// cannot be evaluated.
 pub(in crate::design::profile_select) fn curve_enters_region_interior(
     curve: &SketchEntity,
     regions: &[SketchProfileRegion],
     entities: &[SketchEntity],
     tolerance: f64,
+    work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
     let [from, to] = match &curve.geometry {
@@ -89,7 +82,7 @@ pub(in crate::design::profile_select) fn curve_enters_region_interior(
         }) => [start_angle.get(), end_angle.get()],
         _ => return Ok(false),
     };
-    let Some(sampled) = sampled_rings(regions, entities, ctx)? else {
+    let Some(sampled) = sampled_rings(regions, entities, work, ctx)? else {
         return Ok(false);
     };
     let mut points = Vec::new();
@@ -115,8 +108,10 @@ pub(in crate::design::profile_select) fn curve_enters_region_interior(
             })
             .fold(tolerance, f64::max);
         points.iter().any(|point| {
-            point_in_polygon(*point, outer)
-                && holes.iter().all(|hole| !point_in_polygon(*point, hole))
+            encloses(outer.iter().copied(), *point)
+                && holes
+                    .iter()
+                    .all(|hole| !encloses(hole.iter().copied(), *point))
                 && rings.iter().all(|ring| clearance(*point, ring) > margin)
         })
     }))
@@ -183,8 +178,7 @@ pub(super) fn interiors_are_disjoint(
             heights.sort_by(f64::total_cmp);
             heights.dedup();
             let rows = heights.windows(2).map(|pair| 0.5 * (pair[0] + pair[1]));
-            let step = rows.len().div_ceil(MAX_SCANLINES).max(1);
-            for row in rows.step_by(step) {
+            for row in rows {
                 if row < overlap.min_v || row > overlap.max_v {
                     continue;
                 }

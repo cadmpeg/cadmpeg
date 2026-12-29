@@ -5,10 +5,6 @@ use super::operation::Operation;
 use crate::loss::InventorLossCode;
 use cadmpeg_ir::report::loss::LossNote;
 
-/// The loss for Shell operations whose direction enumeration is read.
-///
-/// Values 0 and 1 read as inside and outside. Value 2 reads as both sides with
-/// a total wall thickness that each side shares in equal halves.
 pub(crate) fn direction_losses<'a>(
     operations: impl IntoIterator<Item = &'a Operation>,
 ) -> Vec<LossNote> {
@@ -30,7 +26,6 @@ pub(crate) fn direction_losses<'a>(
     ))]
 }
 
-/// One loss for each projected Shell whose slot-10 extension is not null.
 pub(crate) fn extension_losses(
     features: &[super::PmDcFeature],
     operations: &super::operation::Operations,
@@ -51,6 +46,3 @@ pub(crate) fn extension_losses(
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests;

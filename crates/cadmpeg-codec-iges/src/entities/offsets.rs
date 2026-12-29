@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Offset curve entity projection.
 
-use super::curve_conversion::angularly_equal;
-use super::geometry::{
-    admit, declared_unit_vector, entry_transform, source_object, WireProjectionOutcome,
-};
+use super::composite::CompositeIndex;
+use super::curve_conversion::{angularly_equal, arc_range};
+use super::free_edge::{FreeEdge, FreeSpan};
+use super::geometry::{admit, declared_unit_vector, source_object, WireProjectionOutcome};
 use crate::directory::DirectoryEntry;
 use crate::global::ProjectedGlobal;
 use crate::parameter::{ParameterRecord, TokenValue};
@@ -12,15 +12,14 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::curve_offsets::{CurveOffsetDistanceLaw, CurveOffsetLawBasis};
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+use cadmpeg_ir::geometry::nurbs::{pole_abscissa, NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
-use cadmpeg_ir::ids::{CurveId, VertexId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
-use cadmpeg_ir::topology::{Edge, IncreasingParameterInterval, Point, Vertex};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
@@ -37,19 +36,11 @@ fn admit_offset_controls(controls: Vec<Point3>) -> Option<Vec<FinitePoint3>> {
     Some(admitted)
 }
 
-fn transform_orientation(transform: cadmpeg_ir::transform::Transform) -> Option<f64> {
-    let x = transform.apply_vector(Vector3::new(1.0, 0.0, 0.0))?.get();
-    let y = transform.apply_vector(Vector3::new(0.0, 1.0, 0.0))?.get();
-    let z = transform.apply_vector(Vector3::new(0.0, 0.0, 1.0))?.get();
-    let determinant = x.cross(y).dot(z);
-    (determinant.is_finite() && determinant != 0.0).then_some(determinant.signum())
-}
-
 fn placed_offset_normal(
     normal: UnitVector3,
     transform: cadmpeg_ir::transform::Transform,
 ) -> Option<UnitVector3> {
-    let orientation = transform_orientation(transform)?;
+    let orientation = transform.orientation()?;
     UnitVector3::normalized_by_reciprocal(
         transform.apply_vector(*normal.as_raw())?.scale(orientation),
     )
@@ -59,7 +50,7 @@ fn placed_offset_source(
     geometry: &SolvedCurveGeometry,
     transform: cadmpeg_ir::transform::Transform,
 ) -> Option<SolvedCurveGeometry> {
-    let orientation = transform_orientation(transform)?;
+    let orientation = transform.orientation()?;
     match geometry {
         SolvedCurveGeometry::Line(line_curve) => {
             let direction = *line_curve.direction().as_raw();
@@ -109,11 +100,6 @@ fn coordinate(point: Point3, index: u8) -> Option<f64> {
         3 => Some(point.z),
         _ => None,
     }
-}
-
-fn greville(knots: &[f64], degree: usize, control: usize) -> Option<f64> {
-    let values = knots.get(control + 1..=control + degree)?;
-    Some(values.iter().sum::<f64>() / cadmpeg_core::convert::f64_from_index(degree)?)
 }
 
 fn omitted_or_integer_zero(record: &ParameterRecord, index: usize) -> bool {
@@ -171,6 +157,36 @@ impl SourceParameterMap {
     }
 }
 
+fn native_domain_uncertainty(
+    source_entry: &DirectoryEntry,
+    source_record: &ParameterRecord,
+    precision: crate::global::RealPrecision,
+) -> f64 {
+    if (source_entry.entity_type, source_entry.form) != (100, 0) {
+        return 0.0;
+    }
+    let (Some(cx), Some(cy)) = (source_record.number(2), source_record.number(3)) else {
+        return 0.0;
+    };
+    let angle_uncertainty = |x_index: usize, y_index: usize| -> f64 {
+        let (Some(x), Some(y)) = (source_record.number(x_index), source_record.number(y_index))
+        else {
+            return 0.0;
+        };
+        let (dx, dy) = (x - cx, y - cy);
+        let r2 = dx * dx + dy * dy;
+        if !r2.is_finite() || r2 <= 0.0 {
+            return 0.0;
+        }
+        let ux = source_record.number_uncertainty(2, cx, precision)
+            + source_record.number_uncertainty(x_index, x, precision);
+        let uy = source_record.number_uncertainty(3, cy, precision)
+            + source_record.number_uncertainty(y_index, y, precision);
+        (dy.abs() * ux + dx.abs() * uy) / r2
+    };
+    angle_uncertainty(4, 5) + angle_uncertainty(6, 7)
+}
+
 fn source_parameter_map(
     entry: &DirectoryEntry,
     record: &ParameterRecord,
@@ -181,17 +197,10 @@ fn source_parameter_map(
             let center = [record.number(2)?, record.number(3)?];
             let start = [record.number(4)?, record.number(5)?];
             let end = [record.number(6)?, record.number(7)?];
-            let start_parameter = (start[1] - center[1])
-                .atan2(start[0] - center[0])
-                .rem_euclid(std::f64::consts::TAU);
-            let end_parameter = (end[1] - center[1])
-                .atan2(end[0] - center[0])
-                .rem_euclid(std::f64::consts::TAU);
-            let mut sweep = (end_parameter - start_parameter).rem_euclid(std::f64::consts::TAU);
-            if angularly_equal(sweep, 0.0) {
-                sweep = std::f64::consts::TAU;
-            }
-            [start_parameter, start_parameter + sweep]
+            let [start, end] =
+                [start, end].map(|point| (point[1] - center[1]).atan2(point[0] - center[0]));
+            let complete = angularly_equal(neutral[1] - neutral[0], std::f64::consts::TAU);
+            arc_range([start, if complete { start } else { end }])?
         }
         (110, 0) => [0.0, 1.0],
         (130, 0) => [record.number(13)?, record.number(14)?],
@@ -211,65 +220,6 @@ fn source_parameter_map(
     ))
 }
 
-fn source_parameter_range(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &CadIr,
-    source_id: &CurveId,
-    geometry: &SolvedCurveGeometry,
-    tolerance: f64,
-) -> Result<Option<FiniteVector<2>>, CodecError> {
-    let point_position = |vertex: &VertexId| {
-        let point_id = &ir
-            .geometry
-            .vertices
-            .iter()
-            .find(|item| item.id == *vertex)?
-            .point;
-        ir.geometry
-            .points
-            .iter()
-            .find(|item| &item.id == point_id)
-            .map(|point| point.position().get())
-    };
-    let mut chosen = None;
-    let mut disagreement = false;
-    for edge in ir
-        .geometry
-        .edges
-        .iter()
-        .filter(|edge| edge.curve() == Some(source_id))
-    {
-        let (Some(range), Some(start), Some(end)) = (
-            edge.param_range(),
-            edge.start().and_then(&point_position),
-            edge.end().and_then(&point_position),
-        ) else {
-            continue;
-        };
-        let Some(evaluated_start) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-            cadmpeg_ir::eval::decode::curve_point_solved(ctx, geometry, range[0]),
-        )?)?
-        else {
-            continue;
-        };
-        let Some(evaluated_end) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-            cadmpeg_ir::eval::decode::curve_point_solved(ctx, geometry, range[1]),
-        )?)?
-        else {
-            continue;
-        };
-        if evaluated_start.distance(start) > tolerance || evaluated_end.distance(end) > tolerance {
-            continue;
-        }
-        match chosen {
-            Some(previous) if previous != range => disagreement = true,
-            None => chosen = Some(range),
-            _ => {}
-        }
-    }
-    Ok(if disagreement { None } else { chosen })
-}
-
 pub(super) fn project(
     ir: &mut CadIr,
     directory: &[DirectoryEntry],
@@ -278,9 +228,7 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     sequences: &mut super::geometry::SourceSequences,
 ) -> Result<WireProjectionOutcome, CodecError> {
-    // This scope appends carriers and preserves their identity and construction links.
-    let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
+    let mut procedural_admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
 
     let records = crate::parameter::by_directory(parameters);
     let entries = crate::directory::by_sequence(directory);
@@ -288,24 +236,21 @@ pub(super) fn project(
     let mut losses = Vec::new();
     let mut wire_edges = Vec::new();
 
-    for entry in directory
+    let offsets = directory
         .iter()
         .filter(|entry| entry.entity_type == 130 && entry.form == 0)
-    {
+        .collect::<Vec<_>>();
+    let mut index = if offsets.is_empty() {
+        CompositeIndex::default()
+    } else {
+        CompositeIndex::from_ir(ir)
+    };
+    for entry in offsets {
         let factor = global.length_factor_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
-        let Some(source_sequence) = record
-            .integer(1)
-            .and_then(|value| u32::try_from(value).ok())
-        else {
+        let Some(source_sequence) = super::pointer(record, 1) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -383,11 +328,8 @@ pub(super) fn project(
             continue;
         };
         let source_id = crate::ids::curve(&crate::ids::Stem::directory(source_sequence));
-        let Some(source_geometry) = ir
-            .geometry
-            .curves
-            .iter()
-            .find(|curve| curve.id == source_id)
+        let Some(source_geometry) = index
+            .curve_by_id(ir, &source_id)
             .and_then(|curve| curve.geometry.solved())
         else {
             super::push_geometry_loss_needing(
@@ -399,9 +341,8 @@ pub(super) fn project(
             );
             continue;
         };
-        let source_range = source_parameter_range(
+        let source_range = index.vertex_checked_range(
             ctx,
-            ir,
             &source_id,
             source_geometry,
             global.minimum_resolution_mm(),
@@ -443,8 +384,23 @@ pub(super) fn project(
             );
             continue;
         };
-        if native_interval.lower() < parameter_map.native.lower()
-            || native_interval.upper() > parameter_map.native.upper()
+        let precision = global.real_precision();
+        let domain_uncertainty = native_domain_uncertainty(source_entry, source_record, precision);
+        let mut native_start = native_interval.lower();
+        let mut native_end = native_interval.upper();
+        if native_start < parameter_map.native.lower()
+            && parameter_map.native.lower() - native_start
+                <= record.number_uncertainty(13, native_start, precision) + domain_uncertainty
+        {
+            native_start = parameter_map.native.lower();
+        }
+        if native_end > parameter_map.native.upper()
+            && native_end - parameter_map.native.upper()
+                <= record.number_uncertainty(14, native_end, precision) + domain_uncertainty
+        {
+            native_end = parameter_map.native.upper();
+        }
+        if native_start < parameter_map.native.lower() || native_end > parameter_map.native.upper()
         {
             super::push_geometry_loss(
                 &mut losses,
@@ -457,26 +413,16 @@ pub(super) fn project(
         let mut offset_source_id = source_id.clone();
         let mut offset_source_geometry = Cow::Borrowed(source_geometry);
         if entry.transform != 0 {
-            let transform = match entry_transform(
+            let Some(transform) = super::require_geometry_transform(
                 entry,
                 &entries,
                 &records,
-                factor,
-                global.real_precision(),
+                global,
                 ctx,
-            ) {
-                Ok(transform) => transform,
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
+                &mut losses,
+            )?
+            else {
+                continue;
             };
             let Some(placed_source_geometry) = placed_offset_source(source_geometry, transform)
             else {
@@ -504,8 +450,8 @@ pub(super) fn project(
             offset_source_geometry = Cow::Owned(placed_source_geometry);
         }
         let normal_direction = *normal.as_raw();
-        let start = parameter_map.to_neutral(native_interval.lower());
-        let end = parameter_map.to_neutral(native_interval.upper());
+        let start = parameter_map.to_neutral(native_start);
+        let end = parameter_map.to_neutral(native_end);
         let parameter_origin = parameter_map.to_neutral(0.0);
         let parameter_factor = parameter_map.scale();
         let (distance, distance_law, geometry) = match flag {
@@ -537,6 +483,7 @@ pub(super) fn project(
                 };
                 let distance = distance.get() * factor;
                 let geometry = match offset_source_geometry.as_ref() {
+                    source if distance == 0.0 => CurveGeometry::Solved(source.clone()),
                     SolvedCurveGeometry::Line(line_curve)
                         if {
                             let direction = *line_curve.direction().as_raw();
@@ -566,7 +513,7 @@ pub(super) fn project(
                     SolvedCurveGeometry::Circle(circle_curve)
                         if {
                             let axis = circle_curve.frame().axis().as_raw();
-                            normal_direction.dot(*axis).abs() >= 1.0 - EPS_OFFSET_FRAME
+                            normal_direction.cross(*axis).norm() <= EPS_OFFSET_FRAME
                         } =>
                     {
                         let axis = circle_curve.frame().axis().as_raw();
@@ -721,7 +668,7 @@ pub(super) fn project(
                     let alpha = if span.is_finite() {
                         (independent - control_range[0]) / span
                     } else {
-                        cadmpeg_ir::math::parameter_fraction(
+                        cadmpeg_ir::scalar::parameter_fraction(
                             independent,
                             control_range[0],
                             control_range[1],
@@ -735,18 +682,14 @@ pub(super) fn project(
                     if ordinary.is_finite() {
                         ordinary
                     } else {
-                        cadmpeg_ir::math::interpolate(distances[0], distances[1], alpha)
+                        cadmpeg_ir::scalar::interpolate(distances[0], distances[1], alpha)
                             .map_or(ordinary, cadmpeg_ir::scalar::FiniteReal::get)
                     }
                 };
                 let offset_direction = normal_direction.cross(direction);
                 let Some(source_start) =
                     finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::curve_point_solved(
-                            ctx,
-                            &offset_source_geometry,
-                            start,
-                        ),
+                        cadmpeg_ir::eval::decode::curve_point(ctx, &*offset_source_geometry, start),
                     )?)?
                 else {
                     super::push_geometry_loss(
@@ -758,7 +701,7 @@ pub(super) fn project(
                     continue;
                 };
                 let Some(source_end) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point_solved(ctx, &offset_source_geometry, end),
+                    cadmpeg_ir::eval::decode::curve_point(ctx, &*offset_source_geometry, end),
                 )?)?
                 else {
                     super::push_geometry_loss(
@@ -811,10 +754,7 @@ pub(super) fn project(
                 )
             }
             3 => {
-                let Some(function_sequence) = record
-                    .integer(3)
-                    .and_then(|value| u32::try_from(value).ok())
-                else {
+                let Some(function_sequence) = super::pointer(record, 3) else {
                     super::push_geometry_loss(
                         &mut losses,
                         entry,
@@ -981,7 +921,8 @@ pub(super) fn project(
                         controls.clear();
                         break;
                     };
-                    let Some(function_parameter) = greville(function_nurbs.knots(), degree, index)
+                    let Some(function_parameter) =
+                        pole_abscissa(function_nurbs.knots(), function_nurbs.degree(), index)
                     else {
                         super::push_geometry_loss(
                             &mut losses,
@@ -994,9 +935,9 @@ pub(super) fn project(
                     };
                     let independent = inverse_parameter(function_parameter);
                     let Some(base) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::curve_point_solved(
+                        cadmpeg_ir::eval::decode::curve_point(
                             ctx,
-                            &offset_source_geometry,
+                            &*offset_source_geometry,
                             source_parameter(independent),
                         ),
                     )?)?
@@ -1130,21 +1071,6 @@ pub(super) fn project(
             continue;
         };
         let curve_id = crate::ids::curve(&crate::ids::Stem::directory(entry.sequence));
-        let start_point = crate::ids::point(
-            &crate::ids::Stem::directory(entry.sequence).part(crate::ids::Word::Start),
-        );
-        sequences.record_point(&start_point, &crate::ids::Stem::directory(entry.sequence));
-        let end_point = crate::ids::point(
-            &crate::ids::Stem::directory(entry.sequence).part(crate::ids::Word::End),
-        );
-        sequences.record_point(&end_point, &crate::ids::Stem::directory(entry.sequence));
-        let start_vertex = crate::ids::vertex(
-            &crate::ids::Stem::directory(entry.sequence).part(crate::ids::Word::Start),
-        );
-        let end_vertex = crate::ids::vertex(
-            &crate::ids::Stem::directory(entry.sequence).part(crate::ids::Word::End),
-        );
-        let edge_id = crate::ids::edge(&crate::ids::Stem::directory(entry.sequence));
         let range = distance_law
             .transpose()
             .and_then(|distance_law| match distance_law {
@@ -1196,9 +1122,6 @@ pub(super) fn project(
 
             ctx.charge_entities(1, "iges_geometry_offsets")?;
             ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: offset_source_id.clone(),
-                geometry: CurveGeometry::Solved(placed_geometry),
                 source_object: Some(match source_object(entry) {
                     Ok(source) => source,
                     Err(error) => {
@@ -1211,77 +1134,52 @@ pub(super) fn project(
                         continue;
                     }
                 }),
+                ..Curve::new(
+                    offset_source_id.clone(),
+                    CurveGeometry::Solved(placed_geometry),
+                )
             });
         }
 
-        ctx.charge_entities(2, "iges_geometry_offsets")?;
-        ir.geometry.points.extend([
-            Point::new(start_point.clone(), start_position, None),
-            Point::new(end_point.clone(), end_position, None),
-        ]);
-
-        ctx.charge_entities(2, "iges_geometry_offsets")?;
-        ir.geometry.vertices.extend([
-            Vertex {
-                id: start_vertex.clone(),
-                point: start_point,
-                tolerance: None,
-            },
-            Vertex {
-                id: end_vertex.clone(),
-                point: end_point,
-                tolerance: None,
-            },
-        ]);
-        sequences.record_curve(&curve_id, entry.sequence);
-
-        ctx.charge_entities(1, "iges_geometry_offsets")?;
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
+        let closed = super::geometry::points_coincide(
+            start_position.get(),
+            end_position.get(),
+            global.minimum_resolution_mm(),
+        );
+        let staged = match FreeEdge::stage_with(
+            ctx,
+            "iges_geometry_offsets",
+            entry,
             geometry,
-            source_object: Some(match source_object(entry) {
-                Ok(source) => source,
-                Err(error) => {
-                    super::push_geometry_loss(
-                        &mut losses,
-                        entry,
-                        Cause::Undecoded,
-                        format_args!("{}", super::non_resource_error(error)?),
-                    );
-                    continue;
-                }
-            }),
-        });
-        let carrier = match cadmpeg_ir::topology::EdgeCarrier::new(
-            Some(curve_id.clone()),
-            Some([start, end]),
+            FreeSpan {
+                start: start_position,
+                end: (!closed).then_some(end_position),
+                parameter_range: Some([start, end]),
+                tolerance: None,
+            },
+            crate::ids::Stem::part,
         ) {
-            Ok(carrier) => carrier,
+            Ok(staged) => staged,
             Err(error) => {
                 super::push_geometry_loss(
                     &mut losses,
                     entry,
                     Cause::Undecoded,
-                    format_args!("{error}"),
+                    format_args!("{}", super::non_resource_error(error)?),
                 );
                 continue;
             }
         };
+        index.add_edge(
+            &staged.curve.id,
+            ir.geometry.curves.len(),
+            staged.ends(),
+            staged.param_range(),
+        );
+        let edge_id = staged.push(ir, sequences);
 
         ctx.charge_entities(1, "iges_geometry_offsets")?;
-        ir.geometry.edges.push(Edge {
-            id: edge_id.clone(),
-            carrier,
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                start_vertex,
-                end_vertex,
-            )),
-            tolerance: None,
-        });
-
-        ctx.charge_entities(1, "iges_geometry_offsets")?;
-        let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve_id, procedural)?;
+        let _attached = procedural_admission.add(&mut ir.geometry, &curve_id, procedural)?;
 
         wire_edges.push(edge_id);
         decoded.insert(entry.sequence);

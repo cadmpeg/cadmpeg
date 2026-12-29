@@ -3,7 +3,8 @@
 
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::transform::Turn;
 
 use crate::psb;
 use crate::scalar;
@@ -114,19 +115,8 @@ fn decode_local_system(
 }
 
 fn valid_local_system(m: &[f64; 12]) -> bool {
-    if !m.iter().all(|v| v.is_finite()) {
-        return false;
-    }
-    let x = Vector3::new(m[0], m[3], m[6]);
-    let y = Vector3::new(m[1], m[4], m[7]);
-    let z = Vector3::new(m[2], m[5], m[8]);
-    let axes = [x, y, z];
-    axes.iter()
-        .all(|axis| (axis.dot(*axis) - 1.0).abs() <= EPS_FRAME_UNIT)
-        && x.dot(y).abs() <= EPS_FRAME_UNIT
-        && x.dot(z).abs() <= EPS_FRAME_UNIT
-        && y.dot(z).abs() <= EPS_FRAME_UNIT
-        && (x.cross(y).dot(z) - 1.0).abs() <= EPS_FRAME_UNIT
+    crate::vecmath::local_system_transform(*m)
+        .is_some_and(|transform| transform.rigid_mirrored(EPS_FRAME_UNIT) == Some(false))
 }
 
 fn direction_slot_scalar(
@@ -151,8 +141,8 @@ fn decode_height(body: &[u8], offset: usize, cache: &scalar::ScalarCache) -> Opt
             .get(offset + 1)
             .and_then(|_| {
                 let next = offset + 1;
-                let (_, end) = psb::complete_compact_int(body, next)?;
-                (psb::complete_compact_int(body, end).map(|(k, _)| k) == Some(15)).then_some(())
+                let (_, end) = psb::compact_int(body, next)?;
+                (psb::compact_int(body, end).map(|(k, _)| k) == Some(15)).then_some(())
             })
             .is_some())
     {
@@ -199,7 +189,7 @@ fn decode_arc_z_rail(
     cache: &scalar::ScalarCache,
 ) -> Option<(PositionalRuledArcZRail, usize)> {
     let mut cursor = consume_entity_id(body, start)?;
-    let (entity_type, next) = psb::complete_compact_int(body, cursor)?;
+    let (entity_type, next) = psb::compact_int(body, cursor)?;
     (entity_type == 15).then_some(())?;
     cursor = consume_gen_info(body, next)?;
     let (flip, next) = decode_flip(body, cursor)?;
@@ -233,8 +223,8 @@ fn decode_arc_z_rail(
             return false;
         }
         let sweep = t1_val - t0;
-        let expected = rotate_unit_vector(u1, z_local, sweep);
-        let diff = *expected.as_raw() - *u2.as_raw();
+        let expected = Turn::new(z_local, sweep).vector(*u1.as_raw());
+        let diff = expected - *u2.as_raw();
         diff.dot(diff).sqrt() <= EPS_SWEEP_AGREEMENT
     };
     let t1 = if matches_sweep(t1_candidate) {
@@ -260,7 +250,7 @@ fn decode_arc_z_rail(
     let ref_direction = if t0 == 0.0 {
         start_dir
     } else {
-        rotate_unit_vector(start_dir, axis, -t0)
+        UnitVector3::normalized(Turn::new(axis, -t0).vector(*start_dir.as_raw()))?
     };
     OrthonormalFrame3::from_units(axis, ref_direction)?;
 
@@ -280,10 +270,8 @@ fn decode_arc_z_rail(
 fn consume_entity_id(body: &[u8], start: usize) -> Option<usize> {
     match *body.get(start)? {
         0xf6 => Some(start + 1),
-        psb::token::ENTITY_REF => psb::reference_id(body, start + 1)
-            .ok()
-            .map(|(_, next)| next),
-        _ => psb::complete_compact_int(body, start).map(|(_, next)| next),
+        psb::token::ENTITY_REF => psb::skip_entity_ref(body, start),
+        _ => psb::compact_int(body, start).map(|(_, next)| next),
     }
 }
 
@@ -292,7 +280,7 @@ fn consume_gen_info(body: &[u8], start: usize) -> Option<usize> {
     let mut cursor = start + 1;
     if body.get(cursor) == Some(&psb::token::ENTITY_REF) {
         let (_, after_ref) = psb::reference_id(body, cursor + 1).ok()?;
-        let (_, after_sub) = psb::complete_compact_int(body, after_ref)?;
+        let (_, after_sub) = psb::compact_int(body, after_ref)?;
         cursor = after_sub;
     }
     Some(cursor)
@@ -380,12 +368,12 @@ fn decode_compact_vec3(body: &[u8], start: usize) -> Option<([f64; 3], usize)> {
                 cursor += 1;
             }
             0xe4 | 0xe5 => {
-                let count = usize::from(token - 0xe3);
+                let (count, end) = psb::repeat_run(body, cursor, |_, _| None)?;
                 let prev = *values.get(slot.checked_sub(1)?)?;
                 let next = slot.checked_add(count)?;
                 values.get_mut(slot..next)?.fill(prev);
                 slot = next;
-                cursor += 1;
+                cursor = end;
             }
             _ => return None,
         }
@@ -394,19 +382,12 @@ fn decode_compact_vec3(body: &[u8], start: usize) -> Option<([f64; 3], usize)> {
 }
 
 fn consume_optional_trailing_ref(body: &[u8], cursor: usize) -> usize {
-    if body.get(cursor..cursor + 2) == Some(&[0xf1, psb::token::ENTITY_REF]) {
-        if let Ok((_, next)) = psb::reference_id(body, cursor + 2) {
+    if body.get(cursor) == Some(&0xf1) {
+        if let Some((_, next)) = psb::entity_ref(body, cursor + 1) {
             return next;
         }
     }
-    if body.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        if let Ok((_, next)) = psb::reference_id(body, cursor + 1) {
-            if body.get(next) == Some(&psb::token::COMPOUND_CLOSE) {
-                return next;
-            }
-        }
-    }
-    cursor
+    psb::skip_entity_ref_before(body, cursor, psb::token::COMPOUND_CLOSE).unwrap_or(cursor)
 }
 
 fn transform_point(m: &[f64; 12], p: [f64; 3]) -> Point3 {
@@ -424,12 +405,4 @@ fn transform_unit(m: &[f64; 12], v: Vector3) -> Option<UnitVector3> {
         m[6] * v.x + m[7] * v.y + m[8] * v.z,
     );
     UnitVector3::normalized_with_length(world).map(|(unit, _)| unit)
-}
-
-fn rotate_unit_vector(v: UnitVector3, axis: UnitVector3, angle: f64) -> UnitVector3 {
-    let (s, c) = angle.sin_cos();
-    let v_raw = *v.as_raw();
-    let k = *axis.as_raw();
-    let rotated = v_raw.scale(c) + k.cross(v_raw).scale(s) + k.scale(k.dot(v_raw) * (1.0 - c));
-    UnitVector3::normalized_with_length(rotated).map_or(v, |(unit, _)| unit)
 }

@@ -7,13 +7,15 @@ use crate::feature::operation::BodyBoolean;
 use crate::design::PmDcParameter;
 use crate::feature::history_views::StateLimit;
 use crate::feature::{
-    PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily,
+    PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
 };
 use crate::pmdc::{type_id_string, PmDcReference};
 
 use super::projection::zero_control;
-use super::{FACE_LOOP_PARTICIPANT_TYPE, LOFT_MODE_TYPE, SECTION_CONDITION_TYPE, SECTION_TYPE};
+use super::{
+    FACE_LOOP_GROUP_TYPE, FACE_LOOP_PARTICIPANT_TYPE, LOFT_MODE_TYPE, SECTION_CONDITION_TYPE,
+    SECTION_TYPE,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NativeReason {
@@ -75,18 +77,14 @@ impl NativeReason {
     }
 }
 
-/// One admitted loft section: its link, the section's own source index, and
-/// its `source_value` field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AdmittedSection {
-    /// The loft-section selection record in the section list.
     pub(crate) record: PmDcReference,
     pub(crate) entity_link: PmDcReference,
     pub(crate) source_index: u32,
     pub(crate) source_value: u32,
 }
 
-/// The result and operation slots that distinguish the two loft classes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Form {
     /// Part operation value 1 or 3; slot 13 holds one result body.
@@ -104,10 +102,6 @@ impl Form {
     }
 }
 
-/// A loft with one sketch-wire section and one face-loop section: the sketch
-/// section selects a sketch wire (`source_value == 1`), and the face-loop section
-/// stores its own content-header source index in `source_value`. Either can be
-/// first; `sketch_first` states the stored order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FaceLoopSections {
     pub(crate) sketch: AdmittedSection,
@@ -115,12 +109,9 @@ pub(crate) struct FaceLoopSections {
     pub(crate) sketch_first: bool,
 }
 
-/// The two admitted sections of a positional solid loft.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SolidSections {
-    /// Two sketch-wire sections (`source_value == 1`).
     Sketches([PmDcReference; 2]),
-    /// One sketch-wire section and one face-loop section.
     FaceLoop(FaceLoopSections),
 }
 
@@ -171,6 +162,8 @@ fn pair_face_loop(
     }
 }
 
+const SURFACE_LOFT_OPERATION: u16 = 5;
+
 fn admit<'a>(
     source: &PmDcFeature,
     form: Form,
@@ -187,16 +180,12 @@ fn admit<'a>(
     {
         return Err(NativeReason::Controls);
     }
-    let op = match property(slots[1]).ok_or(NativeReason::Slot(1))?.kind {
-        PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::PartOperation,
-            type_value: 5,
-            value,
-        } => match (form, value) {
-            (Form::Solid, 1) | (Form::Surface, 5) => BodyBoolean::NewBody,
-            (Form::Solid, 3) => BodyBoolean::Join,
-            _ => return Err(NativeReason::Slot(1)),
-        },
+    let code = property(slots[1])
+        .and_then(PmDcFeatureProperty::part_operation)
+        .ok_or(NativeReason::Slot(1))?;
+    let op = match (form, BodyBoolean::from_code(code)) {
+        (Form::Solid, Some(op @ (BodyBoolean::NewBody | BodyBoolean::Join))) => op,
+        (Form::Surface, None) if code == SURFACE_LOFT_OPERATION => BodyBoolean::NewBody,
         _ => return Err(NativeReason::Slot(1)),
     };
     for slot in [2, 9] {
@@ -216,18 +205,9 @@ fn admit<'a>(
     }
     match form {
         Form::Solid => {
-            let PmDcFeaturePropertyKind::References {
-                family: PmDcFeatureReferenceFamily::ObjectCollection,
-                items: result,
-            } = &property(slots[13])
-                .ok_or(NativeReason::ResultCollection)?
-                .kind
-            else {
-                return Err(NativeReason::ResultCollection);
-            };
-            if result.references().len() != 1 {
-                return Err(NativeReason::ResultCollection);
-            }
+            property(slots[13])
+                .and_then(PmDcFeatureProperty::sole_result)
+                .ok_or(NativeReason::ResultCollection)?;
         }
         Form::Surface => {
             if !matches!(
@@ -240,13 +220,9 @@ fn admit<'a>(
             }
         }
     }
-    let PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::LoftSections,
-        items,
-    } = &property(slots[0]).ok_or(NativeReason::SectionList)?.kind
-    else {
-        return Err(NativeReason::SectionList);
-    };
+    let items = property(slots[0])
+        .and_then(|list| list.listed(PmDcFeatureReferenceFamily::LoftSections))
+        .ok_or(NativeReason::SectionList)?;
     let [first, last] = items.references() else {
         return Err(NativeReason::SectionList);
     };
@@ -279,10 +255,6 @@ fn admit<'a>(
         else {
             return Err(NativeReason::SectionRecord);
         };
-        // A section selects either a sketch wire (`source_value == 1`) or a face
-        // loop (`source_value == source_index`). When `source_index == 1`, both
-        // forms store `source_value == 1` and cannot be told apart, so refuse it;
-        // this check stays ahead of every later section check.
         if section.header.source_index == 1
             || (source_value != 1 && source_value != section.header.source_index)
         {
@@ -329,33 +301,88 @@ fn admit<'a>(
     Ok((admitted, op))
 }
 
-/// Whether the second participant of a surface-loft label is the face-loop
-/// participant record: a record of type `7ca882b3f445b9fffe4a7486104813a4`
-/// other than the sketch participant. `type_at` gives the record type string
-/// of a record ordinal in the feature's segment.
-pub(crate) fn face_loop_participant<'a>(
-    label: &crate::feature::PmDcFeatureLabel,
+pub(crate) fn face_loop_participant<'a, 't>(
+    label: &crate::label::PmDcFeatureLabel,
     sketch_ordinal: u32,
-    type_at: impl Fn(u32) -> Option<&'a str>,
+    type_at: impl Fn(u32) -> Option<&'t str>,
+    property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
 ) -> bool {
     let [first, last] = label.participants.references() else {
         return false;
     };
     let others = [first, last]
         .into_iter()
-        .filter_map(|reference| reference.record_ordinal())
-        .filter(|ordinal| *ordinal != sketch_ordinal)
+        .filter(|reference| reference.record_ordinal() != Some(sketch_ordinal))
         .collect::<Vec<_>>();
-    let [other] = others.as_slice() else {
+    let [participant_ref] = others.as_slice() else {
         return false;
     };
-    type_at(*other) == Some(type_id_string(FACE_LOOP_PARTICIPANT_TYPE).as_str())
+    let Some(participant_ordinal) = participant_ref.record_ordinal() else {
+        return false;
+    };
+    let participant_type = type_id_string(FACE_LOOP_PARTICIPANT_TYPE);
+    let group_type = type_id_string(FACE_LOOP_GROUP_TYPE);
+    let face_item_type = type_id_string(crate::feature::FACE_ITEM_TYPE);
+    let edge_item_type = type_id_string(crate::feature::EDGE_ITEM_TYPE);
+    if type_at(participant_ordinal) != Some(participant_type.as_str()) {
+        return false;
+    }
+    let Some(participant) = property(**participant_ref) else {
+        return false;
+    };
+    let PmDcFeaturePropertyKind::LoftFaceLoopParticipant {
+        face_item,
+        edge_items,
+        group,
+        value: 1,
+    } = &participant.kind
+    else {
+        return false;
+    };
+    if participant.identity.type_id.as_str() != participant_type
+        || face_item.record_ordinal().and_then(&type_at) != Some(face_item_type.as_str())
+        || edge_items.references().is_empty()
+        || !edge_items.references().iter().all(|reference| {
+            reference.record_ordinal().and_then(&type_at) == Some(edge_item_type.as_str())
+        })
+        || group.record_ordinal().and_then(&type_at) != Some(group_type.as_str())
+    {
+        return false;
+    }
+    let Some(group_record) = property(*group) else {
+        return false;
+    };
+    let PmDcFeaturePropertyKind::LoftFaceLoopGroup {
+        state: -1,
+        items,
+        owner,
+    } = &group_record.kind
+    else {
+        return false;
+    };
+    if group_record.identity.type_id.as_str() != group_type
+        || owner.record_ordinal() != Some(participant_ordinal)
+    {
+        return false;
+    }
+    let expected = std::iter::once(face_item.record_ordinal())
+        .chain(
+            edge_items
+                .references()
+                .iter()
+                .copied()
+                .map(PmDcReference::record_ordinal),
+        )
+        .collect::<Vec<_>>();
+    let actual = items
+        .references()
+        .iter()
+        .copied()
+        .map(PmDcReference::record_ordinal)
+        .collect::<Vec<_>>();
+    expected.iter().all(Option::is_some) && actual == expected
 }
 
-/// Whether the surface-body wrapper in slot 6 of `source` is already named by
-/// an earlier feature, so that this loft did not create it. `position` gives
-/// the history position of a feature; a feature without one cannot be ordered
-/// and counts as an earlier user.
 pub(crate) fn wrapper_used_earlier(
     source: &PmDcFeature,
     features: &[PmDcFeature],

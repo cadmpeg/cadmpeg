@@ -40,10 +40,6 @@ use super::super::records::{
 };
 use super::super::surfaces::brep::BrepTransferDiagnostics;
 
-/// Emit the `MdlRefInfo` reference-geometry arenas.
-///
-/// Reference lines, circles, conics, and ellipse carriers, each annotated
-/// against the `MdlRefInfo` stream at the record offset.
 pub(super) fn emit_reference_arenas(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -136,11 +132,6 @@ fn first_surface_rows<'a>(
         .collect()
 }
 
-/// Emit the surface, curve, topology, plane, and feature arenas.
-///
-/// Each arena is built from the scan and stored under its native key in the
-/// order the source streams are read; that order fixes the annotation stream
-/// numbering, so the emissions must not be reordered.
 pub(super) fn emit_geometry_arenas(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -148,8 +139,9 @@ pub(super) fn emit_geometry_arenas(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     brep_diagnostics: &BrepTransferDiagnostics,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(), CodecError> {
+    source_carriers: &mut super::super::source_carriers::SourceUnitCarriers,
+) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    let mut losses = Vec::new();
     let mut surface_rows = surface_row_records(scan, &scan.surfaces.rows, "visibgeom");
     for plane in &scan.planes.datum_boundary_planes {
         surface_rows.extend(surface_row_records(
@@ -158,10 +150,10 @@ pub(super) fn emit_geometry_arenas(
             "actdatums",
         ));
     }
-    let surface_rows = first_surface_rows(surface_rows, losses);
+    let surface_rows = first_surface_rows(surface_rows, &mut losses);
     let nonvisible_surface_rows = first_surface_rows(
         surface_row_records(scan, &scan.surfaces.nonvisible_rows, "novisgeom"),
-        losses,
+        &mut losses,
     );
     let cross_section_surface_rows = first_surface_rows(
         surface_row_records(
@@ -169,12 +161,10 @@ pub(super) fn emit_geometry_arenas(
             &scan.surfaces.cross_section_rows,
             "cross_section_geometry",
         ),
-        losses,
+        &mut losses,
     );
-    // The arenas are design-depth output; a geometry decode keeps only the
-    // repeated-row losses above, which describe the source.
     if ctx.depth() < DecodeDepth::Design {
-        return Ok(());
+        return Ok(losses);
     }
     emit_uniform(
         ctx,
@@ -327,7 +317,7 @@ pub(super) fn emit_geometry_arenas(
             exactness: Exactness::ByteExact,
         },
     )?;
-    let curve_parameters = curve_parameter_records(scan, &scan.curves.parameters, "visibgeom")?;
+    let curve_parameters = curve_parameter_records(scan, &scan.curves.parameters, "visibgeom");
     emit_uniform(
         ctx,
         token,
@@ -344,7 +334,7 @@ pub(super) fn emit_geometry_arenas(
         },
     )?;
     let nonvisible_curve_parameters =
-        curve_parameter_records(scan, &scan.curves.nonvisible_parameters, "novisgeom")?;
+        curve_parameter_records(scan, &scan.curves.nonvisible_parameters, "novisgeom");
     emit_uniform(
         ctx,
         token,
@@ -460,7 +450,7 @@ pub(super) fn emit_geometry_arenas(
         },
     )?;
     let curve_topology_rows =
-        curve_topology_row_records(scan, &scan.curves.topology_rows, "visibgeom")?;
+        curve_topology_row_records(scan, &scan.curves.topology_rows, "visibgeom");
     emit_uniform(
         ctx,
         token,
@@ -477,7 +467,7 @@ pub(super) fn emit_geometry_arenas(
         },
     )?;
     let nonvisible_curve_topology_rows =
-        curve_topology_row_records(scan, &scan.curves.nonvisible_topology_rows, "novisgeom")?;
+        curve_topology_row_records(scan, &scan.curves.nonvisible_topology_rows, "novisgeom");
     emit_uniform(
         ctx,
         token,
@@ -493,7 +483,7 @@ pub(super) fn emit_geometry_arenas(
             exactness: Exactness::ByteExact,
         },
     )?;
-    let cross_section_curve_rows = cross_section_curve_row_records(scan)?;
+    let cross_section_curve_rows = cross_section_curve_row_records(scan);
     emit_uniform(
         ctx,
         token,
@@ -582,6 +572,7 @@ pub(super) fn emit_geometry_arenas(
         &scan.surfaces.rows,
         &scan.surfaces.parameters,
         "visibgeom",
+        &mut losses,
     );
     for plane in &scan.planes.datum_boundary_planes {
         surface_parameters.extend(surface_parameter_records(
@@ -589,6 +580,7 @@ pub(super) fn emit_geometry_arenas(
             std::slice::from_ref(&plane.row),
             std::slice::from_ref(&plane.parameter),
             "actdatums",
+            &mut losses,
         ));
     }
     emit_uniform(
@@ -611,6 +603,7 @@ pub(super) fn emit_geometry_arenas(
         &scan.surfaces.nonvisible_rows,
         &scan.surfaces.nonvisible_parameters,
         "novisgeom",
+        &mut losses,
     );
     emit_uniform(
         ctx,
@@ -632,6 +625,7 @@ pub(super) fn emit_geometry_arenas(
         &scan.surfaces.cross_section_rows,
         &scan.surfaces.cross_section_parameters,
         "cross_section_geometry",
+        &mut losses,
     );
     emit_uniform(
         ctx,
@@ -743,8 +737,6 @@ pub(super) fn emit_geometry_arenas(
         CreoArena::FeaturePlacementInstructions,
         &feature_placement_instructions,
     )?;
-    // Bespoke annotation: the arena payload drops the per-record source offset the
-    // annotation needs, so the offset travels alongside each record in a tuple.
     let pcurve_endpoints = pcurve_endpoint_records(scan);
     for (record, offset) in &pcurve_endpoints {
         annotate(
@@ -1031,7 +1023,7 @@ pub(super) fn emit_geometry_arenas(
             exactness: Exactness::ByteExact,
         },
     )?;
-    let sketches = sketch_records(ctx, scan)?;
+    let sketches = sketch_records(ctx, scan, source_carriers)?;
     emit_uniform(
         ctx,
         token,
@@ -1047,8 +1039,6 @@ pub(super) fn emit_geometry_arenas(
             exactness: Exactness::Derived,
         },
     )?;
-    // Bespoke annotation: the source offset comes from the parallel scan rows, not
-    // the record, so annotation zips the two before the arena is stored.
     let curve_expressions = curve_expression_records(scan);
     for (expression, source) in curve_expressions.iter().zip(&scan.curves.expressions) {
         let source_section = source_section_ref(scan, source.expression_offset);
@@ -1126,5 +1116,5 @@ pub(super) fn emit_geometry_arenas(
         )?;
         store_arena(ctx, token, ir, CreoArena::Configuration, &[family_table])?;
     }
-    Ok(())
+    Ok(losses)
 }

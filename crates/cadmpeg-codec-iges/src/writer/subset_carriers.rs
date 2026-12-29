@@ -12,22 +12,13 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::CadIr;
 
-/// `ir` with each curve that states no interval, is no directrix of an
-/// extrusion or a revolution, and whose solved geometry is its subset
-/// construction's local cache of the subset's source given the interval
-/// `[0, b - a]` of the subset's parameter range `[a, b]`.
 pub(super) fn bound_subset_carriers(ir: &CadIr) -> Cow<'_, CadIr> {
     let geometry = &ir.geometry;
-    let curves = geometry
-        .curves
-        .iter()
-        .enumerate()
-        .map(|(index, curve)| (curve.id.as_str(), index))
-        .collect::<HashMap<_, _>>();
-    let curve = |id: &str| curves.get(id).map(|index| &geometry.curves[*index]);
+    let records = TopologyRecords::new(geometry);
     let owners = geometry.procedural_curve_owners();
     let directrices = geometry
         .procedural_surfaces
@@ -42,22 +33,22 @@ pub(super) fn bound_subset_carriers(ir: &CadIr) -> Cow<'_, CadIr> {
             _ => None,
         })
         .collect::<HashSet<_>>();
-    let mut bounds = Vec::new();
+    let mut bounds = HashMap::new();
     for procedural in &geometry.procedural_curves {
         let ProceduralCurveDefinition::Subset(subset) = procedural.definition() else {
             continue;
         };
-        let Some((index, carrier)) = owners
+        let Some(carrier) = owners
             .get(procedural.id.as_str())
             .filter(|owner| !directrices.contains(owner.as_str()))
-            .and_then(|owner| curves.get(owner.as_str()).copied())
-            .map(|index| (index, &geometry.curves[index]))
-            .filter(|(_, curve)| curve.parameter_range.is_none())
+            .and_then(|owner| records.curves(owner.as_str()))
+            .filter(|curve| curve.parameter_range.is_none())
         else {
             continue;
         };
-        let Some(source) =
-            curve(subset.source().as_str()).and_then(|curve| curve.geometry.solved())
+        let Some(source) = records
+            .curves(subset.source().as_str())
+            .and_then(|curve| curve.geometry.solved())
         else {
             continue;
         };
@@ -66,15 +57,17 @@ pub(super) fn bound_subset_carriers(ir: &CadIr) -> Cow<'_, CadIr> {
         }
         let [a, b] = subset.parameter_range().endpoints();
         if let Some(range) = IncreasingParameterInterval::new([0.0, b - a]) {
-            bounds.push((index, range));
+            bounds.insert(carrier.id.as_str(), range);
         }
     }
     if bounds.is_empty() {
         return Cow::Borrowed(ir);
     }
     let mut bounded = ir.clone();
-    for (index, range) in bounds {
-        bounded.geometry.curves[index].parameter_range = Some(range);
+    for curve in &mut bounded.geometry.curves {
+        if let Some(range) = bounds.remove(curve.id.as_str()) {
+            curve.parameter_range = Some(range);
+        }
     }
     Cow::Owned(bounded)
 }

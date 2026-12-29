@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The faces that a face recipe in the tool group of a `Split` names, where the
+//! bodies of the step show the cut in the plane of these faces.
+
+use super::blend_spine::edge_points;
+use super::face_operand_history::FaceOperandTransition;
+use super::face_recipe::own_name::faces_with_every_name;
+use super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK;
+use super::fallback_face::Withdrawals;
+use super::selection::{
+    coincident_mirror_plane_in_topology, mirror_planes_coincident, HistoricalMirrorPlane,
+};
+use crate::loss::named_records::NamedRecords;
+use crate::loss::F3dLossCode;
+use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
+use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
+use cadmpeg_f3d_native::history_records::face_points::{FaceBoundaries, VertexPositions};
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::surface_rows::{Carrier, StateRows};
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
+use cadmpeg_ir::design::regions::linear_form::Side;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::UnitVector3;
+
+const SPLIT_PIECE_SIDE_TOLERANCE: f64 = 1.0e-6;
+
+struct StateBodies<'a> {
+    surfaces: StateRows<'a>,
+    bodies: CompleteBodyIndex<'a>,
+    boundaries: FaceBoundaries<'a>,
+    vertices: VertexPositions,
+    interiors: FastMap<i64, Option<Point3>>,
+}
+
+impl<'a> StateBodies<'a> {
+    fn new(topology: &'a AsmHistoricalTopology) -> Self {
+        Self {
+            surfaces: StateRows::new(topology),
+            bodies: CompleteBodyIndex::new(topology),
+            boundaries: FaceBoundaries::new(topology),
+            vertices: VertexPositions::new(topology),
+            interiors: edge_points(topology),
+        }
+    }
+
+    fn faces(&self, body: i64) -> Option<Vec<i64>> {
+        self.bodies
+            .relation_faces(AsmHistoricalEntityKind::Body, body)
+    }
+
+    fn points(&self, body: i64) -> Option<Vec<Point3>> {
+        let mut points = Vec::new();
+        for face in self.faces(body)? {
+            self.boundaries.visit_complete_edges(face, |edge| {
+                points.extend(self.vertices.edge_ends(edge)?);
+                points.extend(self.interiors.get(&edge).copied().flatten());
+                Some(())
+            })?;
+        }
+        Some(points)
+    }
+
+    /// The side of `plane` on which `body` lies.
+    fn side(&self, body: i64, plane: &HistoricalMirrorPlane) -> Option<Side> {
+        let normal = Vector3::from(UnitVector3::normalized(plane.normal)?);
+        let points = self.points(body)?.into_iter();
+        let heights = points.map(|point| point.vector_from(plane.origin).dot(normal));
+        Some(Side::of_values(heights, SPLIT_PIECE_SIDE_TOLERANCE))
+    }
+
+    /// Whether `body` lies on the positive side of `plane`, with a face in the
+    /// plane. `None` where it has no such face or does not lie on one side.
+    fn piece_side(&self, body: i64, plane: &HistoricalMirrorPlane) -> Option<bool> {
+        let side = self.side(body, plane)?.positive()?;
+        self.faces(body)?
+            .into_iter()
+            .any(|face| match self.surfaces.carrier(face) {
+                Some(Carrier::Plane(row)) => mirror_planes_coincident(
+                    plane,
+                    &HistoricalMirrorPlane {
+                        origin: row.origin,
+                        normal: row.normal,
+                    },
+                ),
+                _ => false,
+            })
+            .then_some(side)
+    }
+}
+
+/// Whether the step cuts a body in `plane`: a body that extends on both sides of
+/// the plane in `before` is a piece on one side in `after`, a body that the step
+/// inserts is a piece on the other side, and each piece has a face in the plane.
+fn cuts_a_body(
+    plane: &HistoricalMirrorPlane,
+    before: &AsmHistoricalTopology,
+    after: &AsmHistoricalTopology,
+) -> bool {
+    let (old, new) = (StateBodies::new(before), StateBodies::new(after));
+    let (kept, inserted): (Vec<i64>, Vec<i64>) = after
+        .bodies
+        .iter()
+        .copied()
+        .partition(|body| before.bodies.contains(body));
+    let kept = kept
+        .into_iter()
+        .filter(|body| old.side(*body, plane) == Some(Side::Both))
+        .filter_map(|body| new.piece_side(body, plane))
+        .collect::<Vec<_>>();
+    !kept.is_empty()
+        && inserted
+            .into_iter()
+            .filter_map(|body| new.piece_side(body, plane))
+            .any(|side| kept.iter().any(|other| *other != side))
+}
+
+fn tool_faces(
+    operand: &DesignFaceOperand,
+    before: &AsmHistoricalTopology,
+    after: &AsmHistoricalTopology,
+    work: &WorkBudget,
+) -> Result<Vec<i64>, BudgetExhausted> {
+    if operand.recipe_kind != ConstructionRecipeKind::Face
+        || !matches!(operand.recipe_program.as_slice(), [0, 0 | -1])
+    {
+        return Ok(Vec::new());
+    }
+    let named = faces_with_every_name(operand, before, work)?
+        .into_iter()
+        .collect::<Vec<_>>();
+    let cut = coincident_mirror_plane_in_topology(&named, before)
+        .is_some_and(|plane| cuts_a_body(&plane, before, after));
+    Ok(if cut { named } else { Vec::new() })
+}
+
+fn tool_faces_loss(operand: &str, faces: &[i64]) -> LossNote {
+    let slots = faces.iter().map(i64::to_string).collect::<Vec<_>>();
+    let slots = slots.iter().map(String::as_str).collect::<NamedRecords>();
+    F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
+        "Face operand {operand} selects {} preceding face(s) as the tool of its Split, those that repeat every name of the first prefix operand of its recipe and lie in the plane in which the step cuts a body (DR-878): {slots}.",
+        slots.count()
+    ))
+}
+
+/// Bind the member `operand` of the tool group. The group is at reference zero of
+/// the scope, and its members follow it as references of the scope.
+pub(super) fn bind_tool_faces(
+    operand: &mut DesignFaceOperand,
+    transition: &FaceOperandTransition<'_>,
+    withdrawals: &mut Withdrawals,
+) {
+    if operand.scope_reference_ordinal == 0 {
+        return;
+    }
+    let Some(after) = transition
+        .held
+        .topology(transition.history, transition.state)
+    else {
+        return;
+    };
+    let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+    match tool_faces(operand, transition.topology, after, &work) {
+        Ok(faces) if faces.is_empty() => {}
+        Ok(faces) => {
+            withdrawals.losses.push(tool_faces_loss(&operand.id, &faces));
+            operand.resolved_face_slots = faces;
+        }
+        Err(BudgetExhausted) => withdrawals.losses.push(
+            F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
+                "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the names of the faces that a Split cuts with; its source recipe is retained.",
+                operand.id
+            )),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests;

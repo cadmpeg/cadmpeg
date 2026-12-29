@@ -1,0 +1,139 @@
+//! Where a sketch's record list, a dimension's parameter and a plane's trailer end.
+
+use super::super::{dimension_groups, list_trailer, planetrailer, pntpntdist};
+use crate::carchive::reader::{WalkedSketch, V};
+use crate::test_support::carchive::{inline_declaration, read_with, read_with_classes};
+use cadmpeg_test_support::bytes::push_fields;
+use std::collections::HashMap;
+
+/// A dimension after the zero bytes states where they end. The shorter lengths of the list fit
+/// too, as an empty count and further empty counts.
+#[test]
+fn the_zero_bytes_after_a_record_list_end_at_the_first_dimension() {
+    let body = || V::map([("body", V::Bool(true))]);
+    let arc = || V::map([("b", V::Int(1))]);
+    let fit = || V::map([("fit", V::Bool(true))]);
+    let line = || V::map([("b", V::Int(0))]);
+    for (last, zeros) in [
+        (body(), 12),
+        (body(), 22),
+        (body(), 36),
+        (arc(), 22),
+        (arc(), 36),
+        (fit(), 20),
+        (line(), 18),
+    ] {
+        let mut bytes = vec![0; zeros];
+        push_fields(&mut bytes, "u16:1 01 80 00*8");
+        let classes = HashMap::from([(1, "sgPntPntDist".into())]);
+        let found = read_with_classes(&bytes, classes, 2, None, |reader| {
+            list_trailer(reader, &[last]).expect("the trailer")
+        });
+        assert_eq!(found, zeros);
+    }
+}
+
+/// Empty dimension groups stand between the zero bytes and the first relation.
+#[test]
+fn a_relation_after_a_record_list_leaves_the_stated_length() {
+    let bytes = {
+        let mut bytes = vec![0; 22 + 6];
+        push_fields(&mut bytes, "u16:1 00*8 ff*4 00*8");
+        bytes
+    };
+    let arc = V::map([("b", V::Int(1))]);
+    let found = read_with(&bytes, None, |reader| {
+        list_trailer(reader, &[arc]).expect("the trailer")
+    });
+    assert_eq!(found, 22);
+}
+
+/// Before `swVersion` 10000 the count of the operands stands two bytes nearer, and a trailer
+/// whose placement word is `1` holds fifteen f64 before them.
+#[test]
+fn a_dimension_that_shares_its_parameter_holds_the_trailer_of_a_parameter() {
+    let early = "00*22 u16:2 00*8";
+    let placed = "00*24 u16:2 00*4 u16:1 11*120";
+    for (version, trailer) in [(9000, early), (12_000, placed)] {
+        let mut bytes = Vec::new();
+        push_fields(
+            &mut bytes,
+            &format!("00*4 05 00 00 00 {trailer} 06 00 06 00 11*34"),
+        );
+        let dimension_at = bytes.len();
+        push_fields(&mut bytes, "01 80 00*8");
+        let classes = HashMap::from([(1, "sgPntPntDist".into())]);
+        let end = read_with_classes(&bytes, classes, 9, Some(version), |reader| {
+            reader.objs.insert(5, "moLengthParameter_c".into());
+            reader.objs.insert(6, "sgPointHandle".into());
+            pntpntdist(reader).expect("the dimension");
+            reader.p
+        });
+        assert_eq!(end, dimension_at, "{version}");
+    }
+}
+
+/// The two counts of a plane's trailer add up to more than a u16 holds.
+#[test]
+fn a_plane_trailer_reads_two_lists_of_32768_null_pointers() {
+    let mut bytes = vec![0, 2, 0, 0, 0];
+    push_fields(&mut bytes, "00*12 u32:1");
+    for _ in 0..2 {
+        bytes.extend(0x8000_u16.to_le_bytes());
+        bytes.extend(vec![0; 2 * 0x8000]);
+    }
+    let end = bytes.len();
+    push_fields(&mut bytes, "01 80 00*8");
+    let classes = HashMap::from([(1, "suObList".into())]);
+    read_with_classes(&bytes, classes, 2, None, |reader| {
+        planetrailer(reader, false).expect("the trailer");
+        assert_eq!(reader.p, end);
+    });
+}
+
+/// A dimension's tag names the index one above its declaration, because the walk passed an object without a rule.
+#[test]
+fn a_dimension_group_reads_a_dimension_whose_class_took_a_later_index() {
+    let dimension = "00*4 05 00 00 00 00*22 u16:2 00*8 06 00 06 00 11*34";
+    let mut bytes = Vec::new();
+    push_fields(&mut bytes, "u16:1");
+    bytes.extend(inline_declaration("sgPntPntDist"));
+    push_fields(
+        &mut bytes,
+        &format!("{dimension} u16:1 0a 80 {dimension} u16:0"),
+    );
+    read_with_classes(&bytes, HashMap::new(), 9, Some(9000), |reader| {
+        reader.objs.insert(5, "moLengthParameter_c".into());
+        reader.objs.insert(6, "sgPointHandle".into());
+        let mut walked = WalkedSketch::default();
+        assert_eq!(dimension_groups(reader, &mut walked), Ok(2));
+        assert_eq!(reader.p, bytes.len());
+        assert_eq!(reader.layout_assumptions.len(), 1);
+    });
+}
+
+/// `docs/formats/sldprt.md`, "Sketch objects": the count `0` of an empty relation group can stand
+/// between the short tail of the last dimension and the first group with a relation.
+#[test]
+fn a_short_dimension_tail_ends_before_empty_relation_groups() {
+    use super::super::relations_after_short_tail;
+
+    let relations = "00*8 ff ff ff ff";
+    let classes = || HashMap::from([(1, "sgPointHandle".into())]);
+    let ends = |tail: &str| {
+        let mut bytes = Vec::new();
+        push_fields(&mut bytes, tail);
+        read_with_classes(&bytes, classes(), 9, Some(9000), |reader| {
+            relations_after_short_tail(reader)
+        })
+    };
+    let handle = "01 80 u16:3 i32:-1 u32:0";
+    assert!(ends(&format!("{handle} u16:1 u16:0 u16:2 {relations}")));
+    assert!(ends(&format!(
+        "{handle} u16:1 u16:0 u16:0 u16:9 {relations}"
+    )));
+    assert!(!ends(&format!(
+        "{handle} u16:0 u16:0 u16:0 u16:9 {relations}"
+    )));
+    assert!(!ends(&format!("{handle} u16:1 u16:0 00*32")));
+}

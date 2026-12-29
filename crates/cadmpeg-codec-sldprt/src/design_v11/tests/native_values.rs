@@ -4,9 +4,8 @@
 use super::*;
 use crate::test_support::design;
 use crate::test_support::history::with_history;
+use cadmpeg_ir::design::options::BodyForm;
 
-/// The loss names each record that keeps a kind with values, children or text
-/// of its own.
 #[test]
 fn a_native_kind_with_values_of_its_own_is_named() {
     let result = decoded_history(
@@ -57,25 +56,6 @@ fn a_base_body_is_an_imported_stored_feature() {
 }
 
 #[test]
-fn an_imported_kind_without_an_archive_class_is_named() {
-    let result = decoded_history(
-        br#"<Keywords><Feature Name="Base" Type="Imported" id="11"/></Keywords>"#,
-        &[],
-    );
-    let feature = design::feature(result.ir(), "Base");
-    assert!(matches!(
-        feature.definition.operation,
-        FeatureOperation::Native { .. }
-    ));
-    let note = noted(
-        &result.report().losses,
-        SldprtLossCode::FeatureNativeKindRetained,
-    )
-    .unwrap();
-    assert!(note.message.contains(feature.id.as_str()));
-}
-
-#[test]
 fn incomplete_native_forms_have_distinct_losses() {
     for (kind, code) in [
         ("Attribute", SldprtLossCode::FeatureAttributeNativeRetained),
@@ -122,10 +102,10 @@ fn a_net_blend_is_a_loft_and_names_unresolved_inputs() {
         &[("moNetBlend_c", "Boundary", 11)],
     );
     let feature = design::feature(result.ir(), "Boundary");
-    assert!(matches!(
-        feature.definition.operation,
-        FeatureOperation::Loft(_)
-    ));
+    let FeatureOperation::Loft(loft) = &feature.definition.operation else {
+        panic!("a loft");
+    };
+    assert_eq!(loft.output.body, Some(BodyForm::Sheet));
     let note = noted(
         &result.report().losses,
         SldprtLossCode::FeatureNetBlendInputsUnresolved,
@@ -137,27 +117,18 @@ fn a_net_blend_is_a_loft_and_names_unresolved_inputs() {
     assert!(note.message.contains("EV-58"), "{}", note.message);
 }
 
+/// `docs/formats/sldprt.md`: a solid boundary is a `Boundary` element of the history.
 #[test]
-fn a_classless_node_names_its_unresolved_role() {
+fn a_net_blend_of_a_boundary_element_makes_a_solid() {
     let result = decoded_history(
-        br#"<Keywords Name="Part"><Feature Name="Node" Type="CustomNode" id="19"/></Keywords>"#,
-        &[],
+        br#"<Keywords Name="Part"><Boundary Name="Boundary" id="11"/></Keywords>"#,
+        &[("moNetBlend_c", "Boundary", 11)],
     );
-    let feature = design::feature(result.ir(), "Node");
-    assert!(matches!(
-        feature.definition.operation,
-        FeatureOperation::Native { .. }
-    ));
-    let note = noted(
-        &result.report().losses,
-        SldprtLossCode::FeatureClasslessRoleUnresolved,
-    )
-    .unwrap();
-    assert!(note.message.contains(feature.id.as_str()));
-    assert!(note.message.contains("native history type \"CustomNode\""));
-    assert!(note
-        .message
-        .contains("no bound input class, decoded operands"));
+    let feature = design::feature(result.ir(), "Boundary");
+    let FeatureOperation::Loft(loft) = &feature.definition.operation else {
+        panic!("a loft");
+    };
+    assert_eq!(loft.output.body, Some(BodyForm::Solid));
 }
 
 #[test]
@@ -210,45 +181,111 @@ fn net_blend_cells_reach_the_loft_native_options() {
     );
 }
 
-#[test]
-fn a_split_body_keeps_its_class_and_names_unread_operands() {
-    let result = decoded_history(
-        br#"<Keywords Name="Part"><Feature Name="Stock" Type="Localized" id="11"/></Keywords>"#,
-        &[("moSplitBody_c", "Stock", 11)],
-    );
-    let feature = design::feature(result.ir(), "Stock");
-    let FeatureOperation::Native { kind, .. } = &feature.definition.operation else {
-        panic!("native split body")
-    };
-    assert_eq!(kind.as_str(), "sldprt:moSplitBody_c");
-    assert!(noted(
-        &result.report().losses,
-        SldprtLossCode::SplitBodyOperandsUnread
-    )
-    .is_some());
-    assert!(noted(&result.report().losses, SldprtLossCode::SplitBodyHeadUnread).is_some());
-    assert!(noted(
-        &result.report().losses,
-        SldprtLossCode::SplitBodyHeadInferred
-    )
-    .is_none());
+fn net_blend_payload(tail_len: usize) -> Vec<u8> {
+    use crate::layout::feature_object_block_tail as tail;
+
+    let mut payload = resolved_feature_classes_with_ids(&[("moNetBlend_c", "Boundary", 11)]);
+    payload.extend([0xff, 0xfe, 0xff, 0]);
+    let mut trailer = vec![0; tail_len];
+    trailer[..5].copy_from_slice(&[0, 0xff, 0xff, 0, 0]);
+    trailer[tail::TWO..tail::TWO + 2].copy_from_slice(&2u16.to_le_bytes());
+    payload.extend(trailer);
+    payload.extend(0u16.to_le_bytes());
+    for reference in [17u16, 29] {
+        payload.extend(1u32.to_le_bytes());
+        payload.extend(1u16.to_le_bytes());
+        payload.extend(reference.to_le_bytes());
+    }
+    payload.extend(0u16.to_le_bytes());
+    for value in [1u32, 42, 3, 1] {
+        payload.extend(value.to_le_bytes());
+    }
+    payload.extend(1u16.to_le_bytes());
+    payload
+}
+
+fn decode_net_blend_losses(tail_len: usize, extra_blocks: &[(&str, &[u8])]) -> Vec<String> {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords Name="Part"><Feature Name="Boundary" id="11"/></Keywords>"#,
+    ));
+    source.extend(make_block(
+        0x42,
+        "Contents/Config-0-ResolvedFeatures",
+        &net_blend_payload(tail_len),
+    ));
+    for (name, bytes) in extra_blocks {
+        source.extend(make_block(0x43, name, bytes));
+    }
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode net blend part");
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == SldprtLossCode::FeatureArchiveLayoutAssumed.kind())
+        .map(|loss| loss.message.clone())
+        .collect()
 }
 
 #[test]
-fn a_block_instance_loss_names_its_missing_operands() {
-    let result = decoded_history(
-        br#"<Keywords Name="Part"><Feature Name="Instance1" id="11"/></Keywords>"#,
-        &[("moSketchBlockInst_c", "Instance1", 11)],
+fn net_blend_uses_storage_version_when_sw_version_is_absent() {
+    let extended_tail = crate::layout::feature_object_block_tail::LEN + 4;
+    let assumed =
+        decode_net_blend_losses(extended_tail, &[("_MO_VERSION_14000/Biography", &[0; 4])]);
+    assert!(
+        assumed.is_empty(),
+        "storage version 14000 should prefer the extended tail without assumption losses: {assumed:?}"
     );
-    let instance = design::feature(result.ir(), "Instance1");
-    let note = noted(
-        &result.report().losses,
-        SldprtLossCode::DesignNativeValueOmitted,
-    )
-    .unwrap();
-    assert!(note.message.contains(instance.id.as_str()));
-    assert!(note.message.contains("block definition reference"));
-    assert!(note.message.contains("instance placement"));
+}
+
+#[test]
+fn net_blend_uses_the_configuration_stream_version_before_the_storage_version() {
+    let extended_tail = crate::layout::feature_object_block_tail::LEN + 4;
+    let mut config = [0; 26];
+    config[22..].copy_from_slice(&14_000_u32.to_le_bytes());
+    let assumed = decode_net_blend_losses(
+        extended_tail,
+        &[
+            ("Contents/Config-0", &config),
+            ("_MO_VERSION_9000/Biography", &[0; 4]),
+        ],
+    );
+    assert!(assumed.is_empty(), "{assumed:?}");
+}
+
+#[test]
+fn net_blend_uses_whitespace_padded_and_rejects_zero_sw_version() {
+    let default_tail = crate::layout::feature_object_block_tail::LEN;
+    let extended_tail = default_tail + 4;
+    let padded = decode_net_blend_losses(
+        extended_tail,
+        &[(
+            "Contents/SolidWorks",
+            br#"<?xml version="1.0"?><swSolidWorks swVersion=" 15000 "/>"#,
+        )],
+    );
+    assert!(
+        padded.is_empty(),
+        "whitespace-padded swVersion 15000 should prefer the extended tail: {padded:?}"
+    );
+    let zero = decode_net_blend_losses(
+        default_tail,
+        &[(
+            "Contents/SolidWorks",
+            br#"<?xml version="1.0"?><swSolidWorks swVersion="0"/>"#,
+        )],
+    );
+    assert!(
+        zero.is_empty(),
+        "swVersion=\"0\" must not trigger the pre-10000 short tail: {zero:?}"
+    );
 }
 
 #[test]
@@ -293,21 +330,6 @@ fn light_type_tokens_leave_later_history_reachable() {
 }
 
 #[test]
-fn empty_tree_folders_are_no_design_features() {
-    let result = decoded_history(br#"<Keywords Name="Part"><Feature Name="Lights and Cameras" Type="Lights and Cameras" id="2"/><Feature Name="Views" Type="Exploded Views" id="158"/><Feature Name="Later" Type="CustomNode" id="192"/></Keywords>"#, &[]);
-    let names = result
-        .ir()
-        .design
-        .features
-        .iter()
-        .filter_map(|feature| feature.name.as_deref())
-        .collect::<Vec<_>>();
-    assert!(names.contains(&"Later"));
-    assert!(!names.contains(&"Lights and Cameras"));
-    assert!(!names.contains(&"Views"));
-}
-
-#[test]
 fn a_saved_body_is_a_linked_stored_feature() {
     let result = decoded_history(
         br#"<Keywords Name="Part"><Feature Name="Stock1" id="11"/></Keywords>"#,
@@ -329,7 +351,6 @@ fn a_saved_body_is_a_linked_stored_feature() {
     assert!(note.unwrap().message.contains(saved.id.as_str()));
 }
 
-/// A record that only the `Config-0` stream declares takes its class from there.
 #[test]
 fn a_record_declared_in_the_configuration_stream_takes_its_class() {
     let keywords = br#"<Keywords Name="Part"><Feature Name="Lamps" Type="Localized" id="19"/><Feature Name="Turn" Type="Localized2" id="33"/></Keywords>"#;

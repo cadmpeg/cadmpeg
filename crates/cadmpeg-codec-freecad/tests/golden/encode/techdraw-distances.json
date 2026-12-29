@@ -1,0 +1,807 @@
+{
+  "entries": [
+    {
+      "name": "Document.xml",
+      "payload_len": 336013,
+      "payload_sha256": "df6da098805075ea51f504aefc81d490cea960c09277992e2425903b809f4ff5"
+    },
+    {
+      "name": "Plate.Shape.brp",
+      "payload_len": 7969,
+      "payload_sha256": "b9d79f029b39093248e1cb06a8b6ed8715a2d8949322ffd048d5cb5bdc5c2e0f"
+    },
+    {
+      "name": "techdraw-distances-template.svg",
+      "payload_len": 190,
+      "payload_sha256": "5b3543552a7f28e2f21132fc8939aab16c8f3ae433dd1c0d9f3d4b6259547545"
+    },
+    {
+      "name": "BoxCorners",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightOneEdge.SavedGeometry.0.brp",
+      "payload_len": 568,
+      "payload_sha256": "a43f6372a20a38996a139ac09b2f305e4d03a6496b6211ba7d6f8c2ab41b1b60"
+    },
+    {
+      "name": "BoxCorners1",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightOneEdgeX.SavedGeometry.0.brp",
+      "payload_len": 568,
+      "payload_sha256": "a43f6372a20a38996a139ac09b2f305e4d03a6496b6211ba7d6f8c2ab41b1b60"
+    },
+    {
+      "name": "BoxCorners2",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightOneEdgeY.SavedGeometry.0.brp",
+      "payload_len": 568,
+      "payload_sha256": "a43f6372a20a38996a139ac09b2f305e4d03a6496b6211ba7d6f8c2ab41b1b60"
+    },
+    {
+      "name": "BoxCorners3",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightVertices.SavedGeometry.0.brp",
+      "payload_len": 251,
+      "payload_sha256": "3b68dc3baa4bc27a7e964682d26486799bcf3a4da7bee7dd1ed6cccacfc98bd4"
+    },
+    {
+      "name": "UprightVertices.SavedGeometry.1.brp",
+      "payload_len": 250,
+      "payload_sha256": "bc3bc88a4b2a244dc157797b8c3374ec9c000e65c83e3a8ac62fc2fada28e8b3"
+    },
+    {
+      "name": "BoxCorners4",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightVerticesX.SavedGeometry.0.brp",
+      "payload_len": 251,
+      "payload_sha256": "3b68dc3baa4bc27a7e964682d26486799bcf3a4da7bee7dd1ed6cccacfc98bd4"
+    },
+    {
+      "name": "UprightVerticesX.SavedGeometry.1.brp",
+      "payload_len": 250,
+      "payload_sha256": "bc3bc88a4b2a244dc157797b8c3374ec9c000e65c83e3a8ac62fc2fada28e8b3"
+    },
+    {
+      "name": "BoxCorners5",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightVerticesY.SavedGeometry.0.brp",
+      "payload_len": 251,
+      "payload_sha256": "3b68dc3baa4bc27a7e964682d26486799bcf3a4da7bee7dd1ed6cccacfc98bd4"
+    },
+    {
+      "name": "UprightVerticesY.SavedGeometry.1.brp",
+      "payload_len": 250,
+      "payload_sha256": "bc3bc88a4b2a244dc157797b8c3374ec9c000e65c83e3a8ac62fc2fada28e8b3"
+    },
+    {
+      "name": "BoxCorners6",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightVerticesReversed.SavedGeometry.0.brp",
+      "payload_len": 250,
+      "payload_sha256": "bc3bc88a4b2a244dc157797b8c3374ec9c000e65c83e3a8ac62fc2fada28e8b3"
+    },
+    {
+      "name": "UprightVerticesReversed.SavedGeometry.1.brp",
+      "payload_len": 251,
+      "payload_sha256": "3b68dc3baa4bc27a7e964682d26486799bcf3a4da7bee7dd1ed6cccacfc98bd4"
+    },
+    {
+      "name": "BoxCorners7",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightVerticesReversedX.SavedGeometry.0.brp",
+      "payload_len": 250,
+      "payload_sha256": "bc3bc88a4b2a244dc157797b8c3374ec9c000e65c83e3a8ac62fc2fada28e8b3"
+    },
+    {
+      "name": "UprightVerticesReversedX.SavedGeometry.1.brp",
+      "payload_len": 251,
+      "payload_sha256": "3b68dc3baa4bc27a7e964682d26486799bcf3a4da7bee7dd1ed6cccacfc98bd4"
+    },
+    {
+      "name": "BoxCorners8",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightVerticesReversedY.SavedGeometry.0.brp",
+      "payload_len": 250,
+      "payload_sha256": "bc3bc88a4b2a244dc157797b8c3374ec9c000e65c83e3a8ac62fc2fada28e8b3"
+    },
+    {
+      "name": "UprightVerticesReversedY.SavedGeometry.1.brp",
+      "payload_len": 251,
+      "payload_sha256": "3b68dc3baa4bc27a7e964682d26486799bcf3a4da7bee7dd1ed6cccacfc98bd4"
+    },
+    {
+      "name": "BoxCorners9",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightParallelEdges.SavedGeometry.0.brp",
+      "payload_len": 566,
+      "payload_sha256": "a7c2336a7f16b75e73cd95ef88b44269d851b39d64d3ecfabbf08289e978088b"
+    },
+    {
+      "name": "UprightParallelEdges.SavedGeometry.1.brp",
+      "payload_len": 565,
+      "payload_sha256": "72c8f20b9a48b7c94df4bb3230f024ecbcdb92b45e057192c5fde8bab7b17880"
+    },
+    {
+      "name": "BoxCorners10",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightParallelEdgesX.SavedGeometry.0.brp",
+      "payload_len": 566,
+      "payload_sha256": "a7c2336a7f16b75e73cd95ef88b44269d851b39d64d3ecfabbf08289e978088b"
+    },
+    {
+      "name": "UprightParallelEdgesX.SavedGeometry.1.brp",
+      "payload_len": 565,
+      "payload_sha256": "72c8f20b9a48b7c94df4bb3230f024ecbcdb92b45e057192c5fde8bab7b17880"
+    },
+    {
+      "name": "BoxCorners11",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightParallelEdgesY.SavedGeometry.0.brp",
+      "payload_len": 566,
+      "payload_sha256": "a7c2336a7f16b75e73cd95ef88b44269d851b39d64d3ecfabbf08289e978088b"
+    },
+    {
+      "name": "UprightParallelEdgesY.SavedGeometry.1.brp",
+      "payload_len": 565,
+      "payload_sha256": "72c8f20b9a48b7c94df4bb3230f024ecbcdb92b45e057192c5fde8bab7b17880"
+    },
+    {
+      "name": "BoxCorners12",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightEdgesApart.SavedGeometry.0.brp",
+      "payload_len": 565,
+      "payload_sha256": "3d901936268c854bdb096cfc58f31983179d3e3554ebd4735b9cb41baebc8494"
+    },
+    {
+      "name": "UprightEdgesApart.SavedGeometry.1.brp",
+      "payload_len": 569,
+      "payload_sha256": "2f8673fbe9cd3d6262076d7922fccd884261da1160709496d86bef7300a6aba8"
+    },
+    {
+      "name": "BoxCorners13",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightEdgesApartX.SavedGeometry.0.brp",
+      "payload_len": 565,
+      "payload_sha256": "3d901936268c854bdb096cfc58f31983179d3e3554ebd4735b9cb41baebc8494"
+    },
+    {
+      "name": "UprightEdgesApartX.SavedGeometry.1.brp",
+      "payload_len": 569,
+      "payload_sha256": "2f8673fbe9cd3d6262076d7922fccd884261da1160709496d86bef7300a6aba8"
+    },
+    {
+      "name": "BoxCorners14",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightEdgesApartY.SavedGeometry.0.brp",
+      "payload_len": 565,
+      "payload_sha256": "3d901936268c854bdb096cfc58f31983179d3e3554ebd4735b9cb41baebc8494"
+    },
+    {
+      "name": "UprightEdgesApartY.SavedGeometry.1.brp",
+      "payload_len": 569,
+      "payload_sha256": "2f8673fbe9cd3d6262076d7922fccd884261da1160709496d86bef7300a6aba8"
+    },
+    {
+      "name": "BoxCorners15",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightSlantedEdge.SavedGeometry.0.brp",
+      "payload_len": 566,
+      "payload_sha256": "a7c2336a7f16b75e73cd95ef88b44269d851b39d64d3ecfabbf08289e978088b"
+    },
+    {
+      "name": "UprightSlantedEdge.SavedGeometry.1.brp",
+      "payload_len": 568,
+      "payload_sha256": "a43f6372a20a38996a139ac09b2f305e4d03a6496b6211ba7d6f8c2ab41b1b60"
+    },
+    {
+      "name": "BoxCorners16",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightSlantedEdgeX.SavedGeometry.0.brp",
+      "payload_len": 566,
+      "payload_sha256": "a7c2336a7f16b75e73cd95ef88b44269d851b39d64d3ecfabbf08289e978088b"
+    },
+    {
+      "name": "UprightSlantedEdgeX.SavedGeometry.1.brp",
+      "payload_len": 568,
+      "payload_sha256": "a43f6372a20a38996a139ac09b2f305e4d03a6496b6211ba7d6f8c2ab41b1b60"
+    },
+    {
+      "name": "BoxCorners17",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightSlantedEdgeY.SavedGeometry.0.brp",
+      "payload_len": 566,
+      "payload_sha256": "a7c2336a7f16b75e73cd95ef88b44269d851b39d64d3ecfabbf08289e978088b"
+    },
+    {
+      "name": "UprightSlantedEdgeY.SavedGeometry.1.brp",
+      "payload_len": 568,
+      "payload_sha256": "a43f6372a20a38996a139ac09b2f305e4d03a6496b6211ba7d6f8c2ab41b1b60"
+    },
+    {
+      "name": "BoxCorners18",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightVertexEdge.SavedGeometry.0.brp",
+      "payload_len": 250,
+      "payload_sha256": "bc3bc88a4b2a244dc157797b8c3374ec9c000e65c83e3a8ac62fc2fada28e8b3"
+    },
+    {
+      "name": "UprightVertexEdge.SavedGeometry.1.brp",
+      "payload_len": 569,
+      "payload_sha256": "16824b3e6a8414357f1cbf73eef5cfc23c0b53d74a6f0b698d60c8f5a0a4fdca"
+    },
+    {
+      "name": "BoxCorners19",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightVertexEdgeX.SavedGeometry.0.brp",
+      "payload_len": 250,
+      "payload_sha256": "bc3bc88a4b2a244dc157797b8c3374ec9c000e65c83e3a8ac62fc2fada28e8b3"
+    },
+    {
+      "name": "UprightVertexEdgeX.SavedGeometry.1.brp",
+      "payload_len": 569,
+      "payload_sha256": "16824b3e6a8414357f1cbf73eef5cfc23c0b53d74a6f0b698d60c8f5a0a4fdca"
+    },
+    {
+      "name": "BoxCorners20",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightVertexEdgeY.SavedGeometry.0.brp",
+      "payload_len": 250,
+      "payload_sha256": "bc3bc88a4b2a244dc157797b8c3374ec9c000e65c83e3a8ac62fc2fada28e8b3"
+    },
+    {
+      "name": "UprightVertexEdgeY.SavedGeometry.1.brp",
+      "payload_len": 569,
+      "payload_sha256": "16824b3e6a8414357f1cbf73eef5cfc23c0b53d74a6f0b698d60c8f5a0a4fdca"
+    },
+    {
+      "name": "BoxCorners21",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightEdgeVertex.SavedGeometry.0.brp",
+      "payload_len": 568,
+      "payload_sha256": "a43f6372a20a38996a139ac09b2f305e4d03a6496b6211ba7d6f8c2ab41b1b60"
+    },
+    {
+      "name": "UprightEdgeVertex.SavedGeometry.1.brp",
+      "payload_len": 250,
+      "payload_sha256": "bc3bc88a4b2a244dc157797b8c3374ec9c000e65c83e3a8ac62fc2fada28e8b3"
+    },
+    {
+      "name": "BoxCorners22",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightEdgeVertexX.SavedGeometry.0.brp",
+      "payload_len": 568,
+      "payload_sha256": "a43f6372a20a38996a139ac09b2f305e4d03a6496b6211ba7d6f8c2ab41b1b60"
+    },
+    {
+      "name": "UprightEdgeVertexX.SavedGeometry.1.brp",
+      "payload_len": 250,
+      "payload_sha256": "bc3bc88a4b2a244dc157797b8c3374ec9c000e65c83e3a8ac62fc2fada28e8b3"
+    },
+    {
+      "name": "BoxCorners23",
+      "payload_len": 52,
+      "payload_sha256": "b515eedacaf66cca5db64eefe1c1963180645075623c233d4cb08a84545b4221"
+    },
+    {
+      "name": "UprightEdgeVertexY.SavedGeometry.0.brp",
+      "payload_len": 568,
+      "payload_sha256": "a43f6372a20a38996a139ac09b2f305e4d03a6496b6211ba7d6f8c2ab41b1b60"
+    },
+    {
+      "name": "UprightEdgeVertexY.SavedGeometry.1.brp",
+      "payload_len": 250,
+      "payload_sha256": "bc3bc88a4b2a244dc157797b8c3374ec9c000e65c83e3a8ac62fc2fada28e8b3"
+    },
+    {
+      "name": "BoxCorners24",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedOneEdge.SavedGeometry.0.brp",
+      "payload_len": 802,
+      "payload_sha256": "aa34239c82294e62f34221c931bffc59b6b048bce23eaa324f48e63405b419fa"
+    },
+    {
+      "name": "BoxCorners25",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedOneEdgeX.SavedGeometry.0.brp",
+      "payload_len": 802,
+      "payload_sha256": "aa34239c82294e62f34221c931bffc59b6b048bce23eaa324f48e63405b419fa"
+    },
+    {
+      "name": "BoxCorners26",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedOneEdgeY.SavedGeometry.0.brp",
+      "payload_len": 802,
+      "payload_sha256": "aa34239c82294e62f34221c931bffc59b6b048bce23eaa324f48e63405b419fa"
+    },
+    {
+      "name": "BoxCorners27",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedVertices.SavedGeometry.0.brp",
+      "payload_len": 251,
+      "payload_sha256": "08baaff615add63fb8442efcf37b5724dde221d0d1b4a8d66c58d64e1ea42a82"
+    },
+    {
+      "name": "TurnedVertices.SavedGeometry.1.brp",
+      "payload_len": 249,
+      "payload_sha256": "481aa421de79cbd7e057e6dd233bfe58f8e25dfb9b914cb7882813bd871a03f2"
+    },
+    {
+      "name": "BoxCorners28",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedVerticesX.SavedGeometry.0.brp",
+      "payload_len": 251,
+      "payload_sha256": "08baaff615add63fb8442efcf37b5724dde221d0d1b4a8d66c58d64e1ea42a82"
+    },
+    {
+      "name": "TurnedVerticesX.SavedGeometry.1.brp",
+      "payload_len": 249,
+      "payload_sha256": "481aa421de79cbd7e057e6dd233bfe58f8e25dfb9b914cb7882813bd871a03f2"
+    },
+    {
+      "name": "BoxCorners29",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedVerticesY.SavedGeometry.0.brp",
+      "payload_len": 251,
+      "payload_sha256": "08baaff615add63fb8442efcf37b5724dde221d0d1b4a8d66c58d64e1ea42a82"
+    },
+    {
+      "name": "TurnedVerticesY.SavedGeometry.1.brp",
+      "payload_len": 249,
+      "payload_sha256": "481aa421de79cbd7e057e6dd233bfe58f8e25dfb9b914cb7882813bd871a03f2"
+    },
+    {
+      "name": "BoxCorners30",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedVerticesReversed.SavedGeometry.0.brp",
+      "payload_len": 249,
+      "payload_sha256": "481aa421de79cbd7e057e6dd233bfe58f8e25dfb9b914cb7882813bd871a03f2"
+    },
+    {
+      "name": "TurnedVerticesReversed.SavedGeometry.1.brp",
+      "payload_len": 251,
+      "payload_sha256": "08baaff615add63fb8442efcf37b5724dde221d0d1b4a8d66c58d64e1ea42a82"
+    },
+    {
+      "name": "BoxCorners31",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedVerticesReversedX.SavedGeometry.0.brp",
+      "payload_len": 249,
+      "payload_sha256": "481aa421de79cbd7e057e6dd233bfe58f8e25dfb9b914cb7882813bd871a03f2"
+    },
+    {
+      "name": "TurnedVerticesReversedX.SavedGeometry.1.brp",
+      "payload_len": 251,
+      "payload_sha256": "08baaff615add63fb8442efcf37b5724dde221d0d1b4a8d66c58d64e1ea42a82"
+    },
+    {
+      "name": "BoxCorners32",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedVerticesReversedY.SavedGeometry.0.brp",
+      "payload_len": 249,
+      "payload_sha256": "481aa421de79cbd7e057e6dd233bfe58f8e25dfb9b914cb7882813bd871a03f2"
+    },
+    {
+      "name": "TurnedVerticesReversedY.SavedGeometry.1.brp",
+      "payload_len": 251,
+      "payload_sha256": "08baaff615add63fb8442efcf37b5724dde221d0d1b4a8d66c58d64e1ea42a82"
+    },
+    {
+      "name": "BoxCorners33",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedParallelEdges.SavedGeometry.0.brp",
+      "payload_len": 796,
+      "payload_sha256": "e896ffc910efda277b93627f54695bf50070286f791e31619f7f98508703e571"
+    },
+    {
+      "name": "TurnedParallelEdges.SavedGeometry.1.brp",
+      "payload_len": 795,
+      "payload_sha256": "6dbf7cdb806d5f14d287f8565d547e2fa2d23963064a711e280e890c070c0abc"
+    },
+    {
+      "name": "BoxCorners34",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedParallelEdgesX.SavedGeometry.0.brp",
+      "payload_len": 796,
+      "payload_sha256": "e896ffc910efda277b93627f54695bf50070286f791e31619f7f98508703e571"
+    },
+    {
+      "name": "TurnedParallelEdgesX.SavedGeometry.1.brp",
+      "payload_len": 795,
+      "payload_sha256": "6dbf7cdb806d5f14d287f8565d547e2fa2d23963064a711e280e890c070c0abc"
+    },
+    {
+      "name": "BoxCorners35",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedParallelEdgesY.SavedGeometry.0.brp",
+      "payload_len": 796,
+      "payload_sha256": "e896ffc910efda277b93627f54695bf50070286f791e31619f7f98508703e571"
+    },
+    {
+      "name": "TurnedParallelEdgesY.SavedGeometry.1.brp",
+      "payload_len": 795,
+      "payload_sha256": "6dbf7cdb806d5f14d287f8565d547e2fa2d23963064a711e280e890c070c0abc"
+    },
+    {
+      "name": "BoxCorners36",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedEdgesApart.SavedGeometry.0.brp",
+      "payload_len": 796,
+      "payload_sha256": "85b497555701aa6ad62357e0fcfb999bda3b6d262e5eaaf8e3adf3387ca942e6"
+    },
+    {
+      "name": "TurnedEdgesApart.SavedGeometry.1.brp",
+      "payload_len": 800,
+      "payload_sha256": "0a0e3123517b6f209f678ff9031299891be09bf04695804b97f04642a0080867"
+    },
+    {
+      "name": "BoxCorners37",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedEdgesApartX.SavedGeometry.0.brp",
+      "payload_len": 796,
+      "payload_sha256": "85b497555701aa6ad62357e0fcfb999bda3b6d262e5eaaf8e3adf3387ca942e6"
+    },
+    {
+      "name": "TurnedEdgesApartX.SavedGeometry.1.brp",
+      "payload_len": 800,
+      "payload_sha256": "0a0e3123517b6f209f678ff9031299891be09bf04695804b97f04642a0080867"
+    },
+    {
+      "name": "BoxCorners38",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedEdgesApartY.SavedGeometry.0.brp",
+      "payload_len": 796,
+      "payload_sha256": "85b497555701aa6ad62357e0fcfb999bda3b6d262e5eaaf8e3adf3387ca942e6"
+    },
+    {
+      "name": "TurnedEdgesApartY.SavedGeometry.1.brp",
+      "payload_len": 800,
+      "payload_sha256": "0a0e3123517b6f209f678ff9031299891be09bf04695804b97f04642a0080867"
+    },
+    {
+      "name": "BoxCorners39",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedSlantedEdge.SavedGeometry.0.brp",
+      "payload_len": 796,
+      "payload_sha256": "e896ffc910efda277b93627f54695bf50070286f791e31619f7f98508703e571"
+    },
+    {
+      "name": "TurnedSlantedEdge.SavedGeometry.1.brp",
+      "payload_len": 802,
+      "payload_sha256": "aa34239c82294e62f34221c931bffc59b6b048bce23eaa324f48e63405b419fa"
+    },
+    {
+      "name": "BoxCorners40",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedSlantedEdgeX.SavedGeometry.0.brp",
+      "payload_len": 796,
+      "payload_sha256": "e896ffc910efda277b93627f54695bf50070286f791e31619f7f98508703e571"
+    },
+    {
+      "name": "TurnedSlantedEdgeX.SavedGeometry.1.brp",
+      "payload_len": 802,
+      "payload_sha256": "aa34239c82294e62f34221c931bffc59b6b048bce23eaa324f48e63405b419fa"
+    },
+    {
+      "name": "BoxCorners41",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedSlantedEdgeY.SavedGeometry.0.brp",
+      "payload_len": 796,
+      "payload_sha256": "e896ffc910efda277b93627f54695bf50070286f791e31619f7f98508703e571"
+    },
+    {
+      "name": "TurnedSlantedEdgeY.SavedGeometry.1.brp",
+      "payload_len": 802,
+      "payload_sha256": "aa34239c82294e62f34221c931bffc59b6b048bce23eaa324f48e63405b419fa"
+    },
+    {
+      "name": "BoxCorners42",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedVertexEdge.SavedGeometry.0.brp",
+      "payload_len": 249,
+      "payload_sha256": "481aa421de79cbd7e057e6dd233bfe58f8e25dfb9b914cb7882813bd871a03f2"
+    },
+    {
+      "name": "TurnedVertexEdge.SavedGeometry.1.brp",
+      "payload_len": 801,
+      "payload_sha256": "9d244d686857f08acd74db91faf625a281a73b89695b2b74f2914f61e79fed64"
+    },
+    {
+      "name": "BoxCorners43",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedVertexEdgeX.SavedGeometry.0.brp",
+      "payload_len": 249,
+      "payload_sha256": "481aa421de79cbd7e057e6dd233bfe58f8e25dfb9b914cb7882813bd871a03f2"
+    },
+    {
+      "name": "TurnedVertexEdgeX.SavedGeometry.1.brp",
+      "payload_len": 801,
+      "payload_sha256": "9d244d686857f08acd74db91faf625a281a73b89695b2b74f2914f61e79fed64"
+    },
+    {
+      "name": "BoxCorners44",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedVertexEdgeY.SavedGeometry.0.brp",
+      "payload_len": 249,
+      "payload_sha256": "481aa421de79cbd7e057e6dd233bfe58f8e25dfb9b914cb7882813bd871a03f2"
+    },
+    {
+      "name": "TurnedVertexEdgeY.SavedGeometry.1.brp",
+      "payload_len": 801,
+      "payload_sha256": "9d244d686857f08acd74db91faf625a281a73b89695b2b74f2914f61e79fed64"
+    },
+    {
+      "name": "BoxCorners45",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedEdgeVertex.SavedGeometry.0.brp",
+      "payload_len": 802,
+      "payload_sha256": "aa34239c82294e62f34221c931bffc59b6b048bce23eaa324f48e63405b419fa"
+    },
+    {
+      "name": "TurnedEdgeVertex.SavedGeometry.1.brp",
+      "payload_len": 249,
+      "payload_sha256": "481aa421de79cbd7e057e6dd233bfe58f8e25dfb9b914cb7882813bd871a03f2"
+    },
+    {
+      "name": "BoxCorners46",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedEdgeVertexX.SavedGeometry.0.brp",
+      "payload_len": 802,
+      "payload_sha256": "aa34239c82294e62f34221c931bffc59b6b048bce23eaa324f48e63405b419fa"
+    },
+    {
+      "name": "TurnedEdgeVertexX.SavedGeometry.1.brp",
+      "payload_len": 249,
+      "payload_sha256": "481aa421de79cbd7e057e6dd233bfe58f8e25dfb9b914cb7882813bd871a03f2"
+    },
+    {
+      "name": "BoxCorners47",
+      "payload_len": 52,
+      "payload_sha256": "a74cc3ddd7fdd2f8e998041a52e6a4869d0cadc9eecf30c105fc680003f4c19f"
+    },
+    {
+      "name": "TurnedEdgeVertexY.SavedGeometry.0.brp",
+      "payload_len": 802,
+      "payload_sha256": "aa34239c82294e62f34221c931bffc59b6b048bce23eaa324f48e63405b419fa"
+    },
+    {
+      "name": "TurnedEdgeVertexY.SavedGeometry.1.brp",
+      "payload_len": 249,
+      "payload_sha256": "481aa421de79cbd7e057e6dd233bfe58f8e25dfb9b914cb7882813bd871a03f2"
+    }
+  ],
+  "report": {
+    "census": {
+      "basis": "ir_arenas",
+      "counts": {
+        "appearance_bindings": 0,
+        "appearances": 0,
+        "articulations": 0,
+        "assets": 4,
+        "attributes": 0,
+        "bodies": 1,
+        "coedges": 48,
+        "colliders": 0,
+        "curves": 24,
+        "declared_measures": 0,
+        "design.arrangements": 0,
+        "design.configurations": 0,
+        "design.containers": 1,
+        "design.evaluations": 0,
+        "design.features": 1,
+        "design.parameters": 0,
+        "design.programs": 0,
+        "design.publications": 0,
+        "design.scopes": 1,
+        "design.sheet_metal_rules": 0,
+        "design.sketch_constraints": 0,
+        "design.sketch_entities": 0,
+        "design.sketches": 0,
+        "design.spatial_sketch_constraints": 0,
+        "design.spatial_sketch_entities": 0,
+        "design.spatial_sketches": 0,
+        "design.spreadsheets": 0,
+        "drawings": 4,
+        "edges": 24,
+        "faces": 10,
+        "loops": 10,
+        "mass_properties": 0,
+        "native.fcstd.annotations": 54,
+        "native.fcstd.applications": 59,
+        "native.fcstd.attachments": 1,
+        "native.fcstd.byte_coverage": 1,
+        "native.fcstd.document": 1,
+        "native.fcstd.drawings": 58,
+        "native.fcstd.entries": 141,
+        "native.fcstd.extensions": 2,
+        "native.fcstd.logical_ledger": 3631,
+        "native.fcstd.objects": 59,
+        "native.fcstd.physical_ledger": 988,
+        "native.fcstd.properties": 1745,
+        "native.fcstd.string_tables": 1,
+        "occurrences": 0,
+        "pcurves": 0,
+        "physical_materials": 0,
+        "physics_scenes": 0,
+        "pmi": 102,
+        "point_clouds": 0,
+        "points": 16,
+        "presentation_layers": 0,
+        "procedural_curves": 0,
+        "procedural_surfaces": 0,
+        "process.features": 0,
+        "process.groups": 0,
+        "process.machines": 0,
+        "process.operations": 0,
+        "process.parameters": 0,
+        "process.presets": 0,
+        "process.programs": 0,
+        "process.setups": 0,
+        "process.states": 0,
+        "process.toolpaths": 0,
+        "process.tools": 0,
+        "product_definitions": 1,
+        "regions": 1,
+        "rigid_bodies": 0,
+        "shells": 1,
+        "solver_settings": 0,
+        "subds": 0,
+        "surfaces": 10,
+        "surfaces_unknown_geometry": 0,
+        "tessellations": 0,
+        "vertices": 16
+      }
+    },
+    "identity": {
+      "kind": "native",
+      "target": "fcstd:schema-4"
+    },
+    "losses": [],
+    "notes": [
+      "semantic FCStd archive written for fcstd:schema-4 (SchemaVersion=4 FileVersion=1)",
+      "unsupported retained entries and unedited XML records were preserved"
+    ],
+    "write_path": {
+      "fidelity": {
+        "kind": "not_consumed"
+      },
+      "kind": "patched"
+    }
+  }
+}

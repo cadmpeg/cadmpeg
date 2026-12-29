@@ -2,6 +2,7 @@
 //! Drawing references through the segment, revision, and external-entry tables.
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -51,7 +52,6 @@ pub(crate) struct Tables {
 }
 
 impl Tables {
-    /// Reads each reference table at its own metadata section boundary.
     pub(super) fn read(
         ctx: &DecodeContext<'_>,
         token: &IdentityKey,
@@ -106,7 +106,6 @@ impl Tables {
         )?)
     }
 
-    /// The section needed by this reference, or an invalid stored join.
     fn resolve(&self, reference: PmDcReference) -> Result<(&Pair, &External), LinkFailure> {
         if reference.qualified() {
             return Err(LinkFailure::Invalid);
@@ -182,11 +181,7 @@ fn table_matches<T: PartialEq>(
     let Ok(count) = reference_section_count(count, view, width) else {
         return Ok(false);
     };
-    match read(ctx, count, view) {
-        Ok(parsed) => Ok(parsed == rows),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(false),
-    }
+    Ok(readable(read(ctx, count, view))?.is_some_and(|parsed| parsed == rows))
 }
 
 fn read_entries<T: Clone>(
@@ -244,10 +239,6 @@ fn read_external(
     })
 }
 
-/// The id of the given-up record that `record` fails its links for: for a
-/// sheet, the first local view it names that `refused` holds by its segment
-/// token and ordinal; for a cached view, the reference tables of its own
-/// segment whose required section gave up.
 pub(super) fn refused_link<'r>(
     record: &super::Record,
     refused: &'r std::collections::BTreeMap<(String, u32), String>,
@@ -296,21 +287,18 @@ pub(super) fn link_validator<'a>(
     tables: &'a [Tables],
     records: &'a [super::Record],
 ) -> impl Fn(&super::Record) -> bool + 'a {
-    let views_by_key = cadmpeg_core::decode::unique_index(records.iter().map(|record| {
+    let views_by_key = cadmpeg_core::decode::unique_keys(records.iter().map(|record| {
         (
-            (
-                record.segment_token.as_str(),
-                record.ordinal,
-                record.type_id.as_str(),
-            ),
-            (),
+            record.segment_token.as_str(),
+            record.ordinal,
+            record.type_id.as_str(),
         )
     }));
-    let headers = cadmpeg_core::decode::unique_index(records.iter().filter_map(|record| {
+    let headers = cadmpeg_core::decode::unique_keys(records.iter().filter_map(|record| {
         let (0, id) = record.definition_header()? else {
             return None;
         };
-        Some(((record.segment_token.as_str(), id), ()))
+        Some((record.segment_token.as_str(), id))
     }));
     move |record| {
         if let super::records::Fields::Sheet {
@@ -322,8 +310,7 @@ pub(super) fn link_validator<'a>(
             let local_view = |reference: &PmDcReference, type_id: &str| {
                 reference.qualified()
                     && reference.record_ordinal().is_some_and(|ordinal| {
-                        views_by_key.get(&(record.segment_token.as_str(), ordinal, type_id))
-                            == Some(&Some(()))
+                        views_by_key.contains(&(record.segment_token.as_str(), ordinal, type_id))
                     })
             };
             return views
@@ -359,7 +346,7 @@ pub(super) fn link_validator<'a>(
         if targets.next().is_some() {
             return false;
         }
-        headers.get(&(target.segment_token.as_str(), external.header_id)) == Some(&Some(()))
+        headers.contains(&(target.segment_token.as_str(), external.header_id))
     }
 }
 

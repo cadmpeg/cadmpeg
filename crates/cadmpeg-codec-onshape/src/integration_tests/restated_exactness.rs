@@ -9,8 +9,6 @@ use crate::reader::id;
 
 const SIDE: &str = "definition.operation.value.output.body.thickness.value.side";
 
-/// The thin plate's design feature, decoded from `bytes`: its fields'
-/// exactness and its wire record.
 fn plate(bytes: &[u8]) -> (Vec<(String, Exactness)>, serde_json::Value) {
     let result = crate::test_support::review::decode(bytes);
     let plate = id("feature", "Plate");
@@ -54,9 +52,6 @@ fn stored_thin_design_feature_takes_the_exactness_of_its_model_feature() {
     }
 }
 
-/// A one-sided wall over a line whose stored interval is reversed takes its
-/// side from an unresolved convention (ONSHAPE-007). Only the side is
-/// inferred; the rest of the design `definition` stays derived.
 #[test]
 fn an_assumed_thin_side_is_inferred() {
     let bytes =

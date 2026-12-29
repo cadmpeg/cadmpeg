@@ -16,20 +16,14 @@ pub(super) fn fill(
     native_options: NativeOptions,
 ) -> Projected {
     Projected::whole(FeatureOperation::Patch(Box::new(Patch {
-        bounds: PatchBounds::Profile(selections::profile(&Profile::Unread, holder, stated)),
-        passing: None,
-        planar: None,
-        simplified: None,
-        output: SheetOutput {
-            solid: None,
-            boolean: None,
-        },
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Patch::new(
+            PatchBounds::Profile(selections::profile(&Profile::Unread, holder, stated)),
+            SheetOutput::new(),
+        )
     })))
 }
 
-/// Project the flat-wall profile and thickness; retain its signed source value.
 pub(super) fn wall(
     profile: &Profile,
     thickness: Option<cadmpeg_ir::scalar::NonZeroLength>,
@@ -49,22 +43,20 @@ pub(super) fn wall(
     }
     Ok(Projected {
         operation: FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: SheetMetalKind::Wall {
+            native_options,
+            ..SheetMetal::new(SheetMetalKind::Wall {
                 profile: selections::profile(profile, holder, stated),
                 thickness: thickness
                     .and_then(|value| PositiveLength::new(value.get().abs()))
                     .map(Dimension::Literal),
                 side: None,
                 rule: None,
-            },
-            native_options,
-            source_settings: NativeOptions::new(),
+            })
         })),
         partial: true,
     })
 }
 
-/// Project the flange sweep with unread attachment and dimensional roles.
 pub(super) fn flange(
     angle: Option<cadmpeg_ir::scalar::Angle>,
     native_options: NativeOptions,
@@ -73,23 +65,11 @@ pub(super) fn flange(
     use cadmpeg_ir::design::ops::sheet_metal::{BendSpec, Flange, SheetMetal, SheetMetalKind};
     Projected {
         operation: FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: SheetMetalKind::Flange(Flange {
-                edges: selections::unread(),
-                height: None,
-                angle: angle.map(Dimension::Literal),
-                width: None,
-                bend: BendSpec {
-                    radius: None,
-                    radius_side: None,
-                    relief: None,
-                },
-                rule: None,
-                height_datum: None,
-                position: None,
-                outline: None,
-            }),
             native_options,
-            source_settings: NativeOptions::new(),
+            ..SheetMetal::new(SheetMetalKind::Flange(Flange {
+                angle: angle.map(Dimension::Literal),
+                ..Flange::new(selections::unread(), BendSpec::new())
+            }))
         })),
         partial: true,
     }

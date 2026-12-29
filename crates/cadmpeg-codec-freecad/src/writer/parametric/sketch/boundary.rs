@@ -4,13 +4,13 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::planar::{orientation, segments_intersect};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::{orientation, segments_intersect};
 
 use super::{refuse, Curve};
 
 fn key(p: Point2) -> [u64; 2] {
-    [p.u, p.v].map(|x| if x == 0.0 { 0 } else { x.to_bits() })
+    [p.u, p.v].map(|x| cadmpeg_ir::math::normalize_zero(x).to_bits())
 }
 
 pub(super) fn check(geometry: &[Curve]) -> Result<(), CodecError> {
@@ -116,9 +116,25 @@ mod tests {
         let mut rectangle = polygon(&[(0., 0.), (3., 0.), (3., 2.), (0., 2.)]);
         rectangle.swap(0, 2);
         check(&rectangle).unwrap();
-        assert!(check(&polygon(&[(0., 0.), (3., 2.), (3., 0.), (0., 2.)])).is_err());
-        assert!(check(&polygon(&[(0., 0.), (3., 0.), (1., 0.), (0., 2.)])).is_err());
+        let bowtie = check(&polygon(&[(0., 0.), (3., 2.), (3., 0.), (0., 2.)]))
+            .expect_err("self-intersecting bowtie must be refused");
+        assert!(
+            matches!(&bowtie, CodecError::NotImplemented(reason) if reason.contains("self-intersecting profile")),
+            "{bowtie}"
+        );
+        // Vertex (1, 0) also touches the non-adjacent bottom edge, which is checked before the
+        // shared-endpoint collinear overlap check.
+        let overlap = check(&polygon(&[(0., 0.), (3., 0.), (1., 0.), (0., 2.)]))
+            .expect_err("overlapping collinear edges must be refused");
+        assert!(
+            matches!(&overlap, CodecError::NotImplemented(reason) if reason.contains("self-intersecting profile")),
+            "{overlap}"
+        );
         rectangle.extend(polygon(&[(1., 0.5), (2., 0.5), (2., 1.)]));
-        assert!(check(&rectangle).is_err());
+        let disconnected = check(&rectangle).expect_err("disconnected inner loop must be refused");
+        assert!(
+            matches!(&disconnected, CodecError::NotImplemented(reason) if reason.contains("disconnected or nested profile loops")),
+            "{disconnected}"
+        );
     }
 }

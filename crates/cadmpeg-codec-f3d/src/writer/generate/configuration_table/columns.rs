@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -17,33 +18,26 @@ use crate::design::configurations::{
     read, CellValue, ColumnRecords, ConfigurationTargets, OwnFeature, OwnParameter, ParameterCell,
     TableRows,
 };
-use crate::design::decode::record::is_fatal;
 use crate::design_v11::configurations::rebase::Rebased;
 use crate::design_v11::parameters::formula::Vocabulary;
-use crate::native::F3dNative;
-use crate::records::configuration::table::{ColumnTarget, ConfigurationColumn};
-use crate::records::configuration::DesignConfiguration;
-use crate::records::parameters::{DesignParameter as Record, DesignParameterOwner};
 use crate::writer::generate::design::parameters::printed_expression;
 use crate::writer::generate::renames::Renames;
 use crate::writer::patch::parameters::Written;
 use crate::writer::primitives::Bases;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::configuration::table::{ColumnTarget, ConfigurationColumn};
+use cadmpeg_f3d_native::records::configuration::DesignConfiguration;
+use cadmpeg_f3d_native::records::parameters::{DesignParameter as Record, DesignParameterOwner};
 
-/// The stored records that table columns name, the design parameter or
-/// feature of each, and the state that a row resolves where it has no cell.
 pub(in crate::writer) struct Columns<'a> {
     pub(super) records: ConfigurationTargets<'a>,
     parameters: BTreeMap<&'a str, ParameterId>,
+    records_by_parameter: BTreeMap<ParameterId, &'a Record>,
     features: BTreeMap<&'a str, FeatureId>,
-    /// The design parameters, each with the expression and value the write
-    /// states for it.
     pub(super) own: BTreeMap<ParameterId, OwnParameter>,
-    /// The state of each design feature.
     pub(super) history: BTreeMap<FeatureId, OwnFeature>,
 }
 
-/// The design parameter or feature that each column of a table names, by
-/// column id.
 #[derive(Default)]
 pub(super) struct Bindings {
     pub(super) parameters: BTreeMap<String, ParameterId>,
@@ -51,8 +45,6 @@ pub(super) struct Bindings {
 }
 
 impl<'a> Columns<'a> {
-    /// The records of `native` with the parameters and features of `design`
-    /// that they store.
     pub(in crate::writer) fn new(native: &'a F3dNative, design: &Design) -> Self {
         let mut columns = Self::linked(
             ConfigurationTargets {
@@ -68,8 +60,6 @@ impl<'a> Columns<'a> {
         columns
     }
 
-    /// `records` with the parameters of `own` and the features of `history`
-    /// that they store. Each of both has its id and its `native_ref`.
     pub(crate) fn linked(
         records: ConfigurationTargets<'a>,
         own: Vec<(ParameterId, Option<&str>, OwnParameter)>,
@@ -93,18 +83,22 @@ impl<'a> Columns<'a> {
             }),
             history.iter().map(|(id, record, _)| (id, *record)),
         );
+        let records_by_parameter = records
+            .parameters
+            .iter()
+            .rev()
+            .filter_map(|record| Some((parameters.get(record.id.as_str())?.clone(), record)))
+            .collect();
         Self {
             records,
             parameters,
+            records_by_parameter,
             features,
             own: own.into_iter().map(|(id, _, own)| (id, own)).collect(),
             history: history.into_iter().map(|(id, _, own)| (id, own)).collect(),
         }
     }
 
-    /// Give each parameter the name and the expression of its stored record
-    /// where the design states that expression, else the design's own
-    /// expression printed with the names of the stored records.
     fn state(&mut self, design: &Design) {
         let mut stored = BTreeMap::new();
         for record in self.records.parameters {
@@ -150,12 +144,10 @@ impl<'a> Columns<'a> {
         }
     }
 
-    /// Take the expression and value that `rebased` gives a parameter.
     pub(in crate::writer) fn rebase(&mut self, rebased: &Rebased) {
         rebased.apply(&mut self.own);
     }
 
-    /// Take the expression and value of each written parameter record.
     pub(in crate::writer::generate) fn place(&mut self, destinations: &DestinationParameters<'_>) {
         for (id, own) in &mut self.own {
             let Some(destination) = destinations.get(id) else {
@@ -174,8 +166,6 @@ impl<'a> Columns<'a> {
         }
     }
 
-    /// Take the expression and value that a patch has `written` into a
-    /// parameter record.
     pub(in crate::writer) fn restate(&mut self, written: &BTreeMap<ParameterId, Written>) {
         for (id, own) in &mut self.own {
             let Some(written) = written.get(id) else {
@@ -197,7 +187,6 @@ impl<'a> Columns<'a> {
         }
     }
 
-    /// The design parameter whose stored record `target` names.
     pub(super) fn parameter(&self, target: &ColumnTarget) -> Option<&ParameterId> {
         self.parameters
             .get(self.records.parameter(target)?.id.as_str())
@@ -213,18 +202,25 @@ impl<'a> Columns<'a> {
         })
     }
 
-    /// The stored record of the design parameter `id`.
     pub(super) fn record(&self, id: &ParameterId) -> Option<&'a Record> {
-        self.records.parameters.iter().find(|record| {
-            self.parameters
-                .get(record.id.as_str())
-                .is_some_and(|linked| linked == id)
-        })
+        self.records_by_parameter.get(id).copied()
     }
 
-    /// The design feature whose scope record is `record`.
     pub(super) fn feature(&self, record: u32) -> Option<&FeatureId> {
         self.features.get(self.records.scope(record)?.id.as_str())
+    }
+
+    pub(super) fn suppressions(&self) -> BTreeMap<&FeatureId, bool> {
+        self.records
+            .scopes
+            .iter()
+            .filter_map(|scope| {
+                Some((
+                    self.feature(scope.record_index)?,
+                    scope.stored_suppression()?,
+                ))
+            })
+            .collect()
     }
 
     /// The target of a column that names the parameter `id`: the owner
@@ -232,10 +228,10 @@ impl<'a> Columns<'a> {
     /// where the target names another parameter.
     pub(super) fn parameter_column(&self, id: &ParameterId) -> Option<ColumnTarget> {
         let record = self.record(id)?;
-        let stream = crate::ids::native_stream(&record.id);
+        let stream = cadmpeg_f3d_native::ids::native_stream(&record.id);
         let mut owners = self.records.owners.iter().filter(|owner| {
             owner.parameter_record_index() == record.record_index
-                && crate::ids::native_stream(owner.id()) == stream
+                && cadmpeg_f3d_native::ids::native_stream(owner.id()) == stream
         });
         let target = owners.next().map_or(
             ColumnTarget::Parameter(record.record_index),
@@ -244,8 +240,6 @@ impl<'a> Columns<'a> {
         (owners.next().is_none() && self.parameter(&target) == Some(id)).then_some(target)
     }
 
-    /// The target of a column that names the feature `id`: its scope record.
-    /// `None` where the target names another feature.
     pub(super) fn feature_column(&self, id: &FeatureId) -> Option<ColumnTarget> {
         let scope = self.records.scopes.iter().find(|scope| {
             self.features
@@ -256,8 +250,6 @@ impl<'a> Columns<'a> {
             .then_some(ColumnTarget::Feature(scope.record_index))
     }
 
-    /// The value of parameter `id` whose evaluation in database units is
-    /// `evaluated`, typed as the parameter's own value.
     pub(super) fn parameter_value(
         &self,
         id: &ParameterId,
@@ -266,7 +258,6 @@ impl<'a> Columns<'a> {
         self.own.get(id)?.cell.value.as_ref()?.evaluated(evaluated)
     }
 
-    /// The bindings of the stored `columns`.
     pub(super) fn bindings(&self, columns: &[ConfigurationColumn]) -> Bindings {
         let mut bindings = Bindings::default();
         for column in columns {
@@ -287,8 +278,6 @@ impl<'a> Columns<'a> {
         bindings
     }
 
-    /// The rows of the configuration tables `documents`, as the decoder
-    /// reads them. Rows that do not read are no rows and no table.
     pub(in crate::writer) fn decoded(
         &self,
         documents: &[DesignConfiguration],
@@ -296,27 +285,21 @@ impl<'a> Columns<'a> {
         self.projection(documents, &Bindings::default(), None)
     }
 
-    /// The rows of `documents`, whose columns name what `bindings` binds them
-    /// to, as they read back from a stream that holds the records of
-    /// `written`; the stored records where it is `None`.
     pub(super) fn projection(
         &self,
         documents: &[DesignConfiguration],
         bindings: &Bindings,
         written: Option<&Destinations<'_>>,
     ) -> Result<TableRows, CodecError> {
-        match read(
+        let rows = readable(read(
             &documents.iter().collect::<Vec<_>>(),
             &Bound {
                 columns: self,
                 bindings,
                 written,
             },
-        ) {
-            Ok(projection) => Ok(projection),
-            Err(error) if is_fatal(&error) => Err(error),
-            Err(_) => Ok(TableRows::default()),
-        }
+        ))?;
+        Ok(rows.unwrap_or_default())
     }
 }
 
@@ -364,11 +347,6 @@ impl ColumnRecords for Bound<'_, '_> {
     }
 }
 
-/// The design record of each stored record, keyed by stored record id: the
-/// one of the id the decoder gives it, else the first whose `native_ref`
-/// names it and that no other stored record holds. `records` pairs each
-/// stored record's id with that design id, and `design` each design record's
-/// id with its `native_ref`.
 pub(in crate::writer::generate) fn linked<'r, 'd, Id: Clone + Ord + 'd>(
     records: impl Iterator<Item = (&'r str, Id)>,
     design: impl Iterator<Item = (&'d Id, Option<&'d str>)> + Clone,
@@ -400,7 +378,6 @@ pub(in crate::writer::generate) fn linked<'r, 'd, Id: Clone + Ord + 'd>(
     linked
 }
 
-/// The id, the stored record and the value of each parameter of `design`.
 fn own(design: &Design) -> Vec<(ParameterId, Option<&str>, OwnParameter)> {
     design
         .parameters
@@ -429,8 +406,6 @@ fn own(design: &Design) -> Vec<(ParameterId, Option<&str>, OwnParameter)> {
         .collect()
 }
 
-/// The id, the stored record and the state of each feature of `design`. A
-/// state that a parameter drives is none the design states.
 fn history(design: &Design) -> Vec<(FeatureId, Option<&str>, OwnFeature)> {
     design
         .features

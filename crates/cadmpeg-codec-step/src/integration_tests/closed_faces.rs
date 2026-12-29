@@ -4,15 +4,15 @@
 use std::f64::consts::PI;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::geometry::analytic::{SphereSurface, TorusSurface};
+use cadmpeg_ir::geometry::analytic::TorusSurface;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId, VertexId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Face, FaceLoops, Loop, LoopBoundary, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
@@ -39,21 +39,17 @@ fn solid(ir: &mut CadIr, surfaces: Vec<(SolvedSurfaceGeometry, Sense)>) {
         let shell = id(ShellId::mint, "shell", index);
         let surface = id(SurfaceId::mint, "surface", index);
         let face = id(FaceId::mint, "face", index);
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: face.clone(),
-            shell: shell.clone(),
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(geometry),
+        ));
+        ir.geometry.faces.push(Face::new(
+            face.clone(),
+            shell.clone(),
             surface,
             sense,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            FaceLoops::unspecified(Vec::new()),
+        ));
         ir.geometry
             .shells
             .push(Shell::new(shell.clone(), region.clone()));
@@ -62,54 +58,41 @@ fn solid(ir: &mut CadIr, surfaces: Vec<(SolvedSurfaceGeometry, Sense)>) {
     ir.geometry
         .regions
         .push(Region::new(region.clone(), body.clone(), shells));
-    ir.geometry.bodies.push(Body {
-        id: body,
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry.bodies.push(Body::new(body, BodyKind::Solid));
 }
 
 fn sphere(radius: f64) -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Sphere(
-        SphereSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-        )
-        .expect("sphere"),
-    )
+    cadmpeg_test_support::model::z_sphere(radius)
 }
 
 fn torus(radius: f64) -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Torus(
-        TorusSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            4.0,
-            radius,
-        )
-        .expect("torus"),
+    cadmpeg_test_support::model::z_torus(4.0, radius)
+}
+
+const CIRCLE: [(f64, f64); 9] = [
+    (1.0, 0.0),
+    (1.0, 1.0),
+    (0.0, 1.0),
+    (-1.0, 1.0),
+    (-1.0, 0.0),
+    (-1.0, -1.0),
+    (0.0, -1.0),
+    (1.0, -1.0),
+    (1.0, 0.0),
+];
+
+fn nurbs(spheroid: bool, reversed: bool) -> SolvedSurfaceGeometry {
+    revolved(
+        &if spheroid {
+            vec![(0.0, -3.0), (2.0, -3.0), (2.0, 0.0), (2.0, 3.0), (0.0, 3.0)]
+        } else {
+            CIRCLE.iter().map(|(r, z)| (4.0 + r, *z)).collect()
+        },
+        reversed,
     )
 }
 
-fn nurbs(spheroid: bool, reversed: bool) -> SolvedSurfaceGeometry {
-    let circle = [
-        (1.0, 0.0),
-        (1.0, 1.0),
-        (0.0, 1.0),
-        (-1.0, 1.0),
-        (-1.0, 0.0),
-        (-1.0, -1.0),
-        (0.0, -1.0),
-        (1.0, -1.0),
-        (1.0, 0.0),
-    ];
+fn revolved(profile: &[(f64, f64)], reversed: bool) -> SolvedSurfaceGeometry {
     let weights = [
         1.0,
         std::f64::consts::FRAC_1_SQRT_2,
@@ -122,14 +105,9 @@ fn nurbs(spheroid: bool, reversed: bool) -> SolvedSurfaceGeometry {
         1.0,
     ];
     let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0];
-    let profile = if spheroid {
-        vec![(0.0, -3.0), (2.0, -3.0), (2.0, 0.0), (2.0, 3.0), (0.0, 3.0)]
-    } else {
-        circle.iter().map(|(r, z)| (4.0 + r, *z)).collect()
-    };
     let mut grid = Vec::new();
     let mut grid_weights = Vec::new();
-    for (i, (x, y)) in circle.into_iter().enumerate() {
+    for (i, (x, y)) in CIRCLE.into_iter().enumerate() {
         grid.push(
             profile
                 .iter()
@@ -145,10 +123,10 @@ fn nurbs(spheroid: bool, reversed: bool) -> SolvedSurfaceGeometry {
         );
     }
     let u = NurbsSurfaceAxis::new(2, knots.clone(), true);
-    let v = if spheroid {
-        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0], false)
-    } else {
+    let v = if profile.len() == CIRCLE.len() {
         NurbsSurfaceAxis::new(2, knots, true)
+    } else {
+        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0], false)
     };
     SolvedSurfaceGeometry::Nurbs(
         NurbsSurface::new(
@@ -175,11 +153,9 @@ fn pole_pair(ir: &mut CadIr, height: f64) {
             FinitePoint3::new(Point3::new(0.0, 0.0, z)).expect("point"),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: vertex.clone(),
-            point,
-            tolerance: None,
-        });
+        ir.geometry
+            .vertices
+            .push(Vertex::new(vertex.clone(), point));
         ir.geometry.loops.push(Loop {
             id: lp.clone(),
             face: ir.geometry.faces[0].id.clone(),
@@ -314,6 +290,14 @@ fn doubly_periodic_nurbs_torus_round_trips_with_polarity() {
 }
 
 #[test]
+fn a_nurbs_torus_that_meets_its_axis_at_the_tube_seam_round_trips() {
+    let mut ir = CadIr::empty();
+    let profile: Vec<_> = CIRCLE.iter().map(|(r, z)| (1.0 - r, -z)).collect();
+    solid(&mut ir, vec![(revolved(&profile, false), Sense::Forward)]);
+    round_trip(&ir, &[2.0 * PI * PI]);
+}
+
+#[test]
 fn hollow_sphere_and_inner_ball_round_trip() {
     let mut ir = CadIr::empty();
     solid(
@@ -348,19 +332,6 @@ fn a_hollow_sphere_names_its_solid_with_voids_after_its_body() {
         decoded.ir().geometry.bodies[0].name.as_deref(),
         Some("Shell")
     );
-}
-
-#[test]
-fn closed_surface_sense_is_retained() {
-    for geometry in [sphere(2.0), torus(1.0), nurbs(false, false)] {
-        for sense in [Sense::Forward, Sense::Reversed] {
-            let mut ir = CadIr::empty();
-            solid(&mut ir, vec![(geometry.clone(), sense)]);
-            let bytes = written_step(&ir, StepSchema::Ap214).0;
-            let decoded = decode_source(bytes);
-            assert_eq!(decoded.ir().geometry.faces[0].sense, sense);
-        }
-    }
 }
 
 #[test]

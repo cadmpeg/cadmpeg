@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::families::e5::decode::e5_stored_sense;
-use crate::families::e5::graph::{E5Edge, E5Face, E5Loop, E5OrientedMember, E5Topology, Sign};
+use crate::families::e5::graph::{
+    E5Edge, E5Face, E5Loop, E5OrientedMember, E5Pcurve, E5PcurveKind, E5Topology, Sign,
+};
 use crate::families::e5::records::{E5Procedure, E5Surface};
 use crate::families::e5::tests::e5_loop_members;
 use crate::test_support::test_b5::finite_pair;
@@ -36,7 +38,6 @@ fn oriented_loop(
     }
 }
 
-/// A swept surface of `profile` with unit chart scales.
 fn swept_surface(
     record_id: u32,
     profile: cadmpeg_ir::geometry::SolvedCurveGeometry,
@@ -72,15 +73,7 @@ fn extrusion_along_z(directrix: cadmpeg_ir::ids::CurveId) -> ProceduralSurfaceDe
 }
 
 fn unit_circle() -> cadmpeg_ir::geometry::SolvedCurveGeometry {
-    cadmpeg_ir::geometry::SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("circle"),
-    )
+    cadmpeg_test_support::model::xy_circle(1.0)
 }
 
 #[test]
@@ -152,11 +145,13 @@ fn a_face_takes_the_root_sign_of_its_record() {
             );
             topology.pcurves.insert(
                 30 + index,
-                crate::families::e5::graph::E5Pcurve::Line {
+                E5Pcurve {
                     surface: 100,
-                    origin: finite_pair([angle, 0.0]),
-                    direction: finite_pair([1.0, 0.0]),
                     range: finite_pair([0.0, third]),
+                    kind: E5PcurveKind::Line {
+                        origin: finite_pair([angle, 0.0]),
+                        direction: finite_pair([1.0, 0.0]),
+                    },
                 },
             );
             topology.curve_supports.insert(
@@ -172,16 +167,15 @@ fn a_face_takes_the_root_sign_of_its_record() {
                 .expect("point id");
             ir.geometry.points.push(Point::new(
                 point.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(angle.cos(), angle.sin(), 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(angle.cos(), angle.sin(), 0.0))
                     .expect("finite point"),
                 None,
             ));
-            ir.geometry.vertices.push(Vertex {
-                id: cadmpeg_ir::ids::VertexId::mint(format!("catia:test:vertex#{index}"))
+            ir.geometry.vertices.push(Vertex::new(
+                cadmpeg_ir::ids::VertexId::mint(format!("catia:test:vertex#{index}"))
                     .expect("vertex id"),
                 point,
-                tolerance: None,
-            });
+            ));
         }
         assert!(crate::test_support::with_service_context(|ctx| {
             super::transferred(
@@ -211,4 +205,67 @@ fn a_chart_that_mirrors_the_native_one_reverses_the_stored_sense() {
         assert_eq!(e5_stored_sense(&surface, Sign::Positive), positive);
         assert_eq!(e5_stored_sense(&surface, Sign::Negative), negative);
     }
+}
+
+#[test]
+fn an_offset_of_a_revolution_has_a_point_along_the_chart_normal() {
+    use cadmpeg_ir::geometry::analytic::LineCurve;
+    use cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction;
+
+    let line = cadmpeg_ir::geometry::SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(2.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0))
+            .expect("profile"),
+    );
+    let cylinder = swept_surface(3, line, |directrix| {
+        ProceduralSurfaceDefinition::AxisRevolution(
+            AxisRevolutionSurfaceConstruction::try_new(
+                directrix,
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+            )
+            .expect("revolution"),
+        )
+    });
+    let point = crate::test_support::with_service_context(|ctx| {
+        super::super::e5_offset_point(ctx, &cylinder, 0.5, std::f64::consts::FRAC_PI_2, 3.0)
+    })
+    .expect("evaluate the offset")
+    .expect("point of the offset revolution");
+    assert!(point.get().distance(Point3::new(0.0, 2.5, 3.0)) < 1.0e-12);
+}
+
+#[test]
+fn a_sampled_inverse_beside_a_curved_occurrence_is_its_foot() {
+    let third = 1.0 / 3.0;
+    let pcurve = E5Pcurve {
+        surface: 7,
+        range: finite_pair([-1.0, 1.1]),
+        kind: E5PcurveKind::Nurbs {
+            degree: 3,
+            knots: finite_pair([-2.0, 2.0])
+                .into_iter()
+                .flat_map(|knot| [knot; 4])
+                .collect(),
+            control_points: [
+                [-2.0, -8.0],
+                [-2.0 * third, 8.0],
+                [2.0 * third, -8.0],
+                [2.0, 8.0],
+            ]
+            .map(finite_pair)
+            .to_vec(),
+            weights: None,
+        },
+    };
+    let found = crate::test_support::with_service_context(|ctx| {
+        super::super::e5_sampled_parameter_of_point(
+            ctx,
+            &pcurve,
+            &super::plane_surface(),
+            (Point3::new(0.0, 0.5, 0.0), 0.6),
+        )
+    })
+    .expect("invert the occurrence")
+    .expect("parameter of the point");
+    assert!(found.abs() < 1.0e-9, "{found}");
 }

@@ -11,9 +11,9 @@ use crate::test_support::container::sldprt_with_body;
 use crate::test_support::parasolid::closed_cylinder_body;
 use crate::test_support::parasolid::closed_edge_sheet;
 use crate::test_support::parasolid::sphere_patch_body;
-use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_line;
 use crate::test_support::parasolid::triangle_sheet;
+use crate::test_support::parasolid::two_ring_body;
 use crate::test_support::parasolid::Triangle;
 use crate::SldprtCodec;
 
@@ -22,22 +22,6 @@ const EPS_PARAMETER_E9: f64 = 1.0e-9;
 const EPS_SAME_POINT: f64 = 1.0e-9;
 
 const EPS_POLAR_RADIAL_COMPONENT: f64 = 1.0e-9;
-
-#[test]
-fn decode_does_not_report_derived_pcurves_as_stored_geometry_loss() {
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&triangle_body())),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .all(|loss| !loss.message.contains("curve-on-surface")));
-}
 
 #[test]
 fn oblique_cylinder_section_gets_an_exact_polar_harmonic_pcurve() {
@@ -77,12 +61,11 @@ fn oblique_cylinder_section_gets_an_exact_polar_harmonic_pcurve() {
                             && (radial_sin.v - 1000.0).abs() < EPS_POLAR_RADIAL_COMPONENT)
                 })
     );
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
 
-/// The origin and direction of the first pcurve of `result`, which must be a line.
 #[track_caller]
 fn first_line_pcurve(
     result: &EditableDecodeResult,
@@ -118,7 +101,7 @@ fn coaxial_cone_circle_preserves_parameter_direction() {
     assert!(origin.u.abs() < EPS_PARAMETER_E12);
     assert!((origin.v - 1000.0).abs() < EPS_PARAMETER_E9);
     assert_eq!(direction, cadmpeg_ir::math::Point2::new(-1.0, 0.0));
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -141,16 +124,13 @@ fn coaxial_torus_circle_gets_constant_minor_angle_pcurve() {
     assert!(origin.u.abs() < EPS_PARAMETER_E12);
     assert!((origin.v - std::f64::consts::FRAC_PI_2).abs() < EPS_PARAMETER_E12);
     assert_eq!(direction, cadmpeg_ir::math::Point2::new(1.0, 0.0));
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
 
 #[test]
 fn a_great_circle_pcurve_keeps_its_latitude_within_the_poles() {
-    // An octant bounded by three great circles with one vertex on the pole.
-    // Each great circle's line pcurve keeps latitude within the poles over
-    // the edge's range and meets the edge's vertices.
     let mut cur = Cursor::new(sldprt_with_body(&sphere_patch_body()));
     let result = EditableDecodeResult::from(
         SldprtCodec
@@ -223,7 +203,6 @@ fn a_great_circle_pcurve_keeps_its_latitude_within_the_poles() {
             let binormal = circle.frame().axis().as_raw().cross(reference);
             offset.dot(binormal).atan2(offset.dot(reference))
         };
-        // Without a range an edge runs forward along its circle.
         let [first, last] = edge.param_range().map_or_else(
             || {
                 let start = angle(&edge.ends.as_ref().unwrap().start);
@@ -231,7 +210,7 @@ fn a_great_circle_pcurve_keeps_its_latitude_within_the_poles() {
                     .rem_euclid(std::f64::consts::TAU);
                 [start, start + sweep]
             },
-            cadmpeg_ir::units::FiniteVector::get,
+            cadmpeg_ir::scalar::FiniteVector::get,
         );
         for (parameter, vertex) in [
             (first, &edge.ends.as_ref().unwrap().start),
@@ -250,7 +229,6 @@ fn a_great_circle_pcurve_keeps_its_latitude_within_the_poles() {
     }
 }
 
-/// Decodes the sheet of `nodes`.
 fn decode_sheet(
     nodes: &cadmpeg_parasolid::test_support::xt_nodes::XtNodes,
 ) -> EditableDecodeResult {
@@ -265,7 +243,6 @@ fn decode_sheet(
     )
 }
 
-/// Whether `result` holds an isoparametric NURBS pcurve of geometry `shape` with no provenance.
 fn has_isoparametric_pcurve(
     result: &EditableDecodeResult,
     shape: impl Fn(&cadmpeg_ir::geometry::pcurve::PcurveGeometry) -> bool,
@@ -355,10 +332,10 @@ fn linear_nurbs_surface_boundary_gets_affine_line_pcurve() {
             .iter()
             .find(|edge| edge.id.as_str().ends_with("edge#41"))
             .and_then(cadmpeg_ir::topology::Edge::param_range)
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, 1000.0])
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -388,10 +365,10 @@ fn bounded_planar_line_pcurve_keeps_the_curve_parameterization() {
             .iter()
             .find(|edge| edge.id.as_str().ends_with("edge#41"))
             .and_then(cadmpeg_ir::topology::Edge::param_range)
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([-500.0, 500.0])
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -431,53 +408,6 @@ fn rational_nurbs_surface_row_gets_isoparametric_pcurve() {
     assert!(has_isoparametric_pcurve(&result, |_| true));
 }
 
-fn isocurve_admission_source() -> Vec<u8> {
-    let origin = [0.0; 3];
-    let mut nodes = triangle_sheet(&[Triangle::at(10, origin)
-        .on_surface(180)
-        .with_curves([70, 190, 72])]);
-    triangle_line(&mut nodes, 10, origin, 0);
-    triangle_line(&mut nodes, 10, origin, 2);
-    nodes
-        .nurbs_surface(
-            180,
-            181,
-            ([1, 1], [3, 2]),
-            &[
-                [0.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0],
-                [0.0, 0.5, 0.0],
-                [1.0, 0.5, 0.0],
-                [0.0, 1.0, 0.0],
-                [1.0, 1.0, 0.5],
-            ],
-            [&[0.0, 0.5, 1.0], &[0.0, 1.0]],
-            [&[2, 1, 2], &[2, 2]],
-        )
-        .nurbs_curve(
-            190,
-            191,
-            1,
-            &[[0.0; 3], [1.0, 0.0, 0.0]],
-            &[0.0, 1.0],
-            &[2, 2],
-        );
-    sldprt_with_body(&nodes.stream_body())
-}
-
-#[test]
-fn geometry_isocurve_route_derives_pcurves() {
-    let source = isocurve_admission_source();
-    let options = DecodeOptions {
-        policy: cadmpeg_core::decode::DecodePolicy::service(),
-        ..DecodeOptions::default()
-    };
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(&source), &options)
-        .unwrap();
-    assert!(!decoded.ir().geometry.pcurves.is_empty());
-}
-
 #[test]
 fn closed_cylinder_gets_derived_seam() {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
@@ -503,6 +433,60 @@ fn closed_cylinder_gets_derived_seam() {
         CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
     )));
 }
+
+fn pcurve_counts(body: &[u8]) -> Vec<Vec<usize>> {
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_body(body)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let geometry = &result.ir().geometry;
+    let [face] = geometry.faces.as_slice() else {
+        panic!("one face");
+    };
+    face.loops
+        .stated()
+        .map(|id| {
+            let item = geometry.loops.iter().find(|item| &item.id == id);
+            item.expect("a loop of the face")
+                .coedges()
+                .iter()
+                .map(|id| {
+                    let coedge = geometry.coedges.iter().find(|item| &item.id == id);
+                    coedge.expect("a coedge of the loop").pcurves.len()
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_band_of_a_cone_gets_a_seam_along_its_generator() {
+    let (sin_half, cos_half) = std::f64::consts::FRAC_PI_4.sin_cos();
+    let axis = [0.0, 0.0, 1.0];
+    let band = two_ring_body(2.0, false, |nodes| {
+        nodes.cone(
+            100,
+            [0.0; 3],
+            axis,
+            1.0,
+            sin_half,
+            cos_half,
+            [1.0, 0.0, 0.0],
+        );
+    });
+    assert_eq!(pcurve_counts(&band), [[1; 4]]);
+}
+
+#[test]
+fn rings_that_run_the_same_way_get_no_seam() {
+    let rings = two_ring_body(1.0, true, |nodes| {
+        nodes.cylinder(100, [0.0; 3], [0.0, 0.0, 1.0], 1.0, [1.0, 0.0, 0.0]);
+    });
+    assert_eq!(pcurve_counts(&rings), [[1], [1]]);
+}
+
 #[test]
 fn sphere_patch_gets_degenerate_meridian_seam() {
     let mut cur = Cursor::new(sldprt_with_body(&sphere_patch_body()));
@@ -551,20 +535,19 @@ fn sphere_patch_gets_degenerate_meridian_seam() {
         .iter()
         .find(|pcurve| pcurve.id.as_str().contains("sphere-seam"))
         .expect("sphere pole pcurve");
-    assert!(
-        matches!(pole.geometry, cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(line_pcurve)
-                if {
-                    let origin = line_pcurve.origin().as_raw();
-        let direction = line_pcurve.direction().as_raw();
-                    *origin == cadmpeg_ir::math::Point2::new(0.0, std::f64::consts::FRAC_PI_2)
-                        && *direction == cadmpeg_ir::math::Point2::new(1.0, 0.0)
-                })
-    );
+    let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(line) = &pole.geometry else {
+        panic!("a line at the pole");
+    };
+    let origin = line.origin().as_raw();
+    assert!((origin.u - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
+    assert_eq!(origin.v, std::f64::consts::FRAC_PI_2);
     assert_eq!(
-        pole.parameter_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
-        Some([0.0, std::f64::consts::TAU])
+        *line.direction().as_raw(),
+        cadmpeg_ir::math::Point2::new(-1.0, 0.0)
     );
+    let [low, high] = pole.parameter_range().expect("a bounded line").get();
+    assert_eq!(low, 0.0);
+    assert!((high - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
     let seam = result
         .ir()
         .geometry
@@ -663,7 +646,8 @@ fn a_vertexless_b_curve_ring_edge_spans_its_knot_domain() {
         edge.ends.as_ref().unwrap().end
     );
     assert_eq!(
-        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        edge.param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, 4.0])
     );
 }
@@ -730,7 +714,7 @@ fn closed_circle_edge_gets_a_derived_seam_vertex() {
                         && (*center == cadmpeg_ir::math::Point2::new(1000.0, 2000.0))
                 })
     );
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 }

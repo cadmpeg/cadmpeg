@@ -119,7 +119,7 @@ mod tests {
     use cadmpeg_ir::design::names::{GenerationRole, NameKind, TopoName};
     use cadmpeg_ir::design::options::NativeOption;
     use cadmpeg_ir::design::selection::{PickTarget, SetSelection};
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
     use cadmpeg_test_support::design;
 
     #[test]
@@ -134,29 +134,25 @@ mod tests {
             index: None,
         }));
         targets.native = Some(vec!["group".to_owned()].try_into().unwrap());
-        let mut split = Split {
-            mode: SplitMode::ByTools {
-                targets: Some(targets),
-                tools: SplitTool::Plane(Box::new(Construction {
-                    inputs: vec![],
-                    after: vec![],
-                    mode: None,
-                    solution: None,
-                    resolved: Some(PlaneValue {
-                        origin: design::frame(UnitVector3::Z_AXIS).origin,
-                        normal: UnitVector3::Y_AXIS,
-                        x_axis: UnitVector3::X_AXIS,
-                    }),
-                    resolved_in: std::collections::BTreeMap::new(),
-                })),
-                method: Some(SplitMethod::Intersect),
-                kept: Some(Kept::All {
-                    form: Some(PieceForm::Faces),
+        let mut split = Split::new(SplitMode::ByTools {
+            targets: Some(targets),
+            tools: SplitTool::Plane(Box::new(Construction {
+                inputs: vec![],
+                after: vec![],
+                mode: None,
+                solution: None,
+                resolved: Some(PlaneValue {
+                    origin: design::frame(UnitVector3::Z_AXIS).origin,
+                    normal: UnitVector3::Y_AXIS,
+                    x_axis: UnitVector3::X_AXIS,
                 }),
-            },
-            native_options: std::collections::BTreeMap::new(),
-            source_settings: std::collections::BTreeMap::new(),
-        };
+                resolved_in: std::collections::BTreeMap::new(),
+            })),
+            method: Some(SplitMethod::Intersect),
+            kept: Some(Kept::All {
+                form: Some(PieceForm::Faces),
+            }),
+        });
         design::push_feature(
             &mut ir,
             "Split",
@@ -167,6 +163,7 @@ mod tests {
             id: 2,
             suppressed: false,
             rolled_back: false,
+            in_placed_container: false,
         };
         let mut lineage = Lineage::default();
         lineage.producers.insert(

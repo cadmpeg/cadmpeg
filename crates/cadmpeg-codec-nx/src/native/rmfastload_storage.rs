@@ -154,20 +154,11 @@ fn absolute(base: u64, at: usize) -> Result<u64, CodecError> {
     })
 }
 
-fn owning_class_count(classes: &[ClassDefinition], base: u64) -> Result<usize, CodecError> {
-    // Equality checks at most the fixed canonical entry length, plus its length.
-    let _work = u64_from_index(classes.len())
-        .checked_mul(u64_from_index(ENTRY.len() + 1))
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "{} exceeds its local bound",
-                "NX RMFastLoad owning classes"
-            ))
-        })?;
-    Ok(classes
+fn owning_class_count(classes: &[ClassDefinition], base: u64) -> usize {
+    classes
         .iter()
         .filter(|c| c.belongs_to_section(ENTRY, base))
-        .count())
+        .count()
 }
 
 pub(super) fn collect(
@@ -186,22 +177,10 @@ pub(super) fn collect(
         let Some(bytes) = container.bounded_entry_bytes(source_offset, byte_len) else {
             continue;
         };
-        let class_count = owning_class_count(classes, source_offset)?;
+        let class_count = owning_class_count(classes, source_offset);
         let Some(storage) = Storage::read(bytes, class_count) else {
             continue;
         };
-        let count = index_from_u32(storage.header_words[0]);
-        let row_count = index_from_u32(storage.header_words[4]);
-        let _work = u64_from_index(count)
-            .checked_mul(6)
-            .and_then(|n| u64_from_index(row_count).checked_mul(30)?.checked_add(n))
-            .and_then(|n| n.checked_add(u64_from_index(ENTRY.len()) + 10))
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "{} exceeds its local bound",
-                    "NX RMFastLoad materialization work"
-                ))
-            })?;
         let mut boundaries = Vec::new();
         boundaries.extend(storage.boundaries());
         let mut table_words = Vec::new();
@@ -275,7 +254,6 @@ pub(super) fn collect(
     Ok(output)
 }
 
-/// Recheck the class count against declarations in the exact owning section.
 pub(crate) fn admit(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,
@@ -292,7 +270,7 @@ pub(crate) fn admit(
         namespace.arena_iter_as_for_decode::<RmFastLoadStorage>(ctx, "rmfastload_physical_storages")
     {
         let record = record?;
-        let count = owning_class_count(&classes, record.0.source_offset)?;
+        let count = owning_class_count(&classes, record.0.source_offset);
         if count != index_from_u32(record.0.header_words[3]) {
             return Err(NativeConvertError::InvalidCollection(
                 "RMFastLoad class count must match its owning section".into(),

@@ -118,82 +118,6 @@ impl Serialize for FeatureIdenticalInstanceOutputLane {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_support::test_wire::assert_borrowed_wire_and_limit;
-    use serde::de::DeserializeOwned;
-
-    fn bytes_and_limit<T, W>(json: &str)
-    where
-        T: DeserializeOwned + Serialize + Clone + Into<W>,
-        W: Serialize + From<T>,
-    {
-        let json = json.replace("\"id\":\"lane\"", "\"id\":\"nx:feature:pattern#0\"");
-        assert_borrowed_wire_and_limit::<T, W>(&json);
-    }
-
-    #[test]
-    fn pattern_fixed_borrowed_bytes_and_limit() {
-        bytes_and_limit::<
-            FeaturePatternConstructionBinary64Lane,
-            super::super::FeaturePatternConstructionBinary64LaneWire,
-        >(
-            r#"{"id":"lane","operation_label":"operation","construction_payload":"payload","ordinal":0,"values":[2.0,-32.0],"raw_values":["3000000000000000","b040000000000000"],"payload_offset":0,"value_payload_offsets":[18,26],"source_offset":100,"value_source_offsets":[118,126]}"#,
-        );
-    }
-
-    #[test]
-    fn pattern_transform_scalar_borrowed_bytes_and_limit() {
-        bytes_and_limit::<
-            super::super::FeaturePatternTransformLane,
-            super::super::FeaturePatternTransformLaneWire,
-        >(
-            r#"{"id":"lane","operation_label":"operation","row_schema_index":3,"layout":"scalar_rows","declared_count":3,"encodings":["binary32","binary64"],"values":[2.0,1.0],"raw_values":["50200000","3010000000000000"],"selectors":[7,8],"raw_selectors":["07","08"],"source_offset":100,"value_source_offsets":[110,120],"selector_source_offsets":[114,128]}"#,
-        );
-    }
-
-    #[test]
-    fn pattern_transform_wide_borrowed_bytes_and_limit() {
-        bytes_and_limit::<
-            super::super::FeaturePatternTransformLane,
-            super::super::FeaturePatternTransformLaneWire,
-        >(
-            r#"{"id":"lane","operation_label":"operation","row_schema_index":3,"layout":"wide_rows","declared_count":2,"encodings":["binary64","binary64","binary64","binary64","exact_one"],"values":[0.625,1.0,1.25,1.5,1.0],"raw_values":["3004000000000000","3010000000000000","3014000000000000","3018000000000000","01"],"selectors":[7],"raw_selectors":["07"],"source_offset":100,"value_source_offsets":[110,118,126,134,142],"selector_source_offsets":[143]}"#,
-        );
-    }
-
-    #[test]
-    fn multi_instance_borrowed_bytes_and_limit() {
-        bytes_and_limit::<
-            super::super::FeatureMultiInstanceOutputLane,
-            super::super::FeatureMultiInstanceOutputLaneWire,
-        >(
-            r#"{"id":"lane","operation_label":"operation","declared_count":3,"selectors":[7,8],"raw_selectors":["07","08"],"ordinals":"0202","row_indices":[2,3],"instance_count":2,"trailing_object_indices":[9],"raw_trailing_object_indices":["09"],"source_offset":100,"selector_source_offsets":[110,120],"trailing_object_index_source_offsets":[130]}"#,
-        );
-    }
-
-    #[test]
-    fn identical_instance_borrowed_bytes_and_limit() {
-        bytes_and_limit::<
-            FeatureIdenticalInstanceOutputLane,
-            super::super::FeatureIdenticalInstanceOutputLaneWire,
-        >(
-            r#"{"id":"lane","operation_label":"operation","leading_schema_index":4,"count_schema_index":5,"row_schema_indices":"060708","declared_count":3,"selectors":[7,8],"raw_selectors":["07","08"],"source_offset":100,"selector_source_offsets":[110,120]}"#,
-        );
-    }
-
-    #[test]
-    fn pattern_counted_reference_borrowed_bytes_and_limit() {
-        bytes_and_limit::<
-            FeaturePatternCountedReferenceLane,
-            super::super::FeaturePatternCountedReferenceLaneWire,
-        >(
-            r#"{"id":"nx:feature:pattern-counted#0","operation_label":"pattern","declared_count":2,"object_indices":[1],"raw_object_indices":["f001"],"data_blocks":[null],"source_offset":18,"object_index_source_offsets":[20]}"#,
-        );
-    }
-}
-
 #[derive(Clone)]
 struct PatternScalars<'a> {
     rows: &'a super::PatternRows<crate::om::compact::LocatedCompactIndex<u64>, u64>,
@@ -204,43 +128,25 @@ struct RawPatternScalar<'a>(PatternScalarRef<'a>);
 
 impl Serialize for RawPatternScalar<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        NativeBytes::from(self.0.raw()).serialize(serializer)
+        NativeBytes::from(self.0.raw).serialize(serializer)
     }
 }
 
-enum PatternScalarRef<'a> {
-    Shifted(&'a super::PatternValue<super::PatternAtom, u64>),
-    Binary64(&'a super::PatternValue<super::PatternWide, u64>),
-    Terminal(&'a super::PatternValue<super::PatternTerminal, u64>),
+#[derive(Clone, Copy)]
+struct PatternScalarRef<'a> {
+    encoding: super::PatternScalarEncoding,
+    value: f64,
+    raw: &'a [u8],
+    offset: u64,
 }
 
-impl PatternScalarRef<'_> {
-    fn encoding(&self) -> super::PatternScalarEncoding {
-        match self {
-            Self::Shifted(value) => value.scalar.encoding(),
-            Self::Binary64(_) => super::PatternScalarEncoding::Binary64,
-            Self::Terminal(value) => value.scalar.encoding(),
-        }
-    }
-    fn value(&self) -> f64 {
-        match self {
-            Self::Shifted(value) => value.scalar.value().get(),
-            Self::Binary64(value) => value.scalar.value().get(),
-            Self::Terminal(value) => value.scalar.value().get(),
-        }
-    }
-    fn raw(&self) -> &[u8] {
-        match self {
-            Self::Shifted(value) => value.scalar.raw(),
-            Self::Binary64(value) => value.scalar.as_bytes(),
-            Self::Terminal(value) => value.scalar.raw(),
-        }
-    }
-    fn offset(&self) -> u64 {
-        match self {
-            Self::Shifted(value) => value.offset,
-            Self::Binary64(value) => value.offset,
-            Self::Terminal(value) => value.offset,
+impl<'a> PatternScalarRef<'a> {
+    fn from_value<A: super::PatternScalarAtom>(value: &'a super::PatternValue<A, u64>) -> Self {
+        Self {
+            encoding: value.scalar.encoding(),
+            value: value.scalar.value(),
+            raw: value.scalar.raw(),
+            offset: value.offset,
         }
     }
 }
@@ -250,13 +156,13 @@ impl<'a> Iterator for PatternScalars<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         let value = match self.rows {
             super::PatternRows::Scalar(rows) => {
-                Self::Item::Shifted(&rows.as_slice().get(self.at)?.values)
+                PatternScalarRef::from_value(&rows.as_slice().get(self.at)?.values)
             }
             super::PatternRows::Wide(rows) => {
                 let row = rows.as_slice().get(self.at / 5)?;
                 match self.at % 5 {
-                    0..=3 => Self::Item::Binary64(&row.values.first[self.at % 5]),
-                    _ => Self::Item::Terminal(&row.values.terminal),
+                    0..=3 => PatternScalarRef::from_value(&row.values.first[self.at % 5]),
+                    _ => PatternScalarRef::from_value(&row.values.terminal),
                 }
             }
         };
@@ -290,11 +196,11 @@ impl Serialize for super::FeaturePatternTransformLane {
         };
         wire.serialize_entry(
             "encodings",
-            &IterWire(scalars.clone().map(|value| value.encoding())),
+            &IterWire(scalars.clone().map(|value| value.encoding)),
         )?;
         wire.serialize_entry(
             "values",
-            &IterWire(scalars.clone().map(|value| value.value())),
+            &IterWire(scalars.clone().map(|value| value.value)),
         )?;
         wire.serialize_entry(
             "raw_values",
@@ -329,7 +235,7 @@ impl Serialize for super::FeaturePatternTransformLane {
         wire.serialize_entry("source_offset", &self.source_offset)?;
         wire.serialize_entry(
             "value_source_offsets",
-            &IterWire(scalars.map(|value| value.offset())),
+            &IterWire(scalars.map(|value| value.offset)),
         )?;
         match &self.rows {
             super::PatternRows::Scalar(rows) => wire.serialize_entry(

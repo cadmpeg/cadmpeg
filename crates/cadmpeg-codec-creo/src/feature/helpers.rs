@@ -11,8 +11,6 @@ pub(super) fn decode_exact_scalars(
     slot_count: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<Vec<f64>> {
-    // Each slot decodes at least one payload byte and the whole payload must be
-    // consumed, so a valid slot count cannot exceed the payload length.
     bounded_len(
         cadmpeg_core::decode::u64_from_index(slot_count),
         1,

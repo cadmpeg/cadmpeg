@@ -18,10 +18,7 @@ pub(super) fn read(bytes: &[u8]) -> Option<[u8; 3]> {
     r.fixed(b"\x03")?;
     r.payload()?;
     let manager = NonZeroU8::new(r.byte()?)?.get();
-    r.zero_or_binary64()?;
-    r.fixed(
-        b"\x03\x50\x44\0\0\x01\x46\x85\x1a\x01\x8f\xff\x01\x01\x02\x04\x02\x01\x02\x01\0\0\0\0",
-    )?;
+    r.manager_options()?;
     r.payload()?;
     r.fixed(b"\0\0")?;
     for _ in 0..2 {
@@ -32,12 +29,8 @@ pub(super) fn read(bytes: &[u8]) -> Option<[u8; 3]> {
     }
     r.fixed(b"\x01")?;
     r.payload()?;
-    r.fixed(b"\xff\x01\x01\x01\0\0\x01\0\xff\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0\x01\x02")?;
-    r.byte()?;
-    r.body()?;
-    r.fixed(b"\x97\x75\x01\x02")?;
-    let endpoint = NonZeroU8::new(r.byte()?)?.get();
-    r.body()?;
+    r.fixed(b"\xff\x01\x01\x01\0\0\x01\0\xff\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0")?;
+    let endpoint = r.body_write_frame()?;
     r.fixed(b"\xff\0\0\0\x0b\0\xf0\x01\x02\x02")?;
     r.body()?;
     r.fixed(b"\x01\0\0\0\0\0\0\x10\x01\x02\x01")?;
@@ -62,9 +55,6 @@ pub(super) fn read(bytes: &[u8]) -> Option<[u8; 3]> {
     r.feature()?;
     r.feature()?;
     r.fixed(b"\x01\x03\x01\x01\x01\x01\0\x01\0\0\0")?;
-    let ordinal = r.feature()?;
-    (r.feature()?.raw() == ordinal.raw()).then_some(())?;
-    r.feature()?;
-    r.fixed(b"\0")?;
-    (r.at == bytes.len()).then_some([owner, manager, endpoint])
+    r.record_end()?;
+    Some([owner, manager, endpoint])
 }

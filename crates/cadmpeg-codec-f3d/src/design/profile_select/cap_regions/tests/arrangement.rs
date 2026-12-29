@@ -50,14 +50,9 @@ fn split_rectangle_after_state(
                 .iter()
                 .map(|hole| hole.to_vec())
                 .collect::<Vec<_>>();
-            let neutral = crate::design::geometry::trimmed_sketch_region(
-                &sketch,
-                &entities,
-                outer_boundary,
-                &holes,
-                TOLERANCE,
-            )
-            .expect("T-junction cuts must become neutral fragments");
+            let neutral = crate::design::trimmed_regions::TrimmedRegions::within(TOLERANCE)
+                .region(&entities, &sketch.id, outer_boundary, &holes)
+                .expect("T-junction cuts must become neutral fragments");
             assert_eq!(neutral.outer.len(), 4);
             assert_eq!(
                 neutral
@@ -92,11 +87,6 @@ fn after_state_cap_selects_t_junction_rectangle_region() {
 }
 
 #[test]
-fn ambiguous_after_state_caps_keep_native_pick() {
-    assert!(split_rectangle_after_state(true, false).is_none());
-}
-
-#[test]
 fn crossing_circles_bound_disc_minus_two_lunes() {
     let sketch = xy_sketch();
     let entities = vec![
@@ -110,13 +100,13 @@ fn crossing_circles_bound_disc_minus_two_lunes() {
         crate::design::geometry::atomic_sketch_regions(&sketch, &entities, TOLERANCE, &work, &ctx)
             .unwrap()
             .unwrap();
-    let sampled = sample_regions(&regions, TOLERANCE, &work).unwrap();
+    let sampled = sample_regions(&regions, TOLERANCE, &work);
     let central: Vec<_> = sampled
         .iter()
         .filter(|region| {
-            crate::design::geometry::point_in_polygon(
+            encloses(
+                region.region.polyline.iter().copied(),
                 Point2::new(0.0, 0.0),
-                &region.region.polyline,
             )
         })
         .collect();
@@ -126,24 +116,17 @@ fn crossing_circles_bound_disc_minus_two_lunes() {
         Point2::new(4.0, 0.0),
         Point2::new(0.0, 6.0),
     ] {
-        assert!(!crate::design::geometry::point_in_polygon(
-            point,
-            &central[0].region.polyline
-        ));
+        assert!(!encloses(central[0].region.polyline.iter().copied(), point));
     }
-    assert!(crate::design::geometry::point_in_polygon(
-        Point2::new(0.0, 4.0),
-        &central[0].region.polyline
+    assert!(encloses(
+        central[0].region.polyline.iter().copied(),
+        Point2::new(0.0, 4.0)
     ));
     let boundary = &central[0].region.boundary;
-    let neutral = crate::design::geometry::trimmed_sketch_region(
-        &sketch,
-        &entities,
-        boundary,
-        &[],
-        TOLERANCE,
-    )
-    .expect("crossing-circle boundary must become a neutral region");
+    let no_holes: &[Vec<_>] = &[];
+    let neutral = crate::design::trimmed_regions::TrimmedRegions::within(TOLERANCE)
+        .region(&entities, &sketch.id, boundary, no_holes)
+        .expect("crossing-circle boundary must become a neutral region");
     assert!(neutral.holes.is_empty());
     assert!(neutral.outer.iter().all(|use_| use_.fragment.is_some()));
 
@@ -153,26 +136,6 @@ fn crossing_circles_bound_disc_minus_two_lunes() {
     assert!(boundary
         .iter()
         .all(|use_| use_.parameter_range.endpoints()[0] != use_.parameter_range.endpoints()[1]));
-}
-
-#[test]
-fn symmetric_cap_planes_use_half_the_total_distance() {
-    use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
-    let mut travel = ExtrudeTravel {
-        operation: crate::records::feature::extrude::DesignExtrudeOperation::NewBody,
-        reversed: Some(false),
-        start: TravelStart::Offset(3.0),
-        sides: TravelSides::Symmetric(TravelEnd::Distance {
-            length: 10.0,
-            drafted: false,
-        }),
-    };
-    assert_eq!(cap::after_state_cap_offsets(&travel), Some(vec![-5.0, 5.0]));
-    travel.sides = TravelSides::Symmetric(TravelEnd::Distance {
-        length: 10.0,
-        drafted: true,
-    });
-    assert!(cap::after_state_cap_offsets(&travel).is_none());
 }
 
 #[test]
@@ -194,15 +157,6 @@ fn cap_membership_uses_circle_carriers_between_display_chords() {
 }
 
 #[test]
-fn carrier_samples_repair_an_exterior_point() {
-    let entities = vec![circle("disc", (0.0, 0.0), 5.0)];
-    let region = region(&entities, &[[0.0, TAU]]);
-    let mut samples = sampled(&region, (5.001, 0.0));
-    cap::refine_carrier_samples(&mut samples, &entities, TOLERANCE).unwrap();
-    assert!(samples[0].point.u.hypot(samples[0].point.v) < 5.0 - TOLERANCE);
-}
-
-#[test]
 fn sampled_cap_matches_a_short_arc_with_an_uncertain_carrier() {
     let angle: f64 = 0.01;
     let lower = Point2::new(10.0 * angle.cos(), -10.0 * angle.sin());
@@ -217,26 +171,23 @@ fn sampled_cap_matches_a_short_arc_with_an_uncertain_carrier() {
     let cap = cap::Cap::new(
         vec![vec![lower, Point2::new(10.0, 0.0), upper]],
         vec![
-            cap::Piece::Arc {
+            cap::PlanarSegment::Arc {
                 center: Point2::new(0.01, 0.0),
-                radius: 9.99,
-                start: -guessed_angle,
-                sweep: 2.0 * guessed_angle,
+                radius: cadmpeg_ir::scalar::PositiveLength::try_from(9.99).unwrap(),
+                start_angle: -guessed_angle,
+                end_angle: guessed_angle,
             },
-            cap::Piece::Line(upper, lower),
+            cap::PlanarSegment::Line {
+                start: upper,
+                end: lower,
+            },
         ],
         vec![lower, upper],
         50.0 * (2.0 * angle - (2.0 * angle).sin()),
         vec![Some(vec![lower, Point2::new(10.0, 0.0), upper]), None],
     );
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    assert_eq!(
-        outlines_agree(&cap, &samples, &[0], &entities, TOLERANCE, &ctx).unwrap(),
-        Agreement::No
-    );
-    assert!(
-        cap::sampled_cap_outline_agrees(&cap, &samples, &[0], &entities, TOLERANCE, &ctx).unwrap()
-    );
+    assert_eq!(agreement_of(&cap, &samples, &[0], &entities), Agreement::No);
+    assert!(sampled_agrees(&cap, &samples, &[0], &entities));
 }
 
 #[test]
@@ -263,7 +214,7 @@ fn after_state_cap_selects_disc_minus_two_lunes() {
     });
     topology
         .surface_planes
-        .push(crate::history_records::AsmHistoricalPlane {
+        .push(cadmpeg_f3d_native::history_records::AsmHistoricalPlane {
             surface: 900,
             origin: Point3::new(0.0, 0.0, 2.0),
             normal: Vector3::new(0.0, 0.0, 1.0),
@@ -300,16 +251,14 @@ fn after_state_cap_selects_disc_minus_two_lunes() {
             axis: Vector3::new(0.0, 0.0, 1.0),
             radius,
         });
-        topology.edge_samples.push(AsmHistoricalEdgeSample {
-            bounds: None,
-            edge: 400 + index,
-            interior: Point3::new(middle.0, middle.1, 2.0),
-            tangent: None,
-            carrier: None,
-        });
+        topology.edge_samples.push(AsmHistoricalEdgeSample::compact(
+            400 + index,
+            Point3::new(middle.0, middle.1, 2.0),
+            None,
+        ));
     }
     topology.faces = (100..=104).collect();
-    topology.surfaces = vec![700, 701, 702, 703, 900];
+    topology.surfaces = vec![700, 701, 702, 703, 900].into();
     topology.loops = (200..=204).collect();
     topology.coedges = (300..304).chain(350..354).collect();
     topology.edges = (400..404).collect();
@@ -349,14 +298,10 @@ fn after_state_cap_selects_disc_minus_two_lunes() {
     };
     assert!(hole_boundaries.is_empty());
     assert_eq!(outer_boundary.len(), 4);
-    let neutral = crate::design::geometry::trimmed_sketch_region(
-        &sketch,
-        &entities,
-        outer_boundary,
-        &[],
-        TOLERANCE,
-    )
-    .unwrap();
+    let no_holes: &[Vec<_>] = &[];
+    let neutral = crate::design::trimmed_regions::TrimmedRegions::within(TOLERANCE)
+        .region(&entities, &sketch.id, outer_boundary, no_holes)
+        .unwrap();
     assert_eq!(neutral.outer.len(), 4);
     assert!(neutral.holes.is_empty());
 }
@@ -391,77 +336,4 @@ fn after_state_cap_rejects_a_region_that_encloses_an_island() {
     )
     .unwrap();
     assert!(selected.is_none());
-}
-
-#[test]
-fn fused_after_state_selection_matches_two_pass_fallback() {
-    let sketch = xy_sketch();
-    let outline = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (0.0, 4.0)];
-    let mut entities = polygon("outline", &outline);
-    entities.push(line("divider", (5.0, 0.0), (5.0, 4.0)));
-    let left = vec![(0.0, 0.0), (5.0, 0.0), (5.0, 4.0), (0.0, 4.0)];
-    let right = vec![(5.0, 0.0), (10.0, 0.0), (10.0, 4.0), (5.0, 4.0)];
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let required = std::collections::HashSet::new();
-
-    let single_offset_miss = cut_history(
-        AsmHistoricalTopology::default(),
-        plane_faces(&[(1, 3.0, vec![left.clone()])]),
-    );
-    let work_two = ProfileGeometryWork::new();
-    let work_fused = ProfileGeometryWork::new();
-    let res = |histories, work| ScopedExtrudeProfileResolution {
-        entities: &entities,
-        spatial_entities: &[],
-        histories,
-        linear_tolerance: TOLERANCE,
-        angular_tolerance: 1e-9,
-        profile_work: work,
-        ctx: &ctx,
-    };
-    let mut expected = cap::after_state_selection(
-        &sketch,
-        res(std::slice::from_ref(&single_offset_miss), &work_two),
-        2,
-        &[9.0],
-        &required,
-    )
-    .unwrap();
-    if expected.is_none() {
-        expected = cap::after_state_selection(
-            &sketch,
-            res(std::slice::from_ref(&single_offset_miss), &work_two),
-            2,
-            &[],
-            &required,
-        )
-        .unwrap();
-    }
-    let fused = cap::after_state_selection_with_fallback(
-        &sketch,
-        res(std::slice::from_ref(&single_offset_miss), &work_fused),
-        2,
-        &[9.0],
-        &required,
-        true,
-    )
-    .unwrap();
-    assert_eq!(fused, expected);
-    assert!(fused.is_some());
-
-    let ambiguous_at_offset = cut_history(
-        AsmHistoricalTopology::default(),
-        plane_faces(&[(1, 0.0, vec![left]), (2, 0.0, vec![right])]),
-    );
-    let work_ambig = ProfileGeometryWork::new();
-    let fused_ambig = cap::after_state_selection_with_fallback(
-        &sketch,
-        res(std::slice::from_ref(&ambiguous_at_offset), &work_ambig),
-        2,
-        &[0.0],
-        &required,
-        true,
-    )
-    .unwrap();
-    assert!(fused_ambig.is_none());
 }

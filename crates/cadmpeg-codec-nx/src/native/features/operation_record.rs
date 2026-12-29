@@ -117,14 +117,8 @@ struct OperationRecordWire {
 }
 
 #[cfg(test)]
-std::thread_local! {
-    static OPERATION_RECORD_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
 impl From<FeatureOperationRecord> for OperationRecordWire {
     fn from(value: FeatureOperationRecord) -> Self {
-        OPERATION_RECORD_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         Self {
             id: value.id,
             operation_label: value.operation_label,
@@ -188,10 +182,7 @@ impl TryFrom<OperationRecordWire> for FeatureOperationRecord {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        FeatureOperationRecord, OperationRecordSpan, OperationRecordWire,
-        OPERATION_RECORD_INTO_WIRE_COUNT,
-    };
+    use super::{FeatureOperationRecord, OperationRecordSpan, OperationRecordWire};
     use crate::test_support::native_findings;
     use crate::test_support::set_nx_arena;
     use crate::test_support::test_wire::assert_borrowed_matches_owned;
@@ -225,24 +216,6 @@ mod tests {
     }
 
     #[test]
-    fn operation_record_native_limit_refuses_before_owned_wire_conversion() {
-        let wire = cadmpeg_core::json!({
-            "id": "nx:feature-history:operation-record#0", "operation_label": "label", "ordinal": 0,
-            "byte_len": 70,
-            "sha256": "e3435e1ec46c3583cddf3562de1ac4b15f5cf950be3f42d3dd273d6f5b756b95",
-            "payload_byte_len": 40,
-            "payload_sha256": "47ac2ba87d3f6c174479809b0a1ea8f32a654ec0044301278e6c822375d33e75",
-            "payload_source_offset": 120, "source_offset": 90
-        });
-        let record: FeatureOperationRecord = json::from_value(wire.clone()).unwrap();
-        crate::test_support::test_wire::assert_native_limit_without_copy(
-            &record,
-            wire,
-            &OPERATION_RECORD_INTO_WIRE_COUNT,
-        );
-    }
-
-    #[test]
     fn operation_record_core_requires_the_payload_digest_and_length() {
         let bytes = crate::test_support::move_face::core(2);
         let length = bytes.len();
@@ -257,7 +230,6 @@ mod tests {
         });
         let record: FeatureOperationRecord = json::from_value(wire.clone()).unwrap();
         assert_eq!(json::to_value(&record).unwrap(), wire);
-        cadmpeg_test_support::native_serialization::assert_native_limit(&record, wire.clone());
         let mut changed = wire.clone();
         changed["payload_sha256"] =
             cadmpeg_core::json!(cadmpeg_ir::hash::digest::Sha256Digest::digest(b"unrelated"));
@@ -334,7 +306,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_stable_identity, String, "stable_identity");
 
 cadmpeg_core::named_optional_field!(

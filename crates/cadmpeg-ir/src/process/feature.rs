@@ -14,7 +14,7 @@ use crate::design::ids::MachiningFeatureId;
 use crate::design::names::NativeName;
 
 /// A region of the part to machine.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -35,6 +35,8 @@ pub struct MachiningFeature {
     /// The feature's geometry, by role.
     pub geometry: Vec<ProcessGeometry>,
 }
+
+arena_record!(MachiningFeature, ProcessFeature, id);
 
 /// The class of a machining feature.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]

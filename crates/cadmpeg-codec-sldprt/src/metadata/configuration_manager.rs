@@ -6,6 +6,7 @@ use cadmpeg_ir::attributes::{AttributeValue, SourceAttribute};
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::Section;
+use crate::declaration::declaration_at;
 use crate::layout::configuration_manager_scalar_prefix as prefix;
 
 const TOKEN: &[u8] = b"moConfigurationMgr_c";
@@ -50,8 +51,8 @@ pub(super) fn append(
             annotations,
         )?);
     }
-    if super::part::declaration(payload, 0).is_some_and(|(_, name, body)| {
-        name == TOKEN && values(payload, body - TOKEN.len()).is_none()
+    if declaration_at(payload, 0).is_some_and(|root| {
+        root.name.as_bytes() == TOKEN && values(payload, root.body() - TOKEN.len()).is_none()
     }) {
         losses.push(crate::loss::SldprtLossCode::MetadataConfigurationManagerOpaque.note(
             "Configuration-manager fields and serializer bounds are unresolved; retained bytes are preserved without editable scalar metadata.",

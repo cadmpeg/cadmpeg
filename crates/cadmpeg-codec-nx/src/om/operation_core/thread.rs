@@ -57,12 +57,8 @@ pub(super) fn read(bytes: &[u8], family: Family) -> Option<[u8; 2]> {
     }
     r.fixed(b"\xff")?;
     r.take(10)?;
-    r.fixed(b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0\x01\x02")?;
-    r.byte()?;
-    r.body()?;
-    r.fixed(b"\x97\x75\x01\x02")?;
-    let endpoint = NonZeroU8::new(r.byte()?)?.get();
-    r.body()?;
+    r.fixed(b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0")?;
+    let endpoint = r.body_write_frame()?;
     r.fixed(b"\xff\0\0\0\x0b\0")?;
     r.payload()?;
     r.fixed(b"\x02\x02")?;
@@ -78,17 +74,8 @@ pub(super) fn read(bytes: &[u8], family: Family) -> Option<[u8; 2]> {
         }
         _ => return None,
     }
-    r.fixed(b"\x0d\x01\x02\x01\0\0\0")?;
-    r.feature()?;
-    r.fixed(b"\x01\x01\x01\x01\x02")?;
-    let triplet = r.take(3)?;
-    r.fixed(triplet)?;
-    r.fixed(b"\x01\0\0\xff\0\xff")?;
-    r.byte()?;
-    r.fixed(b"\xc0\x1f\xff\xff\x01\0\0")?;
-    r.feature()?;
-    r.feature()?;
-    r.fixed(b"\x01\x03\x02\x01")?;
+    r.inherited_tail([0, 0])?;
+    r.fixed(b"\x01")?;
     r.fixed(&[match family {
         Family::Threads => 2,
         Family::DetailedThread => 1,
@@ -98,9 +85,6 @@ pub(super) fn read(bytes: &[u8], family: Family) -> Option<[u8; 2]> {
         b"\x03\0\x01" => r.fixed(b"\0\0\0")?,
         _ => return None,
     }
-    let ordinal = r.feature()?;
-    (r.feature()?.raw() == ordinal.raw()).then_some(())?;
-    r.feature()?;
-    r.fixed(b"\0")?;
-    (r.at == bytes.len()).then_some([owner, endpoint])
+    r.record_end()?;
+    Some([owner, endpoint])
 }

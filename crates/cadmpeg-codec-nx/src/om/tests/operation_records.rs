@@ -1,16 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operation-header validation and record-boundary tests.
 
-use crate::om::operation_record::OperationPayload;
-use crate::om::tests::with_payload;
 use crate::om::tests::{operation_labels, operation_records_with_labels_and_ordinals};
 use crate::om::UnlabeledOperationRecord;
-
-fn operation_body_write_frames(
-    record: OperationPayload<'_>,
-) -> Vec<crate::om::body_write::BodyWriteFrame<usize>> {
-    crate::om::operation_body_write_frames(record)
-}
 
 fn unlabeled_operation_body_write_frames(
     record: UnlabeledOperationRecord<'_>,
@@ -73,48 +65,26 @@ fn unlabeled_operation_header_still_bounds_adjacent_records() {
 }
 
 #[test]
-fn every_body_identity_opens_a_body_write_frame() {
-    let payload = [
-        0x01, 0x02, 0x11, 0x80, 0xa9, 0x97, 0x75, 0x01, 0x02, 0x10, 0x86, 0x93, 0xff,
-    ];
-    let label = "EXTRUDE";
-    let record = OperationPayload::new(&payload, 100, label).unwrap();
-    let writes = operation_body_write_frames(record);
-    let [write] = writes.as_slice() else {
-        panic!("one body-write frame");
-    };
-    assert_eq!(write.body_identity(), 0x11);
-    assert_eq!(write.group_node().value(), 0xa9);
-    assert_eq!(write.endpoint_class_index().get(), 0x10);
-    assert_eq!(write.body_image().value(), 0x693);
+fn operation_header_scan_skips_accepted_header_bytes() {
+    // Embed the 5-byte operation header marker (80 cd 01 04 01) inside the
+    // 8-byte shifted binary64 scalar of a real header, with 0x2f at byte 11
+    // (shifted f64 lead byte) and two 2-byte references followed by two null
+    // references (`ff ff` at bytes 19..21) so the inner marker also parses as
+    // a valid header if the scanner steps byte-by-byte into the first frame.
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&[0x80, 0xcd, 0x01, 0x04, 0x01]);
+    bytes.extend_from_slice(&[0x2f, 0x80, 0xcd, 0x01, 0x04, 0x01, 0x2f, 0x00]);
+    bytes.extend_from_slice(&[0xff, 0xff]);
+    bytes.extend_from_slice(&[0x80, 0x11, 0x80, 0x22, 0xff, 0xff]);
+    bytes.extend_from_slice(b"\x03\x07BLOCK\0owned");
 
-    for endpoint_class_index in [0x11, 0x12, 0x14, 0x15, 0xff] {
-        let mut generation = payload;
-        generation[9] = endpoint_class_index;
-        let writes = operation_body_write_frames(with_payload(record, &generation));
-        let [write] = writes.as_slice() else {
-            panic!("generation body-write frame");
-        };
-        assert_eq!(write.endpoint_class_index().get(), endpoint_class_index);
-    }
-
-    let mut invalid_endpoint = payload;
-    invalid_endpoint[9] = 0;
-    assert!(operation_body_write_frames(with_payload(record, &invalid_endpoint)).is_empty());
-}
-
-#[test]
-fn unlabeled_record_payload_requires_a_complete_bounded_header() {
-    use crate::om::header_references::{HeaderReferences, OperationHeader};
-
-    let header = OperationHeader::<usize>::new(100, HeaderReferences([None; 4])).unwrap();
-    assert!(UnlabeledOperationRecord::new(header, &[0; 18]).is_none());
-    let mut bytes = vec![0; 19];
-    bytes.extend_from_slice(b"payload");
-    let record = UnlabeledOperationRecord::new(header, &bytes).unwrap();
-    assert_eq!(record.bytes(), bytes);
-    assert_eq!(record.payload(), b"payload");
-    let last = OperationHeader::<usize>::new(usize::MAX - 19, HeaderReferences([None; 4])).unwrap();
-    assert!(UnlabeledOperationRecord::new(last, &[0; 19]).is_some());
-    assert!(UnlabeledOperationRecord::new(last, &[0; 20]).is_none());
+    let headers = crate::om::validated_operation_headers(&bytes, 100);
+    assert_eq!(
+        headers.len(),
+        1,
+        "marker inside accepted header scalar must not split the header: {headers:?}"
+    );
+    let labels = operation_labels(&bytes, 100);
+    assert_eq!(labels.len(), 1);
+    assert_eq!(labels[0].value, "BLOCK");
 }

@@ -6,7 +6,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{AxisLimits, JointKind, JointMotion};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::{construction::FrameAxis, dimension::Dimension};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::FcstdCodec;
@@ -46,7 +47,6 @@ fn authored_assembly_keeps_prototypes_occurrences_and_joints() {
             .find(|item| item.id.as_str() == format!("fcstd:model:occurrence#{name}:{suffix}"))
             .unwrap()
     };
-    // The definition named `owner` lists the occurrence at `position`.
     let owned_at = |owner: &str, item: &Occurrence, position: usize| {
         assert_eq!(
             definition(owner).occurrences.get(position),
@@ -87,11 +87,23 @@ fn authored_assembly_keeps_prototypes_occurrences_and_joints() {
     }
     let nested = occurrence("NestedBracketOccurrence", "instance");
     owned_at("OccurrenceGroup", nested, 0);
-    assert_eq!(nested.prototype, definition("BracketOccurrence").id);
+    assert_eq!(nested.prototype, definition("BracketPrototype").id);
     let rows = nested.transform.unwrap().affine_rows();
     for (row, expected) in rows.iter().zip([10.0, 20.0, 0.0]) {
         assert!((row[3] - expected).abs() < LENGTH_TOLERANCE);
     }
+    let feature = decoded
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id.as_str() == "fcstd:design:feature#NestedBracketOccurrence")
+        .expect("nested link feature");
+    let FeatureOperation::Place(place) = &feature.definition.operation else {
+        panic!("nested link states a Place");
+    };
+    assert_eq!(place.placement, None);
+    assert_eq!(place.base, None);
     let nodes = decoded
         .ir()
         .native

@@ -11,14 +11,12 @@ use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::math::{Point2, Point3};
+use crate::scalar::FinitePoint2;
 use crate::scalar::FiniteReal;
-use crate::units::FinitePoint2;
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 
-/// Inline spline support through degree 15; larger windows use heap storage.
 pub(super) const INLINE_SUPPORT: usize = 16;
 
-/// A basis or pole window with bounded inline storage.
 #[derive(Debug, PartialEq)]
 pub(super) enum SupportValues<T> {
     Inline {
@@ -47,7 +45,63 @@ impl<T> std::ops::DerefMut for SupportValues<T> {
     }
 }
 
-/// Refusal state shared by one evaluation and its recursive calls.
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for crate::geometry::SurfaceGeometry {}
+    impl Sealed for crate::geometry::SolvedSurfaceGeometry {}
+    impl Sealed for crate::geometry::CurveGeometry {}
+    impl Sealed for crate::geometry::SolvedCurveGeometry {}
+    impl<T: Sealed + ?Sized> Sealed for &T {}
+}
+
+/// Borrow solved surface geometry from either a carrier or a solved value.
+pub trait SolvedSurfaceRef: sealed::Sealed {
+    /// Returns the solved surface geometry, if present.
+    fn solved(&self) -> Option<&SolvedSurfaceGeometry>;
+}
+
+impl<T: SolvedSurfaceRef + ?Sized> SolvedSurfaceRef for &T {
+    fn solved(&self) -> Option<&SolvedSurfaceGeometry> {
+        (**self).solved()
+    }
+}
+
+impl SolvedSurfaceRef for SurfaceGeometry {
+    fn solved(&self) -> Option<&SolvedSurfaceGeometry> {
+        Self::solved(self)
+    }
+}
+
+impl SolvedSurfaceRef for SolvedSurfaceGeometry {
+    fn solved(&self) -> Option<&SolvedSurfaceGeometry> {
+        Some(self)
+    }
+}
+
+/// Borrow solved curve geometry from either a carrier or a solved value.
+pub trait SolvedCurveRef: sealed::Sealed {
+    /// Returns the solved curve geometry, if present.
+    fn solved(&self) -> Option<&SolvedCurveGeometry>;
+}
+
+impl<T: SolvedCurveRef + ?Sized> SolvedCurveRef for &T {
+    fn solved(&self) -> Option<&SolvedCurveGeometry> {
+        (**self).solved()
+    }
+}
+
+impl SolvedCurveRef for CurveGeometry {
+    fn solved(&self) -> Option<&SolvedCurveGeometry> {
+        Self::solved(self)
+    }
+}
+
+impl SolvedCurveRef for SolvedCurveGeometry {
+    fn solved(&self) -> Option<&SolvedCurveGeometry> {
+        Some(self)
+    }
+}
+
 pub(super) struct Scratch<'ctx, 'arena> {
     pub(super) admission: EvaluationAdmission<'ctx, 'arena>,
     independent_depth: Cell<usize>,
@@ -63,8 +117,6 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
         }
     }
 
-    /// Runs `evaluate` over a new scratch and settles its result against the
-    /// refusal the scratch then holds.
     pub(super) fn evaluate<T, R>(
         admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
         evaluate: impl FnOnce(&Self) -> Result<T, EvaluationFailure<R>>,
@@ -72,6 +124,17 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
         let scratch = Self::new(admission);
         let result = evaluate(&scratch);
         scratch.settle(result)
+    }
+
+    pub(super) fn evaluate_solved<G, T, R>(
+        admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
+        solved: Option<&G>,
+        evaluate: impl FnOnce(&Self, &G) -> Result<T, EvaluationFailure<R>>,
+    ) -> Result<T, EvaluationFailure<R>> {
+        Self::evaluate(admission, |scratch| {
+            let geometry = solved.ok_or(EvaluationFailure::NoValue)?;
+            evaluate(scratch, geometry)
+        })
     }
 
     pub(super) fn admit<T>(&self, result: Result<T, impl Into<EvaluationRefusal>>) -> Option<T> {
@@ -89,8 +152,6 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
         }
     }
 
-    /// The refusal recorded by a step or held by the admission. A session
-    /// refusal takes precedence over an exhausted work slice.
     pub(super) fn refused(&self) -> Option<EvaluationRefusal> {
         let recorded = self.refusal.get();
         if let Some(EvaluationRefusal::ResourceLimit(limit)) = recorded {
@@ -101,18 +162,14 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
         refusal
     }
 
-    /// `Err` with the recorded refusal, or `Ok` when nothing was refused.
     pub(super) fn unless_refused(&self) -> Result<(), EvaluationRefusal> {
         self.refused().map_or(Ok(()), Err)
     }
 
-    /// The recorded refusal, or `absent` when a value is missing for another
-    /// reason.
     pub(super) fn failure<R>(&self, absent: EvaluationFailure<R>) -> EvaluationFailure<R> {
         self.refused().map_or(absent, EvaluationFailure::from)
     }
 
-    /// The result, or the recorded refusal when one was recorded.
     pub(super) fn settle<T, R>(
         &self,
         result: Result<T, EvaluationFailure<R>>,
@@ -121,13 +178,11 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
             .map_or(result, |refusal| Err(EvaluationFailure::from(refusal)))
     }
 
-    /// `count` copies of `value`, one work step each.
     pub(super) fn filled<T: Clone>(&self, count: usize, value: T) -> Option<Vec<T>> {
         self.work(count)?;
         Some((0..count).map(|_| value.clone()).collect())
     }
 
-    /// Collect present values, one work step per item drawn.
     pub(super) fn collect<T>(&self, values: impl IntoIterator<Item = Option<T>>) -> Option<Vec<T>> {
         self.work(0)?;
         let mut values = values.into_iter();
@@ -142,7 +197,6 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
         Some(output)
     }
 
-    /// Collect a local spline window without heap backing through degree 15.
     pub(super) fn support_values<T: Copy + Default>(
         &self,
         values: impl ExactSizeIterator<Item = Option<T>>,
@@ -178,7 +232,6 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
         Some(output)
     }
 
-    /// Copy `source`, one work step per copied byte.
     pub(super) fn copied<T: Copy>(&self, source: &[T]) -> Option<Vec<T>> {
         self.work(std::mem::size_of_val(source))?;
         Some(source.to_vec())
@@ -191,8 +244,6 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
         self.admit(self.admission.work(count))
     }
 
-    /// Whether charges of `work` steps in all, made one after another while
-    /// nothing else charges, each succeed.
     pub(super) fn can_pay(&self, work: usize) -> bool {
         self.refusal.get().is_none()
             && self.admission.refusal().is_none()
@@ -228,9 +279,6 @@ pub(super) enum LeafDepthGuard<'a> {
 }
 
 impl Scratch<'_, '_> {
-    /// Finishes an evaluation: a recorded resource refusal, or one the
-    /// evaluation reports, is the outer error. An exhausted work slice stays
-    /// the inner [`EvaluationFailure::WorkExhausted`].
     pub(super) fn finish_evaluation<T, R>(
         self,
         result: Result<T, EvaluationFailure<R>>,
@@ -238,8 +286,6 @@ impl Scratch<'_, '_> {
         outer_refusal(self.settle(result))
     }
 
-    /// The optional result, or the recorded refusal when one was recorded: a
-    /// session refusal is the error and an exhausted work slice is no value.
     pub(super) fn settle_option<T, E: From<ResourceLimit>>(
         &self,
         result: Result<Option<T>, E>,
@@ -270,17 +316,17 @@ pub fn outer_refusal<T, R>(
     }
 }
 
-/// Evaluate a 3D curve carrier at parameter `t` on its own parameterization.
-/// A procedural carrier without a solved cache has no value here.
+/// Evaluate a 3D curve carrier or directly stored curve at parameter `t` on
+/// its own parameterization. A procedural carrier without a solved cache has
+/// no value here.
 ///
 /// The admission supplies the recursion depth and any local work slice.
-pub fn curve_point<'ctx, 'arena: 'ctx>(
+pub fn curve_point<'ctx, 'arena: 'ctx, C: SolvedCurveRef>(
     admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
-    geometry: &CurveGeometry,
+    geometry: &C,
     parameter: f64,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
-    Scratch::evaluate(admission, |scratch| {
-        let geometry = geometry.solved().ok_or(EvaluationFailure::NoValue)?;
+    Scratch::evaluate_solved(admission, geometry.solved(), |scratch, geometry| {
         super::curve_point_evaluation(scratch, geometry, parameter)
     })
 }
@@ -317,33 +363,30 @@ pub fn nurbs_curve_point_at<'ctx, 'arena: 'ctx>(
     scratch.settle(result)
 }
 
-/// Evaluate the exact first derivative of a stored curve carrier, or report
-/// why it has no finite value, as [`super::curve_tangent_solved`] states. A
-/// procedural carrier without a solved cache has no value here.
+/// Evaluate the exact first derivative of a stored or directly stored curve
+/// carrier, or report why it has no finite value. A procedural carrier without
+/// a solved cache has no value here.
 ///
 /// The admission supplies the recursion depth and any local work slice.
-pub fn curve_tangent<'ctx, 'arena: 'ctx>(
+pub fn curve_tangent<'ctx, 'arena: 'ctx, C: SolvedCurveRef>(
     admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
-    geometry: &CurveGeometry,
+    geometry: &C,
     parameter: f64,
 ) -> Result<FiniteVector3, EvaluationFailure<()>> {
-    Scratch::evaluate(admission, |scratch| {
-        let geometry = geometry.solved().ok_or(EvaluationFailure::NoValue)?;
-        super::curve_derivative_evaluation(scratch, geometry, parameter, CurveDerivative::First)
-    })
+    super::curve_derivative(admission, geometry, parameter, CurveDerivative::First)
 }
 
-/// Evaluate a surface carrier at `(u, v)` on its own parameterization.
+/// Evaluate a surface carrier or directly stored surface at `(u, v)` on its
+/// own parameterization.
 ///
 /// The admission supplies the recursion depth and any local work slice.
-pub fn surface_point<'ctx, 'arena: 'ctx>(
+pub fn surface_point<'ctx, 'arena: 'ctx, S: SolvedSurfaceRef>(
     admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
-    geometry: &SurfaceGeometry,
+    geometry: &S,
     u: f64,
     v: f64,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
-    Scratch::evaluate(admission, |scratch| {
-        let geometry = geometry.solved().ok_or(EvaluationFailure::NoValue)?;
+    Scratch::evaluate_solved(admission, geometry.solved(), |scratch, geometry| {
         super::surface_point_evaluation(scratch, geometry, u, v)
     })
 }
@@ -457,49 +500,6 @@ impl<'curve> NurbsPointEvaluator<'curve> {
 
 #[cfg(test)]
 mod tests;
-
-/// Evaluate a 3D curve carrier at parameter `t` on its own parameterization,
-/// or report why it has no finite point there.
-///
-/// A parameter that is not finite has no value on every carrier that reads
-/// it; a degenerate carrier is its point at every parameter. A point outside
-/// the finite range is non-finite and carries the point the arm reached; a
-/// coefficient outside the finite range reaches no coordinate, and each reads
-/// NaN.
-///
-/// The descent is bounded by [`PlacedCurve`](crate::geometry::PlacedCurve)
-/// construction; no arm follows an arena id.
-///
-/// The admission supplies the recursion depth and any local work slice.
-pub fn curve_point_solved<'ctx, 'arena: 'ctx>(
-    admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
-    geometry: &SolvedCurveGeometry,
-    parameter: f64,
-) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
-    Scratch::evaluate(admission, |scratch| {
-        super::curve_point_evaluation(scratch, geometry, parameter)
-    })
-}
-
-/// Evaluate a surface carrier at `(u, v)` on its own parameterization: `u` is
-/// the azimuth angle and `v` the axial distance / polar angle on analytic
-/// quadrics, and both are knot-domain parameters on NURBS surfaces.
-///
-/// The evaluation fails only on the point: every carrier evaluates its point
-/// alone, so partials outside the finite range at a finite point leave the
-/// point finite.
-///
-/// The admission supplies the recursion depth and any local work slice.
-pub fn surface_point_solved<'ctx, 'arena: 'ctx>(
-    admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
-    geometry: &SolvedSurfaceGeometry,
-    u: f64,
-    v: f64,
-) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
-    Scratch::evaluate(admission, |scratch| {
-        super::surface_point_evaluation(scratch, geometry, u, v)
-    })
-}
 
 /// Evaluate a tensor-product NURBS surface at `(u, v)`, or report why it has
 /// no finite point there.

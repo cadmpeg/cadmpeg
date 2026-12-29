@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete assembly placement frames from the bounded part payload.
 
-use std::collections::{btree_map::Entry, BTreeMap};
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use cadmpeg_core::decode::{u64_from_index, View};
@@ -17,8 +17,6 @@ use crate::om::compact::CompactIndexAtom;
 
 const ENTRY_NAME: &str = "/Root/UG_PART/UG_PART";
 const ID_PREFIX: &str = "nx:assembly:placement#";
-/// Largest [`Transform::rigid_deviation`] of the rotation block of a frame.
-/// Bytes with a larger one are no frame.
 const EPS_PLACEMENT_ROTATION: f64 = 1e-4;
 
 cadmpeg_core::named_optional_field!(deserialize_object_record, String, "object_record");
@@ -106,8 +104,6 @@ impl TryFrom<AssemblyPlacementWire> for AssemblyPlacement {
 }
 
 impl AssemblyPlacement {
-    /// The placement of the child part, with the rotation nearest to the
-    /// stored rotation block.
     pub(super) fn transform(&self) -> Option<Transform> {
         rigid_transform(&self.matrix, self.weight)
     }
@@ -134,34 +130,15 @@ fn matrix_atom(view: &mut View<'_>) -> Option<f64> {
                 _ => -1.0,
             }
         }
-        0x20..=0x3f | 0xa0..=0xbf => {
-            let mut bytes = view.array::<8>()?;
-            bytes[0] += 0x10;
-            // endian-exception: reconstructed-scalar
-            f64::from_be_bytes(bytes) / 4.0
+        _ => {
+            let atom = crate::om::pattern::PatternAtom::read(view.unread())?;
+            view.skip(atom.raw().len())?;
+            atom.value().get()
         }
-        0x40..=0x5f | 0xc0..=0xdf => {
-            let [first, second, third, fourth] = view.array::<4>()?;
-            let bytes = [
-                first - 0x10,
-                second,
-                third,
-                third,
-                third,
-                third,
-                third,
-                fourth,
-            ];
-            // endian-exception: reconstructed-scalar
-            f64::from_be_bytes(bytes) / 4.0
-        }
-        _ => return None,
     };
     value.is_finite().then_some(value)
 }
 
-/// The rigid transform that the rotation and translation rows of a frame
-/// state, with the translation divided by the frame weight.
 fn rigid_transform(matrix: &[f64; 12], weight: f64) -> Option<Transform> {
     let [m00, m01, m02, x, m10, m11, m12, y, m20, m21, m22, z] = *matrix;
     Transform::affine([
@@ -185,8 +162,6 @@ fn text_frame<'a>(view: &mut View<'a>) -> Option<&'a str> {
     std::str::from_utf8(bytes).ok()
 }
 
-/// Nullable compact index of the placement trailer: `ff`, one byte in
-/// `00..7f`, or `80..fe, low:u8`.
 fn trailer_index(view: &mut View<'_>) -> Option<()> {
     let unread = view.unread();
     let width = match *unread.first()? {
@@ -196,7 +171,6 @@ fn trailer_index(view: &mut View<'_>) -> Option<()> {
     view.skip(width)
 }
 
-/// Canonical payload object index: `f0, value:u8` or `f1, value:u16 BE`.
 fn object_index(view: &mut View<'_>) -> Option<u32> {
     match view.u8()? {
         0xf0 => view.u8().map(u32::from),
@@ -205,7 +179,12 @@ fn object_index(view: &mut View<'_>) -> Option<u32> {
     }
 }
 
-fn parse_frame(mut view: View<'_>) -> Option<ParsedFrame<'_>> {
+enum FrameOutcome<'a> {
+    Admitted(ParsedFrame<'a>),
+    Refused,
+}
+
+fn parse_frame_outcome(mut view: View<'_>) -> Option<FrameOutcome<'_>> {
     let start = view.position();
     if view.array::<4>()? != MAGIC_VALUE {
         return None;
@@ -219,67 +198,80 @@ fn parse_frame(mut view: View<'_>) -> Option<ParsedFrame<'_>> {
             return None;
         }
     }
-    let weight = matrix_atom(&mut view).filter(|weight| *weight > 0.0)?;
-    rigid_transform(&matrix, weight)?;
+    let weight = matrix_atom(&mut view)?;
+    let valid_transform = weight > 0.0 && rigid_transform(&matrix, weight).is_some();
     trailer_index(&mut view)?;
     let part_reference = object_index(&mut view)?;
     trailer_index(&mut view)?;
     view.u8()?;
     let label = text_frame(&mut view)?;
     let identity = text_frame(&mut view).filter(|identity| !identity.is_empty())?;
-    Some(ParsedFrame {
-        length: view.position().checked_sub(start)?,
+    let length = view.position().checked_sub(start)?;
+    if !valid_transform {
+        return Some(FrameOutcome::Refused);
+    }
+    Some(FrameOutcome::Admitted(ParsedFrame {
+        length,
         matrix,
         weight,
         part_reference,
         label,
         identity,
-    })
+    }))
 }
 
-/// Retain complete frames without inferring a child identity or unit conversion.
+fn parse_frame(view: View<'_>) -> Option<ParsedFrame<'_>> {
+    match parse_frame_outcome(view)? {
+        FrameOutcome::Admitted(frame) => Some(frame),
+        FrameOutcome::Refused => None,
+    }
+}
+
 pub(in crate::native) fn assembly_placements(
     container: &Container<'_>,
-) -> Result<Vec<AssemblyPlacement>, CodecError> {
-    let mut entries = container
-        .entries
-        .iter()
-        .filter(|e| e.content() == EntryContent::PartPayload);
-    let Some(entry) = entries.next() else {
-        return Ok(Vec::new());
+) -> Result<(Vec<AssemblyPlacement>, Vec<u64>), CodecError> {
+    let Some(entry) = crate::om::unique_candidate(
+        container
+            .entries
+            .iter()
+            .filter(|e| e.content() == EntryContent::PartPayload),
+    ) else {
+        return Ok((Vec::new(), Vec::new()));
     };
-    if entries.next().is_some() {
-        return Ok(Vec::new());
-    }
     let Some((offset, length)) = entry.file_span() else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
     let image = container.data.view();
     let Some(start) = usize::try_from(offset)
         .ok()
         .and_then(|n| image.start().checked_add(n))
     else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
     let Some(end) = usize::try_from(length)
         .ok()
         .and_then(|n| start.checked_add(n))
     else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
     let Some(payload) = image.child(start, end) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
     let mut records = Vec::new();
-    for (relative, bytes) in payload.window().windows(MAGIC_VALUE.len()).enumerate() {
-        if bytes != MAGIC_VALUE {
-            continue;
-        }
+    let mut refused = Vec::new();
+    for relative in crate::om::scan::prefix_matches(payload.window(), &MAGIC_VALUE) {
         let Some(candidate) = payload.child(start + relative, end) else {
             continue;
         };
-        let Some(frame) = parse_frame(candidate) else {
-            continue;
+        let frame = match parse_frame_outcome(candidate) {
+            Some(FrameOutcome::Admitted(frame)) => frame,
+            Some(FrameOutcome::Refused) => {
+                if let Some(source_offset) = offset.checked_add(u64_from_index(relative)) {
+                    refused.push(source_offset);
+                }
+                continue;
+            }
+            None => continue,
         };
         let Some(source_offset) = offset.checked_add(u64_from_index(relative)) else {
             continue;
@@ -308,26 +300,17 @@ pub(in crate::native) fn assembly_placements(
             source_offset,
         });
     }
-    Ok(records)
+    Ok((records, refused))
 }
 
 fn record_starts(records: &[ObjectRecord]) -> BTreeMap<(&str, u64), Option<&ObjectRecord>> {
-    let mut starts = BTreeMap::new();
-    for record in records {
-        match starts.entry((record.source_entry.as_str(), record.source_offset)) {
-            Entry::Vacant(entry) => {
-                entry.insert(Some(record));
-            }
-            Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-        }
-    }
-    starts
+    cadmpeg_core::decode::unique_btree_index(
+        records
+            .iter()
+            .map(|record| ((record.source_entry.as_str(), record.source_offset), record)),
+    )
 }
 
-/// The record with the nearest preceding start, when that start is unique and
-/// the record extent holds the complete frame.
 fn placement_record<'a>(
     placement: &AssemblyPlacement,
     starts: &BTreeMap<(&str, u64), Option<&'a ObjectRecord>>,

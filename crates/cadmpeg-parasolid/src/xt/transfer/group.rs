@@ -14,21 +14,14 @@ use crate::xt::identity::{XtProfiles, XtScopeRole};
 use crate::xt::node_kind::NodeKind;
 use crate::xt::topology::Graph;
 
-/// The source attribute name of one GROUP record.
 pub(crate) const GROUP_ATTRIBUTE: &str = "XT_GROUP";
 
-/// The source attribute name of one GROUP member.
 pub(crate) const GROUP_MEMBER_ATTRIBUTE: &str = "XT_GROUP_MEMBER";
 
-/// One GROUP record with resolved member owner kinds.
 pub(crate) struct GroupFact {
-    /// Group node identity.
     pub(crate) node_id: u32,
-    /// Group type byte.
     pub(crate) kind: u8,
-    /// Source offset of the GROUP record.
     pub(crate) pos: usize,
-    /// Member owner identities and their graph node kind.
     pub(crate) members: Vec<(u32, Option<NodeKind>)>,
 }
 
@@ -36,7 +29,6 @@ pub(crate) struct GroupFact {
 pub struct StreamGroups {
     /// Global ordinal of the stream.
     pub ordinal: usize,
-    /// Group records in source order.
     pub(crate) groups: Vec<GroupFact>,
 }
 
@@ -100,14 +92,16 @@ pub fn attach_groups(
             let members = i64::try_from(group.members.len())
                 .map_err(|_| CodecError::malformed("XT group member count exceeds i64"))?;
             attributes.push(SourceAttribute {
-                id: mint(format!("{format}:xt:group#{label}-{}", group.pos))?,
-                target: AttributeTarget::Document.into(),
-                name: GROUP_ATTRIBUTE.to_owned(),
                 values: vec![
                     Some(AttributeValue::Integer(i64::from(group.node_id))),
                     Some(AttributeValue::Integer(i64::from(group.kind))),
                     Some(AttributeValue::Integer(members)),
                 ],
+                ..SourceAttribute::new(
+                    mint(format!("{format}:xt:group#{label}-{}", group.pos))?,
+                    AttributeTarget::Document.into(),
+                    GROUP_ATTRIBUTE.to_owned(),
+                )
             });
             for (member_index, (owner, kind)) in group.members.iter().enumerate() {
                 let targets = match kind {
@@ -118,17 +112,19 @@ pub fn attach_groups(
                 };
                 if targets.is_empty() {
                     attributes.push(SourceAttribute {
-                        id: mint(format!(
-                            "{format}:xt:group-member#{label}-{}-{member_index}",
-                            group.pos
-                        ))?,
-                        target: AttributeTarget::Document.into(),
-                        name: GROUP_MEMBER_ATTRIBUTE.to_owned(),
                         values: vec![
                             Some(AttributeValue::Integer(i64::from(group.node_id))),
                             Some(AttributeValue::Integer(i64::from(group.kind))),
                             Some(AttributeValue::Integer(i64::from(*owner))),
                         ],
+                        ..SourceAttribute::new(
+                            mint(format!(
+                                "{format}:xt:group-member#{label}-{}-{member_index}",
+                                group.pos
+                            ))?,
+                            AttributeTarget::Document.into(),
+                            GROUP_MEMBER_ATTRIBUTE.to_owned(),
+                        )
                     });
                     continue;
                 }
@@ -139,16 +135,18 @@ pub fn attach_groups(
                         format!("{member_index}-{position}")
                     };
                     attributes.push(SourceAttribute {
-                        id: mint(format!(
-                            "{format}:xt:group-member#{label}-{}-{key}",
-                            group.pos
-                        ))?,
-                        target: target.clone().into(),
-                        name: GROUP_MEMBER_ATTRIBUTE.to_owned(),
                         values: vec![
                             Some(AttributeValue::Integer(i64::from(group.node_id))),
                             Some(AttributeValue::Integer(i64::from(group.kind))),
                         ],
+                        ..SourceAttribute::new(
+                            mint(format!(
+                                "{format}:xt:group-member#{label}-{}-{key}",
+                                group.pos
+                            ))?,
+                            target.clone().into(),
+                            GROUP_MEMBER_ATTRIBUTE.to_owned(),
+                        )
                     });
                 }
             }

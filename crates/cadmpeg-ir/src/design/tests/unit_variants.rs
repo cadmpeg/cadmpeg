@@ -22,6 +22,7 @@ use crate::design::evaluation::StateBase;
 use crate::design::expr::{ExpressionDialect, MeasureKind, Node};
 use crate::design::feature::{FeatureOperation, FuzzyTolerance};
 use crate::design::names::GenerationRole;
+use crate::design::nested_override::RepresentationRef;
 use crate::design::options::{
     BooleanOp, CornerRound, ProjectionDirection, SectionCondition, ThinEnds, WallSide,
 };
@@ -36,7 +37,6 @@ use crate::test_support::sweep::{adjacent_unit_variants, rust_files};
 
 pub(in crate::design) type Reader = fn(&Value) -> Result<Value, String>;
 
-/// Reads `value` as a `T` and writes it back.
 pub(in crate::design) fn reads<T: Serialize + DeserializeOwned>(
     value: &Value,
 ) -> Result<Value, String> {
@@ -44,10 +44,8 @@ pub(in crate::design) fn reads<T: Serialize + DeserializeOwned>(
     json::to_value(read).map_err(|error| error.to_string())
 }
 
-/// The reader of each adjacently tagged design enum with a unit variant, by
-/// the enum's name.
 fn readers() -> BTreeMap<&'static str, Reader> {
-    let readers: [(&'static str, Reader); 27] = [
+    let readers: [(&'static str, Reader); 28] = [
         ("Anchor", reads::<Anchor>),
         ("ArrangementKind", reads::<ArrangementKind>),
         ("BooleanOp", reads::<BooleanOp>),
@@ -67,6 +65,7 @@ fn readers() -> BTreeMap<&'static str, Reader> {
         ("ProjectionDirection", reads::<ProjectionDirection>),
         ("Propagation", reads::<Propagation>),
         ("Relation", reads::<Relation>),
+        ("RepresentationRef", reads::<RepresentationRef>),
         ("Rollback", reads::<Rollback>),
         ("SectionCondition", reads::<SectionCondition>),
         ("SelectionRule", reads::<SelectionRule>),
@@ -79,9 +78,6 @@ fn readers() -> BTreeMap<&'static str, Reader> {
     BTreeMap::from(readers)
 }
 
-/// Finds every adjacently tagged enum with a unit variant in `files`,
-/// requires a reader in `readers` for each and for nothing else, and requires
-/// each unit variant to read as its kind alone and refuse a stated `value`.
 pub(in crate::design) fn assert_units_refuse_value(
     files: &[PathBuf],
     readers: &BTreeMap<&'static str, Reader>,

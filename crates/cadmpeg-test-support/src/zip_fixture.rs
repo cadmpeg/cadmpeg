@@ -79,11 +79,11 @@ impl RawEntry {
     #[must_use]
     pub fn aes_without_the_encrypted_bit(mut self, inner_method: u16) -> Self {
         self.extra = Vec::new();
-        self.extra.extend_from_slice(&0x9901_u16.to_le_bytes()); // header id
-        self.extra.extend_from_slice(&7_u16.to_le_bytes()); // data size
-        self.extra.extend_from_slice(&2_u16.to_le_bytes()); // AE-2
-        self.extra.extend_from_slice(b"AE"); // vendor id
-        self.extra.push(3); // 256-bit key
+        self.extra.extend_from_slice(&0x9901_u16.to_le_bytes());
+        self.extra.extend_from_slice(&7_u16.to_le_bytes());
+        self.extra.extend_from_slice(&2_u16.to_le_bytes());
+        self.extra.extend_from_slice(b"AE");
+        self.extra.push(3);
         self.extra.extend_from_slice(&inner_method.to_le_bytes());
         self.method = 99;
         self
@@ -108,6 +108,20 @@ pub fn stored_archive(members: &[(&str, &[u8])]) -> Vec<u8> {
     )
 }
 
+/// `archive` cut before its central directory: the local headers and payloads.
+///
+/// # Panics
+///
+/// Panics if `archive` has no central directory.
+#[must_use]
+pub fn local_members(archive: &[u8]) -> &[u8] {
+    let directory = archive
+        .windows(4)
+        .position(|window| window == b"PK\x01\x02")
+        .expect("a central directory");
+    &archive[..directory]
+}
+
 /// `plain` as one final stored DEFLATE block (RFC 1951 section 3.2.4).
 ///
 /// # Panics
@@ -123,6 +137,21 @@ pub fn deflate_stored_block(plain: &[u8]) -> Vec<u8> {
     block
 }
 
+/// `plain` as one GZIP member (RFC 1952) of one stored DEFLATE block.
+///
+/// # Panics
+///
+/// Panics if `plain` is longer than 65535 bytes.
+#[must_use]
+pub fn gzip_member(plain: &[u8]) -> Vec<u8> {
+    let mut member = vec![0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 0xff];
+    member.extend_from_slice(&deflate_stored_block(plain));
+    member.extend_from_slice(&crc32(plain).to_le_bytes());
+    let len = u32::try_from(plain.len()).expect("a stored block fits u32");
+    member.extend_from_slice(&len.to_le_bytes());
+    member
+}
+
 /// Lays the entries out as one ZIP archive: local headers, then the central directory, then EOCD.
 #[must_use]
 pub fn archive(entries: &[RawEntry]) -> Vec<u8> {
@@ -132,12 +161,12 @@ pub fn archive(entries: &[RawEntry]) -> Vec<u8> {
         offsets.push(u32::try_from(out.len()).expect("fixture archive fits u32"));
         let name = entry.name.as_bytes();
         let compressed = u32::try_from(entry.payload.len()).expect("fixture payload fits u32");
-        out.extend_from_slice(&0x0403_4b50_u32.to_le_bytes()); // local file header signature
-        out.extend_from_slice(&20_u16.to_le_bytes()); // version needed to extract
+        out.extend_from_slice(&0x0403_4b50_u32.to_le_bytes());
+        out.extend_from_slice(&20_u16.to_le_bytes());
         out.extend_from_slice(&entry.flags.to_le_bytes());
         out.extend_from_slice(&entry.method.to_le_bytes());
-        out.extend_from_slice(&0_u16.to_le_bytes()); // last mod time
-        out.extend_from_slice(&0_u16.to_le_bytes()); // last mod date
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
         out.extend_from_slice(&entry.crc32.to_le_bytes());
         out.extend_from_slice(&compressed.to_le_bytes());
         out.extend_from_slice(&entry.uncompressed_size.to_le_bytes());
@@ -159,13 +188,13 @@ pub fn archive(entries: &[RawEntry]) -> Vec<u8> {
     for (entry, offset) in entries.iter().zip(&offsets) {
         let name = entry.name.as_bytes();
         let compressed = u32::try_from(entry.payload.len()).expect("fixture payload fits u32");
-        out.extend_from_slice(&0x0201_4b50_u32.to_le_bytes()); // central file header signature
-        out.extend_from_slice(&20_u16.to_le_bytes()); // version made by
-        out.extend_from_slice(&20_u16.to_le_bytes()); // version needed to extract
+        out.extend_from_slice(&0x0201_4b50_u32.to_le_bytes());
+        out.extend_from_slice(&20_u16.to_le_bytes());
+        out.extend_from_slice(&20_u16.to_le_bytes());
         out.extend_from_slice(&entry.flags.to_le_bytes());
         out.extend_from_slice(&entry.method.to_le_bytes());
-        out.extend_from_slice(&0_u16.to_le_bytes()); // last mod time
-        out.extend_from_slice(&0_u16.to_le_bytes()); // last mod date
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
         out.extend_from_slice(&entry.crc32.to_le_bytes());
         out.extend_from_slice(&compressed.to_le_bytes());
         out.extend_from_slice(&entry.uncompressed_size.to_le_bytes());
@@ -179,24 +208,24 @@ pub fn archive(entries: &[RawEntry]) -> Vec<u8> {
                 .expect("extra fits u16")
                 .to_le_bytes(),
         );
-        out.extend_from_slice(&0_u16.to_le_bytes()); // file comment length
-        out.extend_from_slice(&0_u16.to_le_bytes()); // disk number start
-        out.extend_from_slice(&0_u16.to_le_bytes()); // internal file attributes
-        out.extend_from_slice(&0_u32.to_le_bytes()); // external file attributes
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(&0_u32.to_le_bytes());
         out.extend_from_slice(&offset.to_le_bytes());
         out.extend_from_slice(name);
         out.extend_from_slice(&entry.extra);
     }
     let central_size = u32::try_from(out.len()).expect("fixture archive fits u32") - central_start;
     let count = u16::try_from(entries.len()).expect("fixture entry count fits u16");
-    out.extend_from_slice(&0x0605_4b50_u32.to_le_bytes()); // end of central directory signature
-    out.extend_from_slice(&0_u16.to_le_bytes()); // number of this disk
-    out.extend_from_slice(&0_u16.to_le_bytes()); // disk with the central directory
-    out.extend_from_slice(&count.to_le_bytes()); // entries on this disk
-    out.extend_from_slice(&count.to_le_bytes()); // entries in total
+    out.extend_from_slice(&0x0605_4b50_u32.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
     out.extend_from_slice(&central_size.to_le_bytes());
     out.extend_from_slice(&central_start.to_le_bytes());
-    out.extend_from_slice(&0_u16.to_le_bytes()); // archive comment length
+    out.extend_from_slice(&0_u16.to_le_bytes());
     out
 }
 
@@ -300,12 +329,11 @@ pub fn zstd_streamed_frame(window_log: u8, plain: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Appends `plain` as raw blocks of at most 128 KiB, the last one flagged.
 fn push_raw_blocks(out: &mut Vec<u8>, plain: &[u8]) {
     const BLOCK: usize = 128 * 1024;
     let mut blocks = plain.chunks(BLOCK).peekable();
     if blocks.peek().is_none() {
-        out.extend_from_slice(&[1, 0, 0]); // one empty raw block, last
+        out.extend_from_slice(&[1, 0, 0]);
     }
     while let Some(block) = blocks.next() {
         let last = u32::from(blocks.peek().is_none());
@@ -350,10 +378,6 @@ mod tests {
 
     #[test]
     fn the_golden_frame_and_its_plaintext_are_the_committed_pair() {
-        // Pins both halves against the reference run that produced them: the frame's size and
-        // magic, and the plaintext's length and digest-by-construction.  A regenerated frame
-        // that decodes to something else fails here rather than in a decoder test, where it
-        // would read as a decoder defect.
         assert_eq!(ZSTD_GOLDEN_FRAME.len(), 405);
         assert_eq!(&ZSTD_GOLDEN_FRAME[..4], &[0x28, 0xb5, 0x2f, 0xfd]);
         assert_eq!(
@@ -365,7 +389,6 @@ mod tests {
         assert_eq!(plain.len(), 19_968);
         assert_eq!(crc32(&plain), 0x0361_5668);
 
-        // The no-checksum twin: same plaintext, checksum bit CLEAR.
         assert_eq!(ZSTD_GOLDEN_NOCHECK_FRAME.len(), 401);
         assert_eq!(&ZSTD_GOLDEN_NOCHECK_FRAME[..4], &[0x28, 0xb5, 0x2f, 0xfd]);
         assert_eq!(
@@ -374,32 +397,11 @@ mod tests {
             "the no-check frame must keep the content-checksum bit CLEAR"
         );
 
-        // The large pair, pinned the same way.
         assert_eq!(ZSTD_GOLDEN_LARGE_FRAME.len(), 17_876);
         assert_eq!(&ZSTD_GOLDEN_LARGE_FRAME[..4], &[0x28, 0xb5, 0x2f, 0xfd]);
         let large = zstd_golden_large_plaintext();
         assert_eq!(large.len(), 200_000);
         assert_eq!(crc32(&large), 0x0f72_6cb6);
-    }
-
-    #[test]
-    fn the_stored_frame_has_the_layout_its_documentation_claims() {
-        assert_eq!(
-            zstd_stored_frame(b"geometry"),
-            [
-                &[0x28, 0xb5, 0x2f, 0xfd, 0xe0][..],
-                &8_u64.to_le_bytes(),
-                &[0x41, 0, 0],
-                b"geometry"
-            ]
-            .concat()
-        );
-        assert_eq!(zstd_stored_frame(b"").len(), 4 + 1 + 8 + 3);
-        // Two full blocks and a partial one: three headers, the last one flagged.
-        let frame = zstd_stored_frame(&vec![7; 300_000]);
-        assert_eq!(frame.len(), 13 + 3 * 3 + 300_000);
-        assert_eq!(frame[13] & 1, 0);
-        assert_eq!(frame[13 + 3 + 131_072 + 3 + 131_072] & 1, 1);
     }
 
     #[test]

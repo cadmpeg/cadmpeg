@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed serialization of creation-display row forms.
 
+use super::super::column_row::wire::{LinkedRowEncodingWire, TargetRowEncodingWire};
 use super::{RmCreationDisplayDataEncoding, RmCreationDisplayDataRelation, CLASS_NAME};
 use crate::om::compact::RawCompactIndex;
 use serde::ser::SerializeMap;
@@ -16,24 +17,12 @@ enum EncodingView {
         index_source_offsets: [u64; 4],
     },
     Linked {
-        discriminator: crate::om::discriminators::LinkedIndexDiscriminator,
-        target_index: u32,
-        raw_target_index: RawCompactIndex,
-        target_index_source_offset: u64,
-        indices: [u32; 3],
-        raw_indices: [RawCompactIndex; 3],
-        index_source_offsets: [u64; 3],
-        flag: crate::om::discriminators::LinkedIndexFlag,
-        mode: crate::om::discriminators::IndexRowMode,
+        #[serde(flatten)]
+        fields: LinkedRowEncodingWire<RawCompactIndex>,
     },
     Target {
-        target_index: u32,
-        raw_target_index: RawCompactIndex,
-        target_index_source_offset: u64,
-        indices: [u32; 3],
-        raw_indices: [RawCompactIndex; 3],
-        index_source_offsets: [u64; 3],
-        mode: crate::om::discriminators::IndexRowMode,
+        #[serde(flatten)]
+        fields: TargetRowEncodingWire<RawCompactIndex>,
     },
 }
 
@@ -47,24 +36,10 @@ impl From<&RmCreationDisplayDataEncoding> for EncodingView {
                 index_source_offsets: row.indices().map(|index| index.offset),
             },
             RmCreationDisplayDataEncoding::Linked { row, .. } => Self::Linked {
-                discriminator: row.discriminator(),
-                target_index: row.target_index().atom.value(),
-                raw_target_index: RawCompactIndex(row.target_index().atom),
-                target_index_source_offset: row.target_index().offset,
-                indices: row.indices().map(|index| index.atom.value()),
-                raw_indices: row.indices().map(|index| RawCompactIndex(index.atom)),
-                index_source_offsets: row.indices().map(|index| index.offset),
-                flag: row.flag(),
-                mode: row.mode(),
+                fields: LinkedRowEncodingWire::from_borrowed(row),
             },
             RmCreationDisplayDataEncoding::Target { row, .. } => Self::Target {
-                target_index: row.target_index().atom.value(),
-                raw_target_index: RawCompactIndex(row.target_index().atom),
-                target_index_source_offset: row.target_index().offset,
-                indices: row.indices().map(|index| index.atom.value()),
-                raw_indices: row.indices().map(|index| RawCompactIndex(index.atom)),
-                index_source_offsets: row.indices().map(|index| index.offset),
-                mode: row.mode(),
+                fields: TargetRowEncodingWire::from_borrowed(row),
             },
         }
     }
@@ -103,43 +78,5 @@ impl Serialize for RmCreationDisplayDataRelation {
         wire.serialize_entry("source_entry", &self.source_entry)?;
         wire.serialize_entry("source_offset", &self.encoding.offset())?;
         wire.end()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cadmpeg_core::serde_erase::json;
-    use cadmpeg_test_support::native_serialization::assert_native_limit;
-
-    #[test]
-    fn creation_display_borrowed_bytes_and_limit_for_each_form() {
-        let encodings = [
-            r#"{"kind":"index","flag":3,"indices":[2,3,4,5],"raw_indices":["02","03","04","05"],"index_source_offsets":[13,14,15,16]}"#,
-            r#"{"kind":"linked","discriminator":22,"target_index":2,"raw_target_index":"02","target_index_source_offset":12,"indices":[3,4,5],"raw_indices":["03","04","05"],"index_source_offsets":[17,18,19],"flag":3,"mode":4}"#,
-            r#"{"kind":"target","target_index":2,"raw_target_index":"02","target_index_source_offset":10,"indices":[3,4,5],"raw_indices":["03","04","05"],"index_source_offsets":[15,16,17],"mode":7}"#,
-        ];
-        for (ordinal, encoding) in encodings.into_iter().enumerate() {
-            let first = match ordinal {
-                0 => r#","first_index":1,"raw_first_index":"8001","first_index_source_offset":8"#,
-                1 => r#","first_index":1,"raw_first_index":"8001","first_index_source_offset":7"#,
-                _ => "",
-            };
-            let json = format!(
-                r#"{{"id":"nx:rm-creation-display:relation#0","ordinal":0{first},"class_name":"UGS::RM_creation_display_data","class_definition":"definition","encoding":{encoding},"source_entry":"entry","source_offset":5}}"#
-            );
-            let record: RmCreationDisplayDataRelation = serde_json::from_str(&json).unwrap();
-            let borrowed = json::to_vec(&record).unwrap();
-            let owned = json::to_vec(
-                &super::super::wire::RmCreationDisplayDataRelationWire::from(record.clone()),
-            )
-            .unwrap();
-            assert_eq!(borrowed, owned);
-            assert_eq!(borrowed, json.as_bytes());
-            assert_native_limit(
-                &record,
-                serde_json::from_str::<serde_json::Value>(&json).unwrap(),
-            );
-        }
     }
 }

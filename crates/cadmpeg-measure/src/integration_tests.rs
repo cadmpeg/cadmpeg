@@ -16,6 +16,7 @@ mod cones;
 mod cube;
 mod cylinders;
 mod declared;
+mod e3_ahead;
 mod empty_scope;
 mod extrusion;
 mod findings;
@@ -30,6 +31,7 @@ mod offsets;
 mod pcurves;
 mod pole_crossings;
 mod pole_witness;
+mod seams;
 mod serialization;
 mod spheres;
 mod spindle_tori;
@@ -41,8 +43,6 @@ mod witnesses;
 
 pub(crate) mod procedural;
 
-/// The circle of the plane `z = c` with `radius`, counterclockwise about
-/// `+z`, through a new vertex on `+x`.
 fn parallel(builder: &mut Builder, c: f64, radius: f64) -> EdgeId {
     let vertex = builder.vertex([radius, 0.0, c]);
     builder.circle(
@@ -54,8 +54,6 @@ fn parallel(builder: &mut Builder, c: f64, radius: f64) -> EdgeId {
     )
 }
 
-/// The [`parallel`] at `z` of the cone of half-angle `atan(1/2)` about `+z`
-/// with its apex at the origin.
 fn closed_section(builder: &mut Builder, z: f64) -> EdgeId {
     parallel(builder, z, z.abs() / 2.0)
 }

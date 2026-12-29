@@ -326,10 +326,42 @@
             "operation": {
               "kind": "sweep",
               "value": {
-                "controls": {},
+                "controls": {
+                  "orientation": {
+                    "kind": "follow_path"
+                  },
+                  "scaling": {
+                    "kind": "taper",
+                    "value": {
+                      "kind": "literal",
+                      "value": 0.0
+                    }
+                  }
+                },
+                "extent": {
+                  "along": {
+                    "kind": "literal",
+                    "value": 1.0
+                  }
+                },
                 "guides": [],
                 "limits": {},
-                "native_options": {},
+                "native_options": {
+                  "alibre:path-condition": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "SWEEPENTIREPATHCONDITION"
+                    }
+                  },
+                  "alibre:step-data-attributes": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "[List([]), Int(0), Ref(162), List([Ref(161)]), Null, Null, Null, Enum(\"F\"), Int(2), Ref(98), Enum(\"F\")]"
+                    }
+                  }
+                },
                 "output": {
                   "body": {
                     "kind": "solid"
@@ -1519,8 +1551,33 @@
     },
     "ir_version": "11",
     "model": {
-      "appearance_bindings": [],
-      "appearances": [],
+      "appearance_bindings": [
+        {
+          "appearance": "alibre:model:appearance#face-color",
+          "channels": {},
+          "id": "alibre:model:appearance-binding#face-color",
+          "target": {
+            "entity": {
+              "kind": "definition",
+              "value": "alibre:model:product-definition#root"
+            }
+          }
+        }
+      ],
+      "appearances": [
+        {
+          "base_color": {
+            "a": 1.0,
+            "b": 0.8823529411764706,
+            "g": 0.8823529411764706,
+            "r": 0.8823529411764706
+          },
+          "id": "alibre:model:appearance#face-color",
+          "properties": {},
+          "schema": "Face Color",
+          "textures": []
+        }
+      ],
       "articulations": [],
       "assets": [],
       "attributes": [
@@ -2593,11 +2650,15 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
+          "source_name": "P10a",
           "storage": {
-            "document": {},
+            "document": {
+              "document_id": "E4DC7DA0-65BE-4590-9B40-FF9FE4DC2AA3"
+            },
             "kind": "file"
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -2615,6 +2676,138 @@
             "id": "alibre:asm:body-native-key#0",
             "record_index": 0,
             "source_brep": "SAB_DATA"
+          }
+        ],
+        "document_settings": [
+          {
+            "id": "alibre:model:document-settings#root",
+            "records": {
+              "171": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "172": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "173": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "174": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "175": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "176": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "177": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "178": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "179": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "180": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "181": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "182": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "183": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "239": "LINEPATTERN((),'','1')",
+              "240": "CARTESIAN_POINT($,(0.0,0.0))",
+              "256": "ANGLEUV(0.785398163397448)",
+              "257": "HATCHSEGMENT(#256,#240,0.0,0.125,#239)",
+              "258": "HATCHPATTERN('ANSI31','ANSI31 (Iron BrickStone), ANSI Iron, Brick, Stone masonry',(#257))",
+              "259": "HATCHPATTERNPAIR('Hatch Pattern',#258)",
+              "260": "FONTDESCRIPTION('Microsoft Sans Serif',12.0,0,0,.F.,.F.,.F.,1,0)",
+              "261": "FONTDESCRIPTIONPAIR('Dimension Text Font',#260)",
+              "262": "FONTDESCRIPTIONPAIR('Tolerance Font',#260)",
+              "263": "BOOLEANVALUEPAIR('Text Size In Points',.F.)",
+              "264": "BOOLEANVALUEPAIR('Show Dimension Units',.F.)",
+              "265": "BOOLEANVALUEPAIR('Show Leading Zero',.F.)",
+              "266": "BOOLEANVALUEPAIR('Trailing Zeros Status',.T.)",
+              "267": "BOOLEANVALUEPAIR('Use Adaptive Meshing',.F.)",
+              "268": "BOOLEANVALUEPAIR('Show Dual Dimensions',.F.)",
+              "269": "BOOLEANVALUEPAIR('Dual Show Leading Zero',.F.)",
+              "270": "BOOLEANVALUEPAIR('Dual Trailing Zeros Status',.T.)",
+              "271": "BOOLEANVALUEPAIR('Show Negative Ordinate Values',.F.)",
+              "272": "BOOLEANVALUEPAIR('Enable Circular Center Line Dimension',.T.)",
+              "273": "BOOLEANVALUEPAIR('Show Circular Center Line Dimension As Diametric',.F.)",
+              "274": "BOOLEANVALUEPAIR('Dimension Show Parenthesis',.F.)",
+              "275": "BOOLEANVALUEPAIR('Tolerance Hide Sign on Zero Values',.F.)",
+              "276": "BOOLEANVALUEPAIR('Use Density Material',.F.)",
+              "277": "REALVALUEPAIR('Distance Increment V7',0.254)",
+              "278": "REALVALUEPAIR('Angle Increments',0.0174532925199433)",
+              "279": "REALVALUEPAIR('Auto Explode Distance',0.1)",
+              "280": "REALVALUEPAIR('Text Size',8.25)",
+              "281": "REALVALUEPAIR('Arrow Length',1.524)",
+              "282": "REALVALUEPAIR('Arrow Width',0.635)",
+              "283": "REALVALUEPAIR('Arrow Second Length',1.524)",
+              "284": "REALVALUEPAIR('Arrow Second Width',0.635)",
+              "285": "REALVALUEPAIR('Dimension Line Overshoot',6.35)",
+              "286": "REALVALUEPAIR('Extention Gap',1.5875)",
+              "287": "REALVALUEPAIR('Extention Overshoot',1.5875)",
+              "288": "REALVALUEPAIR('Shoulder Length',6.35)",
+              "289": "REALVALUEPAIR('Text Gap',1.5875)",
+              "290": "REALVALUEPAIR('Tolerance Lower Value',0.0)",
+              "291": "REALVALUEPAIR('Tolerance Lower Angle Value',0.0)",
+              "292": "REALVALUEPAIR('Tolerance Upper Value',0.0)",
+              "293": "REALVALUEPAIR('Tolerance Upper Angle Value',0.0)",
+              "294": "REALVALUEPAIR('Hatching Scale',1.0)",
+              "295": "REALVALUEPAIR('Hatching Angle',0.0)",
+              "296": "REALVALUEPAIR('Density',1.0)",
+              "297": "MEASUREMENTSEGMENTFORMAT(10.0,.F.,.T.,1,'','','\"',1,3,0,25.4,1,.F.)",
+              "298": "MEASUREMENTSEGMENTFORMAT(10.0,.F.,.T.,1,'','','\"',1,3,0,25.4,1,.F.)",
+              "299": "MEASUREMENTSEGMENTFORMAT(1.0,.F.,.T.,1,'','','°',1,3,0,0.0174532925199433,1,.F.)",
+              "300": "MEASUREMENTSEGMENTFORMAT(10.0,.F.,.T.,1,'','','mm',1,3,0,1.0,1,.F.)",
+              "301": "MEASUREMENTFORMAT((#297),'','',0,.F.)",
+              "302": "MEASUREMENTFORMAT((#298),'','',0,.F.)",
+              "303": "MEASUREMENTFORMAT((#299),'','',0,.F.)",
+              "304": "MEASUREMENTFORMAT((#300),'','',0,.F.)",
+              "305": "MEASUREMENTFORMATPAIR('Distance Format',#301)",
+              "306": "MEASUREMENTFORMATPAIR('Volume Format',#302)",
+              "307": "MEASUREMENTFORMATPAIR('Angle Format',#303)",
+              "308": "MEASUREMENTFORMATPAIR('Dual Distance Format',#304)",
+              "309": "INTEGERVALUEPAIR('secureObjectType',2)",
+              "310": "INTEGERVALUEPAIR('subType',1)",
+              "311": "INTEGERVALUEPAIR('Locale ID',1033)",
+              "312": "INTEGERVALUEPAIR('Country Code',1)",
+              "313": "INTEGERVALUEPAIR('codepage',1252)",
+              "314": "INTEGERVALUEPAIR('Distance Units',3)",
+              "315": "INTEGERVALUEPAIR('Angle Units',0)",
+              "316": "INTEGERVALUEPAIR('Mass Units',0)",
+              "317": "INTEGERVALUEPAIR('Segments Per Circle',60)",
+              "318": "INTEGERVALUEPAIR('Dual Distance Units',0)",
+              "319": "INTEGERVALUEPAIR('Dual Placement',1)",
+              "320": "INTEGERVALUEPAIR('Default Dimension Style Id',0)",
+              "321": "INTEGERVALUEPAIR('Arrow Style',0)",
+              "322": "INTEGERVALUEPAIR('Arrow Second Style',0)",
+              "323": "INTEGERVALUEPAIR('Dimension Annotation Placement',0)",
+              "324": "INTEGERVALUEPAIR('Dimension Line Placement',0)",
+              "325": "INTEGERVALUEPAIR('Diametric Dimension Option',0)",
+              "326": "INTEGERVALUEPAIR('Chamfer Dimension Format Key',0)",
+              "327": "INTEGERVALUEPAIR('Chamfer Dimension Separator Key',0)",
+              "328": "INTEGERVALUEPAIR('Chamfer Dimension Annotation Placement Key',0)",
+              "329": "INTEGERVALUEPAIR('Design Cosmetic Thread Display',2)",
+              "330": "INTEGERVALUEPAIR('RealTimeFeaturePreview',2)",
+              "331": "INTEGERVALUEPAIR('Face Color',-1973791)",
+              "332": "INTEGERVALUEPAIR('Edge Color',-13158601)",
+              "333": "INTEGERVALUEPAIR('Face Reflectivity',0)",
+              "334": "INTEGERVALUEPAIR('Distance Precision',3)",
+              "335": "INTEGERVALUEPAIR('Segment Format',0)",
+              "336": "INTEGERVALUEPAIR('Angle Precision',2)",
+              "337": "INTEGERVALUEPAIR('Tolerance Type',0)",
+              "338": "INTEGERVALUEPAIR('Fit Tolerance Display',0)",
+              "339": "INTEGERVALUEPAIR('Dual Distance Precision',3)",
+              "340": "INTEGERVALUEPAIR('Dual Angle Untis',3)",
+              "341": "INTEGERVALUEPAIR('Dual Angle Precision',2)",
+              "342": "INTEGERVALUEPAIR('Hatching Color',-16777216)",
+              "343": "INTEGERVALUEPAIR('Hatching Line Weight',1)",
+              "344": "INTEGERVALUEPAIR('Density Mass Units',400)",
+              "345": "INTEGERVALUEPAIR('Density Distance Units',201)",
+              "346": "STRINGVALUEPAIR('name','P10a')",
+              "347": "STRINGVALUEPAIR('description','')",
+              "348": "STRINGVALUEPAIR('number','')",
+              "349": "STRINGVALUEPAIR('Version_Comment','')",
+              "350": "STRINGVALUEPAIR('Default Units','cm')",
+              "351": "STRINGVALUEPAIR('Diameter Symbol','∅')",
+              "352": "STRINGVALUEPAIR('Radius Symbol','R')",
+              "353": "STRINGVALUEPAIR('THRU Symbol','THRU')",
+              "354": "STRINGVALUEPAIR('MIN Symbol','MIN')",
+              "355": "STRINGVALUEPAIR('MAX Symbol','MAX')",
+              "356": "STRINGVALUEPAIR('Default Dimension Style Name','Default')",
+              "357": "STRINGVALUEPAIR('Fit Tolerance Hole Deviation Value','')",
+              "358": "STRINGVALUEPAIR('Fit Tolerance Hole Grade Value','')",
+              "359": "STRINGVALUEPAIR('Fit Tolerance Shaft Deviation Value','')",
+              "360": "STRINGVALUEPAIR('Fit Tolerance Shaft Grade Value','')",
+              "361": "STRINGVALUEPAIR('Hatch Category','Material')",
+              "362": "STRINGVALUEPAIR('__MinorVersionNumber','1')",
+              "363": "STRINGVALUEPAIR('stepFileVersion','PRODUCTVERSION 28,1,1,28227')",
+              "364": "PROFILE((#346,#347,#348,#349,#309,#310,#311,#312,#313,#350,#305,#306,#307,#314,#315,#277,#278,#279,#280,#263,#264,#265,#266,#316,#267,#317,#268,#318,#269,#270,#319,#308,#351,#352,#353,#354,#355,#261,#356,#320,#281,#321,#282,#283,#322,#284,#323,#324,#285,#286,#287,#288,#289,#325,#271,#272,#273,#326,#327,#328,#329,#330,#331,#332,#333,#334,#335,#336,#274,#290,#291,#337,#292,#293,#262,#275,#357,#358,#359,#360,#338,#339,#340,#341,#259,#361,#294,#295,#342,#343,#296,#344,#345,#276,#362,#363))",
+              "97": "DESIGNPARTCONFIGURATION('Config<1>',0,0,2,3225,1,1,-1,(),(),($),(-1973791,0,-13158601,0,0,0,0),(),(),(),(),(),(),(),(),(),(),'',(),())"
+            }
           }
         ],
         "edge_continuities": [
@@ -2767,9 +2960,17 @@
     "source": {
       "attributes": {
         "acis_save_format_version": "3300",
+        "creation_author": "default user",
+        "creation_time": "9 Dec 2026 19:44:53 GMT",
         "kernel_family": "acis",
+        "last_accessed_author": "default user",
+        "last_accessed_time": "9 Dec 2026 19:44:53 GMT",
+        "last_modification_author": "default user",
+        "last_modification_time": "9 Dec 2026 19:44:53 GMT",
+        "minor_version_number": "1",
         "product_family": "Alibre, Inc",
-        "product_version": "ACIS 33.0.1 NT"
+        "product_version": "ACIS 33.0.1 NT",
+        "step_file_version": "PRODUCTVERSION 28,1,1,28227"
       },
       "identity": {
         "dialects": {
@@ -2843,36 +3044,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.sweep-settings-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
           }
         },
-        "message": "state Sweep3 holds sweep attributes, and a condition record, that the history does not map",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.presentation-unmapped",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "state Sweep3 holds sweep attributes, and a condition record SWEEPENTIREPATHCONDITION, that the history does not map; the stored faces are those of the whole path with no scaling; the section keeps its angle to the path; a twist of circles and arcs about the path does not show; the path has no sharp corner, so the faces do not show how a corner is made",
         "severity": "warning"
       }
     ],
@@ -2972,6 +3149,14 @@
           "fields": {
             "geometry.value.axis": "derived",
             "geometry.value.ref_direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:step:feature#194": {
+          "fields": {
+            "definition.operation.value.controls.orientation": "derived",
+            "definition.operation.value.controls.scaling": "derived",
+            "definition.operation.value.extent": "derived"
           },
           "kind": "fields"
         }
@@ -3335,7 +3520,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "9d5fd5e7331505b501aa09e4f753edf0cc6acf1d104365a57a9462c4955a1bf7",
+    "content_digest": "cb407f73d40b9fa7fee0cc9143f455fff58437214f9ba3d5cfdb34b6292cba97",
     "decode_digest": "883c715bf269ac93d315f743d3669b7d03551e54d29572f3cf81c907f0046d12",
     "file_digests": {},
     "retained_records": {},

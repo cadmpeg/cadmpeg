@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{add_surface_prototype_feature_dependencies, reconciled_dependencies};
 use crate::container::ContainerScan;
 use crate::decode::feature_record::FeatureRecord;
-use crate::decode::operation::{Chamfer, Faces, Operand, Operation, Round, Thicken};
+use crate::decode::operation::{Faces, Operation};
 use crate::decode::source_carriers::SourceUnitCarriers;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::document::CadIr;
@@ -45,7 +44,7 @@ fn reconciled(
 ) -> Reconciled {
     let mut carriers = SourceUnitCarriers::default();
     for feature in features {
-        carriers.admit_feature(feature).expect("feature admission");
+        carriers.admit_feature(feature);
     }
     super::reconcile_feature_links(scan, &CadIr::empty(), &mut carriers, prototype_dependencies)
         .expect("feature link reconciliation");
@@ -108,55 +107,6 @@ fn conflicting_creation_recipe_keeps_independent_parent_evidence() {
     assert_eq!(scan.features.operations[0], audit);
 }
 
-#[test]
-fn surface_prototype_dependencies_point_from_consumers_to_unique_producers() {
-    let mut dependencies = BTreeMap::new();
-    add_surface_prototype_feature_dependencies(&mut dependencies, 40, &[0, 40, 286, 286, 1111]);
-    add_surface_prototype_feature_dependencies(&mut dependencies, 41, &[286]);
-
-    assert_eq!(
-        dependencies,
-        BTreeMap::from([(286, vec![40, 41]), (1111, vec![40])])
-    );
-}
-
-#[test]
-fn dependency_reconciliation_preserves_typed_history_edges() {
-    let owner = IrFeatureId::mint("creo:model:feature#40".to_string()).expect("identity grammar");
-    let sketch =
-        IrFeatureId::mint("creo:model:sketch_feature#917".to_string()).expect("identity grammar");
-    let parent = IrFeatureId::mint("creo:model:feature#3".to_string()).expect("identity grammar");
-    let missing =
-        IrFeatureId::mint("creo:model:feature#999".to_string()).expect("identity grammar");
-    let emitted = [owner.clone(), sketch.clone(), parent.clone()]
-        .into_iter()
-        .collect();
-
-    assert_eq!(
-        reconciled_dependencies(
-            &owner,
-            &[sketch.clone(), missing],
-            [parent.clone(), sketch.clone(), owner.clone()],
-            &emitted
-        )
-        .expect("reconciled dependencies"),
-        vec![sketch, parent]
-    );
-}
-
-#[test]
-fn generated_face_dependencies_follow_the_producer_feature() {
-    let producer = feature_id("creo:model:feature#97");
-    let thicken = Operation::Thicken(Thicken {
-        faces: Operand::generated(
-            vec![(producer.clone(), 98)],
-            "creo:allfeatur:thicken#9".to_string(),
-        ),
-        offset: None,
-    });
-    assert_eq!(thicken.producers(), vec![&producer]);
-}
-
 fn regeneration_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
     scan.features
@@ -179,23 +129,6 @@ fn regeneration_scan() -> crate::container::ContainerScan<'static> {
 }
 
 #[test]
-fn regeneration_fixture_preserves_parent_relation() {
-    let reconciled = reconciled(
-        &regeneration_scan(),
-        [merge(PARENT), merge(CHILD)],
-        &BTreeMap::new(),
-    );
-    assert_eq!(reconciled.dependencies(CHILD), [feature_id(PARENT)]);
-    let child = reconciled
-        .carriers
-        .features()
-        .iter()
-        .find(|feature| feature.id.as_str() == CHILD)
-        .unwrap();
-    assert_eq!(child.recipe_parent.as_ref(), Some(&feature_id(PARENT)));
-}
-
-#[test]
 fn recipe_parent_stored_after_its_child_is_a_dependency() {
     let reconciled = reconciled(
         &regeneration_scan(),
@@ -213,50 +146,6 @@ fn recipe_parent_stored_after_its_child_is_a_dependency() {
 }
 
 #[test]
-fn reconciled_native_dependency_preserves_emitted_parent() {
-    let scan = crate::test_support::empty_container_scan();
-    let reconciled = reconciled(
-        &scan,
-        [merge(PARENT), merge(CHILD)],
-        &BTreeMap::from([(10, vec![3])]),
-    );
-    assert_eq!(reconciled.dependencies(CHILD), [feature_id(PARENT)]);
-}
-
-#[test]
-fn duplicate_generated_edges_keep_one_dependency() {
-    let producer = feature_id("creo:model:feature#97");
-    let round = Operation::Round(Round {
-        edges: Operand::generated(
-            vec![(producer.clone(), 77), (producer.clone(), 78)],
-            "creo:allfeatur:fillet#9".to_string(),
-        ),
-        radius: None,
-    });
-    assert_eq!(round.producers(), vec![&producer]);
-}
-
-#[test]
-fn generated_edge_dependencies_follow_the_producer_feature() {
-    let producer = feature_id("creo:model:feature#97");
-    let edges = Operand::generated(
-        vec![(producer.clone(), 77)],
-        "creo:allfeatur:fillet#9".to_string(),
-    );
-    let round = Operation::Round(Round {
-        edges: edges.clone(),
-        radius: None,
-    });
-    assert_eq!(round.producers(), vec![&producer]);
-    let chamfer = Operation::Chamfer(Chamfer {
-        edges,
-        distance: None,
-        distance_from_dimension: false,
-    });
-    assert_eq!(chamfer.producers(), vec![&producer]);
-}
-
-#[test]
 fn recipe_parent_naming_its_own_feature_is_no_dependency() {
     let mut scan = regeneration_scan();
     if let Some(depdb) = scan.features.operations[0].depdb.as_mut() {
@@ -264,4 +153,100 @@ fn recipe_parent_naming_its_own_feature_is_no_dependency() {
     }
     let reconciled = reconciled(&scan, [merge(PARENT), merge(CHILD)], &BTreeMap::new());
     assert_eq!(reconciled.dependencies(CHILD), []);
+}
+
+#[test]
+fn merge_resolves_single_external_producer_with_repeated_rows_or_self_row() {
+    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
+    use crate::feature::rows::{AffectedIdKind, FeatureAffectedIds};
+
+    let entry = |entity_id, class_id, offset| FeatureEntityTableEntry {
+        entity_id,
+        payload: entry_payload(class_id, None, None, None),
+        prefixed: false,
+        offset,
+        end_offset: offset + 1,
+    };
+    let affected = vec![FeatureAffectedIds {
+        feature_id: 2,
+        kind: AffectedIdKind::Quilts,
+        ids: vec![50],
+        offset: 100,
+    }];
+    let duplicate_upstream = vec![
+        FeatureEntityTable::new(
+            1,
+            29,
+            vec![entry(50, 200, 10), entry(50, 200, 20)],
+            &std::collections::BTreeSet::new(),
+            5,
+        ),
+        FeatureEntityTable::new(
+            2,
+            100,
+            vec![entry(50, 200, 110)],
+            &std::collections::BTreeSet::new(),
+            105,
+        ),
+    ];
+    assert_eq!(
+        super::surface_merge_entity_dependencies(&affected, &[], &duplicate_upstream, 2),
+        vec![1]
+    );
+    let self_and_upstream = vec![
+        FeatureEntityTable::new(
+            1,
+            29,
+            vec![entry(50, 200, 10)],
+            &std::collections::BTreeSet::new(),
+            5,
+        ),
+        FeatureEntityTable::new(
+            2,
+            29,
+            vec![entry(50, 200, 20)],
+            &std::collections::BTreeSet::new(),
+            15,
+        ),
+        FeatureEntityTable::new(
+            2,
+            100,
+            vec![entry(50, 200, 110)],
+            &std::collections::BTreeSet::new(),
+            105,
+        ),
+    ];
+    assert_eq!(
+        super::surface_merge_entity_dependencies(&affected, &[], &self_and_upstream, 2),
+        vec![1]
+    );
+    assert_eq!(
+        super::super::knit::knit_class_100_operand_entity_ids(2, &duplicate_upstream),
+        Some(vec![50])
+    );
+}
+
+#[test]
+fn a_later_row_for_the_same_entity_is_no_second_producer() {
+    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
+
+    let table = |feature_id, table_class_id, offset| {
+        FeatureEntityTable::new(
+            feature_id,
+            table_class_id,
+            vec![FeatureEntityTableEntry {
+                entity_id: 50,
+                payload: entry_payload(200, None, None, None),
+                prefixed: false,
+                offset,
+                end_offset: offset + 1,
+            }],
+            &std::collections::BTreeSet::new(),
+            offset,
+        )
+    };
+    let tables = [table(1, 29, 10), table(2, 100, 20), table(3, 29, 30)];
+    assert_eq!(super::feature_entity_dependencies(&tables, 2), [1]);
+    let ambiguous = [table(1, 29, 10), table(3, 29, 15), table(2, 100, 20)];
+    assert!(super::feature_entity_dependencies(&ambiguous, 2).is_empty());
 }

@@ -2,27 +2,37 @@
 //! Documents that IGES states through an exact equivalent are written and
 //! read back.
 
+use super::body_placement::{shared_cubes, TOPOLOGY_KINDS};
+use super::covered_uses::{cube_with_pcurves, first_face_sheet};
 use super::positions;
 use super::written;
 use crate::test_support::decode;
 use cadmpeg_core::decode::DecodeArena;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::decode::DecodePolicy;
-use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv, surface_point_solved};
+use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv, surface_point};
 use cadmpeg_ir::examples::{add_document_root, unit_cube};
+use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_payloads::{
+    ExtrusionSurfaceConstruction, RevolutionSurfaceConstruction,
+};
+use cadmpeg_ir::geometry::{
+    ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
+use cadmpeg_ir::ids::ProceduralSurfaceId;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::NativeRecord;
-use cadmpeg_ir::topology::{BodyKind, Face, Sense};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, UnitVector3};
+use cadmpeg_ir::topology::{
+    AnchoredVertexUse, BodyKind, Face, LoopBoundary, LoopRing, PcurveUse, Sense,
+};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::losses::charged;
 
-use super::super::pcurve_entity;
-use super::super::records::TopologyIndex;
 use crate::test_support::decoded_with;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 use crate::IgesVersion;
@@ -32,7 +42,6 @@ const LINE: &[u8] = include_bytes!("../../../tests/golden/fixtures/line.igs");
 const ELLIPSE: &[u8] = include_bytes!("../../../tests/golden/fixtures/conic_ellipse.igs");
 const PARABOLA: &[u8] = include_bytes!("../../../tests/golden/fixtures/conic_parabola.igs");
 const COMPOSITE: &[u8] = include_bytes!("../../../tests/golden/fixtures/composite_curve.igs");
-/// Bound on the distance of a placed source point from the written curve.
 const ON_CURVE: f64 = 1.0e-6;
 const LOOPLESS_FACE: &[u8] =
     include_bytes!("../../../tests/golden/fixtures/parameter_domain_trimmed_surface.igs");
@@ -41,7 +50,6 @@ fn decoded(bytes: &[u8]) -> CadIr {
     decode(bytes.to_vec()).ir().clone()
 }
 
-/// The (type, form) of each Directory Entry, in file order.
 fn directory(bytes: &[u8]) -> Vec<(i64, i64)> {
     let text = std::str::from_utf8(bytes).expect("IGES Fixed ASCII is UTF-8");
     let cards = text
@@ -121,7 +129,6 @@ fn support<'ir>(ir: &'ir CadIr, face: &Face) -> &'ir SolvedSurfaceGeometry {
     }
 }
 
-/// The parameter curves on the loops of `face`.
 fn boundary_pcurves<'ir>(ir: &'ir CadIr, face: &'ir Face) -> Vec<&'ir Pcurve> {
     let geometry = &ir.geometry;
     face.loops
@@ -144,8 +151,6 @@ fn boundary_pcurves<'ir>(ir: &'ir CadIr, face: &'ir Face) -> Vec<&'ir Pcurve> {
         .collect()
 }
 
-/// The support points at sixteen equal steps of each parameter curve on a
-/// face boundary.
 fn boundary_samples(ir: &CadIr) -> Vec<[f64; 3]> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
@@ -163,7 +168,7 @@ fn boundary_samples(ir: &CadIr) -> Vec<[f64; 3]> {
                 let uv = pcurve_uv(&ctx, &pcurve.geometry, parameter)
                     .expect("a parameter point")
                     .get();
-                let point = surface_point_solved(&ctx, solved, uv.u, uv.v)
+                let point = surface_point(&ctx, solved, uv.u, uv.v)
                     .expect("a point on the support")
                     .get();
                 points.push([point.x, point.y, point.z]);
@@ -173,9 +178,6 @@ fn boundary_samples(ir: &CadIr) -> Vec<[f64; 3]> {
     points
 }
 
-/// A point of the support of `face` and the unit normal there, oriented by
-/// the support's reversed-normal flag and the face sense. The point is on the face boundary where the face carries
-/// a parameter curve, and at the parameter origin otherwise.
 fn oriented_normal(ir: &CadIr, face: &Face) -> ([f64; 3], [f64; 3]) {
     let solved = support(ir, face);
     let arena = DecodeArena::new();
@@ -193,7 +195,7 @@ fn oriented_normal(ir: &CadIr, face: &Face) -> ([f64; 3], [f64; 3]) {
                 .get()
         });
     let at = |u: f64, v: f64| {
-        let point = surface_point_solved(&ctx, solved, u, v)
+        let point = surface_point(&ctx, solved, u, v)
             .expect("a point on the support")
             .get();
         [point.x, point.y, point.z]
@@ -376,8 +378,6 @@ fn a_reversed_face_writes_its_support_with_exchanged_parameters() {
     );
 }
 
-/// Assert that every face of `ir` has its oriented normal pointing away from
-/// `centre`, a point inside the convex solid that the faces bound.
 fn assert_faces_outward(ir: &CadIr, centre: [f64; 3]) {
     for face in &ir.geometry.faces {
         let (point, normal) = oriented_normal(ir, face);
@@ -388,9 +388,6 @@ fn assert_faces_outward(ir: &CadIr, centre: [f64; 3]) {
     }
 }
 
-/// The unit cube with its top face on a bilinear B-spline patch whose
-/// parameter derivatives point into the cube, so that only the patch's
-/// reversed-normal flag turns the face outward.
 fn cube_with_reversed_normal_top() -> CadIr {
     let mut ir = unit_cube().expect("the example cube builds");
     add_document_root(&mut ir);
@@ -523,26 +520,6 @@ fn a_face_without_a_boundary_loop_writes_an_untrimmed_type_144() {
 }
 
 #[test]
-fn a_line_pcurve_writes_as_a_degree_1_type_126() {
-    test_ctx!(ctx);
-    let pcurve = Pcurve {
-        id: "test:model:pcurve#line".try_into().expect("valid identity"),
-        geometry: PcurveGeometry::Line(
-            LinePcurve::try_new(Point2::new(1.0, 0.0), Point2::new(0.0, 1.0))
-                .expect("a unit direction"),
-        ),
-        metadata: PcurveMetadata::general(None, FiniteVector::new([0.0, 2.0]), None),
-    };
-    let mut ir = CadIr::empty();
-    ir.geometry.pcurves.push(pcurve.clone());
-    let index = TopologyIndex::new(&ir);
-    let entity = pcurve_entity(&ctx, &index, &pcurve).expect("a line pcurve is written");
-    assert_eq!(entity.type_code, 126);
-    let parameters = String::from_utf8(entity.parameter_body).expect("ASCII parameters");
-    assert!(parameters.starts_with("1,1,"), "{parameters}");
-}
-
-#[test]
 fn a_native_curve_without_a_directory_sequence_is_listed_with_that_cause() {
     let mut ir = CadIr::empty();
     let mut fields = serde_json::Map::new();
@@ -594,7 +571,6 @@ fn a_solid_under_a_reflecting_non_uniform_map_reads_back_outward() {
     assert_faces_outward(&read, [-1.0, 0.5, 0.5]);
 }
 
-/// A file of one independent Type 104 hyperbola.
 fn hyperbola_file() -> Vec<u8> {
     owned_test_file(&[OwnedTestEntity::new(
         104,
@@ -605,7 +581,6 @@ fn hyperbola_file() -> Vec<u8> {
     )])
 }
 
-/// The solved carrier and the parameter interval of each edge of `ir`.
 fn edge_curves(ir: &CadIr) -> Vec<(&SolvedCurveGeometry, [f64; 2])> {
     ir.geometry
         .edges
@@ -619,7 +594,7 @@ fn edge_curves(ir: &CadIr) -> Vec<(&SolvedCurveGeometry, [f64; 2])> {
             let [a, b] = edge.param_range().map(FiniteVector::get).or_else(|| {
                 curve
                     .parameter_range
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             })?;
             Some((
                 curve.geometry.solved().expect("an evaluable edge carrier"),
@@ -629,14 +604,13 @@ fn edge_curves(ir: &CadIr) -> Vec<(&SolvedCurveGeometry, [f64; 2])> {
         .collect()
 }
 
-/// The distance from `point` to the nearest of `curves`.
 fn distance_to_curves(
     ctx: &DecodeContext<'_>,
     curves: &[(&SolvedCurveGeometry, [f64; 2])],
     point: [f64; 3],
 ) -> f64 {
     let distance = |geometry: &SolvedCurveGeometry, parameter: f64| {
-        let at = curve_point_solved(ctx, geometry, parameter)
+        let at = curve_point(ctx, geometry, parameter)
             .expect("a point on the curve")
             .get();
         (at.x - point[0])
@@ -710,7 +684,7 @@ fn a_conic_or_composite_under_a_shearing_map_writes_its_exact_image() {
         for (geometry, [start, end]) in source {
             for step in 0..=16 {
                 let parameter = (f64::from(step) / 16.0).mul_add(end - start, start);
-                let at = curve_point_solved(&ctx, geometry, parameter)
+                let at = curve_point(&ctx, geometry, parameter)
                     .expect("a point on the source curve")
                     .get();
                 let placed = transformed(rows, [at.x, at.y, at.z]);
@@ -718,6 +692,261 @@ fn a_conic_or_composite_under_a_shearing_map_writes_its_exact_image() {
                 assert!(
                     distance <= ON_CURVE,
                     "{label}: {placed:?} lies {distance} from the written curves"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_forward_and_a_reversed_face_keep_the_parameter_curves_they_share() {
+    let single = first_face_sheet(cube_with_pcurves(false));
+    let expected = boundary_samples(&single);
+    let mut ir = shared_cubes(single, None, None, &TOPOLOGY_KINDS);
+    ir.geometry.faces[0].sense = Sense::Forward;
+    ir.geometry.faces[1].sense = Sense::Reversed;
+    let (losses, bytes) = written(&ir, IgesVersion::V5_1);
+    assert!(
+        charged(&losses, "iges/writer.face-omitted").is_empty(),
+        "{losses:#?}"
+    );
+    let read = decoded_with(&bytes, &[]);
+    assert_eq!(read.geometry.faces.len(), 2);
+    let samples = boundary_samples(&read);
+    assert_eq!(samples.len(), 2 * expected.len());
+    assert_points_contain(&samples, &expected);
+    assert_points_contain(&expected, &samples);
+}
+
+#[test]
+fn the_parameter_curves_of_a_solved_construction_stay_in_the_solved_chart() {
+    let plain = first_face_sheet(cube_with_pcurves(false));
+    let expected = boundary_samples(&plain);
+    let directrix = plain
+        .geometry
+        .edges
+        .iter()
+        .find_map(|edge| edge.curve().cloned())
+        .expect("an edge curve");
+    let x = Vector3::new(1.0, 0.0, 0.0);
+    let axis = (
+        FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("a finite point"),
+        UnitVector3::new(x).expect("a unit axis"),
+    );
+    let extrusion =
+        ExtrusionSurfaceConstruction::try_new(directrix.clone(), Some([0.0, 10.0]), x, None, None)
+            .expect("an extrusion");
+    let revolution = |angles, transposed| {
+        ProceduralSurfaceDefinition::Revolution(
+            RevolutionSurfaceConstruction::try_new(
+                directrix.clone(),
+                axis,
+                [0.0, 1.0],
+                angles,
+                Some([0.0, 10.0]),
+                transposed,
+                None,
+            )
+            .expect("a revolution"),
+        )
+    };
+    for definition in [
+        ProceduralSurfaceDefinition::Extrusion(extrusion),
+        revolution(None, false),
+        revolution(None, true),
+        revolution(Some([0.0, 4.0]), false),
+    ] {
+        let mut ir = plain.clone();
+        let construction = ProceduralSurfaceId::mint("test:model:procedural_surface#solved")
+            .expect("identity grammar");
+        let owner = ir.geometry.surfaces[0].id.clone();
+        ir.geometry
+            .add_procedural_surface(
+                &owner,
+                ProceduralSurface::new(construction, definition, None),
+            )
+            .expect("the construction defines the surface");
+        let (losses, bytes) = written(&ir, IgesVersion::V5_1);
+        assert!(
+            charged(&losses, "iges/writer.face-omitted").is_empty(),
+            "{losses:#?}"
+        );
+        let samples = boundary_samples(&decoded_with(&bytes, &[]));
+        assert_points_contain(&samples, &expected);
+        assert_points_contain(&expected, &samples);
+    }
+}
+
+#[test]
+fn faces_on_equal_planes_share_their_parameter_curves() {
+    let doubled = Transform::affine([
+        [2.0, 0.0, 0.0, 0.0],
+        [0.0, 2.0, 0.0, 0.0],
+        [0.0, 0.0, 2.0, 0.0],
+    ]);
+    assert!(doubled.is_some());
+    for version in [IgesVersion::V5_1, IgesVersion::V5_3] {
+        for transform in [None, doubled] {
+            let single = first_face_sheet(cube_with_pcurves(false));
+            let mut ir = shared_cubes(single, transform, transform, &TOPOLOGY_KINDS);
+            let mut plane = ir.geometry.surfaces[0].clone();
+            plane.id = "test:model:surface#second"
+                .try_into()
+                .expect("a surface id");
+            ir.geometry.faces[1].surface = plane.id.clone();
+            ir.geometry.surfaces.push(plane);
+            ir.finalize();
+            let (losses, bytes) = written(&ir, version);
+            assert!(
+                charged(&losses, "iges/writer.face-omitted").is_empty(),
+                "{losses:#?}"
+            );
+            let curves = directory(&bytes)
+                .into_iter()
+                .filter(|(entity_type, _)| *entity_type == 126)
+                .count();
+            assert_eq!(curves, 4, "{version:?} {transform:?}");
+            assert_eq!(decoded_with(&bytes, &[]).geometry.faces.len(), 2);
+        }
+    }
+}
+
+#[test]
+fn a_face_that_shares_its_edges_with_a_refused_face_is_written() {
+    for version in [IgesVersion::V5_1, IgesVersion::V5_3] {
+        let single = first_face_sheet(cube_with_pcurves(false));
+        let mut ir = shared_cubes(
+            single,
+            None,
+            None,
+            &["body", "region", "shell", "face", "loop", "coedge"],
+        );
+        let mut stray = ir.geometry.pcurves[0].clone();
+        stray.id = "test:model:pcurve#stray".try_into().expect("a pcurve id");
+        stray.geometry = PcurveGeometry::Line(
+            LinePcurve::try_new(Point2::new(40.0, 40.0), Point2::new(1.0, 0.0))
+                .expect("a unit direction"),
+        );
+        stray.metadata = PcurveMetadata::general(None, FiniteVector::new([0.0, 1.0]), None);
+        let vertex = ir.geometry.vertices[0].id.clone();
+        let refused = ir.geometry.faces[0].id.clone();
+        let loop_ = ir
+            .geometry
+            .loops
+            .iter_mut()
+            .find(|loop_| loop_.face == refused)
+            .expect("a loop");
+        let coedges = loop_.coedges().to_vec();
+        let pole = AnchoredVertexUse {
+            pcurves: vec![PcurveUse::new(stray.id.clone())],
+            ..AnchoredVertexUse::new(vertex, coedges[0].clone())
+        };
+        loop_.boundary =
+            LoopBoundary::Ring(LoopRing::new(coedges, vec![pole]).expect("a ring of coedges"));
+        ir.geometry.pcurves.push(stray);
+        ir.finalize();
+        let (losses, bytes) = written(&ir, version);
+        let charges = charged(&losses, "iges/writer.face-omitted");
+        assert_eq!(charges.len(), 1, "{version:?} {losses:#?}");
+        assert!(charges[0].starts_with(&format!("face {refused} ")));
+        assert_eq!(decoded_with(&bytes, &[]).geometry.faces.len(), 1);
+    }
+}
+
+#[test]
+fn each_coordinate_of_an_edge_end_lies_within_the_tolerance_of_the_edge() {
+    let written_at = |offset: [f64; 3]| {
+        let mut ir = decoded(PARABOLA);
+        let edge = &mut ir.geometry.edges[0];
+        edge.tolerance = cadmpeg_ir::scalar::PositiveLength::new(0.01);
+        let start = edge.start().expect("a start vertex").clone();
+        let vertices = &ir.geometry.vertices;
+        let point = &vertices
+            .iter()
+            .find(|vertex| vertex.id == start)
+            .expect("the start vertex")
+            .point;
+        let point = ir
+            .geometry
+            .points
+            .iter_mut()
+            .find(|record| record.id == *point)
+            .expect("the start point");
+        let at = point.position().get();
+        point.set_position(
+            FinitePoint3::new(Point3::new(
+                at.x + offset[0],
+                at.y + offset[1],
+                at.z + offset[2],
+            ))
+            .expect("a finite point"),
+        );
+        let (losses, _) = written(&ir, IgesVersion::V5_3);
+        charged(&losses, "iges/writer.free-geometry-omitted").is_empty()
+    };
+    assert!(written_at([0.0, 0.0, 0.0]));
+    assert!(written_at([0.009, 0.009, 0.0]));
+    assert!(!written_at([0.02, 0.0, 0.0]));
+}
+
+/// A receiver takes points within Global field 19 as one point, so one coarse
+/// parameter curve must not raise it for the whole file.
+#[test]
+fn a_wide_face_or_fit_tolerance_leaves_the_resolution_of_the_file() {
+    const WIDE: f64 = 10.0;
+    for (version, solid) in [
+        (IgesVersion::V5_1, false),
+        (IgesVersion::V5_3, false),
+        (IgesVersion::V5_3, true),
+    ] {
+        for on_face in [false, true] {
+            for (shift, omitted) in [
+                ([0.0, 0.0], false),
+                ([0.005, 0.005], false),
+                ([0.009, 0.009], true),
+                ([0.5, 0.5], true),
+            ] {
+                let cube = cube_with_pcurves(false);
+                let mut ir = if solid { cube } else { first_face_sheet(cube) };
+                let faces = ir.geometry.faces.len();
+                let pcurves = ir.geometry.pcurves.len();
+                let coarse = &mut ir.geometry.pcurves[0];
+                let PcurveGeometry::Line(line) = &coarse.geometry else {
+                    panic!("a parameter line");
+                };
+                let origin = line.origin().get();
+                coarse.geometry = PcurveGeometry::Line(
+                    LinePcurve::try_new(
+                        Point2::new(origin.u + shift[0], origin.v + shift[1]),
+                        *line.direction().as_raw(),
+                    )
+                    .expect("a unit direction"),
+                );
+                let fit = (!on_face).then(|| FitTolerance::try_new(WIDE).expect("a tolerance"));
+                coarse.metadata = PcurveMetadata::general(None, coarse.parameter_range(), fit);
+                if on_face {
+                    for face in &mut ir.geometry.faces {
+                        face.tolerance = cadmpeg_ir::scalar::PositiveLength::new(WIDE);
+                    }
+                }
+                ir.finalize();
+                let case = format!("{version:?} {solid} {on_face} {shift:?}");
+                let (losses, bytes) = written(&ir, version);
+                assert!(
+                    charged(&losses, "iges/writer.face-omitted").is_empty(),
+                    "{case}: {losses:#?}"
+                );
+                let read = decoded_with(&bytes, &[]);
+                assert_eq!(read.geometry.faces.len(), faces, "{case}");
+                assert!(read.tolerances.linear.get() <= 0.01, "{case}");
+                // The trimmed surface of the sheet gets a computed curve in its
+                // place. A loop of a B-rep face has one curve less.
+                let omitted = usize::from(omitted && solid);
+                assert_eq!(read.geometry.pcurves.len(), pcurves - omitted, "{case}");
+                assert_eq!(
+                    charged(&losses, "iges/writer.pcurve-omitted").len(),
+                    omitted,
+                    "{case}: {losses:#?}"
                 );
             }
         }

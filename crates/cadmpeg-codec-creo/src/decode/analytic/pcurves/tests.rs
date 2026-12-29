@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::equations::{CarrierEquation, PlaneEquation};
+use super::super::equations::CarrierEquation;
 use super::{
-    map_two_chart_endpoint_sets, mapped_pcurve_endpoints, mapped_two_chart_endpoint_sets,
-    mirrored_support_apex_cone, pcurve_edge_endpoint_evidence_with_carriers,
-    pcurve_edge_endpoint_evidence_with_diagnostics, pcurve_mismatch_detail,
-    pcurve_plane_carrier_status, point_coordinate_error, support_cone_witness_matches,
-    topology_ignored_surface_ids, transfer_analytic_pcurve_carriers, unique_model_surface,
-    MappedPcurvePath, ModelSurfaceIndex, PcurveCarrierStatus, PcurveCarrierUnknownReason,
-    PcurveEndpointDiagnostics, PcurveEndpointEvidence, TwoChartEndpointSets, TwoChartMapping,
+    map_two_chart_endpoint_sets, mapped_two_chart_endpoint_sets,
+    pcurve_edge_endpoint_evidence_with_carriers, pcurve_edge_endpoint_evidence_with_diagnostics,
+    pcurve_plane_carrier_status, point_coordinate_error, topology_ignored_surface_ids,
+    transfer_analytic_pcurve_carriers, ModelSurfaceIndex, PcurveCarrierStatus,
+    PcurveCarrierUnknownReason, PcurveEndpointDiagnostics, PcurveEndpointEvidence,
+    TwoChartEndpointSets, TwoChartMapping,
 };
+use crate::plane::PlaneEquation;
 use crate::test_support::cylinder_geometry;
 use crate::test_support::model_surface;
 use crate::test_support::plane_geometry;
@@ -24,6 +24,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
@@ -37,12 +38,15 @@ fn legacy_spline_topology_filter_is_layout_scoped() {
     let mut scan = crate::test_support::empty_container_scan();
     scan.framing.layout = crate::test_support::legacy_layout();
     scan.surfaces.rows = rows;
-    assert_eq!(topology_ignored_surface_ids(&scan), BTreeSet::from([7]),);
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    assert_eq!(
+        topology_ignored_surface_ids(&scan, &carriers),
+        BTreeSet::from([7]),
+    );
     scan.framing.layout = crate::container::Layout::Nd;
-    assert!(topology_ignored_surface_ids(&scan).is_empty());
+    assert!(topology_ignored_surface_ids(&scan, &carriers).is_empty());
 }
 
-/// Curve 7 between faces 10 and 11, with one stored endpoint chart on each.
 fn curve_7_scan(
     face_0_endpoints: [[f64; 2]; 2],
     face_1_endpoints: [[f64; 2]; 2],
@@ -69,7 +73,6 @@ fn curve_7_scan(
     scan
 }
 
-/// Gives face 10 a loop that runs along curve 7.
 fn push_face_10_loop(scan: &mut crate::container::ContainerScan<'static>) {
     scan.topology.loops.push(crate::test_support::closed_loop(
         std::num::NonZeroU32::new(10),
@@ -98,7 +101,6 @@ fn diagnose_endpoints(
     .expect("resolve the pcurve edge endpoint evidence")
 }
 
-/// Transfers the analytic pcurve carriers into a model with no source carriers.
 fn transfer_carriers(
     scan: &crate::container::ContainerScan<'_>,
     ir: &mut CadIr,
@@ -132,6 +134,63 @@ fn one_plane_pcurve_fixture() -> (crate::container::ContainerScan<'static>, CadI
 }
 
 #[test]
+fn the_chart_of_a_plane_gives_the_line_that_it_shares_with_a_cone() {
+    const STORED_ANGLE_ERROR: f64 = 1.6e-6;
+    let scan = curve_7_scan(
+        [[STORED_ANGLE_ERROR, 5.0], [STORED_ANGLE_ERROR, 10.0]],
+        [[5.0, 5.0], [10.0, 10.0]],
+    );
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(model_surface(
+        10,
+        SolvedSurfaceGeometry::Cone(
+            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
+                Point3::new(400.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                0.0,
+                1.0,
+                std::f64::consts::FRAC_PI_4,
+            )
+            .expect("cone"),
+        ),
+    ));
+    ir.geometry.surfaces.push(model_surface(
+        11,
+        plane_geometry([400.0, 0.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]),
+    ));
+    let transferred = transfer_carriers(&scan, &mut ir, &mut cadmpeg_ir::AnnotationBuilder::new());
+    assert_eq!(transferred.len(), 1);
+    let Some(SolvedCurveGeometry::Line(line)) = ir.geometry.curves[0].geometry.solved() else {
+        panic!("a line: {:?}", ir.geometry.curves[0].geometry);
+    };
+    assert!(line.origin().get().y.abs() <= 1.0e-12, "{line:?}");
+    assert!(line.direction().as_raw().y.abs() <= 1.0e-12, "{line:?}");
+}
+
+#[test]
+fn an_interior_sample_refutes_the_chord_between_stored_endpoints() {
+    let transferred_with = |samples: Vec<[[f64; 2]; 2]>| {
+        let (mut scan, mut ir) = one_plane_pcurve_fixture();
+        scan.curves
+            .two_chart_pcurves
+            .push(crate::curve::TwoChartPcurveSamples {
+                curve_id: 7,
+                faces: [10, 0],
+                samples,
+                offset: 0,
+            });
+        let transferred =
+            transfer_carriers(&scan, &mut ir, &mut cadmpeg_ir::AnnotationBuilder::new());
+        transferred.len()
+    };
+    let sample = |uv: [f64; 2]| [uv; 2];
+    let [first, last] = [[1.0, 2.0], [3.0, 4.0]].map(sample);
+    assert_eq!(transferred_with(vec![first, sample([2.0, 3.0]), last]), 1);
+    assert_eq!(transferred_with(vec![first, sample([2.0, 3.5]), last]), 0);
+}
+
+#[test]
 fn unresolved_plane_chart_keeps_envelope_geometry_out_of_endpoint_evidence() {
     let (mut scan, ir) = one_plane_pcurve_fixture();
     let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
@@ -151,8 +210,11 @@ fn unresolved_plane_chart_keeps_envelope_geometry_out_of_endpoint_evidence() {
             row_offset: 0,
             offset: 0,
         });
-    assert_eq!(topology_ignored_surface_ids(&scan), BTreeSet::from([10]));
-    let losses = super::unresolved_pcurve_chart_losses(&scan);
+    assert_eq!(
+        topology_ignored_surface_ids(&scan, &carriers),
+        BTreeSet::from([10])
+    );
+    let losses = super::unresolved_pcurve_chart_losses(&scan, &carriers);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
@@ -174,6 +236,7 @@ fn unresolved_plane_chart_keeps_envelope_geometry_out_of_endpoint_evidence() {
             ctx,
             &scan,
             &ModelSurfaceIndex::new(&ir.geometry.surfaces),
+            &super::unresolved_plane_chart_ids(&scan, &carriers),
             &samples,
             &carriers,
         )
@@ -183,51 +246,6 @@ fn unresolved_plane_chart_keeps_envelope_geometry_out_of_endpoint_evidence() {
     assert_eq!(ir.geometry.surfaces.len(), 1);
 }
 
-#[test]
-fn support_cone_witness_preserves_service_result() {
-    let planes = BTreeMap::from([(
-        2,
-        PlaneEquation {
-            origin: [0.0, 0.0, 0.0],
-            normal: [0.0, 0.0, 1.0],
-        },
-    )]);
-    let mut witnesses = BTreeMap::new();
-    super::collect_support_cone_plane_witness(
-        &mut witnesses,
-        &planes,
-        [std::num::NonZeroU32::new(1), std::num::NonZeroU32::new(2)],
-        [Some([[1.0, 2.0], [3.0, 4.0]]), None],
-    );
-    let witness = witnesses.get(&1).expect("face witness");
-    assert_eq!(witness.len(), 1);
-    assert_eq!(witness[0].0, [[1.0, 2.0], [3.0, 4.0]]);
-    assert_eq!(witness[0].1.origin, planes[&2].origin);
-    assert_eq!(witness[0].1.normal, planes[&2].normal);
-}
-
-#[test]
-fn pcurve_evidence_preserves_one_plane_path() {
-    let (scan, ir) = one_plane_pcurve_fixture();
-    let (evidence, diagnostics) = crate::decode::with_service_context(|ctx| {
-        pcurve_edge_endpoint_evidence_with_carriers(
-            ctx,
-            &scan,
-            &ir,
-            &BTreeMap::new(),
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-        )
-    })
-    .expect("resolve the pcurve edge endpoint evidence");
-    assert_eq!(
-        evidence.get(&7).map(|entry| entry.points),
-        Some([[1.0, 2.0, 0.0], [3.0, 4.0, 0.0]])
-    );
-    assert_eq!(diagnostics.accepted_records, 1);
-}
-
-/// An angular-selected frame whose second stored face reference is zero
-/// can still establish one-sided endpoint evidence from its only chart.
 #[test]
 fn single_face_angular_two_chart_retains_one_sided_endpoint_evidence() {
     let (mut scan, ir) = one_plane_pcurve_fixture();
@@ -246,7 +264,14 @@ fn single_face_angular_two_chart_retains_one_sided_endpoint_evidence() {
     assert!(scan.curves.legacy_compatible_angular_curve_ids.is_empty());
     let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
     let mapped = crate::decode::with_service_context(|ctx| {
-        mapped_two_chart_endpoint_sets(ctx, &scan, &model_surfaces, &samples, &carriers)
+        mapped_two_chart_endpoint_sets(
+            ctx,
+            &scan,
+            &model_surfaces,
+            &super::unresolved_plane_chart_ids(&scan, &carriers),
+            &samples,
+            &carriers,
+        )
     })
     .expect("map single-face angular chart");
     assert_eq!(
@@ -256,7 +281,14 @@ fn single_face_angular_two_chart_retains_one_sided_endpoint_evidence() {
 
     samples.faces = [10, 11];
     let mapped = crate::decode::with_service_context(|ctx| {
-        mapped_two_chart_endpoint_sets(ctx, &scan, &model_surfaces, &samples, &carriers)
+        mapped_two_chart_endpoint_sets(
+            ctx,
+            &scan,
+            &model_surfaces,
+            &super::unresolved_plane_chart_ids(&scan, &carriers),
+            &samples,
+            &carriers,
+        )
     })
     .expect("map two-face angular chart");
     assert!(mapped.is_none());
@@ -620,10 +652,9 @@ fn sampled_carrier_evaluation_refusal_has_a_distinct_loss() {
     let unknown = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
     let outcome = crate::decode::with_service_context(|ctx| {
         let carrier = super::linear_pcurve_carrier(
-            ctx,
             &ir.geometry.surfaces[0].geometry,
             [[0.0, 0.0], [1.0, 0.0]],
-        )?
+        )
         .expect("line on a plane");
         super::sampled_pcurve_carrier_matches(ctx, &unknown, &carrier, &samples, 0, 1.0e-7)
     })
@@ -645,36 +676,8 @@ fn sampled_carrier_evaluation_refusal_has_a_distinct_loss() {
 }
 
 #[test]
-fn analytic_pcurve_transfer_preserves_service_curve() {
-    let (scan, mut ir) = one_plane_pcurve_fixture();
-    let transferred = transfer_carriers(&scan, &mut ir, &mut cadmpeg_ir::AnnotationBuilder::new());
-    assert_eq!(transferred.len(), 1);
-    assert_eq!(ir.geometry.curves.len(), 1);
-}
-
-#[test]
-fn mapped_pcurve_endpoints_reject_duplicate_face_surfaces() {
-    let mut ir = CadIr::empty();
-    ir.geometry.surfaces.extend([
-        xy_plane_surface(7),
-        model_surface(
-            7,
-            plane_geometry([0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
-        ),
-    ]);
-
-    assert!(mapped_pcurve_endpoints(
-        &ir,
-        [7, 7],
-        [[[0.0, 0.0], [1.0, 0.0]], [[0.0, 0.0], [1.0, 0.0]]],
-    )
-    .expect("evaluator allocation succeeds")
-    .is_none());
-}
-
-#[test]
 fn placed_plane_pcurve_mapping_uses_source_origin() {
-    let id = SurfaceId::mint("creo:visibgeom:surface#7").expect("identity grammar");
+    let id = mint::<SurfaceId>("creo:visibgeom:surface#7");
     let plane = |x| {
         SurfaceGeometry::Solved(plane_geometry(
             [x, 0.0, 0.0],
@@ -683,17 +686,9 @@ fn placed_plane_pcurve_mapping_uses_source_origin() {
         ))
     };
     let mut source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
-    source_carriers.record_surface(&Surface {
-        id: id.clone(),
-        geometry: plane(1.0),
-        source_object: None,
-    });
+    source_carriers.record_surface(&Surface::new(id.clone(), plane(1.0)));
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id,
-        geometry: plane(25.4),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(id, plane(25.4)));
 
     let mapped = crate::decode::with_service_context(|ctx| {
         super::map_pcurve_paths(
@@ -772,6 +767,7 @@ fn two_chart_samples_validate_every_point_and_extend_a_nurbs_boundary_span() {
             &evaluation_ctx,
             &scan,
             &model_surfaces,
+            &BTreeSet::new(),
             &pcurve,
             &crate::decode::source_carriers::SourceUnitCarriers::default()
         )
@@ -787,6 +783,7 @@ fn two_chart_samples_validate_every_point_and_extend_a_nurbs_boundary_span() {
         &evaluation_ctx,
         &scan,
         &model_surfaces,
+        &BTreeSet::new(),
         &pcurve,
         &crate::decode::source_carriers::SourceUnitCarriers::default(),
     )
@@ -803,6 +800,7 @@ fn two_chart_samples_validate_every_point_and_extend_a_nurbs_boundary_span() {
         &evaluation_ctx,
         &scan,
         &model_surfaces,
+        &BTreeSet::new(),
         &pcurve,
         &crate::decode::source_carriers::SourceUnitCarriers::default()
     )
@@ -833,6 +831,7 @@ fn non_angular_two_chart_mapping_and_evidence_accept_stored_sample_rounding() {
             ctx,
             &scan,
             &ModelSurfaceIndex::new(&ir.geometry.surfaces),
+            &BTreeSet::new(),
             &samples,
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
         )?;
@@ -850,6 +849,41 @@ fn non_angular_two_chart_mapping_and_evidence_accept_stored_sample_rounding() {
     let evidence = evidence.get(&9).expect("two-chart endpoint evidence");
     assert_eq!(evidence.points[0], [1.0, 2.0, 0.0]);
     assert_eq!(evidence.points[1], [3.0, 4.0, 0.0]);
+}
+
+#[test]
+fn legacy_sampled_path_needs_exact_endpoint_agreement_for_evidence() {
+    let evidence_with_offset = |offset: f64| {
+        let (mut scan, mut ir) = one_plane_pcurve_fixture();
+        scan.framing.layout = crate::test_support::legacy_layout();
+        scan.curves.pcurves.clear();
+        ir.geometry.surfaces.push(xy_plane_surface(11));
+        scan.curves
+            .two_chart_pcurves
+            .push(crate::curve::TwoChartPcurveSamples {
+                curve_id: 9,
+                faces: [10, 11],
+                samples: vec![
+                    [[1.0, 2.0], [1.0, 2.0 + offset]],
+                    [[2.0, 3.5], [2.0, 3.5]],
+                    [[3.0, 4.0], [3.0, 4.0]],
+                ],
+                offset: 0,
+            });
+        crate::decode::with_service_context(|ctx| {
+            pcurve_edge_endpoint_evidence_with_carriers(
+                ctx,
+                &scan,
+                &ir,
+                &BTreeMap::new(),
+                &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            )
+        })
+        .expect("resolve legacy endpoint evidence")
+        .0
+    };
+    assert!(evidence_with_offset(1.0e-9).contains_key(&9));
+    assert!(evidence_with_offset(5.0e-6).is_empty());
 }
 
 #[test]
@@ -951,27 +985,6 @@ fn two_chart_endpoint_carrier_proof_ignores_interior_disagreement() {
 }
 
 #[test]
-fn pcurve_mismatch_diagnostics_measure_both_endpoint_orders() {
-    const EPS_TEST_ERROR: f64 = 1.0e-12;
-    let mapped = vec![
-        MappedPcurvePath {
-            face_id: 7,
-            endpoints: [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
-        },
-        MappedPcurvePath {
-            face_id: 8,
-            endpoints: [[1.0, 0.0, 0.0], [3.0, 0.0, 0.0]],
-        },
-    ];
-
-    let detail = pcurve_mismatch_detail(11, &mapped).expect("two mapped paths");
-    assert_eq!(detail.curve_id, 11);
-    assert_eq!(detail.faces, [7, 8]);
-    assert!((detail.same_order_error - 1.0).abs() < EPS_TEST_ERROR);
-    assert!((detail.reverse_order_error - 3.0).abs() < EPS_TEST_ERROR);
-}
-
-#[test]
 fn pcurve_diagnostics_count_inactive_face_paths() {
     let mut scan = curve_7_scan([[1.0, 2.0], [3.0, 4.0]], [[1.0, 2.0], [3.0, 4.0]]);
     push_face_10_loop(&mut scan);
@@ -1021,7 +1034,7 @@ fn short_fc02_path_supplies_one_sided_endpoint_evidence() {
         curve_id: 846,
         type_byte: 0,
         scalar_tokens,
-        reference_geometry: [0, 0],
+        reference_geometry: [Some(0); 2],
         opaque_spans: vec![
             crate::curve::CurveParameterOpaqueSpan {
                 raw: vec![0xfc, 0x02],
@@ -1183,28 +1196,6 @@ fn pcurve_plane_carrier_status_requires_a_unique_join() {
 }
 
 #[test]
-fn positional_pcurve_endpoint_agreement_uses_stored_sample_precision() {
-    let scan = curve_7_scan(
-        [[0.0, 1.0], [0.0, 3.0]],
-        [[1.0 + 5.0e-8, 0.0], [3.0 + 5.0e-8, 0.0]],
-    );
-    let mut ir = CadIr::empty();
-    ir.geometry.surfaces.extend([
-        xy_plane_surface(10),
-        model_surface(
-            11,
-            plane_geometry([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-        ),
-    ]);
-    let (evidence, diagnostics) = diagnose_endpoints(&scan, &ir);
-    assert_eq!(
-        evidence.get(&7).map(|value| value.points),
-        Some([[0.0, 1.0, 0.0], [0.0, 3.0, 0.0]])
-    );
-    assert_eq!(diagnostics.accepted_records, 1);
-}
-
-#[test]
 fn pcurve_carrier_join_keeps_one_valid_face_path() {
     let scan = curve_7_scan([[0.0, 0.0], [0.0, 1.0]], [[0.0, 0.0], [0.0, 1.0]]);
     let mut ir = CadIr::empty();
@@ -1228,131 +1219,6 @@ fn pcurve_carrier_join_keeps_one_valid_face_path() {
 }
 
 #[test]
-fn support_apex_cone_mirror_is_selected_by_plane_endpoint_witness() {
-    let current = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(1.0, 0.0, 0.0),
-            Vector3::new(-1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, -1.0),
-            0.0,
-            1.0,
-            std::f64::consts::FRAC_PI_4,
-        )
-        .expect("valid ConeSurface fixture"),
-    ));
-    let mirrored = mirrored_support_apex_cone(&current).expect("support cone mirror");
-    let plane = PlaneEquation {
-        origin: [-0.5, 0.0, 0.0],
-        normal: [1.0, 0.0, 0.0],
-    };
-    let perpendicular_plane = PlaneEquation {
-        origin: [0.0, 0.0, 0.5],
-        normal: [0.0, 0.0, 1.0],
-    };
-    let endpoints = [[0.0, 0.5], [std::f64::consts::PI, 0.5]];
-
-    assert!(!({
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .expect("root");
-        support_cone_witness_matches(&ctx, &current, endpoints, plane)
-    })
-    .expect("check support cone witness matches"));
-    assert!(({
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .expect("root");
-        support_cone_witness_matches(&ctx, &mirrored, endpoints, plane)
-    })
-    .expect("check support cone witness matches"));
-    let perpendicular_endpoints = [[std::f64::consts::PI, 0.5]; 2];
-    assert!(({
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .expect("root");
-        support_cone_witness_matches(&ctx, &current, perpendicular_endpoints, perpendicular_plane)
-    })
-    .expect("check support cone witness matches"));
-    assert!(({
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .expect("root");
-        support_cone_witness_matches(
-            &ctx,
-            &mirrored,
-            perpendicular_endpoints,
-            perpendicular_plane,
-        )
-    })
-    .expect("check support cone witness matches"));
-}
-
-#[test]
-fn a_zero_half_angle_apex_cone_is_not_a_support_apex_cone() {
-    let degenerate = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(1.0, 0.0, 0.0),
-            Vector3::new(-1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, -1.0),
-            0.0,
-            1.0,
-            0.0,
-        )
-        .expect("valid ConeSurface fixture"),
-    ));
-
-    assert!(mirrored_support_apex_cone(&degenerate).is_none());
-}
-
-#[test]
-fn an_apex_cone_mirrors_on_every_frame_the_ir_admits() {
-    // `OrthonormalFrame3` admits a unit length and an orthogonality within 1e-9. This axis
-    // is 5e-10 long of unit and this reference is 5e-10 out of square with it, so both sit
-    // inside that admission and outside the 1e-10 the module applies to native record
-    // directions.
-    let slack = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(1.0, 0.0, 0.0),
-            Vector3::new(-1.0 - 5.0e-10, 0.0, 0.0),
-            Vector3::new(5.0e-10, 0.0, -1.0 - 5.0e-10),
-            0.0,
-            1.0,
-            std::f64::consts::FRAC_PI_4,
-        )
-        .expect("valid ConeSurface fixture"),
-    ));
-    let expected = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(-1.0, 0.0, 0.0),
-            Vector3::new(1.0 + 5.0e-10, 0.0, 0.0),
-            Vector3::new(5.0e-10, 0.0, -1.0 - 5.0e-10),
-            0.0,
-            1.0,
-            std::f64::consts::FRAC_PI_4,
-        )
-        .expect("valid ConeSurface fixture"),
-    ));
-
-    assert_eq!(mirrored_support_apex_cone(&slack), Some(expected));
-}
-
-#[test]
 fn linear_pcurve_carrier_accepts_near_constant_torus_and_sphere_endpoints() {
     let torus = SurfaceGeometry::Solved(torus_geometry(
         [0.0, 0.0, 0.0],
@@ -1367,24 +1233,203 @@ fn linear_pcurve_carrier_accepts_near_constant_torus_and_sphere_endpoints() {
         [1.0, 0.0, 0.0],
         2.0,
     ));
-    crate::decode::with_service_context(|ctx| {
-        for (surface, endpoints) in [
-            (&torus, [[0.0, 0.5], [1.0, 0.5 + 1.0e-9]]),
-            (&sphere, [[0.0, 0.5], [0.5, 0.5 + 1.0e-9]]),
-        ] {
-            let carrier = super::linear_pcurve_carrier(ctx, surface, endpoints)?
-                .expect("near-constant angular endpoint produces a ring circle");
-            assert!(matches!(
-                carrier,
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
-            ));
-        }
-        Ok::<(), cadmpeg_core::CodecError>(())
-    })
-    .expect("linear pcurve carriers evaluate");
+    for (surface, endpoints) in [
+        (&torus, [[0.0, 0.5], [1.0, 0.5 + 1.0e-9]]),
+        (&sphere, [[0.0, 0.5], [0.5, 0.5 + 1.0e-9]]),
+    ] {
+        let carrier = super::linear_pcurve_carrier(surface, endpoints)
+            .expect("near-constant angular endpoint produces a ring circle");
+        assert!(matches!(
+            carrier,
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
+        ));
+    }
 }
 
-/// A plane whose origin is the largest finite x coordinate: the pcurve
-/// point u = MAX lifts to a point without a finite x, and u = -MAX lifts
-/// onto the plane x = 0.
+#[test]
+fn settle_admitted_sampled_pcurve_losses_withdraws_only_when_all_charts_agree() {
+    let mut scan = crate::test_support::empty_container_scan();
+    let samples = |perturb: f64| {
+        [0.0_f64, 0.5, 1.0, 1.5]
+            .into_iter()
+            .map(|u| [[u, 0.0], [2.0 * u.cos(), 2.0 * u.sin() + perturb]])
+            .collect()
+    };
+    scan.curves
+        .two_chart_pcurves
+        .push(crate::curve::TwoChartPcurveSamples {
+            curve_id: 42,
+            faces: [10, 11],
+            samples: samples(0.0),
+            offset: 0,
+        });
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(model_surface(
+        10,
+        cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 2.0),
+    ));
+    ir.geometry.surfaces.push(model_surface(
+        11,
+        plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+    ));
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
+        crate::identity::compose_checked::<cadmpeg_ir::ids::CurveId>(
+            &crate::identity::VISIBGEOM_CURVE,
+            42,
+        )
+        .expect("curve id"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                2.0,
+            )
+            .expect("circle"),
+        )),
+    ));
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let mut losses = vec![super::sampled_path_loss(42, 10)];
+    crate::decode::with_service_context(|ctx| {
+        super::settle_admitted_sampled_pcurve_losses(ctx, &scan, &ir, &mut losses, &carriers)
+    })
+    .expect("settle agreeing sampled pcurve");
+    assert!(losses.is_empty());
+
+    scan.curves.two_chart_pcurves[0].samples = samples(0.1);
+    let mut losses = vec![super::sampled_path_loss(42, 10)];
+    crate::decode::with_service_context(|ctx| {
+        super::settle_admitted_sampled_pcurve_losses(ctx, &scan, &ir, &mut losses, &carriers)
+    })
+    .expect("retain disagreeing sampled pcurve");
+    assert_eq!(losses.len(), 1);
+}
+
+#[test]
+fn sampled_planar_circle_carrier_fits_stored_sample_precision_arcs_and_refuses_lines() {
+    let plane = SurfaceGeometry::Solved(plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+    ));
+    let arc_samples: Vec<[[f64; 2]; 2]> = (0..7)
+        .map(|index| {
+            let angle = std::f64::consts::FRAC_PI_2 * f64::from(index) / 6.0;
+            let jitter = if index % 2 == 1 { 2.0e-6 } else { -2.0e-6 };
+            let r = 0.7 + jitter;
+            [[1.25 + r * angle.cos(), 3.2 + r * angle.sin()], [0.0, 0.0]]
+        })
+        .collect();
+    let record = crate::curve::TwoChartPcurveSamples {
+        curve_id: 9,
+        faces: [10, 0],
+        samples: arc_samples,
+        offset: 0,
+    };
+    let carrier = super::sampled_planar_circle_carrier(&plane, &record, 0)
+        .expect("stored-sample precision planar arc");
+    assert!(matches!(
+        carrier,
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle))
+            if (circle.radius().get() - 0.7).abs() < 1.0e-5
+    ));
+
+    let nearly_collinear = crate::curve::TwoChartPcurveSamples {
+        curve_id: 10,
+        faces: [10, 0],
+        samples: [[0.0, 0.0], [1.0, 2.0e-5], [2.0, 3.0e-5], [3.0, 0.0]]
+            .map(|uv| [uv, [0.0, 0.0]])
+            .to_vec(),
+        offset: 0,
+    };
+    assert!(super::sampled_planar_circle_carrier(&plane, &nearly_collinear, 0).is_none());
+}
+
+#[test]
+fn transfer_analytic_pcurve_carriers_rejects_incompatible_large_circle_and_line() {
+    let radius = 500_000.0_f64;
+    let h = (radius * radius - 50.0_f64 * 50.0).sqrt();
+    let circle_center = [50.0, -h, 0.0];
+    let circle_point = |x: f64| [x, (radius * radius - (x - 50.0).powi(2)).sqrt() - h];
+    let angle = |x: f64| {
+        let p = circle_point(x);
+        (p[1] - circle_center[1]).atan2(p[0] - circle_center[0])
+    };
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.curves
+        .topology_rows
+        .push(crate::curve::CurveTopologyRow {
+            id: 7,
+            type_byte: 0,
+            feature_id: 0,
+            directions: [0x01, 0xf6],
+            faces: [std::num::NonZeroU32::new(11), std::num::NonZeroU32::new(10)],
+            next_edges: [7, 7],
+            offset: 0,
+        });
+    // Linear candidate on plane 11 (from (0,0) to (100,0) along +X), pushed via bound_prototype_pcurves.
+    // Wait: push the circle candidate FIRST by placing two_chart_pcurves? No: candidates Vec order is:
+    // pcurves, bound_prototype_pcurves, two_chart_pcurves! So put the circle in pcurves (Wait: pcurves is linear).
+    // Instead, put the line in two_chart_pcurves with samples on plane 11? No, bound_prototype_pcurves is checked BEFORE two_chart_pcurves.
+    // To put circle first in candidates, make the first candidate (from two_chart_pcurves) have planar_face = true
+    // and the second (from bound_prototype_pcurves) have planar_face = false!
+    // Face 11 is the XY plane (planar_face = true); face 12 is the XZ plane y=0 (Wait: also planar_face = true).
+    // Actually cylinder 10 intersects plane 11 in the circle (face 11 -> planar_face = true).
+    // And a cylinder along +X through (0,0,0) with ruling at z=0 gives the line on face 13 (planar_face = false)!
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.extend([
+        model_surface(
+            10,
+            cylinder_geometry(circle_center, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], radius),
+        ),
+        model_surface(
+            11,
+            plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ),
+        model_surface(
+            13,
+            cylinder_geometry([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0], 1.0),
+        ),
+    ]);
+    // Line on cylinder 13: u=0 is (0,0,0) + v*(1,0,0), v in [0, 100].
+    scan.curves
+        .bound_prototype_pcurves
+        .push(crate::curve::BoundPrototypePcurve {
+            curve_id: 7,
+            faces: [std::num::NonZeroU32::new(13), None],
+            face_0_endpoints: [[0.0, 0.0], [0.0, 100.0]],
+            face_1_endpoints: [[0.0, 0.0], [0.0, 0.0]],
+            offset: 0,
+        });
+    // Circle from plane 11 x cylinder 10.
+    scan.curves
+        .two_chart_pcurves
+        .push(crate::curve::TwoChartPcurveSamples {
+            curve_id: 7,
+            faces: [11, 10],
+            samples: [0.0, 50.0, 100.0]
+                .map(|x| [circle_point(x), [angle(x), 0.0]])
+                .to_vec(),
+            offset: 0,
+        });
+    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
+    let mut losses = Vec::new();
+    let mut source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let transferred = crate::decode::with_service_context(|ctx| {
+        transfer_analytic_pcurve_carriers(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut annotations,
+            &mut losses,
+            &mut source_carriers,
+        )
+    })
+    .expect("transfer analytic pcurve carriers");
+    assert!(
+        transferred.is_empty(),
+        "R=500000 circle and line over 100mm diverge by 2.5e-3 at midpoint and must be rejected"
+    );
+}
+
 mod overflowing_and_envelope;

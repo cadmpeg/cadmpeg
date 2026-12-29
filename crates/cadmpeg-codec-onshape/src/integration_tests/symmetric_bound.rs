@@ -25,7 +25,6 @@ fn symmetric_bound_refuses_a_second_direction_by_name() {
         .contains("SYMMETRIC endBound with hasSecondDirection is not proved")));
 }
 
-/// The extrude is symmetric in total depth, and one loss states the assumption.
 #[track_caller]
 fn assert_assumed_total_depth(result: cadmpeg_ir::codec::DecodeResult) {
     let operation = review::design_operation(result.ir(), "raised-plate");
@@ -56,7 +55,6 @@ fn symmetric_bound_assumes_total_depth_without_caps() {
     assert_assumed_total_depth(result);
 }
 
-/// Turns the solid extrude of the sample into a SYMMETRIC surface extrude.
 fn as_symmetric_surface(feature: &mut serde_json::Value) {
     let parameters = feature["parameters"].as_array_mut().unwrap();
     parameters.retain(|row| row["parameterId"] != "bodyType");
@@ -113,22 +111,6 @@ fn a_symmetric_extrude_without_a_name_states_the_assumed_depth_once() {
 }
 
 #[test]
-fn blind_symmetric_bound_keeps_the_total_length_measure() {
-    let bytes = changed(|response| {
-        response["features"][1]["parameters"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"parameterId":"symmetric","value":true}));
-    });
-    let result = review::decode(&bytes);
-    let operation = review::design_operation(result.ir(), "raised-plate");
-    assert_eq!(operation["kind"], "extrude");
-    assert_eq!(operation["value"]["span"]["kind"], "symmetric");
-    assert_eq!(operation["value"]["span"]["measure"], "total");
-    review::validate(result);
-}
-
-#[test]
 fn legacy_symmetric_direction_is_accounted_without_changing_the_span() {
     for key in ["oppositeDirection", "oppositeExtrudeDirection"] {
         let bytes = changed(|response| {
@@ -153,5 +135,52 @@ fn legacy_symmetric_direction_is_accounted_without_changing_the_span() {
         assert_eq!(operation["value"]["span"]["kind"], "symmetric");
         assert_eq!(operation["value"]["span"]["measure"], "total");
         review::validate(result);
+    }
+}
+
+#[test]
+fn symmetric_depth_is_confirmed_only_by_caps_centred_on_the_sketch_plane() {
+    for (offset, confirmed) in [(0.0, true), (0.005, false)] {
+        let bytes = review::edit(
+            &crate::test_support::fixture("plate-fillet"),
+            |path, value| {
+                if path.ends_with("/features.json") {
+                    let feature = &mut value["features"][1];
+                    *review::parameter(feature, "endBound") =
+                        json!({"parameterId":"endBound","value":"SYMMETRIC"});
+                    *review::parameter(feature, "depth") =
+                        json!({"parameterId":"depth","expression":"10 mm"});
+                }
+                if path.ends_with("bodydetails/2.json") {
+                    let cap = |id: &str, z: f64| {
+                        json!({"id":id,"orientation":true,"loops":[],
+                        "surface":{"type":"PLANE","origin":{"x":0.0,"y":0.0,"z":z},
+                            "normal":{"x":0.0,"y":0.0,"z":1.0}},
+                        "box":{"minCorner":{"x":0.0,"y":0.0,"z":z},"maxCorner":{"x":0.02,"y":0.01,"z":z}}})
+                    };
+                    value["bodies"][0]["faces"] =
+                        json!([cap("low", offset - 0.005), cap("high", offset + 0.005)]);
+                }
+            },
+        );
+        let result = review::decode(&bytes);
+        let charged = |code: crate::loss::OnshapeLossCode| {
+            result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| code.matches(loss))
+                .count()
+        };
+        assert_eq!(
+            charged(crate::loss::OnshapeLossCode::SymmetricDepthAssumed),
+            0
+        );
+        assert_eq!(
+            charged(crate::loss::OnshapeLossCode::HistoryNotSupported),
+            usize::from(!confirmed),
+            "{offset}: {:?}",
+            result.report().losses
+        );
     }
 }

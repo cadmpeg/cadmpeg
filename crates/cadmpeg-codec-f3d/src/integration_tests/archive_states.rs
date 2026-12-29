@@ -15,6 +15,7 @@ use cadmpeg_ir::{Codec, DecodeFailure, DecodeOptions, DecodeResult};
 use crate::loss::F3dLossCode;
 use crate::test_support::archive_session::deflated_archive;
 use crate::test_support::assembly_fixture::f3z_archive;
+use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
 
 fn decode(bytes: &[u8]) -> DecodeResult {
@@ -23,7 +24,6 @@ fn decode(bytes: &[u8]) -> DecodeResult {
         .expect("decode the fixture")
 }
 
-/// The Combine assumption losses of `result`.
 fn combine_assumptions(result: &DecodeResult) -> Vec<&LossNote> {
     let codes = [
         F3dLossCode::FeatureCombineKeptToolsJoinAssumed.kind(),
@@ -56,6 +56,74 @@ fn an_archive_root_states_the_evaluations_that_its_document_states_alone() {
     assert!(unread.is_empty(), "{unread:#?}");
 }
 
+fn design_losses(result: &DecodeResult) -> Vec<(&str, &str)> {
+    let families = [
+        "configuration.",
+        "design.",
+        "feature.",
+        "history.",
+        "parameter.",
+        "sketch.",
+    ];
+    let mut losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| (loss.code.local_code(), loss.message.as_str()))
+        .filter(|(code, _)| families.iter().any(|family| code.starts_with(family)))
+        .collect();
+    losses.sort_unstable();
+    losses
+}
+
+#[test]
+fn an_archive_states_the_design_that_its_root_document_states_alone() {
+    for (name, document) in [
+        (
+            "1WireRGBWController",
+            &include_bytes!("../../../../corpus/f3d/1WireRGBWController.f3d")[..],
+        ),
+        (
+            "chamfer_mixed_sets",
+            &include_bytes!("../../../../corpus/f3d/chamfer_mixed_sets.f3d")[..],
+        ),
+        (
+            "combine_keep_tools",
+            &include_bytes!("../../../../corpus/f3d/combine_keep_tools.f3d")[..],
+        ),
+        (
+            "edge_flange_two_mitered",
+            &include_bytes!("../../../../corpus/f3d/edge_flange_two_mitered.f3d")[..],
+        ),
+        (
+            "fillet_three_edges_at_corner",
+            &include_bytes!("../../../../corpus/f3d/fillet_three_edges_at_corner.f3d")[..],
+        ),
+        (
+            "mirror_body_combine",
+            &include_bytes!("../../../../corpus/f3d/mirror_body_combine.f3d")[..],
+        ),
+        (
+            "thin_extrude_two_sided",
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_two_sided.f3d")[..],
+        ),
+    ] {
+        let alone = decode(document);
+        let archived = decode(&f3z_archive("root.f3d", &[("root.f3d", document)]));
+        assert!(
+            archived.ir().design == alone.ir().design,
+            "{name}: the design differs"
+        );
+        assert_eq!(design_losses(&archived), design_losses(&alone), "{name}");
+        let archived = archived.source_fidelity().annotations.exactness();
+        for feature in &alone.ir().design.features {
+            let id = feature.id.as_str();
+            let stated = alone.source_fidelity().annotations.exactness().get(id);
+            assert_eq!(archived.get(id), stated, "{name}: {id}");
+        }
+    }
+}
+
 #[test]
 fn a_demand_without_stored_states_omits_them_and_keeps_the_rest() {
     let document = include_bytes!("../../../../corpus/f3d/combine_join_control.f3d");
@@ -83,8 +151,6 @@ fn a_demand_without_stored_states_omits_them_and_keeps_the_rest() {
     }
 }
 
-/// `features` with the entities each pick resolves to removed, since those
-/// are entities of the stored states.
 fn unbound(features: &[Feature]) -> serde_json::Value {
     fn strip(value: &mut serde_json::Value) {
         match value {
@@ -104,8 +170,6 @@ fn unbound(features: &[Feature]) -> serde_json::Value {
     value
 }
 
-/// Whether `bytes` decodes under `ceiling` decompressed bytes in total, with
-/// `decode`.
 fn decodes_within(
     bytes: &[u8],
     ceiling: u64,
@@ -123,9 +187,6 @@ fn decodes_within(
     }
 }
 
-/// The least total of decompressed bytes under which `bytes` decodes. The
-/// decode of the codec and of the archive session agree at that ceiling and
-/// below it.
 fn least_decompression(bytes: &[u8]) -> u64 {
     let codec =
         |reader: &mut Cursor<&[u8]>, options: &DecodeOptions| F3dCodec.decode(reader, options);
@@ -150,9 +211,6 @@ fn least_decompression(bytes: &[u8]) -> u64 {
     decoded
 }
 
-/// The open of the archive expands and scans the root's metadata, and the
-/// composition expands and scans its history BREPs again for the walk of its
-/// states.
 #[test]
 fn an_archive_charges_the_walk_of_its_root_to_the_composition() {
     let document = include_bytes!("../../../../corpus/f3d/combine_join_control.f3d");
@@ -243,8 +301,6 @@ fn an_archive_member_states_the_evaluation_chain_that_its_document_states_alone(
     assert!(unread.is_empty(), "{unread:#?}");
 }
 
-/// The root component of a member is the definition that its archive states
-/// for the member, and owns the bodies that its timeline consumed.
 #[test]
 fn an_archive_member_keeps_the_consumed_bodies_of_its_root_component() {
     const MEMBER: &str = "ac2fc58b-0603-450c-92c1-0229de7d6590.f3d";
@@ -295,7 +351,6 @@ fn an_archive_member_keeps_the_consumed_bodies_of_its_root_component() {
         .any(|loss| loss.code == F3dLossCode::HistoryStateBodyOmitted.kind()));
 }
 
-/// `evaluation` as a JSON value, with its scope set to `definition`.
 fn evaluation_value(
     evaluation: &cadmpeg_ir::design::evaluation::Evaluation,
     definition: &cadmpeg_ir::ids::ProductDefinitionId,
@@ -305,15 +360,10 @@ fn evaluation_value(
     cadmpeg_core::serde_erase::json::to_value(&evaluation).expect("serialize the evaluation")
 }
 
-/// `value` with each F3D identity of the root document given the identity
-/// prefix of the archive member `part.f3d`.
 fn prefixed(value: &serde_json::Value) -> serde_json::Value {
     in_member(value, "part.f3d", &[])
 }
 
-/// `value` with each F3D identity of the root document given the identity
-/// prefix of the archive member `member`, or the identity that `stated` pairs
-/// with it.
 fn in_member(
     value: &serde_json::Value,
     member: &str,
@@ -340,4 +390,85 @@ fn in_member(
             .collect(),
         other => other.clone(),
     }
+}
+
+fn held(result: &DecodeResult) -> Vec<LossNote> {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::HistoryStateHeld.kind())
+        .cloned()
+        .collect()
+}
+
+const PROVEN: &[u8] = include_bytes!("../../../../corpus/f3d/occurrence_creation_placements.f3d");
+const UNPROVEN: &[u8] = include_bytes!("../../../../corpus/f3d/joint_revolute_limits.f3d");
+
+/// The items of the first document before its first body start at a state that
+/// holds none. The items of the second one stay unproven.
+#[test]
+fn an_archive_proves_the_held_states_that_its_documents_prove_alone() {
+    let root = f3d_that_places(&["part.f3d"]);
+    for (document, losses) in [(PROVEN, 0), (UNPROVEN, 1)] {
+        let alone = held(&decode(document));
+        assert_eq!(alone.len(), losses, "{alone:#?}");
+        let archived = decode(&f3z_archive("root.f3d", &[("root.f3d", document)]));
+        assert_eq!(held(&archived), alone);
+        let placed = decode(&f3z_archive(
+            "root.f3d",
+            &[("root.f3d", &root), ("part.f3d", document)],
+        ));
+        assert!(!placed.ir().design.evaluations.is_empty());
+        assert_eq!(held(&placed).len(), losses);
+    }
+}
+
+/// A BREP entry whose header does not parse can hold a history with the same
+/// state ids.
+#[test]
+fn a_document_with_an_unread_history_proves_no_held_state() {
+    let archive = zip::ZipArchive::new(Cursor::new(PROVEN)).expect("the corpus archive");
+    let name = archive
+        .file_names()
+        .map(|name| name.expect("a member name").into_owned())
+        .find(|name| {
+            std::path::Path::new(name)
+                .extension()
+                .is_some_and(|kind| kind == "smb")
+        })
+        .expect("a snapshot blob");
+    let with_blob = |bytes: &[u8]| super::configuration_wire::replaced(PROVEN, &name, bytes);
+    let unread = with_blob(b"no BREP header");
+    let root = f3d_that_places(&["part.f3d"]);
+    let both_root = f3d_that_places(&["damaged.f3d", "part.f3d"]);
+    let both = [
+        ("root.f3d", both_root.as_slice()),
+        ("damaged.f3d", &unread),
+        ("part.f3d", PROVEN),
+    ];
+    let part = [("root.f3d", root.as_slice()), ("part.f3d", &unread)];
+    let evaluations = decode(PROVEN).ir().design.evaluations.len();
+    for (document, losses) in [
+        (PROVEN.to_vec(), 0),
+        // The history partition of this blob is empty.
+        (with_blob(&synthetic_geometry_smbh()), 0),
+        (unread.clone(), 1),
+        (f3z_archive("root.f3d", &part), 1),
+    ] {
+        let decoded = decode(&document);
+        assert_eq!(decoded.ir().design.evaluations.len(), evaluations);
+        assert_eq!(held(&decoded).len(), losses);
+    }
+    // The other document of the archive keeps its proof.
+    let decoded = decode(&f3z_archive("root.f3d", &both));
+    assert_eq!(decoded.ir().design.evaluations.len(), 2 * evaluations);
+    assert_eq!(held(&decoded).len(), 1);
+}
+
+/// A document without a BREP blob that places the documents `parts`.
+fn f3d_that_places(parts: &[&str]) -> Vec<u8> {
+    let role = crate::test_support::assembly_fixture::XREF_ROLE;
+    let xrefs = parts.iter().map(|part| (*part, role)).collect::<Vec<_>>();
+    crate::test_support::assembly_fixture::f3d_without_brep("assembly-design", "root.f3d", &xrefs)
 }

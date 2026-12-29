@@ -14,21 +14,13 @@ use crate::xmt::NonNullXmt;
 use crate::xt::lane::{finite_f64_bytes, ArrayValues, Payload};
 use std::collections::BTreeMap;
 
-/// The lanes of every B-spline node family, keyed as the decoders join them:
-/// knot arrays and descriptors by their own index, control points by the
-/// `data` index of the `B_SURFACE` or `B_CURVE` that names them, or by the
-/// `bspline_vertices` index when that `data` is null.
 pub(super) fn lanes<'a>(bytes: &'a [u8], primary: &PrimaryRecords<'_>) -> Lanes<'a> {
-    let mut by_index = BTreeMap::<(u16, u32), Option<Node<'_>>>::new();
-    for node in primary.nodes() {
-        by_index
-            .entry((node.kind(), node.index()))
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(node));
-    }
+    let by_index = cadmpeg_core::decode::unique_btree_index(
+        primary
+            .nodes()
+            .map(|node| ((node.kind(), node.index()), node)),
+    );
     let node = |kind: u16, index: u32| by_index.get(&(kind, index)).copied().flatten();
-    // The typed accessors admit a field only when its effective schema
-    // declares a transmitted variable field of the lane's type.
     let reals = |node: &Node<'_>, name: &str| {
         let raw = bytes.get(node.numeric_lane_range(name, DataType::Real)?)?;
         finite_f64_bytes(raw)?;
@@ -71,10 +63,7 @@ pub(super) fn lanes<'a>(bytes: &'a [u8], primary: &PrimaryRecords<'_>) -> Lanes<
             KNOT_SET => (&mut f64s, reals(&node, "knots").map(ArrayValues::F64)),
             _ => continue,
         };
-        index
-            .entry(node.index())
-            .and_modify(|entry| *entry = None)
-            .or_insert(values);
+        cadmpeg_core::decode::insert_unique_with(index, node.index(), || values);
     }
     Lanes {
         arrays: Arrays { u16s, f64s },
@@ -95,7 +84,6 @@ pub(super) fn lanes<'a>(bytes: &'a [u8], primary: &PrimaryRecords<'_>) -> Lanes<
     }
 }
 
-/// Whether every B-spline node carries each field that the lanes read.
 pub(super) fn has_lane_fields(primary: &PrimaryRecords<'_>) -> bool {
     primary.nodes().all(|node| {
         lane_fields(node.kind())

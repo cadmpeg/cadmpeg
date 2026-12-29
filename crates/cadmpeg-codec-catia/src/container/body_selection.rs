@@ -4,7 +4,7 @@
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use super::{reconstruct_logical_stream, ContainerScan, Descriptor};
+use super::{ContainerScan, Descriptor};
 use crate::layout::visible_body_list_prefix as prefix;
 use crate::wire::records::SourceExtent;
 
@@ -13,12 +13,8 @@ pub(crate) struct BodySelection {
     pub(crate) allocation_ends: Vec<usize>,
 }
 
-/// Counted lists of a `CATSeeBodyCont` stream. The first list names the groups
-/// that the part shows.
 const LISTS: usize = 5;
 
-/// The value count and the value bytes of the first list, when the counted
-/// lists close at the end of the stream.
 fn shown_list(bytes: &[u8]) -> Option<(usize, View<'_>)> {
     let mut view = View::over_retained(bytes);
     let mut shown = None;
@@ -36,8 +32,6 @@ fn slot(view: &mut View<'_>) -> Option<usize> {
     usize::try_from(view.u32_le().filter(|&slot| slot != 0)?).ok()
 }
 
-/// Read the numbers of the first list of a `CATSeeBodyCont` logical stream.
-/// A list with a zero number does not resolve.
 fn slots(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Option<Vec<usize>>, CodecError> {
     let Some((count, mut view)) = shown_list(bytes) else {
         return Ok(None);
@@ -52,7 +46,6 @@ fn slots(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Option<Vec<usize>>, Co
     Ok(Some(values))
 }
 
-/// The one stream that a container of class `class` declares.
 fn declared<'scan>(scan: &'scan ContainerScan<'_>, class: &str) -> Option<&'scan Descriptor> {
     let mut declarations = scan
         .outer_container_declarations
@@ -72,7 +65,6 @@ fn declared<'scan>(scan: &'scan ContainerScan<'_>, class: &str) -> Option<&'scan
     descriptors.next().is_none().then_some(descriptor)
 }
 
-/// Read the numbers of the groups that the part shows.
 pub(crate) fn shown(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -82,44 +74,32 @@ pub(crate) fn shown(
     else {
         return Ok(None);
     };
-    slots(
-        ctx,
-        &reconstruct_logical_stream(&scan.data, selection, directory.inner),
-    )
+    let Some(extents) = selection.logical_extents(directory.inner, scan.data.len()) else {
+        return Ok(None);
+    };
+    let bytes = extents.read(ctx, &scan.data, "CATIA visible body list")?;
+    slots(ctx, &bytes)
 }
 
-/// Bind the shown allocation ends to the source of the declared geometry
-/// container.
 pub(crate) fn bind(
     scan: &ContainerScan<'_>,
     sources: &[Vec<SourceExtent>],
     allocation_ends: Option<Vec<usize>>,
-) -> Result<Option<BodySelection>, CodecError> {
-    let (Some(allocation_ends), Some(geometry)) = (allocation_ends, declared(scan, "CGMGeom"))
-    else {
-        return Ok(None);
-    };
-    let mut extents = Vec::new();
-    for extent in &geometry.extents {
-        let start = usize::try_from(extent.phys_off)
-            .map_err(|_| CodecError::malformed("CATIA geometry extent exceeds usize"))?;
-        let length = usize::try_from(extent.phys_len)
-            .map_err(|_| CodecError::malformed("CATIA geometry length exceeds usize"))?;
-        let Some(end) = start.checked_add(length) else {
-            return Ok(None);
-        };
-        let Some(extent) = SourceExtent::within(&scan.data, start, end) else {
-            return Ok(None);
-        };
-        extents.push(extent);
-    }
-    let Some(source) = sources.iter().position(|source| source == &extents) else {
-        return Ok(None);
-    };
-    Ok(Some(BodySelection {
+) -> Option<BodySelection> {
+    let allocation_ends = allocation_ends?;
+    let extents = declared(scan, "CGMGeom")?
+        .extents
+        .iter()
+        .map(|extent| {
+            let range = extent.range(0)?;
+            SourceExtent::within(&scan.data, range.start, range.end)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let source = sources.iter().position(|source| source == &extents)?;
+    Some(BodySelection {
         source,
         allocation_ends,
-    }))
+    })
 }
 
 #[cfg(test)]

@@ -16,14 +16,10 @@ use crate::test_support::builders::{
 };
 use crate::value::{Method, Quantity, Reading, Tensor};
 
-/// The cube edge length.
 const SIZE: f64 = 10.0;
 
-/// The cube's lowest corner.
 const LOW: [f64; 3] = [1.0, 2.0, 3.0];
 
-/// The twelve triangles of a cube on the corners `x + 2y + 4z`,
-/// counterclockwise about the outward normal.
 const CUBE: [[u32; 3]; 12] = [
     [0, 2, 3],
     [0, 3, 1],
@@ -48,7 +44,6 @@ fn corners() -> Vec<Point3> {
         .collect()
 }
 
-/// A solid whose one face covers the cube mesh `triangles` with `sense`.
 fn mesh_solid(triangles: &[[u32; 3]], sense: Sense) -> CadIr {
     let mut builder = Builder::new();
     let mesh = PolygonalSurface::new(corners(), triangles.to_vec(), 0.0).expect("mesh");

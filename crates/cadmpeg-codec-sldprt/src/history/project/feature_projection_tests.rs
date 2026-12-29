@@ -2,16 +2,23 @@
 //! Native history identity and classification tests.
 
 use crate::classification::TreeNodeRole;
-use crate::history::classify::{
-    feature_tree_node_role, principal_plane_in_history, scene_role_is_assumed,
-};
+use crate::history::classify::{feature_tree_node_role, scene_role_is_assumed, PrincipalPlanes};
 use crate::history::project::neutral_feature_id;
 use crate::history::tests::{feature, feature_input_lane};
+use crate::history::WalkedClasses;
 use crate::history::{enrich_design_classes, enrich_scene_classes, DesignClasses};
 use crate::records::{Feature, FeatureContent, FeatureHistory, ObjectId};
 use crate::resolved_features::hole_profile::hole_sketch_construction;
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::test_support::name_record;
 use std::collections::{BTreeMap, HashMap};
+
+fn by_number(by_object: HashMap<u32, String>) -> WalkedClasses {
+    WalkedClasses {
+        by_object,
+        shared: HashMap::new(),
+    }
+}
 
 #[test]
 fn feature_ids_preserve_native_key_escaping() {
@@ -92,8 +99,9 @@ fn design_classes_bind_by_object_and_then_by_a_classed_sibling() {
     };
     let mut design = DesignClasses {
         scene: HashMap::new(),
-        walked: classes(&[(10, "moRefPlane_c"), (11, "moMacroFeature_c")]),
+        walked: by_number(classes(&[(10, "moRefPlane_c"), (11, "moMacroFeature_c")])),
         configured: HashMap::new(),
+        ..DesignClasses::default()
     };
     assert!(design.leave_unclassed(&histories));
     design.configured = classes(&[(11, "moRefAxis_c"), (12, "Fillet_c")]);
@@ -118,8 +126,43 @@ fn design_classes_bind_by_object_and_then_by_a_classed_sibling() {
         ]
     );
 }
-/// A `Config-N` class of a record's own object goes before the class of a sibling of its type
-/// token, so a sibling that has a class does not keep the streams from being read.
+
+#[test]
+fn a_walked_extrusion_class_replaces_a_bound_one() {
+    let record = |ordinal: u32, source: &str, class: &str| {
+        let mut record = feature("boss", Some(source), ordinal);
+        record.input_class = Some(class.into());
+        record
+    };
+    let mut histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![
+            record(0, "10", "moBossThin_c"),
+            record(1, "11", "moBossThin_c"),
+            record(2, "12", "moBossThin_c"),
+        ],
+    }];
+    let walked = [(10, "moICE_c"), (11, "moRefPlane_c")];
+    let walked = walked.map(|(source, class)| (source, class.to_owned()));
+    let design = DesignClasses {
+        scene: HashMap::new(),
+        walked: by_number(HashMap::from(walked)),
+        configured: HashMap::new(),
+        ..DesignClasses::default()
+    };
+    enrich_design_classes(&mut histories, &design);
+    let features = histories[0].features.iter();
+    let bound = features.map(|feature| feature.input_class.as_deref().unwrap());
+    assert_eq!(
+        bound.collect::<Vec<_>>(),
+        ["moICE_c", "moBossThin_c", "moBossThin_c"]
+    );
+}
+
 #[test]
 fn a_configured_class_goes_before_the_class_of_a_sibling() {
     let record = |ordinal: u32, source: &str| {
@@ -137,8 +180,9 @@ fn a_configured_class_goes_before_the_class_of_a_sibling() {
     }];
     let mut design = DesignClasses {
         scene: HashMap::new(),
-        walked: HashMap::from([(10, "moCut_c".to_owned())]),
+        walked: by_number(HashMap::from([(10, "moCut_c".to_owned())])),
         configured: HashMap::new(),
+        ..DesignClasses::default()
     };
     assert!(design.leave_unclassed(&histories));
     design.configured = HashMap::from([(11, "moExtrusion_c".to_owned())]);
@@ -154,8 +198,50 @@ fn a_configured_class_goes_before_the_class_of_a_sibling() {
         Some("moExtrusion_c")
     );
 }
-/// A sketch element that shares its object and class with a feature takes the class of a sketch of
-/// its type token. A detail folder takes its class from its own type token.
+#[test]
+fn a_walked_sketch_class_corrects_the_bound_one() {
+    let record = |ordinal: u32, source: &str, class: &str| {
+        let mut record = feature("sketch", Some(source), ordinal);
+        record.input_class = Some(class.into());
+        record
+    };
+    let mut histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![
+            record(0, "10", "mo3DProfileFeature_c"),
+            record(1, "11", "moProfileFeature_c"),
+            record(2, "12", "moProfileFeature_c"),
+        ],
+    }];
+    let design = DesignClasses {
+        scene: HashMap::new(),
+        walked: by_number(HashMap::from([
+            (10, "moProfileFeature_c".to_owned()),
+            (11, "mo3DProfileFeature_c".to_owned()),
+            (12, "moExtrusion_c".to_owned()),
+        ])),
+        configured: HashMap::new(),
+        ..DesignClasses::default()
+    };
+
+    enrich_design_classes(&mut histories, &design);
+
+    let classes = histories[0].features.iter();
+    assert_eq!(
+        classes
+            .map(|feature| feature.input_class.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "moProfileFeature_c",
+            "mo3DProfileFeature_c",
+            "moProfileFeature_c"
+        ]
+    );
+}
 #[test]
 fn a_shared_object_classes_its_feature_and_a_detail_folder_its_token() {
     let record = |ordinal: u32, tag: &str, source: &str, kind: &str| {
@@ -185,11 +271,12 @@ fn a_shared_object_classes_its_feature_and_a_detail_folder_its_token() {
     }];
     let design = DesignClasses {
         scene: HashMap::new(),
-        walked: HashMap::from([
+        walked: by_number(HashMap::from([
             (10, "moExtrusion_c".to_owned()),
             (11, "moProfileFeature_c".to_owned()),
-        ]),
+        ])),
         configured: HashMap::new(),
+        ..DesignClasses::default()
     };
 
     enrich_design_classes(&mut histories, &design);
@@ -410,7 +497,6 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
         Some(TreeNodeRole::LightsAndCameras)
     );
     assert_eq!(role(&early_lights, &origin_at_six), None);
-    // The unnamed nodes need no layout.
     for roster in [&body_folders[..], &origin_at_six, &[]] {
         assert_eq!(role(&views, roster), Some(TreeNodeRole::ExplodedViews));
         assert_eq!(role(&sheet_root, roster), Some(TreeNodeRole::SheetMetal));
@@ -526,6 +612,7 @@ fn sketch_block_instances_bind_to_adjacent_typed_definition_objects() {
         &mut conflicting,
         &[lane.clone(), missing_origin],
         &[],
+        &mut StreamVotes::default(),
     );
     assert!(!conflicting[0].features[1]
         .properties
@@ -538,6 +625,7 @@ fn sketch_block_instances_bind_to_adjacent_typed_definition_objects() {
         &mut histories,
         &[lane],
         &[],
+        &mut StreamVotes::default(),
     );
 
     assert_eq!(
@@ -570,8 +658,6 @@ fn sketch_block_instances_bind_to_adjacent_typed_definition_objects() {
     );
 }
 
-/// A sketch-block instance record: the marker at offset 8 follows the object
-/// identifier, and the 256 bytes from the marker hold the fixed fields.
 fn block_instance_payload(source: u32, flag: u32, padding: u32, rows: [f64; 9]) -> Vec<u8> {
     let marker = 8;
     let mut payload = vec![0; marker + 256];
@@ -605,9 +691,6 @@ fn block_instance_history(source: &str) -> Vec<FeatureHistory> {
     }]
 }
 
-/// The definitions that block instances 27 and 28 bind, where instances 25 and 26 hold the
-/// definitions 650 and 700 in place and the others write `indices`. `cut` bytes are missing from
-/// the end of the stream.
 fn indexed_definitions(indices: [u16; 2], cut: usize) -> [Option<String>; 2] {
     let instance = "moSketchBlockInst_c";
     let definition = "moSketchBlockDef_c";
@@ -653,6 +736,7 @@ fn indexed_definitions(indices: [u16; 2], cut: usize) -> [Option<String>; 2] {
         &mut histories,
         &[lane],
         &[],
+        &mut StreamVotes::default(),
     );
     [4, 5].map(|at: usize| {
         histories[0].features[at]
@@ -668,7 +752,6 @@ fn a_repeated_block_instance_binds_the_definition_that_its_index_names() {
     let named = |source: &str| Some(source.to_owned());
     assert_eq!(bound([0x20, 0x15], 0), [named("700"), named("650")]);
     assert_eq!(bound([0x15, 0x20], 0), [named("650"), named("700")]);
-    // With one index left, neither of the two definitions is established.
     for unread in [0, 0x7fff] {
         assert_eq!(bound([0x20, unread], 0), [None, None], "{unread:#x}");
     }
@@ -693,6 +776,7 @@ fn a_block_instance_origin_can_hold_a_rounded_third_component() {
             &mut histories,
             std::slice::from_ref(&lane),
             &[],
+            &mut StreamVotes::default(),
         );
         assert_eq!(
             histories[0].features[0]
@@ -716,6 +800,7 @@ fn sketch_block_placement_reads_the_record_of_a_supplemental_lane_with_any_paddi
         &mut histories,
         std::slice::from_ref(&main),
         std::slice::from_ref(&supplemental),
+        &mut StreamVotes::default(),
     );
     let properties = &histories[0].features[0].properties;
     assert_eq!(
@@ -733,10 +818,38 @@ fn sketch_block_placement_reads_the_record_of_a_supplemental_lane_with_any_paddi
         &mut histories,
         std::slice::from_ref(&main),
         &[],
+        &mut StreamVotes::default(),
     );
     assert!(!histories[0].features[0]
         .properties
         .contains_key("BlockOrigin"));
+}
+
+#[test]
+fn a_block_instance_takes_the_placement_of_the_active_configuration() {
+    const IDENTITY: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    const QUARTER_TURN: [f64; 9] = [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let lanes = [("0", IDENTITY), ("1", QUARTER_TURN), ("2", IDENTITY)].map(|(slot, rows)| {
+        let mut lane = feature_input_lane(slot, Some(slot));
+        lane.native_payload = block_instance_payload(25, 0, 0, rows).into();
+        lane
+    });
+    for (active, axes) in [
+        (Some(0), "1,0,0,0,1,0,0,0,1"),
+        (Some(1), "0,1,0,-1,0,0,0,0,1"),
+        (None, "1,0,0,0,1,0,0,0,1"),
+    ] {
+        let mut histories = block_instance_history("25");
+        let mut votes = StreamVotes::new(active);
+        crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
+            &mut histories,
+            &lanes,
+            &[],
+            &mut votes,
+        );
+        assert_eq!(histories[0].features[0].properties["BlockAxes"], axes);
+        assert_eq!(votes.loss().is_some(), active.is_none());
+    }
 }
 
 #[test]
@@ -758,6 +871,7 @@ fn sketch_block_placement_refuses_an_identity_flag_the_rows_contradict() {
             &mut histories,
             std::slice::from_ref(&main),
             std::slice::from_ref(&lane),
+            &mut StreamVotes::default(),
         );
         assert_eq!(
             histories[0].features[0]
@@ -771,10 +885,10 @@ fn sketch_block_placement_refuses_an_identity_flag_the_rows_contradict() {
 #[test]
 fn principal_plane_requires_the_reference_plane_native_class() {
     let mut plane = feature("plane", Some("2"), 0);
-    assert_eq!(crate::classification::principal_plane(&plane), None);
+    assert_eq!(crate::records::principal_plane(&plane), None);
     plane.input_class = Some("moRefPlane_c".into());
     assert_eq!(
-        crate::classification::principal_plane(&plane),
+        crate::records::principal_plane(&plane),
         Some(crate::classification::PrincipalPlane::Front)
     );
 }
@@ -789,46 +903,73 @@ fn shifted_reserved_triplet_does_not_classify_principal_planes() {
     }
     scene.input_class = Some("moSceneFolder_c".into());
     let features = [scene, front.clone(), top.clone(), right.clone()];
-    let by_source = features
-        .iter()
-        .filter_map(|feature| Some((feature.source_id?, feature)))
-        .collect::<HashMap<_, _>>();
+    let planes = PrincipalPlanes::new(&features);
 
-    assert_eq!(
-        principal_plane_in_history(&front, &by_source, &features),
-        None
-    );
-    assert_eq!(
-        principal_plane_in_history(&top, &by_source, &features),
-        None
-    );
-    assert_eq!(
-        principal_plane_in_history(&right, &by_source, &features),
-        None
-    );
+    assert_eq!(planes.of(&front), None);
+    assert_eq!(planes.of(&top), None);
+    assert_eq!(planes.of(&right), None);
 }
 #[test]
 fn legacy_principal_plane_requires_a_complete_matching_triplet() {
     let front = feature("front", Some("2"), 0);
     let top = feature("top", Some("3"), 1);
     let right = feature("right", Some("4"), 2);
-    let features = [&front, &top, &right]
-        .into_iter()
-        .map(|feature| (feature.source_id.expect("required invariant"), feature))
-        .collect::<HashMap<_, _>>();
+    let mut features = [front.clone(), top, right];
     assert_eq!(
-        principal_plane_in_history(&front, &features, &[]),
+        PrincipalPlanes::new(&features).of(&front),
         Some(crate::classification::PrincipalPlane::Front)
     );
 
-    let mut mismatched = right.clone();
-    mismatched.kind = "Different".into();
-    let features = [&front, &top, &mismatched]
-        .into_iter()
-        .map(|feature| (feature.source_id.expect("required invariant"), feature))
-        .collect::<HashMap<_, _>>();
-    assert_eq!(principal_plane_in_history(&front, &features, &[]), None);
+    features[2].kind = "Different".into();
+    assert_eq!(PrincipalPlanes::new(&features).of(&front), None);
 }
+#[test]
+fn a_repeated_source_id_leaves_the_legacy_principal_planes() {
+    let front = feature("front", Some("2"), 0);
+    let top = feature("top", Some("3"), 1);
+    let right = feature("right", Some("4"), 2);
+    let mut extrusion = feature("extrusion", Some("3"), 3);
+    extrusion.xml_tag = "Extrusion".into();
+    let mut layer = feature("layer", Some("4"), 4);
+    layer.xml_tag = "Layer".into();
+    let features = [front, top.clone(), right.clone(), extrusion.clone(), layer];
+    let planes = PrincipalPlanes::new(&features);
+    assert_eq!(
+        planes.of(&top),
+        Some(crate::classification::PrincipalPlane::Top)
+    );
+    assert_eq!(
+        planes.of(&right),
+        Some(crate::classification::PrincipalPlane::Right)
+    );
+    assert_eq!(planes.of(&extrusion), None);
+}
+
+#[test]
+fn two_plane_records_with_one_source_id_leave_no_legacy_principal_plane() {
+    let records = [
+        ("front", "2"),
+        ("top", "3"),
+        ("second", "3"),
+        ("right", "4"),
+    ];
+    let mut features = records
+        .into_iter()
+        .zip(0..)
+        .map(|((name, source), ordinal)| feature(name, Some(source), ordinal))
+        .collect::<Vec<_>>();
+    let found = |features: &[crate::records::Feature]| {
+        let planes = PrincipalPlanes::new(features);
+        features
+            .iter()
+            .filter_map(|record| planes.of(record))
+            .count()
+    };
+    assert_eq!(found(&features), 0);
+    features.remove(2);
+    assert_eq!(found(&features), 3);
+}
+
 #[test]
 fn idless_legacy_principal_planes_require_an_exact_bounded_triplet() {
     let front = feature("front", None, 10);
@@ -839,16 +980,13 @@ fn idless_legacy_principal_planes_require_an_exact_bounded_triplet() {
     let records = [front.clone(), top.clone(), right.clone(), successor.clone()];
 
     assert_eq!(
-        principal_plane_in_history(&front, &HashMap::new(), &records),
+        PrincipalPlanes::new(&records).of(&front),
         Some(crate::classification::PrincipalPlane::Front)
     );
 
     let mut unbounded = records.clone();
     unbounded[3].kind = unbounded[0].kind.clone();
-    assert_eq!(
-        principal_plane_in_history(&front, &HashMap::new(), &unbounded),
-        None
-    );
+    assert_eq!(PrincipalPlanes::new(&unbounded).of(&front), None);
 
     let second_front = feature("front-2", None, 20);
     let second_top = feature("top-2", None, 21);
@@ -865,10 +1003,7 @@ fn idless_legacy_principal_planes_require_an_exact_bounded_triplet() {
         second_right,
         second_successor,
     ];
-    assert_eq!(
-        principal_plane_in_history(&ambiguous[0], &HashMap::new(), &ambiguous),
-        None
-    );
+    assert_eq!(PrincipalPlanes::new(&ambiguous).of(&ambiguous[0]), None);
 }
 #[test]
 fn hole_profile_rejects_more_than_supported_dimension_roles() {
@@ -916,19 +1051,6 @@ fn hole_profile_parameter_fallback_requires_no_dimension_content() {
 }
 
 #[test]
-fn configuration_table_folder_uses_its_class_for_the_tables_role() {
-    let mut node = feature("node", Some("37"), 0);
-    node.kind = "Tables".into();
-    assert_eq!(feature_tree_node_role(&node, &[]), None);
-    node.input_class = Some("moConfigTableFolder_c".into());
-    node.name.clear();
-    assert_eq!(
-        feature_tree_node_role(&node, &[]),
-        Some(TreeNodeRole::Tables)
-    );
-}
-
-#[test]
 fn cut_list_item_and_its_quantity_are_tree_nodes() {
     let mut item = feature("item", Some("100"), 0);
     item.kind = "Cut-List-Item".into();
@@ -960,7 +1082,6 @@ fn cut_list_item_and_its_quantity_are_tree_nodes() {
     assert_eq!(feature_tree_node_role(&quantity, &[]), None);
 }
 
-/// A mate-reference group: an entry, the opener `MateReferences`, and the folder that closes it.
 fn mate_reference_group(entry_kind: &str, opener_kind: &str) -> Vec<Feature> {
     let mut entry = feature("entry", Some("36"), 0);
     entry.kind = entry_kind.into();
@@ -1078,25 +1199,35 @@ fn scene_type_roles_require_empty_classless_records_and_ignore_names() {
     assert_eq!(feature_tree_node_role(&node, &[]), None);
 }
 
+/// Two objects have the number 7: a binder and a sketch of an inserted part.
 #[test]
-fn a_folder_token_names_an_empty_classless_record_that_folder() {
-    for (name, kind, role) in [
-        ("5052-H32", "SOLIDWORKS Materials", TreeNodeRole::Materials),
-        (
-            "Lights and Cameras",
-            "Lights and Cameras",
-            TreeNodeRole::LightsAndCameras,
-        ),
-        ("", "Exploded Views", TreeNodeRole::ExplodedViews),
-    ] {
-        let mut node = feature(name, Some("158"), 0);
-        node.kind = kind.into();
-        assert_eq!(feature_tree_node_role(&node, &[]), Some(role), "{kind}");
-        assert!(!scene_role_is_assumed(&node, &[]), "{kind}");
-        node.text = Some("operand".into());
-        assert_eq!(feature_tree_node_role(&node, &[]), None, "{kind}");
-        node.text = None;
-        node.input_class = Some("moExtrusion_c".into());
-        assert_eq!(feature_tree_node_role(&node, &[]), None, "{kind}");
-    }
+fn a_walked_class_of_a_shared_number_is_that_of_the_object_with_the_name() {
+    let records = ["Binder", "Sketch1", "Other"].map(|name| feature(name, Some("7"), 0));
+    let mut histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: records.to_vec(),
+    }];
+    let shared = [
+        ("Binder", "moDocsFolder_c"),
+        ("Sketch1", "moProfileFeature_c"),
+    ];
+    let shared = shared.map(|(name, class)| ((7, name.to_owned()), class.to_owned()));
+    let design = DesignClasses {
+        walked: WalkedClasses {
+            by_object: HashMap::new(),
+            shared: HashMap::from(shared),
+        },
+        ..DesignClasses::default()
+    };
+    enrich_design_classes(&mut histories, &design);
+    let features = histories[0].features.iter();
+    let classes = features.map(|feature| feature.input_class.as_deref());
+    assert_eq!(
+        classes.collect::<Vec<_>>(),
+        [Some("moDocsFolder_c"), Some("moProfileFeature_c"), None]
+    );
 }

@@ -84,7 +84,40 @@
       ],
       "articulations": [],
       "assets": [],
-      "attributes": [],
+      "attributes": [
+        {
+          "id": "pvz:model:definition-attribute#0-0",
+          "name": "PART_NUMBER",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "pvz:model:definition#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "TOP-001"
+            }
+          ]
+        },
+        {
+          "id": "pvz:model:definition-attribute#2-0",
+          "name": "MATERIAL",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "pvz:model:definition#2"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "STEEL"
+            }
+          ]
+        }
+      ],
       "colliders": [],
       "declared_measures": [],
       "drawings": [],
@@ -177,9 +210,7 @@
       "product_definitions": [
         {
           "bodies": [],
-          "bom_properties": {
-            "PART_NUMBER": "TOP-001"
-          },
+          "bom_properties": {},
           "id": "pvz:model:definition#0",
           "instance_bodies": [],
           "kind": "part",
@@ -208,9 +239,7 @@
         },
         {
           "bodies": [],
-          "bom_properties": {
-            "MATERIAL": "STEEL"
-          },
+          "bom_properties": {},
           "id": "pvz:model:definition#2",
           "instance_bodies": [],
           "kind": "part",
@@ -497,6 +526,30 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "tessellation.edges-not-transferred",
+            "kind": "geometry_not_transferred",
+            "namespace": "pvz"
+          }
+        },
+        "message": "edge tessellation was decoded but not transferred: 1 edge polylines with 2 points and 1 segments, 1 edge index tables, and other records none; the model carries no edge display polylines (PVZ-16)",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "geometry.preamble-undecoded",
+            "kind": "record_not_typed",
+            "namespace": "pvz"
+          }
+        },
+        "message": "1 geometry members carry the 19-byte preamble block whose fields are an open item (PVZ-11); the block was not transferred",
+        "severity": "info"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "attributes.appearance-tail-undecoded",
             "kind": "material_not_transferred",
             "namespace": "pvz"
@@ -515,30 +568,6 @@
           }
         },
         "message": "2 tessellation patch headers carry face_ref, flag, and refs fields whose meaning is an open item (PVZ-14); the fields were not transferred",
-        "severity": "info"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "tessellation.edges-not-transferred",
-            "kind": "geometry_not_transferred",
-            "namespace": "pvz"
-          }
-        },
-        "message": "edge tessellation was decoded but not transferred: 1 edge polylines with 2 points and 1 segments, 1 edge index tables, and other records none; the model carries no edge display polylines (PVZ-16)",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "geometry.preamble-undecoded",
-            "kind": "record_not_typed",
-            "namespace": "pvz"
-          }
-        },
-        "message": "1 of 2 geometry members carry the 19-byte preamble block whose fields are an open item (PVZ-11); the block was not transferred",
         "severity": "info"
       },
       {

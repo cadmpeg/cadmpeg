@@ -3,6 +3,7 @@
 use super::decode;
 use crate::test_support::test_b2::planar_two_edge_sheet;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::{admission::EvaluationAdmission, decode::pcurve_uv};
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_test_support::catia::joined_planar_sheet;
 use std::collections::BTreeMap;
@@ -87,6 +88,42 @@ fn planar_two_edge_sheet_reports_inferred_binding_and_face_sense() {
     assert!(inference
         .message
         .contains("face sense from the class-61 singleton occurrence bit"));
+}
+
+#[test]
+fn planar_two_edge_sheet_states_its_pcurve_uses_along_the_loop() {
+    let decoded = decode(planar_two_edge_sheet(0x1b));
+    let arena = &decoded.ir().geometry;
+    let ring = arena.loops[0].coedges();
+    let ends: Vec<_> = ring
+        .iter()
+        .map(|id| {
+            let coedge = arena.coedges.iter().find(|coedge| &coedge.id == id);
+            let [pcurve_use] = coedge.expect("emitted coedge").pcurves.as_slice() else {
+                panic!("one pcurve use for each coedge");
+            };
+            let pcurve = arena
+                .pcurves
+                .iter()
+                .find(|pcurve| pcurve.id == pcurve_use.pcurve)
+                .expect("emitted pcurve");
+            pcurve_use
+                .parameter_range
+                .expect("stated interval")
+                .endpoints()
+                .map(|parameter| {
+                    pcurve_uv(EvaluationAdmission::Standard, &pcurve.geometry, parameter)
+                        .expect("pcurve point")
+                        .get()
+                })
+        })
+        .collect();
+    let [first, second] = ends.as_slice() else {
+        panic!("two coedges in the loop");
+    };
+    assert_ne!(first[0], first[1]);
+    assert_eq!(first[1], second[0]);
+    assert_eq!(second[1], first[0]);
 }
 
 #[test]

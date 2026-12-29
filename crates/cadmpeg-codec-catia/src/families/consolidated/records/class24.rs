@@ -2,13 +2,13 @@
 //! Class-24 parameter domains, stored sites, and accuracy closure.
 
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
 use serde::{Deserialize, Serialize};
 
 use crate::wire::bytes::compact_int;
 
-use super::parameter_relation::{endpoints_agree, TargetSites};
+use super::parameter_relation::{affine_source, endpoints_agree, interval, TargetSites};
 
 /// A selector, including the distinct aliases 1 and 3.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,7 +70,6 @@ pub(crate) struct Class24DomainRelation {
     pub(crate) sites: TargetSites,
 }
 
-/// Admit only a complete selector production and its numeric invariants.
 pub(crate) fn parse(payload: &[u8]) -> Option<Class24DomainRelation> {
     if payload.first() != Some(&0x82) {
         return None;
@@ -84,12 +83,12 @@ pub(crate) fn parse(payload: &[u8]) -> Option<Class24DomainRelation> {
     }
     let selector = Class24Selector::try_from(View::u16_le_at(payload, at + 1)?).ok()?;
     let mut view = View::over_retained(payload.get(at + 3..)?);
-    let target_range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
+    let target_range = interval(&mut view)?;
     let signed_accuracy = FiniteReal::new(view.f64_le()?)?;
     let source = match selector.0 {
         0x0587 | 0x0586 | 0x0585 | 0x0584 | 1 => Class24SourceRelation::Absent,
         0x0987 | 0x0985 | 0x0984 => {
-            let range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
+            let range = interval(&mut view)?;
             if !range
                 .endpoints()
                 .into_iter()
@@ -101,22 +100,7 @@ pub(crate) fn parse(payload: &[u8]) -> Option<Class24DomainRelation> {
             Class24SourceRelation::Identity { range }
         }
         0x0d87 | 0x0d86 | 0x0d85 | 0x0d84 | 3 => {
-            let range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
-            let scale = NonZeroReal::new(view.f64_le()?)?;
-            let offset = FiniteReal::new(view.f64_le()?)?;
-            let mut source_endpoints = range.endpoints();
-            if scale.get() < 0.0 {
-                source_endpoints.reverse();
-            }
-            if !source_endpoints
-                .into_iter()
-                .zip(target_range.endpoints())
-                .all(|(source, target)| {
-                    endpoints_agree(scale.get() * source + offset.get(), target)
-                })
-            {
-                return None;
-            }
+            let (range, scale, offset) = affine_source(&mut view, target_range)?;
             Class24SourceRelation::Affine {
                 range,
                 scale,
@@ -125,31 +109,11 @@ pub(crate) fn parse(payload: &[u8]) -> Option<Class24DomainRelation> {
         }
         _ => return None,
     };
-    let read_site = |view: &mut View<'_>| -> Option<FiniteReal> {
-        let parameter = FiniteReal::new(view.f64_le()?)?;
-        let [lower, upper] = target_range.endpoints();
-        ((parameter.get() >= lower || endpoints_agree(parameter.get(), lower))
-            && (parameter.get() <= upper || endpoints_agree(parameter.get(), upper)))
-        .then_some(parameter)
+    let sites_form = match selector.0 {
+        1 | 3 => 0x84,
+        other => other & 0xff,
     };
-    let sites = match selector.0 {
-        0x0587 | 0x0987 | 0x0d87 => TargetSites::Absent,
-        0x0586 | 0x0d86 => TargetSites::Lower {
-            parameter: read_site(&mut view)?,
-        },
-        0x0585 | 0x0985 | 0x0d85 => TargetSites::Upper {
-            parameter: read_site(&mut view)?,
-        },
-        0x0584 | 0x0984 | 0x0d84 | 1 | 3 => {
-            let lower = read_site(&mut view)?;
-            let upper = read_site(&mut view)?;
-            if lower.get() > upper.get() {
-                return None;
-            }
-            TargetSites::Both { lower, upper }
-        }
-        _ => return None,
-    };
+    let sites = TargetSites::read(&mut view, sites_form, target_range)?;
     let accuracy = if lead == 0x0a {
         let absolute = view.f64_le()?;
         if absolute.to_bits() != signed_accuracy.get().abs().to_bits() {

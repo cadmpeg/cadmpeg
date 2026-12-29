@@ -2,6 +2,7 @@
 //! Synthetic local occurrence carriers with empty or typed attributes.
 
 use crate::test_support::component_body_fixture::{append_body_owners, body_type, container_type};
+use crate::test_support::occurrence_pin::{self, Extension, Pin, PinRecord};
 use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::{indexed_header, lp_ascii, lp_utf16, push_reference_u64};
 use cadmpeg_core::decode::u64_from_index;
@@ -18,17 +19,13 @@ pub(crate) fn attributed_local_component_design() -> (Vec<u8>, Vec<u8>) {
     nested_local_component_design_form(&[300], false, true, None)
 }
 
-/// The grounding of an attributed design.
 #[derive(Clone, Copy)]
 pub(crate) struct Grounding {
-    /// The occurrence records among 401 to 404 that are grounded to their
-    /// parent.
     pub(crate) to_parent: &'static [u32],
-    /// The type of the one timeline item.
     pub(crate) item_type: &'static str,
+    pub(crate) pin: Option<Pin>,
 }
 
-/// The attributed design with `grounding` and a timeline of one item.
 pub(crate) fn grounded_local_component_design(grounding: Grounding) -> (Vec<u8>, Vec<u8>) {
     nested_local_component_design_form(&[300], false, true, Some(grounding))
 }
@@ -142,16 +139,20 @@ fn nested_local_component_design_form(
     bulk.extend_from_slice(&0_u32.to_le_bytes());
     lp_utf16(&mut bulk, "BREP.module.smbh");
     let containers = append_body_owners(&mut bulk, &mut records, body_owners);
+    let pin_records: Vec<PinRecord> = grounding
+        .and_then(|grounding| grounding.pin)
+        .map(|pin| occurrence_pin::records(pin, Extension::Null, 5))
+        .unwrap_or_default();
     let mut types = vec![
         (
-            crate::records::body_ownership::COMPONENT_GUID,
+            cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
             "",
             2,
             "Component",
             &[100, 200, 300][..],
         ),
         (
-            crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
+            cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
             "",
             2,
             "Component",
@@ -175,7 +176,7 @@ fn nested_local_component_design_form(
         body_type(),
     ];
     if let Some(grounding) = grounding {
-        let tag = (256 + types.len()).to_string();
+        let tag = 256 + types.len();
         types.push((grounding.item_type, "", 1, "Fusion", &[900][..]));
         types.push((
             "2F4C1849-1A5A-4F6C-A086-8DD445CBF94B",
@@ -186,9 +187,13 @@ fn nested_local_component_design_form(
         ));
         let timeline_tag = (255 + types.len()).to_string();
         records.push((900, u64_from_index(bulk.len())));
-        lp_ascii(&mut bulk, &tag);
-        bulk.extend_from_slice(&900_u64.to_le_bytes());
-        bulk.extend_from_slice(&[0; 4]);
+        if let Some((_, _, _, bytes)) = pin_records.first() {
+            bulk.extend_from_slice(&occurrence_pin::tagged(tag, bytes));
+        } else {
+            lp_ascii(&mut bulk, &tag.to_string());
+            bulk.extend_from_slice(&900_u64.to_le_bytes());
+            bulk.extend_from_slice(&[0; 4]);
+        }
         records.push((35, u64_from_index(bulk.len())));
         lp_ascii(&mut bulk, &timeline_tag);
         bulk.extend_from_slice(&35_u64.to_le_bytes());
@@ -197,6 +202,17 @@ fn nested_local_component_design_form(
         push_reference_u64(&mut bulk, 900);
         bulk.extend_from_slice(&1_u32.to_le_bytes());
         push_reference_u64(&mut bulk, 900);
+        for (type_guid, version, index, bytes) in pin_records.iter().skip(1) {
+            records.push((*index, u64_from_index(bulk.len())));
+            bulk.extend_from_slice(&occurrence_pin::tagged(256 + types.len(), bytes));
+            types.push((
+                *type_guid,
+                "",
+                *version,
+                "Fusion",
+                std::slice::from_ref(index),
+            ));
+        }
     }
     let meta = design_metastream_with_records(&types, &records);
     (bulk, meta)

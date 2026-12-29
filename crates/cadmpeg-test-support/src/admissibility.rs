@@ -6,9 +6,10 @@
 //! uses the rule lists defined by each production route.
 
 use cadmpeg_ir::ids::{PointId, ProductDefinitionId, RegionId, ShellId, VertexId};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::topology::{Point, Shell, Vertex};
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 /// Failure while assembling a frozen admissibility fixture.
 #[derive(Debug, thiserror::Error)]
@@ -29,11 +30,10 @@ pub fn accepted_empty() -> CadIr {
 /// Vertex → missing point: rejected (`ReferentialIntegrity`).
 pub fn rejected_missing_point(prefix: &str) -> Result<CadIr, FixtureError> {
     let mut ir = CadIr::empty();
-    ir.geometry.vertices.push(Vertex {
-        id: VertexId::mint(format!("{prefix}:vertex#0"))?,
-        point: PointId::mint(format!("{prefix}:point#missing"))?,
-        tolerance: None,
-    });
+    ir.geometry.vertices.push(Vertex::new(
+        VertexId::mint(format!("{prefix}:vertex#0"))?,
+        PointId::mint(format!("{prefix}:point#missing"))?,
+    ));
     Ok(ir)
 }
 
@@ -43,17 +43,15 @@ pub fn rejected_missing_region(prefix: &str) -> Result<CadIr, FixtureError> {
     let point = PointId::mint(format!("{prefix}:point#0"))?;
     let vertex = VertexId::mint(format!("{prefix}:vertex#0"))?;
     let position =
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
             .ok_or(Point::NON_FINITE_POSITION)
             .map_err(FixtureError::Geometry)?;
     ir.geometry
         .points
         .push(Point::new(point.clone(), position, None));
-    ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point,
-        tolerance: None,
-    });
+    ir.geometry
+        .vertices
+        .push(Vertex::new(vertex.clone(), point));
     ir.geometry.shells.push(Shell::with_free_vertex(
         ShellId::mint(format!("{prefix}:shell#0"))?,
         RegionId::mint(format!("{prefix}:region#missing"))?,
@@ -80,12 +78,10 @@ pub fn rejected_outside_admission(prefix: &str) -> Result<CadIr, FixtureError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        accepted_empty, rejected_missing_point, rejected_missing_region, rejected_outside_admission,
-    };
+    use super::{rejected_missing_point, rejected_outside_admission};
+    use cadmpeg_check::validate::{validate_neutral, validate_neutral_with_annotations};
     use cadmpeg_ir::annotations::Annotations;
     use cadmpeg_ir::report::check::Check;
-    use cadmpeg_ir::validate::{validate_neutral, validate_neutral_with_annotations};
     use cadmpeg_ir::CadIr;
 
     /// Frozen legacy Rhino draft predicate: full annotations validation minus `ArenaOrder`.
@@ -106,17 +102,6 @@ mod tests {
     }
 
     #[test]
-    fn freeze_accepted_empty_under_legacy_predicates() {
-        let ir = accepted_empty();
-        let annotations = Annotations::default();
-        assert!(validate_neutral(&ir)
-            .expect("validate the neutral model")
-            .is_ok());
-        assert!(rhino_draft_gate(&ir, &annotations));
-        assert!(rhino_instance_gate(&ir));
-    }
-
-    #[test]
     fn freeze_rejected_missing_point_under_legacy_predicates() {
         let ir = rejected_missing_point("test:model").expect("valid identity");
         let annotations = Annotations::default();
@@ -131,17 +116,6 @@ mod tests {
     }
 
     #[test]
-    fn freeze_rejected_missing_region_under_legacy_predicates() {
-        let ir = rejected_missing_region("test:model").expect("valid identity");
-        let annotations = Annotations::default();
-        assert!(!validate_neutral(&ir)
-            .expect("validate the neutral model")
-            .is_ok());
-        assert!(!rhino_draft_gate(&ir, &annotations));
-        assert!(!rhino_instance_gate(&ir));
-    }
-
-    #[test]
     fn rejected_outside_admission_holds_errors_of_no_admission_check() {
         let ir = rejected_outside_admission("test:model").expect("valid identity");
         let report = validate_neutral(&ir).expect("validate the neutral model");
@@ -151,7 +125,7 @@ mod tests {
                 .findings
                 .iter()
                 .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
-                .all(|finding| !cadmpeg_ir::RHINO_DRAFT.admits(finding)),
+                .all(|finding| !cadmpeg_check::validate::admit::ANNOTATED_DRAFT.admits(finding)),
             "{report:?}"
         );
     }

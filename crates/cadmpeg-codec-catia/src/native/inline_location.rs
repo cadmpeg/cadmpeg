@@ -7,33 +7,23 @@ use super::named_records::NamedRecord;
 use crate::naming_report::ReportKey;
 use crate::wire::tokens::{entity_identity, read_catalog_entry};
 
-/// The octets of the longest key.
 // resource-cap: MAX_KEY_OCTETS = 1
 const MAX_KEY_OCTETS: u32 = 1024;
 const OWNER: u8 = 0x10;
 const NULL: u8 = 0xfe;
 const ENTITY: u8 = 0xea;
 const LINK: u8 = 0x80;
-/// The identity tokens of zero and one.
 const ZERO: u8 = 0x81;
 const ONE: u8 = 0x82;
-/// The end of an object record with one field, which has a reference group and
-/// a parameter group.
 const TWO_GROUPS: u8 = 0x06;
 
-/// One node of a location.
 #[derive(Debug, PartialEq)]
 pub(crate) struct LocationNode {
-    /// The record that makes the entity of the node. `None` for faces that
-    /// merge.
     pub(crate) entity: Option<u32>,
     pub(crate) key: ReportKey,
-    /// The records of the nodes that this one derives from.
     pub(crate) children: Vec<u32>,
 }
 
-/// The node that `record` stores: the entity and the children in the object
-/// record, and the key in the entity record.
 pub(crate) fn read(record: &NamedRecord<'_>) -> Option<LocationNode> {
     node(
         record.object.inline_body.as_deref()?,
@@ -60,7 +50,6 @@ fn node(object: &[u8], entity: &[u8], entity_id: u32) -> Option<LocationNode> {
 
 type Schema = [u32; 2];
 
-/// `[10] [FE] <owner> 82 <schema> <group> <group> 06`.
 fn links(view: &mut View<'_>) -> Option<(Schema, Vec<u32>, Vec<u32>)> {
     for mark in [OWNER, NULL] {
         if view.unread().first() == Some(&mark) {
@@ -76,7 +65,6 @@ fn links(view: &mut View<'_>) -> Option<(Schema, Vec<u32>, Vec<u32>)> {
     view.is_empty().then_some((schema, sources, children))
 }
 
-/// `<count> <identity>{count}`.
 fn group(view: &mut View<'_>) -> Option<Vec<u32>> {
     let count = identity(view)?;
     view.counted(u64::from(count), 1)?;
@@ -120,6 +108,3 @@ fn identity(view: &mut View<'_>) -> Option<u32> {
 fn fixed(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
     (view.take(bytes.len())? == bytes).then_some(())
 }
-
-#[cfg(test)]
-mod tests;

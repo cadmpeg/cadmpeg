@@ -65,8 +65,6 @@ fn trimmed_parallel_staging_matches_serial_and_refuses_deterministically() {
         full.report().losses
     );
 
-    // Budget allows 20 faces (20 * 81 = 1620 pairs), forcing the snapshot-to-live
-    // fallback at chunk 1 (faces 16..32) and deterministic refusal of faces 20..36.
     let limited = crate::reader::decode_with_test_limits(
         &bytes,
         &DecodeOptions::default(),
@@ -88,7 +86,6 @@ fn trimmed_parallel_staging_matches_serial_and_refuses_deterministically() {
         .count();
     assert_eq!(budget_losses, face_count - 20);
 
-    // Trigger entity-limit refusal inside the parallel Type 144 pass.
     let mut options = DecodeOptions::default();
     let count = u64::try_from(face_count).unwrap();
     options.policy.limits.max_entities = count * 4 + count * 7 + 50;

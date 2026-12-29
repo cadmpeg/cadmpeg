@@ -107,7 +107,6 @@ pub(in crate::native) struct FeatureSymbolicThread {
 }
 
 impl FeatureSymbolicThread {
-    /// The thread profile, such as `M Profile` or `UNC`.
     pub(in crate::native) fn profile(&self) -> Option<&str> {
         self.text_frames.first().map(|frame| frame.value.as_str())
     }
@@ -117,13 +116,12 @@ impl FeatureSymbolicThread {
     }
 
     pub(in crate::native) fn mode(&self) -> Option<&str> {
-        let mut modes = self
-            .text_frames
-            .iter()
-            .map(|frame| frame.value.as_str())
-            .filter(|value| super::symbolic_thread::is_mode(value));
-        let mode = modes.next()?;
-        modes.next().is_none().then_some(mode)
+        crate::om::unique_candidate(
+            self.text_frames
+                .iter()
+                .map(|frame| frame.value.as_str())
+                .filter(|value| super::symbolic_thread::is_mode(value)),
+        )
     }
 }
 
@@ -420,7 +418,6 @@ pub(in crate::native) struct FeatureSimpleHoleConstructionMember {
     pub(in crate::native) block_reference: String,
 }
 
-/// At least two distinct operations in retained feature-history order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::native) struct SimpleHoleConstructionMembers(
     Vec<FeatureSimpleHoleConstructionMember>,
@@ -758,7 +755,6 @@ fn owned_symbolic_thread(
     })
 }
 
-/// Decode complete typed text frames from symbolic-thread operations.
 pub(in crate::native) fn feature_symbolic_threads(
     container: &Container,
 ) -> Result<Vec<FeatureSymbolicThread>, cadmpeg_core::CodecError> {
@@ -801,8 +797,7 @@ fn hole_template_candidates<T>(
         .iter()
         .map(|record| (record.id.as_str(), record))
         .collect::<BTreeMap<_, _>>();
-    let mut candidates =
-        BTreeMap::<&str, (usize, &FeaturePayloadString, &FeatureOperationLabel)>::new();
+    let mut candidates = BTreeMap::new();
     for string in strings {
         let Some(record) = records_by_id.get(string.operation_record.as_str()) else {
             continue;
@@ -813,19 +808,15 @@ fn hole_template_candidates<T>(
         if !eligible(label) || !string.value.as_str().starts_with("Hole_") {
             continue;
         }
-        candidates
-            .entry(label.id.as_str())
-            .or_insert((0, string, label))
-            .0 += 1;
+        cadmpeg_core::decode::insert_unique(&mut candidates, label.id.as_str(), (string, *label));
     }
     candidates
         .into_values()
-        .filter(|(count, _, _)| *count == 1)
-        .filter_map(|(_, string, label)| build(string, label))
+        .flatten()
+        .filter_map(|(string, label)| build(string, label))
         .collect()
 }
 
-/// Join exact hole payload templates to their operation identities.
 pub(in crate::native) fn feature_simple_hole_templates(
     labels: &[FeatureOperationLabel],
     records: &[FeatureOperationRecord],
@@ -860,7 +851,6 @@ pub(in crate::native) fn feature_simple_hole_templates(
     )
 }
 
-/// Join exact threaded-hole payload templates to their operation identities.
 pub(in crate::native) fn feature_threaded_hole_templates(
     labels: &[FeatureOperationLabel],
     records: &[FeatureOperationRecord],
@@ -887,7 +877,6 @@ pub(in crate::native) fn feature_threaded_hole_templates(
     )
 }
 
-/// Decode exact nonempty duplicated scalar lanes from simple-hole operations.
 pub(in crate::native) fn feature_simple_hole_repeated_scalar_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureSimpleHoleRepeatedScalarLane>, cadmpeg_core::CodecError> {
@@ -923,8 +912,6 @@ pub(in crate::native) fn feature_simple_hole_repeated_scalar_lanes(
     Ok(pairs)
 }
 
-/// Resolve the tagged block-index pairs following both repeated scalar-lane
-/// witnesses through the unique offset store that owns the operation inputs.
 fn simple_hole_block_reference(
     blocks: &[crate::native::om::DataBlock],
     prefix: &str,
@@ -933,10 +920,7 @@ fn simple_hole_block_reference(
 ) -> Option<SimpleHoleBlockReference> {
     let block = blocks.iter().find(|block| {
         block.block_ordinal == token.value()
-            && block
-                .id
-                .rsplit_once(":block#")
-                .is_some_and(|(owner, _)| owner == prefix)
+            && crate::container::OffsetBlockId::store(&block.id) == Some(prefix)
     })?;
     let source_offset = entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(offset))?;
     Some(SimpleHoleBlockReference {
@@ -1003,7 +987,6 @@ pub(in crate::native) fn feature_simple_hole_repeated_scalar_lane_block_referenc
     Ok(references)
 }
 
-/// Group distinct simple-hole operations that address the same four construction blocks.
 pub(in crate::native) fn feature_simple_hole_construction_groups(
     labels: &[FeatureOperationLabel],
     lanes: &[FeatureSimpleHoleRepeatedScalarLane],
@@ -1141,7 +1124,6 @@ pub(in crate::native) fn feature_simple_hole_construction_groups(
     Ok(groups)
 }
 
-/// Decode and resolve exact four-block lanes from `HOLE PACKAGE` operations.
 fn package_lane_references(
     indexed: &[(
         crate::container::entry_ref::EntryRef<'_>,
@@ -1204,7 +1186,6 @@ pub(in crate::native) fn feature_hole_package_construction_group_lanes(
     Ok(lanes)
 }
 
-/// Join one package lane to one simple-hole group only by exact four-block identity.
 fn simple_hole_group_key(group: &FeatureSimpleHoleConstructionGroup) -> [&str; 4] {
     [
         &group.first_data_blocks[0],
@@ -1236,10 +1217,11 @@ pub(in crate::native) fn feature_hole_package_construction_group_uses(
         {
             continue;
         }
-        let mut matching_lanes = lanes
-            .iter()
-            .filter(|lane| hole_package_lane_key(lane) == key);
-        let (Some(lane), None) = (matching_lanes.next(), matching_lanes.next()) else {
+        let Some(lane) = crate::om::unique_candidate(
+            lanes
+                .iter()
+                .filter(|lane| hole_package_lane_key(lane) == key),
+        ) else {
             continue;
         };
         matches.push((group, lane));
@@ -1336,7 +1318,6 @@ fn parse_threaded_hole_template(value: &str) -> Option<(ThreadedHoleFamily, Simp
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_first_reference_prefix,
     cadmpeg_ir::native::bytes::NativeBytes<[u8; 8]>,

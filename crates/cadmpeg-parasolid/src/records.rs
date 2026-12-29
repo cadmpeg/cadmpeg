@@ -16,39 +16,30 @@ pub(crate) mod fields;
 pub mod group;
 pub mod primary;
 pub mod text;
+pub mod transcode;
 
 pub mod node_type;
 
 pub use deltas::DeltasRecords;
 pub use primary::{EdgeFrame, PrimaryRead, PrimaryRecords};
 
-/// A base schema that embedded edit programs refer to.
+/// The node index that a pointer states when it names no node.
+pub(crate) const NULL_XMT: u32 = 1;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BaseVersion {
-    /// Base schema 11000, the base of the embedded carrier form.
     V11000,
-    /// Base schema 11004.
     V11004,
-    /// Base schema 13006.
     V13006,
 }
 
-/// The base schema a schema token names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SchemaBase {
-    /// A base schema with established field lists.
     Known(BaseVersion),
-    /// A numeric base schema without established field lists.
-    Unestablished {
-        /// Base schema number from the token's last underscore component.
-        base: u32,
-    },
+    Unestablished { base: u32 },
 }
 
 impl SchemaBase {
-    /// Reads the last underscore-separated component of `token` as a base schema.
-    ///
-    /// A decimal component names a base; any other text names none.
     #[must_use]
     pub(crate) fn parse(token: &str) -> Option<Self> {
         let component = token.rsplit('_').next()?;
@@ -65,7 +56,6 @@ impl SchemaBase {
         })
     }
 
-    /// The numeric base schema the token names.
     #[must_use]
     pub(crate) const fn number(self) -> u32 {
         match self {
@@ -81,9 +71,36 @@ impl SchemaBase {
 /// when its schema number has no established field lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssumedFieldLists {
+    /// Schema 1012: early pre-11004 field lists without `INTERSECTION.chart`,
+    /// curve/surface `x_axis`, `BODY` boundary chains, or `FIN.curve`.
+    V1012,
+    /// Schema 3000: early pre-11004 field lists adding `INTERSECTION.chart`,
+    /// analytic `x_axis` fields, and `ATTRIB_DEF.{next,identifier}`.
+    V3000,
+    /// Schemas 4035 and 4039: pre-11004 field lists adding `FIN.curve`, curve
+    /// `tolerance`, and `BODY` trailing tolerance and boundary pointers.
+    V4039,
+    /// Schemas 5054 and 5059: pre-11004 field lists with integer
+    /// `BODY.{state,body_type}`, `BODY` boundary chains, and topology
+    /// tolerance links.
+    V5059,
+    /// Schema 7007: base 11004 without `BODY.{owner,nom_geom_state}`,
+    /// `FIN.attributes_features`, `LIST.notransmit`, and with 13
+    /// `ATTRIB_DEF.legal_owners` flags.
+    V7007,
+    /// Schema 9003: base 11004 without `BODY.nom_geom_state`,
+    /// `FIN.attributes_features`, `LIST.notransmit`, and with 13
+    /// `ATTRIB_DEF.legal_owners` flags.
+    V9003,
+    /// Schema 9008: base 11004 without `BODY.nom_geom_state`,
+    /// `FIN.attributes_features`, and with 13 `ATTRIB_DEF.legal_owners` flags.
+    V9008,
+    /// Schema 10004: base 11004 without `FIN.attributes_features` and with 13
+    /// `ATTRIB_DEF.legal_owners` flags.
+    V10004,
     /// Base schema 11004.
     V11004,
-    /// Schema 16100: base 13006 with the schema-30100 LIST list.
+    /// Schemas 14000 to 16100: base 13006 with the schema-30100 LIST list.
     V16100,
     /// Schema 26105: base 13006 with the schema-26105 edits and an assumed
     /// part-list type.
@@ -95,16 +112,19 @@ pub enum AssumedFieldLists {
 }
 
 impl AssumedFieldLists {
-    /// The established set that frames a direct `schema`: base 11004 for a
-    /// schema below base 13006, the schema-16100 set for schema 16100, the
-    /// schema-26105 and schema-30000 sets for those schemas, and the
-    /// schema-30100 lists for a schema from 30100 to 32001, whose declarations
-    /// agree with them.
     #[must_use]
     pub(crate) const fn for_schema(schema: u32) -> Option<Self> {
         match schema {
+            1012 => Some(Self::V1012),
+            3000 => Some(Self::V3000),
+            4035 | 4039 => Some(Self::V4039),
+            5054 | 5059 => Some(Self::V5059),
+            7007 => Some(Self::V7007),
+            9003 => Some(Self::V9003),
+            9008 => Some(Self::V9008),
+            10004 => Some(Self::V10004),
             11004..13006 => Some(Self::V11004),
-            16100 => Some(Self::V16100),
+            14000..=16100 => Some(Self::V16100),
             26105 => Some(Self::V26105),
             30000 => Some(Self::V30000),
             30100..=32001 => Some(Self::V30100),
@@ -112,10 +132,17 @@ impl AssumedFieldLists {
         }
     }
 
-    /// The base that semantic readers compare effective field lists with.
     pub(crate) const fn base(self) -> BaseVersion {
         match self {
-            Self::V11004 => BaseVersion::V11004,
+            Self::V1012
+            | Self::V3000
+            | Self::V4039
+            | Self::V5059
+            | Self::V7007
+            | Self::V9003
+            | Self::V9008
+            | Self::V10004
+            | Self::V11004 => BaseVersion::V11004,
             Self::V16100 | Self::V26105 | Self::V30000 | Self::V30100 => BaseVersion::V13006,
         }
     }
@@ -124,6 +151,14 @@ impl AssumedFieldLists {
 impl std::fmt::Display for AssumedFieldLists {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::V1012 => f.write_str("schema 1012 over base 11004"),
+            Self::V3000 => f.write_str("schema 3000 over base 11004"),
+            Self::V4039 => f.write_str("schema 4039 over base 11004"),
+            Self::V5059 => f.write_str("schema 5059 over base 11004"),
+            Self::V7007 => f.write_str("schema 7007 over base 11004"),
+            Self::V9003 => f.write_str("schema 9003 over base 11004"),
+            Self::V9008 => f.write_str("schema 9008 over base 11004"),
+            Self::V10004 => f.write_str("schema 10004 over base 11004"),
             Self::V11004 => f.write_str("schema 11004"),
             Self::V16100 => f.write_str("base 13006 with the schema-30100 LIST list"),
             Self::V26105 => f.write_str("schema 26105 with an assumed type-176 list"),
@@ -145,14 +180,10 @@ pub struct AssumedSchema {
     pub lists: AssumedFieldLists,
 }
 
-/// One schema token's numeric base without established field lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct UnestablishedBase {
-    /// Decimal base schema number from the token's last component.
     pub(crate) base: u32,
-    /// Byte offset of the first body byte.
     pub(crate) offset: usize,
-    /// Whether the token is the four-component embedded form.
     pub(crate) embedded: bool,
 }
 
@@ -203,24 +234,40 @@ pub enum DataType {
 }
 
 impl DataType {
+    const CODES: [(u8, Self); 12] = [
+        (b'u', Self::Byte),
+        (b'c', Self::Char),
+        (b'l', Self::Logical),
+        (b'n', Self::Short),
+        (b'w', Self::Word),
+        (b'd', Self::Integer),
+        (b'p', Self::Pointer),
+        (b'f', Self::Real),
+        (b'i', Self::Interval),
+        (b'v', Self::Vector),
+        (b'b', Self::Box),
+        (b'h', Self::Hvec),
+    ];
+
     fn read(value: &str) -> Option<Self> {
-        Some(match value {
-            "u" => Self::Byte,
-            "c" => Self::Char,
-            "l" => Self::Logical,
-            "n" => Self::Short,
-            "w" => Self::Word,
-            "d" => Self::Integer,
-            "p" => Self::Pointer,
-            "f" => Self::Real,
-            "i" => Self::Interval,
-            "v" => Self::Vector,
-            "b" => Self::Box,
-            "h" => Self::Hvec,
-            "q" => Self::Unestablished(b'q'),
-            "t" => Self::Unestablished(b't'),
-            _ => return None,
-        })
+        let &[code] = value.as_bytes() else {
+            return None;
+        };
+        match code {
+            b'q' | b't' => Some(Self::Unestablished(code)),
+            _ => Self::CODES
+                .iter()
+                .find_map(|&(stated, data_type)| (stated == code).then_some(data_type)),
+        }
+    }
+
+    fn code(self) -> Option<u8> {
+        match self {
+            Self::Unestablished(code) => Some(code),
+            _ => Self::CODES
+                .iter()
+                .find_map(|&(code, data_type)| (data_type == self).then_some(code)),
+        }
     }
 }
 
@@ -366,6 +413,54 @@ impl<'a> BorrowedField<'a> {
             transmit,
         }
     }
+
+    /// Append the descriptor that [`descriptor`] reads.
+    fn write(&self, out: &mut Vec<u8>) -> Option<()> {
+        write_short_string(out, self.name)?;
+        out.extend_from_slice(&self.pointer_class.to_be_bytes());
+        crate::pointer::write(out, self.n_elements.checked_add(1)?)?;
+        if self.pointer_class == 0 {
+            out.extend([1, self.data_type.code()?]);
+        }
+        if self.n_elements == 1 {
+            out.push(u8::from(self.transmit));
+        }
+        Some(())
+    }
+}
+
+/// The edits by which a stream over base 13006 states the fields that schema
+/// 30100 appends to `kind`.
+pub(crate) fn appended_fields(kind: u16) -> Option<Vec<u8>> {
+    let stated = base::fields(BaseVersion::V13006, kind)?.len();
+    let fields = base::assumed_fields(AssumedFieldLists::V30100, kind)?;
+    let mut out = vec![u8::try_from(fields.len()).ok()?];
+    out.extend(std::iter::repeat_n(b'C', stated));
+    for field in fields.get(stated..)? {
+        out.push(b'A');
+        field.write(&mut out)?;
+    }
+    out.push(b'Z');
+    Some(out)
+}
+
+/// The declaration by which a stream over base 13006 states the fields of
+/// schema 30100 for `kind`, a type that the base does not have.
+pub(crate) fn declared_fields(kind: u16, description: &str) -> Option<Vec<u8>> {
+    let fields = base::assumed_fields(AssumedFieldLists::V30100, kind)?;
+    let mut out = vec![u8::try_from(fields.len()).ok()?];
+    write_short_string(&mut out, node_type::name(kind)?)?;
+    write_short_string(&mut out, description)?;
+    for field in fields {
+        field.write(&mut out)?;
+    }
+    Some(out)
+}
+
+fn write_short_string(out: &mut Vec<u8>, text: &str) -> Option<()> {
+    out.push(u8::try_from(text.len()).ok()?);
+    out.extend_from_slice(text.as_bytes());
+    Some(())
 }
 
 fn short_string<'a>(view: &mut View<'a>) -> Option<&'a str> {
@@ -419,7 +514,6 @@ fn read_definition(
     Ok(read_edit_program(view, version, kind, count)?.map(|program| program.plan))
 }
 
-/// One first-use schema declaration and the base fields its program consumed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EditProgram {
     plan: SchemaPlan,
@@ -428,24 +522,12 @@ pub(crate) struct EditProgram {
 }
 
 impl EditProgram {
-    /// The effective field list the declaration establishes.
     #[must_use]
     pub(crate) const fn plan(&self) -> &SchemaPlan {
         &self.plan
     }
 }
 
-/// Read the first-use schema declaration of node type `kind` after its
-/// effective-field `count` byte.
-///
-/// A count of `ff` declares the base field list. Another count starts an
-/// edit program over the base list, or a complete declaration for a type
-/// absent from the base schema. The view ends after the declaration.
-///
-/// # Errors
-///
-/// Returns [`CodecError::Malformed`] when a field name fails the shared
-/// printable-name check after it was read.
 pub(crate) fn read_edit_program(
     view: &mut View<'_>,
     version: BaseVersion,
@@ -533,22 +615,17 @@ pub(crate) fn read_edit_program(
     }))
 }
 
-/// The base field list of `kind` as an effective plan, when the base schema
-/// declares the type.
-pub(crate) fn base_plan(version: BaseVersion, kind: u16) -> Result<Option<SchemaPlan>, CodecError> {
-    base::fields(version, kind)
-        .map(|fields| own_definition(kind, fields))
-        .transpose()
-}
-
-/// Whether the base schema declares node type `kind`.
-pub(crate) fn in_base(version: BaseVersion, kind: u16) -> bool {
-    base::fields(version, kind).is_some()
-}
-
-/// The largest node type of the base schema.
-pub(crate) fn base_maximum(version: BaseVersion) -> u16 {
-    base::maximum(version)
+pub(crate) fn base_plan(
+    version: BaseVersion,
+    assumed: Option<AssumedFieldLists>,
+    kind: u16,
+) -> Result<Option<SchemaPlan>, CodecError> {
+    match assumed {
+        Some(lists) => base::assumed_fields(lists, kind),
+        None => base::fields(version, kind),
+    }
+    .map(|fields| own_definition(kind, fields))
+    .transpose()
 }
 
 fn own_definition(kind: u16, fields: &[BorrowedField<'_>]) -> Result<SchemaPlan, CodecError> {

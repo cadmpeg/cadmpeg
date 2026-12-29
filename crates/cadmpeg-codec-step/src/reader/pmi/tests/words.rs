@@ -133,3 +133,67 @@ fn a_datum_modifier_of_another_form_is_charged() {
         assert!(losses.any(|loss| loss.code == code), "{modifier}");
     }
 }
+
+#[test]
+fn the_label_of_a_dimension_is_not_the_label_of_a_note() {
+    use crate::pmi_words::is_dimension_label;
+    for label in [
+        "Oriented Linear Dimension.1",
+        "Oriented Linear Dimension.12",
+        "Linear Dimension",
+    ] {
+        assert!(is_dimension_label(label), "{label}");
+    }
+    for label in [
+        "",
+        "Text.4",
+        "Dimension",
+        "Dimension.1",
+        "Linear Size.10",
+        "Linear Dimension.a",
+        "Linear Dimension note",
+    ] {
+        assert!(!is_dimension_label(label), "{label}");
+    }
+}
+
+#[test]
+fn a_datum_modifier_reads_a_value_that_it_holds_itself() {
+    use cadmpeg_ir::pmi::modifiers::DatumModifier;
+    use cadmpeg_ir::pmi::PmiDefinition;
+    // A value of the modifier itself has no unit, and one that it names has.
+    for (value, assumed) in [("LENGTH_MEASURE(4.)", 1), ("#23", 0)] {
+        let result = decode_inline(&format!(
+            "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
+#5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
+#7=DATUM('datum','',#5,.F.,'A');
+#8=DATUM_SYSTEM('system','',#5,.F.,(#20));
+#20=DATUM_REFERENCE_COMPARTMENT('','',#5,.F.,#7,(#22));
+#22=DATUM_REFERENCE_MODIFIER_WITH_VALUE(.PROJECTED.,{value});
+#23=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(4.),#1);
+#99=UNRESOLVED_PRODUCT();"
+        ));
+        let mut annotations = result.ir().model.pmi.iter();
+        let references = annotations.find_map(|row| match &row.definition {
+            PmiDefinition::DatumSystem { references } => Some(references),
+            _ => None,
+        });
+        let length = cadmpeg_ir::scalar::PositiveLength::new(4.).expect("positive");
+        assert_eq!(
+            references.expect("system")[0].modifiers,
+            [DatumModifier::Projected { length }],
+            "{value}"
+        );
+        let count = |code: StepLossCode| {
+            let losses = result.report().losses.iter();
+            losses.filter(|loss| loss.code == code.kind()).count()
+        };
+        assert_eq!(count(StepLossCode::PmiDatumModifierUnread), 0, "{value}");
+        assert_eq!(
+            count(StepLossCode::PmiLengthUnitUnresolved),
+            assumed,
+            "{value}"
+        );
+    }
+}

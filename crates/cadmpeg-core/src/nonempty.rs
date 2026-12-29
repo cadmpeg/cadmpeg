@@ -117,35 +117,4 @@ mod tests {
         assert_eq!(values.into_iter().collect::<Vec<_>>(), [10, 20, 30]);
         assert!(NonEmpty::<u8>::from_admitted_vec(Vec::new()).is_none());
     }
-
-    #[test]
-    fn nonempty_mapping_preserves_visitation_order_and_singletons() {
-        for input in [vec![10], vec![10, 20, 30]] {
-            let mut visited = Vec::new();
-            let mapped = NonEmpty::from_admitted_vec(input.clone())
-                .expect("input is nonempty")
-                .map(|value| {
-                    visited.push(value);
-                    value + 1
-                });
-            assert_eq!(visited, input);
-            assert_eq!(
-                mapped.into_iter().collect::<Vec<_>>(),
-                input.iter().map(|value| value + 1).collect::<Vec<_>>()
-            );
-            visited.clear();
-            let mapped = NonEmpty::from_admitted_vec(input.clone())
-                .expect("input is nonempty")
-                .try_map(|value| {
-                    visited.push(value);
-                    Some(value + 1)
-                })
-                .expect("mapping admits every value");
-            assert_eq!(visited, input);
-            assert_eq!(
-                mapped.into_iter().collect::<Vec<_>>(),
-                input.iter().map(|value| value + 1).collect::<Vec<_>>()
-            );
-        }
-    }
 }

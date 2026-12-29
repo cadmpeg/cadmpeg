@@ -1,0 +1,1155 @@
+// SPDX-License-Identifier: Apache-2.0
+use crate::test_support::test_archive::{
+    archive_entries, assert_valid_document, decode_entries, decode_shape,
+};
+use crate::FcstdCodec;
+use cadmpeg_ir::geometry::{pcurve::PcurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::{LoopBoundary, Sense};
+use cadmpeg_ir::{Codec, DecodeOptions};
+use std::io::Cursor;
+
+const EPS_COLOR_COMPONENT: f64 = 1.0e-6;
+
+#[test]
+fn pcurve_selection_requires_exact_composed_location() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
+</Document>"#;
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 2
+1
+1 0 0 0
+0 1 0 0
+0 0 1 0
+1
+1 0 0 0
+0 1 0 0
+0 0 1 5e-13
+Curve2ds 2
+1 0.25 0 1 0
+1 0 0 1 0
+Curves 1
+1 0 0 0 1 0 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+1 0 0 0 0 0 1 1 0 0 0 1 0
+Triangulations 0
+TShapes 5
+Ve 1.0e-7
+0 0 0
+0 0
+0101101
+*
+Ve 1.0e-7
+1 0 0
+0 0
+0101101
+*
+Ed
+1.0e-7 1 1 0
+1 1 0 0 1
+2 2 1 2 0 1
+2 1 1 0 0 1
+0
+0101000
++5 0 -4 0 *
+Wi
+0101000
++3 0 *
+Fa
+0 1.0e-7 1 0
+1101000
++2 0 *
++1 0 *";
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)])
+        .expect("exact pcurve location selection");
+    let pcurve_id = &result.ir().geometry.coedges[0].pcurves[0].pcurve;
+    let pcurve = result
+        .ir()
+        .geometry
+        .pcurves
+        .iter()
+        .find(|pcurve| pcurve.id == *pcurve_id)
+        .expect("selected pcurve");
+    match &pcurve.geometry {
+        PcurveGeometry::Line(line_pcurve) => {
+            let origin = line_pcurve.origin().as_raw();
+            assert_eq!(origin.v, 0.0);
+        }
+        geometry => panic!("unexpected pcurve geometry: {geometry:?}"),
+    }
+}
+
+#[test]
+fn nearby_composed_locations_remain_distinct_in_neutral_transfer() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
+</Document>"#;
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 3
+1
+1.000000000000000 0.000000000000000 0.000000000000000 0.000000000000000
+0.000000000000000 1.000000000000000 0.000000000000000 0.000000000000000
+0.000000000000000 0.000000000000000 1.000000000000000 0.000000000000000
+1
+1.000000000000000 0.000000000000000 0.000000000000000 0.000000000002000
+0.000000000000000 1.000000000000000 0.000000000000000 0.000000000000000
+0.000000000000000 0.000000000000000 1.000000000000000 0.000000000000000
+1
+1.000000000000000 0.000000000000000 0.000000000000000 0.000000000004000
+0.000000000000000 1.000000000000000 0.000000000000000 0.000000000000000
+0.000000000000000 0.000000000000000 1.000000000000000 0.000000000000000
+Curve2ds 0
+Curves 1
+1 0.00000000000000000 0.00000000000000000 0.00000000000000000 1.00000000000000000 0.00000000000000000 0.00000000000000000
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 0
+Triangulations 0
+TShapes 4
+Ve
+0.000000100000000
+0.000000000000000 0.000000000000000 0.000000000000000
+0 0
+
+0101101
+*
+Ve
+0.000000100000000
+1.000000000000000 0.000000000000000 0.000000000000000
+0 0
+
+0101101
+*
+Ed
+ 0.000000100000000 1 1 0
+1  1 0 0.000000000000000 1.000000000000000
+0
+
+0101000
++4 0 -3 0 *
+Co
+
+1100000
++2 2 +2 3 *
+
++1 1";
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)])
+        .expect("nearby location transfer");
+    let geometry = &result.ir().geometry;
+    assert_eq!(geometry.edges.len(), 2);
+    assert_eq!(geometry.points.len(), 4);
+    assert_eq!(geometry.vertices.len(), 4);
+    assert_eq!(geometry.curves.len(), 3);
+    assert_eq!(geometry.regions.len(), 2);
+    assert_eq!(geometry.shells.len(), 2);
+    assert_ne!(geometry.edges[0].id, geometry.edges[1].id);
+    assert_ne!(geometry.regions[0].id, geometry.regions[1].id);
+}
+
+#[test]
+fn an_edge_of_three_faces_holds_every_use_in_one_radial_ring() {
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 0
+Curves 7
+1 0 0 0 0 0 1
+1 0 0 1 0.70710678118654746 0 -0.70710678118654746
+1 0 0 0 1 0 0
+1 0 0 1 0 0.70710678118654746 -0.70710678118654746
+1 0 0 0 0 1 0
+1 0 0 1 -0.70710678118654746 0 -0.70710678118654746
+1 0 0 0 -1 0 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 3
+1 0 0 0 0 1 0 0 0 1 1 0 0
+1 0 0 0 -1 0 0 0 0 1 0 1 0
+1 0 0 0 0 -1 0 0 0 1 -1 0 0
+Triangulations 0
+TShapes 19
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 0 0 1 0 0 1001000 *
+Ve 0.001 1 0 0 0 0 1001000 *
+Ve 0.001 0 1 0 0 0 1001000 *
+Ve 0.001 -1 0 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +19 0 -18 0 *
+Ed 0.001 1 1 0 1 2 0 0 1.4142135623730951 0 1001000 +18 0 -17 0 *
+Ed 0.001 1 1 0 1 3 0 0 1 0 1001000 +19 0 -17 0 *
+Ed 0.001 1 1 0 1 4 0 0 1.4142135623730951 0 1001000 +18 0 -16 0 *
+Ed 0.001 1 1 0 1 5 0 0 1 0 1001000 +19 0 -16 0 *
+Ed 0.001 1 1 0 1 6 0 0 1.4142135623730951 0 1001000 +18 0 -15 0 *
+Ed 0.001 1 1 0 1 7 0 0 1 0 1001000 +19 0 -15 0 *
+Wi 1001000 +14 0 +13 0 -12 0 *
+Wi 1001000 +14 0 +11 0 -10 0 *
+Wi 1001000 +14 0 +9 0 -8 0 *
+Fa 0 0.001 1 0 1001000 +7 0 *
+Fa 0 0.001 2 0 1001000 +6 0 *
+Fa 0 0.001 3 0 1001000 +5 0 *
+Sh 1001000 +4 0 +3 0 +2 0 *
++1 0 *";
+    let result = decode_shape(brep).expect("three faces on one edge");
+    let geometry = &result.ir().geometry;
+    assert_eq!((geometry.faces.len(), geometry.edges.len()), (3, 7));
+    let next: Vec<usize> = geometry
+        .coedges
+        .iter()
+        .map(|coedge| {
+            geometry
+                .coedges
+                .iter()
+                .position(|other| other.id == coedge.radial_next)
+                .expect("a radial ring names a stated coedge")
+        })
+        .collect();
+    assert_eq!(next, [3, 1, 2, 6, 4, 5, 0, 7, 8]);
+    let errors = cadmpeg_check::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .findings
+        .into_iter()
+        .filter(|finding| finding.severity == cadmpeg_ir::report::Severity::Error)
+        .filter(|finding| finding.check != cadmpeg_ir::report::check::Check::Identity)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
+#[test]
+pub(crate) fn transfers_connected_text_brep_topology() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
+</Document>"#;
+    let gui = br#"<Document SchemaVersion="1"><ViewProviderData Count="1">
+<ViewProvider name="Shape" expanded="1"><Properties Count="8">
+<Property name="ShapeColor" type="App::PropertyColor"><PropertyColor value="3368601600"/></Property>
+<Property name="ShapeAppearance" type="App::PropertyMaterialList"><MaterialList file="ShapeAppearance" version="3"/></Property>
+<Property name="LineColor" type="App::PropertyColor"><PropertyColor value="4278190335"/></Property>
+<Property name="LineWidth" type="App::PropertyFloatConstraint"><Float value="2.5"/></Property>
+<Property name="PointColor" type="App::PropertyColor"><PropertyColor value="16711935"/></Property>
+<Property name="PointSize" type="App::PropertyFloatConstraint"><Float value="4"/></Property>
+<Property name="Transparency" type="App::PropertyPercent"><Integer value="25"/></Property>
+<Property name="Visibility" type="App::PropertyBool"><Bool value="false"/></Property>
+</Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#;
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 3
+1 0 0 1 0
+1 1 0 -1 0
+1 0 0 1 0
+Curves 2
+1 0 0 0 1 0 0
+1 1 0 0 -1 0 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+1 0 0 0 0 0 1 1 0 0 0 1 0
+Triangulations 0
+TShapes 9
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 1 0 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 2 1 1 0 0 1 2 3 1 0 0 1 0 1001000 +9 0 -8 0 *
+Ed 0.001 1 1 0 1 2 0 0 1 2 2 1 0 0 1 0 1001000 +8 0 -9 0 *
+Wi 1001000 +7 0 +6 0 *
+Fa 0 0.001 1 0 1001000 +5 0 *
+Sh 1001000 +4 0 *
+So 1001000 +3 0 *
+Co 1001000 +2 0 *
++1 0 *";
+    let mut shape_appearance = Vec::new();
+    shape_appearance.extend_from_slice(&1_u32.to_le_bytes());
+    shape_appearance.extend_from_slice(&0x3333_33ff_u32.to_le_bytes());
+    shape_appearance.extend_from_slice(&0x3366_99ff_u32.to_le_bytes());
+    shape_appearance.extend_from_slice(&0x1111_11ff_u32.to_le_bytes());
+    shape_appearance.extend_from_slice(&0x0000_00ff_u32.to_le_bytes());
+    shape_appearance.extend_from_slice(&0.75_f32.to_le_bytes());
+    shape_appearance.extend_from_slice(&0.25_f32.to_le_bytes());
+    for _ in 0..3 {
+        shape_appearance.extend_from_slice(&0_u32.to_le_bytes());
+    }
+    let result = decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("GuiDocument.xml", gui),
+        ("ShapeAppearance", &shape_appearance),
+        ("Shape.brp", brep),
+    ])
+    .expect("connected topology");
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert_eq!(result.ir().geometry.faces.len(), 1);
+    assert_eq!(result.ir().geometry.loops.len(), 1);
+    assert_eq!(result.ir().geometry.coedges.len(), 2);
+    assert_eq!(result.ir().geometry.edges.len(), 2);
+    assert_eq!(result.ir().geometry.vertices.len(), 2);
+    assert_eq!(result.ir().geometry.pcurves.len(), 2);
+    assert!(result
+        .ir()
+        .geometry
+        .coedges
+        .iter()
+        .any(|coedge| { coedge.pcurves[0].pcurve.as_str().ends_with("3%3A3%3A1") }));
+    assert_eq!(result.ir().model.appearances.len(), 3);
+    assert_eq!(result.ir().model.appearance_bindings.len(), 5);
+    assert_eq!(
+        result
+            .ir()
+            .model
+            .appearance_bindings
+            .iter()
+            .filter(|binding| matches!(
+                &binding.target.entity,
+                cadmpeg_ir::appearance::AppearanceTarget::Edge(_)
+            ))
+            .count(),
+        2
+    );
+    assert_eq!(
+        result
+            .ir()
+            .model
+            .appearance_bindings
+            .iter()
+            .filter(|binding| matches!(
+                &binding.target.entity,
+                cadmpeg_ir::appearance::AppearanceTarget::Vertex(_)
+            ))
+            .count(),
+        2
+    );
+    assert_eq!(
+        result
+            .ir()
+            .model
+            .appearances
+            .iter()
+            .find(|appearance| appearance.schema.as_deref()
+                == Some("FCStd ViewProvider line style"))
+            .and_then(|appearance| appearance.properties.get("line_width"))
+            .map(|value| value.get()),
+        Some(2.5)
+    );
+    assert_eq!(
+        result
+            .ir()
+            .model
+            .appearances
+            .iter()
+            .find(
+                |appearance| appearance.schema.as_deref() == Some("FCStd ViewProvider point style")
+            )
+            .and_then(|appearance| appearance.properties.get("point_size"))
+            .map(|value| value.get()),
+        Some(4.0)
+    );
+    assert_eq!(result.ir().geometry.bodies[0].visible, Some(false));
+    let color = result.ir().geometry.bodies[0].color.expect("shape color");
+    assert!((color.r() - f64::from(0x33_u8) / 255.0).abs() < EPS_COLOR_COMPONENT);
+    assert!((color.g() - f64::from(0x66_u8) / 255.0).abs() < EPS_COLOR_COMPONENT);
+    assert!((color.b() - f64::from(0x99_u8) / 255.0).abs() < EPS_COLOR_COMPONENT);
+    assert!((color.a() - 0.75).abs() < EPS_COLOR_COMPONENT);
+    let shape_material = result
+        .ir()
+        .model
+        .appearances
+        .iter()
+        .find(|appearance| appearance.schema.as_deref() == Some("FCStd ShapeAppearance"))
+        .expect("shape material");
+    assert_eq!(
+        shape_material
+            .properties
+            .get("shininess")
+            .map(|value| value.get()),
+        Some(0.75)
+    );
+    assert_eq!(
+        shape_material
+            .properties
+            .get("transparency")
+            .map(|value| value.get()),
+        Some(0.25)
+    );
+    let namespace = result.ir().native.namespace_any("fcstd").expect("native");
+    let census = crate::test_support::carrier_census(result.ir());
+    assert_eq!(census.len(), 1);
+    assert_eq!(census[0].topology_version, 1);
+    assert_eq!(census[0].curves_2d["line"], 3);
+    assert_eq!(census[0].curves_3d["line"], 2);
+    assert_eq!(census[0].surfaces["plane"], 1);
+    assert_eq!(census[0].topology["edge"], 2);
+    assert_eq!(census[0].topology["vertex"], 2);
+    let gui_providers = namespace
+        .arena_as::<crate::native::GuiViewProviderRecord>("gui_view_providers")
+        .expect("GUI providers");
+    let gui_properties = namespace
+        .arena_as::<crate::native::GuiPropertyRecord>("gui_properties")
+        .expect("GUI properties");
+    assert_eq!(gui_providers.len(), 1);
+    assert_eq!(
+        gui_providers[0]
+            .object
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("fcstd:native:object#Shape")
+    );
+    assert_eq!(gui_properties.len(), 8);
+    assert!(gui_properties
+        .iter()
+        .all(|property| property.xml.text().starts_with("<Property")));
+    assert!(crate::test_support::validate_native(result.ir()).is_empty());
+    assert_valid_document(result.ir());
+
+    assert!(result
+        .ir()
+        .geometry
+        .coedges
+        .iter()
+        .all(|coedge| !coedge.pcurves.is_empty()));
+    let report =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+    assert!(
+        report
+            .findings
+            .iter()
+            .all(|finding| finding.severity < cadmpeg_ir::report::Severity::Error),
+        "{:#?}",
+        report.findings
+    );
+}
+
+#[test]
+pub(crate) fn transfers_triangulation_only_face_and_indexed_edge_polygon() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Feature" name="MeshShape" id="1"/></Objects>
+<ObjectData Count="1"><Object name="MeshShape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
+</Document>"#;
+    let brep = b"CASCADE Topology V3, (c) Open Cascade
+Locations 1
+1 1 0 0 10 0 1 0 0 0 0 1 0
+Curve2ds 0
+Curves 0
+Polygon3D 0
+PolygonOnTriangulations 1
+2 1 2 p 0.01 1 0 1
+Surfaces 0
+Triangulations 1
+3 1 0 0 0.02 0 0 0 1 0 0 0 1 0 1 2 3
+TShapes 7
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 1 0 0 0 0 1001000 *
+Ed 0.001 1 1 0 6 1 1 0 0 1001000 +7 0 -6 0 *
+Wi 1001000 +5 0 *
+Fa 0 0.001 0 1 2 1 1001000 +4 0 *
+Sh 1001000 +3 0 *
+So 1001000 +2 0 *
++1 0 *";
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive_entries(&[
+                ("Document.xml", document.as_bytes()),
+                ("Shape.brp", brep),
+            ])),
+            &DecodeOptions::default(),
+        )
+        .expect("triangulation-only topology");
+    assert_eq!(result.ir().geometry.faces.len(), 1);
+    assert_eq!(result.ir().model.tessellations.len(), 1);
+    assert_eq!(result.ir().model.tessellations[0].vertices()[0].x, 0.0);
+    assert!(matches!(
+        result.ir().geometry.surfaces[0].geometry,
+        cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(ref surface))
+            if surface.chordal_deflection().is_some_and(|value| (value.get() - 0.02).abs() < f64::EPSILON)
+    ));
+    assert!(matches!(
+        result.ir().geometry.curves[0].geometry,
+        cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Polyline(ref polyline))
+            if polyline.chordal_deflection().is_some_and(|value| (value.get() - 0.01).abs() < f64::EPSILON)
+    ));
+    assert_eq!(
+        result.ir().geometry.edges[0]
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
+        Some([0.0, 1.0])
+    );
+    assert!(result.report().losses.is_empty());
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+    assert!(
+        validation.findings.iter().all(|finding| {
+            finding.severity < cadmpeg_ir::report::Severity::Error
+                || finding.check == cadmpeg_ir::report::check::Check::Identity
+        }),
+        "{:#?}",
+        validation.findings
+    );
+}
+
+#[test]
+pub(crate) fn keeps_a_seam_face_whose_two_pcurves_coincide_with_a_loss() {
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 2
+1 0 0 0 1
+1 0 0 0 1
+Curves 1
+1 1 0 0 0 0 1
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 2
+2 0 0 0 0 0 1 1 0 0 0 1 0 1
+1 0 0 5 0 0 1 1 0 0 0 1 0
+Triangulations 0
+TShapes 9
+Ve 0.001 1 0 0 0 0 1001000 *
+Ve 0.001 1 0 1 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 3 1 2 C0 1 0 0 1 0 1001000 +9 0 -8 0 *
+Wi 1001000 +7 0 -7 0 *
+Fa 0 0.001 1 0 1001000 +6 0 *
+Fa 0 0.001 2 0 1001000 *
+Sh 1001000 +5 0 +4 0 *
+So 1001000 +3 0 *
+Co 1001000 +2 0 *
++1 0 *";
+    let result = decode_shape(brep).expect("zero-area seam face");
+    assert_eq!(result.ir().geometry.faces.len(), 2);
+    assert_eq!(result.ir().geometry.coedges.len(), 2);
+    let code = crate::loss::FreecadLossCode::TopologyZeroAreaSeamFace
+        .note("")
+        .code;
+    let losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .collect();
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].message.contains("face shape 5 "));
+}
+
+#[test]
+pub(crate) fn binds_both_seam_pcurves_and_closes_the_radial_pair() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
+</Document>"#;
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 2
+1 0 0 0 1
+1 6.283185307179586 0 0 1
+Curves 1
+1 1 0 0 0 0 1
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+2 0 0 0 0 0 1 1 0 0 0 1 0 1
+Triangulations 0
+TShapes 8
+Ve 0.001 1 0 0 0 0 1001000 *
+Ve 0.001 1 0 1 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 3 1 2 C0 1 0 0 1 0 1001000 +8 0 -7 0 *
+Wi 1001000 +6 0 -6 0 *
+Fa 0 0.001 1 0 1001000 +5 0 *
+Sh 1001000 +4 0 *
+So 1001000 +3 0 *
+Co 1001000 +2 0 *
++1 0 *";
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)])
+        .expect("cylindrical seam");
+    assert_eq!(result.ir().geometry.edges.len(), 1);
+    assert_eq!(result.ir().geometry.coedges.len(), 2);
+    let first = &result.ir().geometry.coedges[0];
+    let second = &result.ir().geometry.coedges[1];
+    assert_eq!(first.radial_next, second.id);
+    assert_eq!(second.radial_next, first.id);
+    assert_ne!(first.pcurves, second.pcurves);
+    assert_ne!(first.sense, second.sense);
+    for coedge in [first, second] {
+        let expected = match coedge.sense {
+            cadmpeg_ir::topology::Sense::Forward => [0.0, 1.0],
+            cadmpeg_ir::topology::Sense::Reversed => [1.0, 0.0],
+        };
+        let range = coedge.pcurves[0]
+            .parameter_range
+            .expect("the edge states its range");
+        assert_eq!(range.endpoints(), expected, "{:?}", coedge.sense);
+    }
+    let errors = cadmpeg_check::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .findings
+        .into_iter()
+        .filter(|finding| finding.severity == cadmpeg_ir::report::Severity::Error)
+        .filter(|finding| finding.check != cadmpeg_ir::report::check::Check::Identity)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
+#[test]
+fn preserves_a_free_edge_as_a_wire_body() {
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 0
+Curves 1
+1 0 0 0 1 0 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 0
+Triangulations 0
+TShapes 3
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 1 0 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +3 0 -2 0 *
++1 0 *";
+    let result = decode_shape(brep).expect("free edge");
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert_eq!(
+        result.ir().geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Wire
+    );
+    assert_eq!(result.ir().geometry.shells.len(), 1);
+    assert_eq!(result.ir().geometry.shells[0].wire_edges().count(), 1);
+    assert!(result.ir().geometry.faces.is_empty());
+}
+
+#[test]
+fn states_a_wireless_planar_face_partial() {
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 0
+Curves 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+1 0 0 0 0 0 1 1 0 0 0 1 0
+Triangulations 0
+TShapes 2
+Fa 0 0.001 1 0 1001000 *
+Sh 1001000 +2 0 *
++1 0 *";
+    let result = decode_shape(brep).expect("wireless planar face");
+    let faces = &result.ir().geometry.faces;
+    assert_eq!(faces.len(), 1);
+    assert!(matches!(
+        &faces[0].loops,
+        cadmpeg_ir::topology::FaceLoops::PartialUnspecified { loops } if loops.is_empty()
+    ));
+    let code = crate::loss::FreecadLossCode::TopologyFaceBoundaryUnstated
+        .note("")
+        .code;
+    let losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .collect();
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].message.contains(faces[0].id.as_str()));
+    assert!(losses[0].message.contains("plane"));
+}
+
+#[test]
+fn names_the_wire_of_a_planar_face_that_bounds_nothing() {
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 0
+Curves 1
+1 0 0 0 1 0 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+1 0 0 0 0 0 1 1 0 0 0 1 0
+Triangulations 0
+TShapes 6
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 1 0 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +6 0 -5 0 *
+Wi 1001000 i4 0 *
+Fa 0 0.001 1 0 1001000 +3 0 *
+Sh 1001000 +2 0 *
++1 0 *";
+    let result = decode_shape(brep).expect("planar face with an internal wire");
+    let faces = &result.ir().geometry.faces;
+    assert_eq!(faces.len(), 1);
+    assert!(matches!(
+        &faces[0].loops,
+        cadmpeg_ir::topology::FaceLoops::PartialUnspecified { loops } if loops.is_empty()
+    ));
+    let code = crate::loss::FreecadLossCode::TopologyFaceBoundaryUnstated
+        .note("")
+        .code;
+    let messages: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .map(|loss| loss.message.as_str())
+        .collect();
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(
+        messages[0].contains(
+            "states no boundary wire (wire shape 4 holds no boundary edge use) on a plane"
+        ),
+        "{}",
+        messages[0]
+    );
+    assert!(messages[0].contains(faces[0].id.as_str()));
+}
+
+#[test]
+fn accepts_equivalent_repeated_exact_curve_records() {
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 0
+Curves 2
+1 0 0 0 1 0 0
+1 0 0 0 1 0 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 0
+Triangulations 0
+TShapes 3
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 1 0 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 1 2 0 0 1 0 1001000 +3 0 -2 0 *
++1 0 *";
+    let result = decode_shape(brep).expect("equivalent repeated exact curve");
+    assert_eq!(result.ir().geometry.edges.len(), 1);
+    assert_eq!(result.ir().geometry.curves.len(), 2);
+    assert!(result.ir().geometry.edges[0]
+        .curve()
+        .is_some_and(|curve| curve.as_str().ends_with(":1")));
+}
+
+#[test]
+fn repeated_shape_roots_have_distinct_occurrence_identity() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape">
+<Part ElementMap="1.0" file="Shape.brp"/>
+<ElementMap new="1" count="1"><Element key="compat" value="compat"/></ElementMap>
+<ElementMap2 count="4">
+1 PostfixCount 0 MapCount 1
+ElementMap 1 1 2
+Edge ChildCount 0 NameCount 3
+0
+;EdgeStable.0.a 0
+;DeletedEdgeStable.0.a 0
+Vertex ChildCount 0 NameCount 3
+0
+;VertexStable1.0.a 0
+;VertexStable2.0.a 0
+EndMap
+</ElementMap2>
+</Property></Properties></Object></ObjectData>
+</Document>"#;
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 0
+Curves 1
+1 0 0 0 1 0 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 0
+Triangulations 0
+TShapes 3
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 1 0 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +3 0 -2 0 *
++1 0 +1 0 *";
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)])
+        .expect("repeated roots");
+
+    assert_eq!(result.ir().geometry.bodies.len(), 2);
+    assert_eq!(result.ir().geometry.edges.len(), 2);
+    assert_eq!(result.ir().geometry.vertices.len(), 4);
+    assert_ne!(
+        result.ir().geometry.bodies[0].id,
+        result.ir().geometry.bodies[1].id
+    );
+    let maps = result
+        .ir()
+        .native
+        .namespace_any("fcstd")
+        .expect("namespace")
+        .arena_as::<crate::native::element_map::ElementMapRecord>("element_maps")
+        .expect("element maps");
+    let groups = &maps[0].maps[0].groups;
+    assert_eq!(groups[0].names[1][0].topology_ids.len(), 2);
+    assert_eq!(groups[1].names[1][0].topology_ids.len(), 2);
+    assert_eq!(groups[1].names[2][0].topology_ids.len(), 2);
+    assert_valid_document(result.ir());
+}
+
+#[test]
+fn preserves_an_unbounded_edge_as_a_free_exact_curve() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Feature" name="Axis" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Axis"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Axis.brp"/></Property></Properties></Object></ObjectData>
+</Document>"#;
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 0
+Curves 1
+1 0 0 0 0 0 1
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 0
+Triangulations 0
+TShapes 1
+Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 *
++1 0 *";
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Axis.brp", brep)])
+        .expect("unbounded datum axis");
+    assert!(result.ir().geometry.bodies.is_empty());
+    assert_eq!(result.ir().geometry.curves.len(), 1);
+    assert!(result.ir().geometry.curves[0].source_object.is_some());
+    assert_valid_document(result.ir());
+}
+
+#[test]
+pub(crate) fn preserves_compound_ownership_and_composes_nested_mirrored_locations_once() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
+</Document>"#;
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 3
+1 1 0 0 10 0 1 0 0 0 0 1 0
+1 -2 0 0 0 0 2 0 5 0 0 2 0
+1 1 0 0 20 0 1 0 0 0 0 1 0
+Curve2ds 2
+1 0 0 1 0
+1 1 0 -1 0
+Curves 2
+1 0 0 0 1 0 0
+1 1 0 0 -1 0 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+1 0 0 0 0 0 1 1 0 0 0 1 0
+Triangulations 0
+TShapes 9
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 1 0 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 2 1 1 0 0 1 0 1001000 +9 0 -8 0 *
+Ed 0.001 1 1 0 1 2 0 0 1 2 2 1 0 0 1 0 1001000 +8 0 -9 0 *
+Wi 1001000 +7 0 +6 0 *
+Fa 0 0.001 1 0 1001000 +5 0 *
+Sh 1001000 +4 2 *
+So 1001000 +3 0 *
+Co 1001000 +2 1 +2 3 *
++1 0 *";
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)])
+        .expect("located topology");
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert_eq!(
+        result.ir().geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Sheet
+    );
+    assert_eq!(
+        result
+            .ir()
+            .geometry
+            .stated_body_regions(&result.ir().geometry.bodies[0].id)
+            .count(),
+        2
+    );
+    let flagged = String::from_utf8_lossy(brep).replacen("Sh 1001000", "Sh 1001100", 1);
+    let flagged = archive_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("Shape.brp", flagged.as_bytes()),
+    ]);
+    let flagged = FcstdCodec
+        .decode(&mut Cursor::new(flagged), &DecodeOptions::default())
+        .expect("flagged compound");
+    assert_eq!(
+        flagged.ir().geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Sheet
+    );
+    assert!(result.ir().geometry.bodies[0].transform.is_none());
+    assert_eq!(result.ir().geometry.edges.len(), 4);
+    assert_eq!(result.ir().geometry.vertices.len(), 4);
+    let mut positions = result
+        .ir()
+        .geometry
+        .edges
+        .iter()
+        .flat_map(cadmpeg_ir::topology::Edge::vertices)
+        .map(|vertex| {
+            let vertex = result
+                .ir()
+                .geometry
+                .vertices
+                .iter()
+                .find(|candidate| &candidate.id == vertex)
+                .expect("required invariant");
+            result
+                .ir()
+                .geometry
+                .points
+                .iter()
+                .find(|point| point.id == vertex.point)
+                .expect("required invariant")
+                .position()
+                .get()
+        })
+        .collect::<Vec<_>>();
+    positions.sort_by(|left, right| left.x.total_cmp(&right.x));
+    positions.dedup();
+    assert_eq!(positions.len(), 4);
+    assert_eq!([positions[0].x, positions[0].y], [8.0, 5.0]);
+    assert_eq!([positions[1].x, positions[1].y], [10.0, 5.0]);
+    assert_eq!([positions[2].x, positions[2].y], [18.0, 5.0]);
+    assert_eq!([positions[3].x, positions[3].y], [20.0, 5.0]);
+    let mut origins = Vec::new();
+    for face in &result.ir().geometry.faces {
+        let surface = result
+            .ir()
+            .geometry
+            .surfaces
+            .iter()
+            .find(|surface| surface.id == face.surface)
+            .expect("required invariant");
+        let Some(SolvedSurfaceGeometry::Transformed(placed)) = surface.geometry.solved() else {
+            panic!("located face must retain its exact transformed basis");
+        };
+        assert!(matches!(placed.basis(), SolvedSurfaceGeometry::Plane(_)));
+        assert_eq!(placed.transform().rows()[0][0], -2.0);
+        assert_eq!(placed.transform().rows()[1][1], 2.0);
+        let origin = cadmpeg_ir::eval::decode::surface_point(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &surface.geometry,
+            0.0,
+            0.0,
+        )
+        .expect("required invariant");
+        origins.push([origin.x, origin.y]);
+    }
+    origins.sort_by(|left, right| left[0].total_cmp(&right[0]));
+    assert_eq!(origins, [[10.0, 5.0], [20.0, 5.0]]);
+    for edge in &result.ir().geometry.edges {
+        let curve = result
+            .ir()
+            .geometry
+            .curves
+            .iter()
+            .find(|curve| Some(&curve.id) == edge.curve())
+            .expect("required invariant");
+        let range = edge.param_range().expect("located edge parameter range");
+        let start = cadmpeg_ir::eval::decode::curve_point(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &curve.geometry,
+            range[0],
+        )
+        .expect("required invariant");
+        let end = cadmpeg_ir::eval::decode::curve_point(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &curve.geometry,
+            range[1],
+        )
+        .expect("required invariant");
+        assert_eq!((start.x - end.x).abs(), 2.0);
+    }
+    let report =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+    assert!(
+        report.findings.iter().all(|finding| finding.severity
+            < cadmpeg_ir::report::Severity::Error
+            || finding.check == cadmpeg_ir::report::check::Check::Identity),
+        "{:#?}",
+        report.findings
+    );
+}
+
+fn body_kind_of_shell(shell_faces: &str) -> cadmpeg_ir::topology::BodyKind {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
+</Document>"#;
+    let brep = format!(
+        "CASCADE Topology V1, (c) Matra-Datavision
+Locations 3
+1 1 0 0 10 0 1 0 0 0 0 1 0
+1 -2 0 0 0 0 2 0 5 0 0 2 0
+1 1 0 0 20 0 1 0 0 0 0 1 0
+Curve2ds 2
+1 0 0 1 0
+1 1 0 -1 0
+Curves 2
+1 0 0 0 1 0 0
+1 1 0 0 -1 0 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+1 0 0 0 0 0 1 1 0 0 0 1 0
+Triangulations 0
+TShapes 10
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 1 0 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 2 1 1 0 0 1 0 1001000 +10 0 -9 0 *
+Ed 0.001 1 1 0 1 2 0 0 1 2 2 1 0 0 1 0 1001000 +9 0 -10 0 *
+Wi 1001000 +8 0 +7 0 *
+Fa 0 0.001 1 0 1001000 +6 0 *
+Fa 0 0.001 1 0 1001000 -6 0 *
+Sh 1001000 {shell_faces} *
+So 1001000 +3 0 *
+Co 1001000 +2 1 +2 3 *
++1 0 *"
+    );
+    let result = decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("Shape.brp", brep.as_bytes()),
+    ])
+    .expect("shell topology");
+    result.ir().geometry.bodies[0].kind
+}
+
+#[test]
+fn a_solid_with_a_non_shell_child_is_a_general_body() {
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 3
+1 1 0 0 10 0 1 0 0 0 0 1 0
+1 -2 0 0 0 0 2 0 5 0 0 2 0
+1 1 0 0 20 0 1 0 0 0 0 1 0
+Curve2ds 2
+1 0 0 1 0
+1 1 0 -1 0
+Curves 2
+1 0 0 0 1 0 0
+1 1 0 0 -1 0 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+1 0 0 0 0 0 1 1 0 0 0 1 0
+Triangulations 0
+TShapes 8
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 1 0 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 2 1 1 0 0 1 0 1001000 +8 0 -7 0 *
+Ed 0.001 1 1 0 1 2 0 0 1 2 2 1 0 0 1 0 1001000 +7 0 -8 0 *
+Wi 1001000 +6 0 +5 0 *
+Fa 0 0.001 1 0 1001000 +4 0 *
+Sh 1001000 +3 2 *
+So 1001000 +2 0 +6 0 *
++1 0 *";
+    let result = decode_shape(brep).expect("solid with an edge child");
+    assert_eq!(
+        result.ir().geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::General
+    );
+}
+
+#[test]
+fn a_face_ring_runs_in_traversal_order_whatever_the_wire_serialization() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
+</Document>"#;
+    let result = decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("Shape.brp", REVERSED_SQUARE_WIRE),
+    ])
+    .expect("square face");
+    let geometry = &result.ir().geometry;
+    assert_eq!(geometry.faces.len(), 1);
+    assert_eq!(geometry.faces[0].sense, Sense::Forward);
+    let [face_loop] = geometry.loops.as_slice() else {
+        panic!("one loop expected");
+    };
+    let LoopBoundary::Ring(ring) = &face_loop.boundary else {
+        panic!("edge loop expected");
+    };
+    let point_of = |vertex: &cadmpeg_ir::ids::VertexId| -> Point3 {
+        let vertex = geometry
+            .vertices
+            .iter()
+            .find(|item| item.id == *vertex)
+            .expect("vertex");
+        geometry
+            .points
+            .iter()
+            .find(|item| item.id == vertex.point)
+            .expect("point")
+            .position()
+            .get()
+    };
+    let oriented: Vec<(Point3, Point3)> = ring
+        .coedges()
+        .iter()
+        .map(|id| {
+            let coedge = geometry
+                .coedges
+                .iter()
+                .find(|item| item.id == *id)
+                .expect("coedge");
+            let edge = geometry
+                .edges
+                .iter()
+                .find(|item| item.id == coedge.edge)
+                .expect("edge");
+            match coedge.sense {
+                Sense::Forward => (
+                    point_of(&edge.ends.as_ref().unwrap().start),
+                    point_of(&edge.ends.as_ref().unwrap().end),
+                ),
+                Sense::Reversed => (
+                    point_of(&edge.ends.as_ref().unwrap().end),
+                    point_of(&edge.ends.as_ref().unwrap().start),
+                ),
+            }
+        })
+        .collect();
+    let starts: Vec<Point3> = oriented.iter().map(|(start, _)| *start).collect();
+    let corner = |x: f64, y: f64| Point3::new(x, y, 0.0);
+    assert_eq!(
+        starts,
+        [
+            corner(0.0, 0.0),
+            corner(1.0, 0.0),
+            corner(1.0, 1.0),
+            corner(0.0, 1.0)
+        ]
+    );
+    for (index, (_, end)) in oriented.iter().enumerate() {
+        assert_eq!(*end, oriented[(index + 1) % oriented.len()].0);
+    }
+}
+
+const REVERSED_SQUARE_WIRE: &[u8] = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 0
+Curves 4
+1 0 0 0 1 0 0
+1 1 0 0 0 1 0
+1 0 1 0 1 0 0
+1 0 0 0 0 1 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+1 0 0 0 0 0 1 1 0 0 0 1 0
+Triangulations 0
+TShapes 10
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 1 0 0 0 0 1001000 *
+Ve 0.001 1 1 0 0 0 1001000 *
+Ve 0.001 0 1 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +10 0 -9 0 *
+Ed 0.001 1 1 0 1 2 0 0 1 0 1001000 +9 0 -8 0 *
+Ed 0.001 1 1 0 1 3 0 0 1 0 1001000 +7 0 -8 0 *
+Ed 0.001 1 1 0 1 4 0 0 1 0 1001000 +10 0 -7 0 *
+Wi 1001000 +6 0 -3 0 -4 0 +5 0 *
+Fa 0 0.001 1 0 1001000 +2 0 *
++1 0 *";
+
+#[test]
+fn a_shell_whose_edges_are_each_used_as_often_forward_as_reversed_is_closed() {
+    use cadmpeg_ir::topology::BodyKind;
+    assert_eq!(body_kind_of_shell("+5 2 +4 2"), BodyKind::Solid);
+    assert_eq!(body_kind_of_shell("+5 2 +4 2 +5 2 +4 2"), BodyKind::Solid);
+    assert_eq!(body_kind_of_shell("+5 2 +4 2 +5 2"), BodyKind::Sheet);
+    assert_eq!(body_kind_of_shell("+5 2"), BodyKind::Sheet);
+    assert_eq!(body_kind_of_shell("+5 2 +5 2"), BodyKind::Sheet);
+    assert_eq!(body_kind_of_shell("+5 2 +5 2 +5 2 +4 2"), BodyKind::Sheet);
+    assert_eq!(body_kind_of_shell("+5 2 +5 2 +5 2 +5 2"), BodyKind::Sheet);
+}

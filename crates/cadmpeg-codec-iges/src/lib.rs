@@ -13,6 +13,8 @@
 mod binary;
 mod card;
 mod compressed;
+mod copious_form;
+mod depth;
 mod dialect;
 mod directory;
 mod entities;
@@ -41,7 +43,8 @@ use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
     EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
@@ -66,7 +69,6 @@ macro_rules! writer_vocabulary {
     ($(#[$all_meta:meta])* $count:literal; $($variant:ident),+ $(,)?) => {
         $(#[$all_meta])*
         const ALL: [Self; $count] = [$(Self::$variant),+];
-        /// The generic encoder view projected from [`Self::ALL`].
         const TARGETS: &'static [TargetDescriptor] = &[
             $(Self::$variant.descriptor()),+
         ];
@@ -209,8 +211,6 @@ impl CodecBackend for IgesCodec {
 impl EncoderBackend for IgesCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "IGES";
-    /// Writes B-rep and product data only; design arenas are refused, not
-    /// read.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;

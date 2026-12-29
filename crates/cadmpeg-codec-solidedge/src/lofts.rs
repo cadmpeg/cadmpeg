@@ -7,24 +7,27 @@
 //! than two stated sections stays unresolved and adds
 //! `feature.extent-unread`.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionForm};
+use cadmpeg_ir::design::selection::{OrderedSelection, Picks};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::extents::{double_slot, is, output, profile_selection, slot};
-use crate::features::{feature_id, part_functions, Listed};
+use crate::extents::{output, slot, FeatureSlots};
+use crate::feature_list::{feature_id, project_part_functions, Listed};
 use crate::layout::loft_slots;
 use crate::loss::SolidEdgeLossCode;
+use crate::proxy::{edge_selection, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::loft_guides::loft_guides;
-use crate::sketches::{loft_section_words, stated_sketch, LOFT_FUNCTION, LOFT_SECTION_STRIDE};
+use crate::sketches::{
+    loft_section_words, profiles_selection, LOFT_CUTOUT_FUNCTION, LOFT_FUNCTION,
+    LOFT_SECTION_STRIDE,
+};
+use crate::slots::is;
+use crate::slots::ScalarSlot::Double;
 
-/// The fewest sections a loft has.
 const MIN_SECTIONS: usize = 2;
 /// Bytes from the end of the function name to the two extent slots of a loft
 /// with no section; each section adds [`LOFT_SECTION_STRIDE`] (§5.3).
@@ -34,7 +37,6 @@ const SECOND_EXTENT_AFTER_NAME_BASE: usize = loft_slots::SECOND_EXTENT;
 const EXTENT_OPEN: f64 = 44.0;
 const EXTENT_CLOSED: f64 = 47.0;
 
-/// Whether an extent slot of a loft with `sections` sections names an object.
 fn names_extent(object: &Object<'_>, end: usize, sections: usize) -> bool {
     let Some(span) = sections.checked_mul(LOFT_SECTION_STRIDE) else {
         return false;
@@ -45,29 +47,23 @@ fn names_extent(object: &Object<'_>, end: usize, sections: usize) -> bool {
         .any(|after| slot(object, end, after).is_ok_and(|id| id != 0))
 }
 
-/// Whether the two extent slots of a loft with `sections` sections state a
-/// closed loft; `None` where a slot is empty or the slots disagree.
-fn closed(
+pub(crate) fn closed(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
     sections: usize,
+    bases: [usize; 2],
 ) -> Option<bool> {
     let span = sections.checked_mul(LOFT_SECTION_STRIDE)?;
+    let slots = FeatureSlots::new(cluster, types, object, end);
     let value = |base: usize| {
-        double_slot(
-            cluster,
-            types,
-            object,
-            end,
-            base.checked_add(span)?,
-            "loft extent",
-        )
-        .ok()
+        slots
+            .scalar(base.checked_add(span)?, "loft extent", Double)
+            .ok()
     };
-    let first = value(FIRST_EXTENT_AFTER_NAME_BASE)?;
-    let second = value(SECOND_EXTENT_AFTER_NAME_BASE)?;
+    let first = value(bases[0])?;
+    let second = value(bases[1])?;
     if is(first, EXTENT_CLOSED) && is(second, EXTENT_CLOSED) {
         Some(true)
     } else if is(first, EXTENT_OPEN) && is(second, EXTENT_OPEN) {
@@ -77,27 +73,44 @@ fn closed(
     }
 }
 
-fn loft(
+pub(crate) struct Operands {
+    pub(crate) sections: Vec<Section>,
+    guides: Vec<Guide>,
+    pub(crate) incomplete: bool,
+}
+
+pub(crate) fn operands(
     cluster: &Cluster<'_>,
     types: &TypeTable,
-    ir: &CadIr,
-    owner: &FeatureId,
     object: &Object<'_>,
     end: usize,
+    cut: bool,
+    select: impl Fn(u32, &str) -> Result<OrderedSelection, String>,
     losses: &mut Vec<LossNote>,
-) -> Result<FeatureOperation, String> {
+) -> Result<Operands, String> {
     let mut sections = Vec::new();
+    let mut incomplete = false;
+    let mut proxy_sections = 0_usize;
     for word in loft_section_words(cluster, types, object, end) {
         let profile = word.map_err(|()| "the feature block holds no section slot".to_owned())?;
-        let sketch = stated_sketch(ir, owner, profile, "section")?;
-        sections.push(Section {
-            form: SectionForm::Profile(profile_selection(&sketch)?),
-            flip: None,
-            seam: None,
-            condition: None,
-            trim_support: None,
-            spine_point: None,
-        });
+        let selection = if let Some(proxy) = cluster.object_of_class(types, profile, PROXY_CLASS) {
+            let (selection, stated) = edge_selection(&proxy);
+            if matches!(selection.picks, Picks::Unread) {
+                return Err("the section proxy stores no readable edge".to_owned());
+            }
+            if !stated {
+                incomplete = true;
+                losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
+                    "loft feature object {:#x}: a record of section proxy {profile:#x} does not read",
+                    object.id
+                )));
+            }
+            proxy_sections += 1;
+            selection
+        } else {
+            select(profile, "section")?
+        };
+        sections.push(Section::new(SectionForm::Profile(selection)));
     }
     if sections.len() < MIN_SECTIONS {
         return Err(format!(
@@ -105,16 +118,35 @@ fn loft(
             sections.len()
         ));
     }
+    if proxy_sections > 0 {
+        losses.push(SolidEdgeLossCode::FeatureLoftProxySectionAssumed.note(format!(
+            "loft feature object {:#x}: {proxy_sections} section(s) read from stored topology-proxy edge records without a link to their creating feature; an edit of that feature does not update the section",
+            object.id
+        )));
+    }
+    if cut {
+        losses.push(SolidEdgeLossCode::FeatureLoftCutoutAssumed.note(format!(
+            "loft feature object {:#x}: the lofted cutout uses the section, extent and guide layout of a lofted protrusion with a cut boolean; unstated cutout options could differ",
+            object.id
+        )));
+    }
     let mut guides = Vec::new();
     let stored = loft_guides(cluster, types, object, end, sections.len());
     for word in stored.words {
-        let profile = word.map_err(|()| "the guide list does not read".to_owned())?;
-        let sketch = stated_sketch(ir, owner, profile, "guide")?;
-        guides.push(Guide {
-            path: profile_selection(&sketch)?,
-            tangency: None,
-            influence: None,
-        });
+        let path = word
+            .map_err(|()| "the guide list does not read to its end".to_owned())
+            .and_then(|profile| select(profile, "guide"));
+        match path {
+            Ok(path) => guides.push(Guide::new(path)),
+            Err(reason) => {
+                incomplete = true;
+                losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                    "loft feature object {:#x}: {reason}; the loft states its sections and its \
+                     other guides",
+                    object.id
+                )));
+            }
+        }
     }
     if stored.assumed {
         losses.push(SolidEdgeLossCode::FeatureLoftGuidesAssumed.note(format!(
@@ -122,35 +154,31 @@ fn loft(
             object.id
         )));
     }
-    let closed = closed(cluster, types, object, end, sections.len()).map(Dimension::Literal);
-    Ok(FeatureOperation::Loft(Box::new(Loft {
-        start: None,
+    Ok(Operands {
         sections,
-        end: None,
-        cross: Vec::new(),
-        spine: None,
         guides,
-        correspondence: None,
-        shape: LoftShape {
-            style: None,
-            max_degree: None,
-            rebuild: None,
-            ruled: None,
-            closed,
-            relimit: None,
-            merge_tangent_faces: None,
-            smoothing: None,
-            section_law: None,
-        },
-        output: output(false),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    })))
+        incomplete,
+    })
 }
 
-/// State the loft of each lofted protrusion whose sections are stated
-/// sketches. A feature that does not read keeps its unresolved operation and
-/// adds `feature.extent-unread`.
+pub(crate) fn operation(
+    operands: Operands,
+    closed: Option<bool>,
+    output: cadmpeg_ir::design::options::SolidOutput,
+) -> FeatureOperation {
+    FeatureOperation::Loft(Box::new(Loft {
+        sections: operands.sections,
+        guides: operands.guides,
+        ..Loft::new(
+            LoftShape {
+                closed: closed.map(Dimension::Literal),
+                ..LoftShape::new()
+            },
+            output,
+        )
+    }))
+}
+
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -158,34 +186,47 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    for (object_id, function, object, end) in
-        part_functions(cluster, types, listed, |function| function == LOFT_FUNCTION)
-    {
-        let id = feature_id(object_id);
-        match loft(cluster, types, ir, &id, &object, end, losses) {
-            Ok(operation) => {
-                let extent_unread = matches!(&operation, FeatureOperation::Loft(loft)
-                    if loft.shape.closed.is_none()
-                        && names_extent(&object, end, loft.sections.len()));
-                if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
-                    if extent_unread {
-                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-                    }
-                    feature.definition.operation = operation;
-                }
-                if extent_unread {
-                    losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                        "the extent objects of loft feature object {object_id:#x} state neither an open \
-                         nor a closed loft"
-                    )));
-                }
+    project_part_functions(
+        cluster,
+        types,
+        listed,
+        |function| matches!(function, LOFT_FUNCTION | LOFT_CUTOUT_FUNCTION),
+        ir,
+        losses,
+        |_, function, object, end, ir, losses| {
+            let object_id = object.id;
+            let cut = function == LOFT_CUTOUT_FUNCTION;
+            let owner = &feature_id(object_id);
+            let select = |profile, what: &str| {
+                profiles_selection(ir, cluster, types, owner, &[profile], false, what)
+            };
+            let operands = operands(cluster, types, object, end, cut, select, losses)
+                .map_err(|reason| (
+                    SolidEdgeLossCode::FeatureExtentUnread,
+                    format!("the loft of feature object {object_id:#x} ({function}) does not read: {reason}; the feature stays unresolved"),
+                ))?;
+            let incomplete = operands.incomplete;
+            let closed = closed(
+                cluster,
+                types,
+                object,
+                end,
+                operands.sections.len(),
+                [FIRST_EXTENT_AFTER_NAME_BASE, SECOND_EXTENT_AFTER_NAME_BASE],
+            );
+            let operation = operation(operands, closed, output(cut));
+            let extent_unread = matches!(&operation, FeatureOperation::Loft(loft)
+                if loft.shape.closed.is_none()
+                    && names_extent(object, end, loft.sections.len()));
+            if extent_unread {
+                losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                    "the extent objects of loft feature object {object_id:#x} state neither an open \
+                     nor a closed loft"
+                )));
             }
-            Err(reason) => losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                "the loft of feature object {object_id:#x} ({function}) does not read: {reason}; the \
-                 feature stays unresolved"
-            ))),
-        }
-    }
+            Ok((operation, incomplete || extent_unread))
+        },
+    );
 }
 
 #[cfg(test)]

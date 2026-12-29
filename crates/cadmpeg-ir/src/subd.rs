@@ -4,18 +4,27 @@
 use crate::ids::SubdId;
 use crate::math::{Point3, Vector3};
 use crate::provenance::SourceObjectAssociation;
+use crate::scalar::FinitePoint3;
+use crate::scalar::UnitVector3;
 use crate::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
-use crate::units::FinitePoint3;
-use crate::units::UnitVector3;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// A subdivision surface represented by its control cage.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SubdSurface {
     /// Arena identity.
     pub id: SubdId,
@@ -31,6 +40,8 @@ pub struct SubdSurface {
     )]
     pub source_object: Option<SourceObjectAssociation>,
 }
+
+entity_schema!(SubdSurface, SubdSurface);
 
 /// Admission error in a subdivision control cage.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +76,7 @@ fn require_finite_point(field: &str, point: Point3) -> Result<FinitePoint3, Subd
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SubdCageWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SubdCage {
     vertices: Vec<SubdVertex>,
     edges: Vec<SubdEdge>,
@@ -377,6 +389,9 @@ fn normalize_user_knots(edges: &mut [SubdEdge]) {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SubdPlaneFrameWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct SubdPlaneFrame {
     /// A point on the plane in document length units.
     origin: FinitePoint3,
@@ -462,6 +477,7 @@ impl SubdPlaneFrame {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SubdSymmetryKind {
     /// One-to-one correspondence across the symmetry plane.
     Correspondence {},
@@ -470,9 +486,18 @@ pub enum SubdSymmetryKind {
 }
 
 /// Radial controls and the native radial maps that the source stores.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SubdRadialSymmetry {
     /// Number of radial segments.
     pub segments: std::num::NonZeroU32,
@@ -498,6 +523,7 @@ pub struct SubdRadialSymmetry {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SubdRadialMapSelector {
     /// Native `ef` map.
     Ef,
@@ -514,9 +540,18 @@ pub enum SubdRadialMapSelector {
 }
 
 /// One selector-preserving native radial-symmetry map.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SubdRadialSymmetryMap {
     /// Native map selector. Its element namespace is format-native.
     pub selector: SubdRadialMapSelector,
@@ -525,9 +560,10 @@ pub struct SubdRadialSymmetryMap {
 }
 
 /// Typed editor symmetry state for one subdivision cage.
-#[derive(Debug, Clone, PartialEq, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(try_from = "SubdSymmetryWire", into = "SubdSymmetryWire")]
+#[serde(try_from = "SubdSymmetryWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SubdSymmetry {
     /// Symmetry mode and its radial controls, when present.
     kind: SubdSymmetryKind,
@@ -541,7 +577,7 @@ pub struct SubdSymmetry {
     vertex_pairs: Vec<[u32; 2]>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "SubdSymmetry"))]
 #[serde(deny_unknown_fields)]
@@ -637,6 +673,7 @@ impl TryFrom<SubdSymmetryWire> for SubdSymmetry {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SubdScheme {
     /// Catmull-Clark subdivision.
     CatmullClark,
@@ -649,6 +686,7 @@ pub enum SubdScheme {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SubdVertexWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SubdVertex {
     /// Vertex position.
     point: FinitePoint3,
@@ -734,6 +772,7 @@ impl SubdVertex {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SubdGripDirection {
     /// Positive grid-y direction.
     North,
@@ -749,6 +788,7 @@ pub enum SubdGripDirection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SubdVertexGripLayoutWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SubdVertexGripLayout {
     /// Direction of the native root edge; wedge zero is the north slot.
     direction: SubdGripDirection,
@@ -810,6 +850,7 @@ impl SubdVertexGripLayout {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SubdGripWedge {
     /// Boundary padding with no topology or grip data.
     Phantom {},
@@ -841,6 +882,7 @@ pub enum SubdGripWedge {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SubdSecondaryGripWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SubdSecondaryGrip {
     /// Index in the source cage's `0g` grip array.
     source_index: u32,
@@ -905,6 +947,7 @@ impl SubdSecondaryGrip {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SubdVertexTag {
     /// Smooth vertex.
     Smooth,
@@ -920,6 +963,7 @@ pub enum SubdVertexTag {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SubdEdgeWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SubdEdge {
     /// Indices of the two distinct endpoint vertices.
     vertices: [u32; 2],
@@ -1136,6 +1180,9 @@ impl SubdEdge {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum SubdUserKnot {
     /// Use the edge's base knot interval.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1151,6 +1198,7 @@ pub enum SubdUserKnot {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SubdEdgeTag {
     /// Smooth edge.
     Smooth,
@@ -1165,6 +1213,7 @@ pub enum SubdEdgeTag {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SubdFaceWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SubdFace {
     sides: Vec<SubdFaceSide>,
 }
@@ -1207,7 +1256,10 @@ impl SubdFace {
         Self::new(
             edges
                 .into_iter()
-                .map(|edge| SubdFaceSide { edges: vec![edge] })
+                .map(|edge| SubdFaceSide {
+                    edges: vec![edge],
+                    ..SubdFaceSide::new()
+                })
                 .collect(),
         )
     }
@@ -1226,9 +1278,19 @@ impl SubdFace {
 
 /// One side of a subdivision face: its directed edge uses in boundary order.
 /// Each joint between two uses of one side is a T-junction.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SubdFaceSide {
     /// Directed edge uses in boundary order.
     pub edges: Vec<SubdEdgeUse>,
@@ -1240,6 +1302,9 @@ pub struct SubdFaceSide {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct SubdEdgeUse {
     /// Index into the parent surface's edge array.
     pub edge: u32,
@@ -1250,7 +1315,6 @@ pub struct SubdEdgeUse {
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_source_object,
     SourceObjectAssociation,
@@ -1263,10 +1327,6 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(deserialize_knot_interval, f64, "knot_interval");
 cadmpeg_core::named_optional_field!(deserialize_user_knot, SubdUserKnot, "user_knot");
-
-mod identity_rewrite;
-
-mod serialization;
 
 cadmpeg_core::named_optional_field!(deserialize_sector_face, u32, "sector_face");
 cadmpeg_core::named_optional_field!(deserialize_edge, u32, "edge");

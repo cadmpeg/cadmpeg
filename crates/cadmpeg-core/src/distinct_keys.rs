@@ -47,6 +47,45 @@ where
     deserializer.deserialize_map(JsonObject)
 }
 
+#[derive(Default)]
+struct OrderedCheck {
+    unsorted: bool,
+    restated: bool,
+}
+
+impl OrderedCheck {
+    fn admit<E: Error>(
+        &mut self,
+        equal: Option<bool>,
+        out_of_order: bool,
+        err: impl FnOnce(Option<bool>) -> E,
+    ) -> Result<bool, E> {
+        if let Some(same) = equal {
+            let active = read_session::active();
+            if !active || !same {
+                return Err(err(Some(!active || same)));
+            }
+            self.restated = true;
+            return Ok(false);
+        }
+        if out_of_order {
+            if !read_session::active() {
+                return Err(err(None));
+            }
+            self.unsorted = true;
+        }
+        Ok(true)
+    }
+
+    fn finish(self, unsorted: &'static str, restated: &'static str) {
+        for (flag, note) in [(self.unsorted, unsorted), (self.restated, restated)] {
+            if flag {
+                read_session::repair(Repair::Spelling, &|| note.into());
+            }
+        }
+    }
+}
+
 struct JsonObject;
 
 impl<'de> Visitor<'de> for JsonObject {
@@ -151,9 +190,6 @@ where
     fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
         let mut map = BTreeMap::new();
         while let Some(key) = access.next_key::<K>()? {
-            // The lookup precedes the insert so the refusal can name the key
-            // the document restated. Rendering every key instead would cost
-            // one allocation per entry on the reading path.
             if map.contains_key(&key) {
                 return Err(A::Error::custom(format!("duplicate key {key}")));
             }
@@ -169,8 +205,8 @@ where
 /// A map with a key that is not a JSON string, as `[key, value]` pairs.
 pub mod pairs {
     use super::{
-        fmt, read_session, BTreeMap, Debug, Deserialize, Deserializer, Error, PhantomData, Repair,
-        SeqAccess, Serialize, SerializeSeq, Serializer, Visitor,
+        fmt, BTreeMap, Debug, Deserialize, Deserializer, Error, PhantomData, SeqAccess, Serialize,
+        SerializeSeq, Serializer, Visitor,
     };
 
     /// Writes the entries in key order.
@@ -218,43 +254,27 @@ pub mod pairs {
 
             fn visit_seq<A: SeqAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
                 let mut out = BTreeMap::new();
-                let mut unsorted = false;
-                let mut restated = false;
+                let mut check = super::OrderedCheck::default();
                 while let Some((key, value)) = access.next_element::<(K, V)>()? {
-                    if let Some(held) = out.get(&key) {
-                        if !read_session::active() {
-                            return Err(A::Error::custom(format_args!(
-                                "key {key:?} is stated twice"
-                            )));
-                        }
-                        if *held != value {
-                            return Err(A::Error::custom(format_args!(
-                                "key {key:?} is stated twice with different values"
-                            )));
-                        }
-                        restated = true;
-                        continue;
+                    let equal = out.get(&key).map(|held| held == &value);
+                    let ooo = equal.is_none()
+                        && out.last_key_value().is_some_and(|(last, _)| key < *last);
+                    let err = |fault| {
+                        let what = match fault {
+                            Some(true) => "is stated twice",
+                            Some(false) => "is stated twice with different values",
+                            None => "is out of key order",
+                        };
+                        A::Error::custom(format_args!("key {key:?} {what}"))
+                    };
+                    if check.admit(equal, ooo, err)? {
+                        out.insert(key, value);
                     }
-                    if out.last_key_value().is_some_and(|(last, _)| key < *last) {
-                        if !read_session::active() {
-                            return Err(A::Error::custom(format_args!(
-                                "key {key:?} is out of key order"
-                            )));
-                        }
-                        unsorted = true;
-                    }
-                    out.insert(key, value);
                 }
-                if unsorted {
-                    read_session::repair(Repair::Spelling, &|| {
-                        "a pair map states its keys out of order".into()
-                    });
-                }
-                if restated {
-                    read_session::repair(Repair::Spelling, &|| {
-                        "a pair map states a key twice with one value".into()
-                    });
-                }
+                check.finish(
+                    "a pair map states its keys out of order",
+                    "a pair map states a key twice with one value",
+                );
                 Ok(out)
             }
         }
@@ -266,8 +286,8 @@ pub mod pairs {
 /// A set, as an array sorted by value.
 pub mod set {
     use super::{
-        fmt, read_session, BTreeSet, Deserialize, Deserializer, Error, PhantomData, Repair,
-        SeqAccess, Serialize, Serializer, Visitor,
+        fmt, BTreeSet, Deserialize, Deserializer, Error, PhantomData, SeqAccess, Serialize,
+        Serializer, Visitor,
     };
 
     /// Writes the members in order.
@@ -305,34 +325,22 @@ pub mod set {
 
             fn visit_seq<A: SeqAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
                 let mut out = BTreeSet::new();
-                let mut unsorted = false;
-                let mut restated = false;
+                let mut check = super::OrderedCheck::default();
                 while let Some(value) = access.next_element::<T>()? {
-                    if out.contains(&value) {
-                        if !read_session::active() {
-                            return Err(A::Error::custom("a set states a member twice"));
-                        }
-                        restated = true;
-                        continue;
+                    let equal = out.contains(&value).then_some(true);
+                    let ooo = equal.is_none() && out.last().is_some_and(|last| value < *last);
+                    let err = |fault| match fault {
+                        None => A::Error::custom("a set states a member out of order"),
+                        Some(_) => A::Error::custom("a set states a member twice"),
+                    };
+                    if check.admit(equal, ooo, err)? {
+                        out.insert(value);
                     }
-                    if out.last().is_some_and(|last| value < *last) {
-                        if !read_session::active() {
-                            return Err(A::Error::custom("a set states a member out of order"));
-                        }
-                        unsorted = true;
-                    }
-                    out.insert(value);
                 }
-                if unsorted {
-                    read_session::repair(Repair::Spelling, &|| {
-                        "a set states its members out of order".into()
-                    });
-                }
-                if restated {
-                    read_session::repair(Repair::Spelling, &|| {
-                        "a set states a member twice".into()
-                    });
-                }
+                check.finish(
+                    "a set states its members out of order",
+                    "a set states a member twice",
+                );
                 Ok(out)
             }
         }

@@ -7,10 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::hash::Hash;
 
-/// Collections up to this length compare members pairwise instead of hashing them.
 const PAIRWISE_DISTINCT_MAX: usize = 16;
 
-/// Whether the included values are pairwise distinct.
 pub(crate) fn distinct<T: Eq + Hash>(values: &[T], include: impl Fn(&T) -> bool) -> bool {
     if values.len() <= PAIRWISE_DISTINCT_MAX {
         let mut included = [None; PAIRWISE_DISTINCT_MAX];
@@ -29,7 +27,6 @@ pub(crate) fn distinct<T: Eq + Hash>(values: &[T], include: impl Fn(&T) -> bool)
         .all(|value| seen.insert(value))
 }
 
-/// Append `value` unless an equal member is present, and return whether it was appended.
 pub(crate) fn insert<T: PartialEq>(values: &mut Vec<T>, value: T) -> bool {
     if values.contains(&value) {
         return false;
@@ -140,7 +137,6 @@ impl<T> Default for DistinctMembers<T> {
 
 impl<T: Eq + std::hash::Hash> TryFrom<Vec<T>> for DistinctMembers<T> {
     type Error = DistinctMembersError;
-    /// Admit members that are pairwise distinct, in source order.
     fn try_from(value: Vec<T>) -> Result<Self, Self::Error> {
         if !distinct(&value, |_| true) {
             return Err(DistinctMembersError::Invalid("members must be distinct"));
@@ -178,15 +174,43 @@ impl<T> DistinctMembers<T> {
     }
 }
 
-impl<T: PartialEq> Extend<T> for DistinctMembers<T> {
+impl<T: Eq + Hash> Extend<T> for DistinctMembers<T> {
     fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
-        for member in iter {
+        let mut iter = iter.into_iter();
+        while self.0.len() < PAIRWISE_DISTINCT_MAX {
+            let Some(member) = iter.next() else {
+                return;
+            };
             insert(&mut self.0, member);
         }
+        let Some(next) = iter.next() else {
+            return;
+        };
+        let (lower, _) = iter.size_hint();
+        let capacity = self.0.len().checked_add(lower).unwrap_or(self.0.len());
+        let mut seen: std::collections::HashMap<T, usize, crate::identity_hash::FastBuildHasher> =
+            std::collections::HashMap::with_capacity_and_hasher(
+                capacity,
+                crate::identity_hash::FastBuildHasher::default(),
+            );
+        for member in self.0.drain(..) {
+            let order = seen.len();
+            seen.entry(member).or_insert(order);
+        }
+        for member in std::iter::once(next).chain(iter) {
+            let order = seen.len();
+            seen.entry(member).or_insert(order);
+        }
+        let mut ordered = Vec::with_capacity(seen.len());
+        ordered.resize_with(seen.len(), || None);
+        for (member, order) in seen {
+            ordered[order] = Some(member);
+        }
+        self.0.extend(ordered.into_iter().flatten());
     }
 }
 
-impl<T: PartialEq> FromIterator<T> for DistinctMembers<T> {
+impl<T: Eq + Hash> FromIterator<T> for DistinctMembers<T> {
     fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
         let mut members = Self::default();
         members.extend(iter);

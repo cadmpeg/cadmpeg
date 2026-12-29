@@ -7,6 +7,7 @@ use std::collections::{HashMap, VecDeque};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::analytic::EllipseCurve;
 use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -18,58 +19,65 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 
 use super::conics::{plane_conic, E5Arc};
-use super::graph::{parse_pcurve_payload, E5Pcurve};
-use super::records::{
-    e5_planes, e5_records, expand_nurbs_axis, read_nurbs_axis, turn_axis, E5Procedure, E5Surface,
-};
-use crate::families::freeform::rolling_ball_patch::fit_edge_with_error;
-use crate::nurbs::LaneRefusals;
+use super::expand_knots;
+use super::graph::{parse_pcurve_payload, E5Pcurve, E5PcurveKind};
+use super::records::{e5_planes, e5_records, read_nurbs_axis, turn_axis, E5Procedure, E5Surface};
+use crate::families::freeform::rolling_ball_patch::fit_profile;
+use crate::nurbs::{exact_isocurve, LaneRefusals};
 use crate::wire::bytes::{f64_le, f64_point, f64_vector, read_f64_array};
 
 const FACE_CLASS: u8 = 0x00;
+const ELLIPSE_CURVE_CLASS: u8 = 0x66;
 const PARALLEL_CURVE_CLASS: u8 = 0x6e;
 const EXTRUSION_CLASS: u8 = 0xd2;
 const REVOLUTION_CLASS: u8 = 0xd3;
 const OFFSET_SURFACE_CLASS: u8 = 0xd7;
-/// Largest dot-product error between a class-`0x6e` normal and its extrusion
-/// direction.
 const NORMAL_ALIGNMENT_TOLERANCE: f64 = 1.0e-9;
-/// Distance target for fitting a profile curve on a non-planar surface.
 const PROFILE_FIT_TARGET_MM: f64 = 5.0e-5;
-/// Largest accepted sample distance for a fitted non-planar profile curve.
-const PROFILE_FIT_LIMIT_MM: f64 = 0.1;
-/// Interior check points used to verify a fitted non-planar profile curve.
-const PROFILE_FIT_CHECKS: usize = 32;
 
-/// A profile curve in model space, with the factor from the native parameter
-/// to the parameter of the curve.
 struct Profile {
     geometry: CurveGeometry,
     scale: FiniteReal,
 }
 
-/// The records of one stream that a profile chain can name.
 struct Profiles<'a> {
     records: HashMap<u32, (u8, &'a [u8])>,
     planes: HashMap<u32, E5Surface>,
     surfaces: HashMap<u32, E5Surface>,
+    allow_ellipse_profile: bool,
     waiting_on: Cell<Option<u32>>,
     limit: RefCell<Option<CodecError>>,
 }
 
-/// Append the extrusion and revolution carriers of `data` to `surfaces`.
-///
-/// A carrier whose profile is not a read curve is left out. A stream without a
-/// face record has no carrier to transfer.
+pub(in crate::families) fn e5_swept_surfaces(
+    ctx: &DecodeContext<'_>,
+    data: &[u8],
+    refusal: &mut LaneRefusals,
+) -> Result<Vec<E5Surface>, CodecError> {
+    let mut surfaces = Vec::new();
+    append_e5_swept_surfaces_inner(ctx, data, &mut surfaces, refusal, true)?;
+    Ok(surfaces)
+}
+
 pub(super) fn append_e5_swept_surfaces(
     ctx: &DecodeContext<'_>,
     data: &[u8],
     surfaces: &mut Vec<E5Surface>,
     refusal: &mut LaneRefusals,
+) -> Result<(), CodecError> {
+    append_e5_swept_surfaces_inner(ctx, data, surfaces, refusal, false)
+}
+
+fn append_e5_swept_surfaces_inner(
+    ctx: &DecodeContext<'_>,
+    data: &[u8],
+    surfaces: &mut Vec<E5Surface>,
+    refusal: &mut LaneRefusals,
+    allow_ellipse_profile: bool,
 ) -> Result<(), CodecError> {
     let swept = |class: u8| matches!(class, EXTRUSION_CLASS | REVOLUTION_CLASS);
     let (mut has_swept, mut has_face) = (false, false);
@@ -95,6 +103,7 @@ pub(super) fn append_e5_swept_surfaces(
             .iter()
             .map(|surface| (surface.record_id, surface.clone()))
             .collect(),
+        allow_ellipse_profile,
         waiting_on: Cell::new(None),
         limit: RefCell::new(None),
     };
@@ -271,7 +280,6 @@ struct Swept {
     offset_base: Option<(Option<SurfaceId>, Box<E5Surface>)>,
 }
 
-/// The only reference of a payload and the bytes after it.
 fn single_reference(payload: &[u8]) -> Option<(u32, &[u8])> {
     let (references, end) = crate::wire::tokens::counted_refs(payload)?;
     let [reference] = references.as_slice() else {
@@ -280,8 +288,6 @@ fn single_reference(payload: &[u8]) -> Option<(u32, &[u8])> {
     Some((*reference, payload.get(end..)?))
 }
 
-/// The native chart is the profile parameter and the length along the
-/// direction.
 fn extrusion(
     ctx: &DecodeContext<'_>,
     id: u32,
@@ -382,8 +388,6 @@ fn extrusion(
     }))
 }
 
-/// The native chart is the profile parameter and the scaled angle. The profile
-/// lies at angle zero.
 fn revolution(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -439,8 +443,6 @@ impl Profiles<'_> {
         Some((base_ref, offset))
     }
 
-    /// The profile that record `id` states: a space curve, or the reference
-    /// facet of a curve support.
     fn resolve_base(
         &self,
         ctx: &DecodeContext<'_>,
@@ -460,14 +462,21 @@ impl Profiles<'_> {
             scale: FiniteReal::ONE,
         };
         match class {
+            ELLIPSE_CURVE_CLASS if self.allow_ellipse_profile => {
+                ellipse_curve(payload).map(|geometry| Profile {
+                    geometry: CurveGeometry::Solved(geometry),
+                    scale: FiniteReal::ONE,
+                })
+            }
             0x78 => jet_curve(payload, refusal).map(native),
             0x82 => nurbs_curve(payload, refusal).map(native),
-            0x96 => allow_surface_profile
-                .then(|| self.surface_profile(ctx, &parse_pcurve_payload(class, payload)?))?,
+            0x96 => allow_surface_profile.then(|| {
+                self.surface_profile(ctx, &parse_pcurve_payload(class, payload)?, refusal)
+            })?,
             0x97 | 0x98 | 0xa0 | 0xaa => {
                 let pcurve = parse_pcurve_payload(class, payload)?;
                 self.plane_profile(&pcurve, refusal).or_else(|| {
-                    allow_surface_profile.then(|| self.surface_profile(ctx, &pcurve))?
+                    allow_surface_profile.then(|| self.surface_profile(ctx, &pcurve, refusal))?
                 })
             }
             _ => None,
@@ -475,11 +484,12 @@ impl Profiles<'_> {
     }
 
     fn plane_profile(&self, pcurve: &E5Pcurve, refusal: &mut LaneRefusals) -> Option<Profile> {
-        let surface = self.planes.get(&pcurve.surface_record_id())?;
+        let surface = self.planes.get(&pcurve.surface)?;
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry else {
             return None;
         };
-        if let E5Pcurve::Circle { arcs, .. } | E5Pcurve::Ellipse { arcs, .. } = pcurve {
+        if let E5PcurveKind::Circle { arcs, .. } | E5PcurveKind::Ellipse { arcs, .. } = &pcurve.kind
+        {
             if *arcs != [1; 2] {
                 return None;
             }
@@ -503,10 +513,13 @@ impl Profiles<'_> {
         })
     }
 
-    /// Fit a model-space NURBS profile to a p-curve lying on a non-planar
-    /// decoded carrier, keeping its native parameter.
-    fn surface_profile(&self, ctx: &DecodeContext<'_>, pcurve: &E5Pcurve) -> Option<Profile> {
-        let mut carrier = pcurve.surface_record_id();
+    fn surface_profile(
+        &self,
+        ctx: &DecodeContext<'_>,
+        pcurve: &E5Pcurve,
+        refusal: &mut LaneRefusals,
+    ) -> Option<Profile> {
+        let mut carrier = pcurve.surface;
         if let Some(&(0xd4, payload)) = self.records.get(&carrier) {
             let (target, tail) = single_reference(payload)?;
             if !tail.is_empty()
@@ -534,49 +547,64 @@ impl Profiles<'_> {
         if !lo.is_finite() || !hi.is_finite() || lo >= hi {
             return None;
         }
-        let lift = |parameter: f64| -> Option<[f64; 3]> {
-            if self.limit.borrow().is_some() {
+        if let Some(curve) = isoline(ctx, pcurve, surface) {
+            return Some(Profile {
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+                scale: FiniteReal::ONE,
+            });
+        }
+        let lift = |parameter| {
+            super::decode::e5_lift_pcurve_at(ctx, pcurve, surface, parameter)
+                .map(|point| point.map(<[f64; 3]>::from))
+        };
+        let seeds: Vec<f64> = match &pcurve.kind {
+            E5PcurveKind::Jet { sites, .. } => sites.iter().map(|s| s.knot.get()).collect(),
+            E5PcurveKind::Nurbs { knots, .. } => knots.iter().map(|k| k.get()).collect(),
+            _ => Vec::new(),
+        };
+        let (curve, error) = match fit_profile([lo, hi], &seeds, lift, PROFILE_FIT_TARGET_MM) {
+            Ok(fitted) => fitted?,
+            Err(limit) => {
+                self.limit.replace(Some(limit));
                 return None;
-            }
-            match super::decode::e5_lift_pcurve_at(ctx, pcurve, surface, parameter) {
-                Ok(point) => point.map(<[f64; 3]>::from),
-                Err(error) => {
-                    self.limit.replace(Some(error));
-                    None
-                }
             }
         };
-        let curve = fit_edge_with_error([lo, hi], lift, PROFILE_FIT_TARGET_MM)?;
-        if self.limit.borrow().is_some() {
-            return None;
-        }
-        let geometry = SolvedCurveGeometry::Nurbs(curve);
-        for step in 0..=PROFILE_FIT_CHECKS {
-            let fraction = f64::from(u32::try_from(step).ok()?)
-                / f64::from(u32::try_from(PROFILE_FIT_CHECKS).ok()?);
-            let parameter = lo + (hi - lo) * fraction;
-            let expected = lift(parameter)?;
-            let actual = cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::decode::curve_point_solved(ctx, &geometry, parameter),
-            );
-            let actual = match actual {
-                Ok(Some(point)) => point.get(),
-                Ok(None) => return None,
-                Err(limit) => {
-                    self.limit.replace(Some(limit.into()));
-                    return None;
-                }
-            };
-            let expected = Point3::new(expected[0], expected[1], expected[2]);
-            if actual.distance(expected) > PROFILE_FIT_LIMIT_MM {
-                return None;
-            }
-        }
+        refusal.push_directrix_curve_fitted(
+            "sweep profile",
+            "surface record",
+            u64::from(pcurve.surface),
+            error,
+            "surface",
+        );
         Some(Profile {
-            geometry: CurveGeometry::Solved(geometry),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
             scale: FiniteReal::ONE,
         })
     }
+}
+
+/// The exact curve of a straight pcurve along one parameter of a spline
+/// surface.
+fn isoline(ctx: &DecodeContext<'_>, pcurve: &E5Pcurve, surface: &E5Surface) -> Option<NurbsCurve> {
+    let straight = match &pcurve.kind {
+        E5PcurveKind::Line { .. } => true,
+        E5PcurveKind::Nurbs {
+            degree: 1,
+            control_points,
+            weights: None,
+            ..
+        } => control_points.len() == 2,
+        _ => false,
+    };
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(spline)) = &surface.geometry else {
+        return None;
+    };
+    let range = pcurve.native_range();
+    let end = |parameter| {
+        let uv = super::decode::e5_pcurve_native_uv(ctx, pcurve, parameter).ok()??;
+        Some(surface.neutral_uv(uv.get()).into())
+    };
+    straight.then(|| exact_isocurve(spline, [end(range[0])?, end(range[1])?], range))?
 }
 
 /// Read a class-`0x78` curve: knots, then the position, first-derivative, and
@@ -627,7 +655,6 @@ fn jet_curve(payload: &[u8], refusal: &mut LaneRefusals) -> Option<NurbsCurve> {
     )
 }
 
-/// Three component lanes of `count` scalars each, as rows.
 fn component_lanes(view: &mut View<'_>, count: usize) -> Option<Vec<[f64; 3]>> {
     let mut lanes = [const { Vec::new() }; 3];
     for lane in &mut lanes {
@@ -654,11 +681,11 @@ fn nurbs_curve(payload: &[u8], refusal: &mut LaneRefusals) -> Option<NurbsCurve>
         return None;
     }
     let axis = read_nurbs_axis(&mut view)?;
-    let (knots, count) = expand_nurbs_axis(
+    let (knots, count) = expand_knots(
         axis.degree,
         &axis.knots,
         &axis.multiplicities,
-        payload.len(),
+        |total, _| total <= payload.len(),
     )?;
     let rational = match view.u16_le()? {
         0 => false,
@@ -691,6 +718,39 @@ fn nurbs_curve(payload: &[u8], refusal: &mut LaneRefusals) -> Option<NurbsCurve>
         refusal,
         RECORD,
     )
+}
+
+/// Read a class-`0x66` ellipse curve in model space.
+fn ellipse_curve(payload: &[u8]) -> Option<SolvedCurveGeometry> {
+    const ELLIPSE_PAYLOAD_LEN: usize = 1 + 15 * 8;
+    const ORTHOGONAL_DOT_TOL: f64 = 1.0e-6;
+    if payload.len() != ELLIPSE_PAYLOAD_LEN || payload.first() != Some(&0x80) {
+        return None;
+    }
+    let values = read_f64_array::<15>(payload, 1)?.map(FiniteReal::get);
+    let center = Point3::new(values[0], values[1], values[2]);
+    let u_axis = UnitVector3::new(cadmpeg_ir::math::Vector3::new(
+        values[3], values[4], values[5],
+    ))?;
+    let v_axis = UnitVector3::new(cadmpeg_ir::math::Vector3::new(
+        values[6], values[7], values[8],
+    ))?;
+    if u_axis.as_raw().dot(*v_axis.as_raw()).abs() > ORTHOGONAL_DOT_TOL {
+        return None;
+    }
+    let (r_u, r_v) = (values[9], values[10]);
+    if r_u <= 0.0 || r_v <= 0.0 || values[11] >= values[12] || values[13] != 1.0 {
+        return None;
+    }
+    let (major, minor, major_radius, minor_radius) = if r_u >= r_v {
+        (*u_axis.as_raw(), *v_axis.as_raw(), r_u, r_v)
+    } else {
+        (*v_axis.as_raw(), *u_axis.as_raw(), r_v, r_u)
+    };
+    let normal = UnitVector3::new(major.cross(minor))?;
+    EllipseCurve::try_new(center, *normal.as_raw(), major, major_radius, minor_radius)
+        .ok()
+        .map(SolvedCurveGeometry::Ellipse)
 }
 
 #[cfg(test)]

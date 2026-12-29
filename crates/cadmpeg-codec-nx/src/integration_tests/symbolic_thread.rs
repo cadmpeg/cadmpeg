@@ -16,7 +16,6 @@ fn decode(selector: u8) -> cadmpeg_ir::codec::DecodeResult {
         payload.extend(text.as_bytes());
         payload.push(0);
     }
-    // Shifted binary64 0.1 gives a point at z=25mm; preserve both copies.
     let tuple = [0, 0, 0x2f, 0xb9, 0x99, 0x99, 0x99, 0x99, 0x99, 0x9a];
     payload.extend(tuple);
     payload.extend(tuple);
@@ -48,7 +47,8 @@ fn symbolic_thread_pipeline_checks_witness_without_inventing_faces_or_extent() {
     );
     assert!(thread.spec.length.is_none());
     let (mut ir, _report, fidelity) = result.into_parts();
-    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
+    let validation =
+        cadmpeg_check::validate::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     crate::test_support::with_decode_context(|ctx| {
         assert!(native_findings(ctx, &ir).is_empty());

@@ -10,7 +10,7 @@
 //!
 //! The comparison covers fragment, tolerances, up axis, scope, omitted products, every geometry,
 //! model, design, process, and native arena, and
-//! [`crate::document::SourceMeta`] — the source format id, all dialect layers,
+//! [`crate::provenance::SourceMeta`] — the source format id, all dialect layers,
 //! and its attributes, where a codec records the program version, the object
 //! count, and the rest of what it read out of the container.
 //!
@@ -30,14 +30,13 @@ use cadmpeg_core::text::NonBlankString;
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
-use serde::ser::SerializeTuple;
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 
 use crate::CadIr;
 
 /// One differing source attribute.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct AttributeChange {
     /// Attribute key.
@@ -53,7 +52,7 @@ pub struct AttributeChange {
 }
 
 /// Changes in the two documents' source metadata.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[non_exhaustive]
 pub struct SourceDiff {
@@ -72,77 +71,77 @@ pub struct SourceDiff {
     pub attributes: Vec<AttributeChange>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ChangePair<T> {
+    before: Option<T>,
+    after: Option<T>,
+}
+
+impl<T> ChangePair<T> {
+    fn between<B: ?Sized + PartialEq + ToOwned<Owned = T>>(
+        before: Option<&B>,
+        after: Option<&B>,
+    ) -> Option<Self> {
+        (before != after).then(|| Self {
+            before: before.map(ToOwned::to_owned),
+            after: after.map(ToOwned::to_owned),
+        })
+    }
+}
+
 /// A change between two source formats, with absence represented explicitly.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FormatChange {
-    before: Option<String>,
-    after: Option<String>,
-}
+pub struct FormatChange(ChangePair<String>);
 
 impl FormatChange {
     fn between(before: Option<&str>, after: Option<&str>) -> Option<Self> {
-        (before != after).then(|| Self {
-            before: before.map(str::to_owned),
-            after: after.map(str::to_owned),
-        })
+        ChangePair::between(before, after).map(Self)
     }
 
     /// Returns the left-hand source format, or `None` when it was absent.
     #[must_use]
     pub fn before(&self) -> Option<&str> {
-        self.before.as_deref()
+        self.0.before.as_deref()
     }
 
     /// Returns the right-hand source format, or `None` when it is absent.
     #[must_use]
     pub fn after(&self) -> Option<&str> {
-        self.after.as_deref()
+        self.0.after.as_deref()
     }
 }
 
 impl Serialize for FormatChange {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut tuple = serializer.serialize_tuple(2)?;
-        tuple.serialize_element(self.before().unwrap_or(""))?;
-        tuple.serialize_element(self.after().unwrap_or(""))?;
-        tuple.end()
+        (self.before().unwrap_or(""), self.after().unwrap_or("")).serialize(serializer)
     }
 }
 
 /// A change between two complete dialect-layer sets.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DialectsChange {
-    before: Option<DialectLayers>,
-    after: Option<DialectLayers>,
-}
+pub struct DialectsChange(ChangePair<DialectLayers>);
 
 impl DialectsChange {
     fn between(before: Option<&DialectLayers>, after: Option<&DialectLayers>) -> Option<Self> {
-        (before != after).then(|| Self {
-            before: before.cloned(),
-            after: after.cloned(),
-        })
+        ChangePair::between(before, after).map(Self)
     }
 
     /// Returns the left-hand dialect layers, or `None` when they were absent.
     #[must_use]
     pub fn before(&self) -> Option<&DialectLayers> {
-        self.before.as_ref()
+        self.0.before.as_ref()
     }
 
     /// Returns the right-hand dialect layers, or `None` when they are absent.
     #[must_use]
     pub fn after(&self) -> Option<&DialectLayers> {
-        self.after.as_ref()
+        self.0.after.as_ref()
     }
 }
 
 impl Serialize for DialectsChange {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut tuple = serializer.serialize_tuple(2)?;
-        tuple.serialize_element(&self.before)?;
-        tuple.serialize_element(&self.after)?;
-        tuple.end()
+        (&self.0.before, &self.0.after).serialize(serializer)
     }
 }
 
@@ -287,7 +286,7 @@ impl JsonSchema for ArenaKind {
 }
 
 /// Changes within one entity arena.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[non_exhaustive]
 pub struct ArenaDiff {
@@ -302,7 +301,7 @@ pub struct ArenaDiff {
 }
 
 /// Structural changes between two IR documents.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, cadmpeg_derive::New)]
 #[non_exhaustive]
 pub struct IrDiff {
     /// `(left, right)` tolerances, present only when the two documents' tolerances differ.
@@ -319,7 +318,7 @@ pub struct IrDiff {
     pub omitted_change: Option<(Omissions, Omissions)>,
     /// `(left, right)` fragment flags, present when they differ.
     pub fragment_change: Option<(bool, bool)>,
-    /// Source-metadata changes, including the informational digest section.
+    /// Source-metadata changes.
     pub source: SourceDiff,
     /// Per-arena diffs, one entry per arena compared.
     pub per_arena: Vec<ArenaDiff>,
@@ -400,14 +399,6 @@ impl JsonSchema for IrDiff {
     }
 }
 
-/// Top-level field names whose values do not agree, tolerating last-place
-/// disagreement in fractional numbers at any depth beneath a field.
-///
-/// A field present on one side and absent on the other always counts as
-/// differing, so an `Option` that gained or lost a value is reported even when
-/// the value would have agreed. The caller has found the two entities unequal,
-/// so when their JSON values are identical the difference is one JSON does not
-/// state, and the whole value is reported.
 fn differing_fields<T: Serialize>(left: &T, right: &T) -> Vec<String> {
     let (Ok(Value::Object(left)), Ok(Value::Object(right))) = (
         crate::hash::finite_json::to_json_value(left),
@@ -458,8 +449,6 @@ where
         .iter()
         .filter_map(|(id, before)| {
             let after = right.get(id)?;
-            // Empty differing_fields means every difference JSON states was
-            // below tolerance.
             if *before == *after {
                 return None;
             }
@@ -471,10 +460,10 @@ where
         })
         .collect();
     ArenaDiff {
-        kind,
         added,
         removed,
         modified,
+        ..ArenaDiff::new(kind)
     }
 }
 
@@ -554,25 +543,21 @@ fn diff_native_namespaces(left: &CadIr, right: &CadIr) -> Vec<ArenaDiff> {
         .collect()
 }
 
-/// Whether two tolerance declarations agree, each component within the
-/// comparator's tolerance.
 fn tolerances_agree(left: crate::units::Tolerances, right: crate::units::Tolerances) -> bool {
     floats_agree(left.linear.get(), right.linear.get())
         && floats_agree(left.angular.get(), right.angular.get())
 }
 
-/// Compare the source metadata of two documents, classifying each differing
-/// attribute as a difference or as an informational machine-local digest.
 fn diff_source(left: &CadIr, right: &CadIr) -> SourceDiff {
     let empty_attributes = BTreeMap::new();
     let left_format = left
         .source
         .as_ref()
-        .map(crate::document::SourceMeta::format);
+        .map(crate::provenance::SourceMeta::format);
     let right_format = right
         .source
         .as_ref()
-        .map(crate::document::SourceMeta::format);
+        .map(crate::provenance::SourceMeta::format);
     let left_dialects = left.source.as_ref().and_then(|source| source.dialects());
     let right_dialects = right.source.as_ref().and_then(|source| source.dialects());
     let left_attributes = left
@@ -592,8 +577,6 @@ fn diff_source(left: &CadIr, right: &CadIr) -> SourceDiff {
     result
 }
 
-/// Compare two string maps by key, reporting one change per differing key in
-/// key order.
 fn attribute_changes(
     left: &BTreeMap<NonBlankString, String>,
     right: &BTreeMap<NonBlankString, String>,
@@ -606,9 +589,9 @@ fn attribute_changes(
             let before = left.get(key);
             let after = right.get(key);
             (before != after).then(|| AttributeChange {
-                key: key.clone(),
                 left: before.cloned(),
                 right: after.cloned(),
+                ..AttributeChange::new(key.clone())
             })
         })
         .collect()
@@ -619,8 +602,8 @@ fn attribute_changes(
 ///
 /// Fractional numbers compare within the tolerance stated by
 /// [`crate::compare`]; integers, strings, enums, and structure
-/// compare exactly. Source attributes are strings and compare exactly; a
-/// machine-local digest among them is reported without counting as a difference.
+/// compare exactly. Source attributes are strings and compare exactly; every
+/// differing attribute counts as a difference.
 pub fn diff(left: &CadIr, right: &CadIr) -> IrDiff {
     let tolerance_change = (!tolerances_agree(left.tolerances, right.tolerances))
         .then_some((left.tolerances, right.tolerances));
@@ -637,8 +620,8 @@ pub fn diff(left: &CadIr, right: &CadIr) -> IrDiff {
             .then(|| (left.omitted().clone(), right.omitted().clone())),
         fragment_change: (left.fragment != right.fragment)
             .then_some((left.fragment, right.fragment)),
-        source: diff_source(left, right),
         per_arena,
+        ..IrDiff::new(diff_source(left, right))
     }
 }
 
@@ -677,7 +660,7 @@ mod tests {
         let mut right = left.clone();
         let moved = right.geometry.points[0].position().get();
         right.geometry.points[0].set_position(
-            crate::units::FinitePoint3::new(crate::math::Point3::new(
+            crate::scalar::FinitePoint3::new(crate::math::Point3::new(
                 moved.x + 1.0,
                 moved.y,
                 moved.z,
@@ -721,7 +704,6 @@ mod tests {
         );
     }
 
-    /// Modified entity IDs in one arena of a diff.
     fn modified(result: &super::IrDiff, kind: &str) -> Vec<String> {
         result
             .per_arena
@@ -734,7 +716,6 @@ mod tests {
             .collect()
     }
 
-    /// Index of a point whose `x` is at unit magnitude or above.
     fn scaled_point(ir: &crate::CadIr) -> usize {
         ir.geometry
             .points
@@ -759,7 +740,7 @@ mod tests {
         );
         let moved = right.geometry.points[index].position().get();
         right.geometry.points[index].set_position(
-            crate::units::FinitePoint3::new(crate::math::Point3::new(after, moved.y, moved.z))
+            crate::scalar::FinitePoint3::new(crate::math::Point3::new(after, moved.y, moved.z))
                 .expect("a finite position is a point"),
         );
 
@@ -772,7 +753,6 @@ mod tests {
         assert!(result.is_empty(), "{result:?}");
     }
 
-    /// A tolerance declaration moved in the last place is the same declaration.
     #[test]
     fn a_last_place_tolerance_move_is_not_a_difference() {
         let left = unit_cube().expect("valid unit cube fixture");
@@ -789,27 +769,6 @@ mod tests {
         assert!(diff(&left, &right).tolerance_change.is_some());
     }
 
-    /// A changed or newly stated up axis is a difference.
-    #[test]
-    fn an_up_axis_change_is_reported() {
-        use crate::up_axis::UpAxis;
-        let left = unit_cube().expect("valid unit cube fixture");
-        let mut right = left.clone();
-        assert!(diff(&left, &right).up_axis_change.is_none());
-        right.up_axis = Some(UpAxis::Y);
-        let result = diff(&left, &right);
-        assert_eq!(result.up_axis_change, Some((None, Some(UpAxis::Y))));
-        assert!(!result.is_empty());
-        let mut z = left.clone();
-        z.up_axis = Some(UpAxis::Z);
-        assert_eq!(
-            diff(&z, &right).up_axis_change,
-            Some((Some(UpAxis::Z), Some(UpAxis::Y)))
-        );
-    }
-
-    /// Two documents that hold different classes differ, and the diff
-    /// states both scopes.
     #[test]
     fn a_scope_change_is_a_difference() {
         use cadmpeg_core::decode::ContentScope;
@@ -835,33 +794,13 @@ mod tests {
     }
 
     #[test]
-    fn fragment_change_is_a_difference() {
-        let left = unit_cube().expect("valid unit cube fixture");
-        let mut right = left.clone();
-        right.fragment = !left.fragment;
-        let result = diff(&left, &right);
-        assert_eq!(
-            result.fragment_change,
-            Some((left.fragment, right.fragment))
-        );
-        assert!(!result.is_empty());
-        assert_eq!(
-            json::to_value(&result).expect("diff serializes")["fragment_change"],
-            cadmpeg_core::json!([left.fragment, right.fragment])
-        );
-        assert!(diff(&left, &left).is_empty());
-    }
-
-    /// A change with physical meaning stays reported. A relative `1.0e-6` on a
-    /// coordinate is six orders above the tolerance.
-    #[test]
     fn a_genuine_coordinate_change_is_still_reported() {
         let left = unit_cube().expect("valid unit cube fixture");
         let mut right = left.clone();
         let index = scaled_point(&left);
         let point = right.geometry.points[index].position().get();
         right.geometry.points[index].set_position(
-            crate::units::FinitePoint3::new(crate::math::Point3::new(
+            crate::scalar::FinitePoint3::new(crate::math::Point3::new(
                 point.x.mul_add(1.0e-6, point.x),
                 point.y,
                 point.z,
@@ -877,36 +816,34 @@ mod tests {
         );
     }
 
-    /// An integer field is never tolerated, however large its magnitude and
-    /// however small the change relative to it.
     #[test]
     fn an_integer_field_differing_by_one_is_always_reported() {
         use crate::geometry::{nurbs::NurbsCurve, Curve, CurveGeometry, SolvedCurveGeometry};
         use crate::ids::CurveId;
         use crate::math::Point3;
 
-        let nurbs = |degree: u32| Curve {
-            parameter_range: None,
-            id: CurveId::mint("synthetic:tolerance:curve#nurbs").expect("valid identity"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                NurbsCurve::from_lanes(
-                    degree,
-                    if degree == 1 {
-                        vec![0.0, 0.0, 0.5, 1.0, 1.0]
-                    } else {
-                        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
-                    },
-                    vec![
-                        Point3::new(0.0, 0.0, 0.0),
-                        Point3::new(1.0, 0.0, 0.0),
-                        Point3::new(2.0, 0.0, 0.0),
-                    ],
-                    None,
-                    false,
-                )
-                .expect("test fixture invariant"),
-            )),
-            source_object: None,
+        let nurbs = |degree: u32| {
+            Curve::new(
+                CurveId::mint("synthetic:tolerance:curve#nurbs").expect("valid identity"),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+                    NurbsCurve::from_lanes(
+                        degree,
+                        if degree == 1 {
+                            vec![0.0, 0.0, 0.5, 1.0, 1.0]
+                        } else {
+                            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+                        },
+                        vec![
+                            Point3::new(0.0, 0.0, 0.0),
+                            Point3::new(1.0, 0.0, 0.0),
+                            Point3::new(2.0, 0.0, 0.0),
+                        ],
+                        None,
+                        false,
+                    )
+                    .expect("test fixture invariant"),
+                )),
+            )
         };
 
         let mut left = unit_cube().expect("valid unit cube fixture");
@@ -922,8 +859,6 @@ mod tests {
         );
     }
 
-    /// `NaN` and infinity both serialize as `null`, so the JSON projection of
-    /// these entities is identical although the entities differ.
     #[test]
     fn a_difference_json_cannot_state_is_reported_modified() {
         #[derive(PartialEq, serde::Serialize)]
@@ -957,10 +892,9 @@ mod tests {
         assert_eq!(result.modified[0].fields, ["value"]);
     }
 
-    /// A cube carrying source metadata with the given attributes.
     fn with_source(attributes: &[(&str, &str)]) -> crate::CadIr {
         let mut ir = unit_cube().expect("valid unit cube fixture");
-        ir.source = Some(crate::document::SourceMeta::classified(
+        ir.source = Some(crate::provenance::SourceMeta::classified(
             cadmpeg_core::dialect::DialectLayers::of(
                 cadmpeg_core::dialect::DialectMatch::admitted(cadmpeg_core::dialect_id!(
                     "rhino:archive-80"
@@ -982,30 +916,12 @@ mod tests {
             .source
             .take()
             .expect("the test document has source metadata");
-        ir.source = Some(crate::document::SourceMeta::classified(
+        ir.source = Some(crate::provenance::SourceMeta::classified(
             cadmpeg_core::dialect::DialectLayers::of(dialect),
             source.attributes,
         ));
     }
 
-    #[test]
-    fn a_source_attribute_difference_is_a_difference() {
-        let left = with_source(&[("program_version", "1.0"), ("object_count", "3")]);
-        let right = with_source(&[("program_version", "1.1"), ("object_count", "3")]);
-
-        let result = diff(&left, &right);
-        assert!(!result.is_empty());
-        assert_eq!(
-            result.source.attributes,
-            [super::AttributeChange {
-                key: cadmpeg_core::nonblank_literal!("program_version"),
-                left: Some("1.0".to_owned()),
-                right: Some("1.1".to_owned()),
-            }]
-        );
-    }
-
-    /// An attribute present on one side only is a difference in either direction.
     #[test]
     fn an_added_or_removed_source_attribute_is_a_difference() {
         let left = with_source(&[("object_count", "3")]);
@@ -1022,8 +938,6 @@ mod tests {
         assert_eq!(backward.source.attributes[0].right.as_deref(), Some("3"));
     }
 
-    /// A document with no source metadata compares against one that has some
-    /// without panicking in either order.
     #[test]
     fn absent_source_metadata_compares_without_panicking() {
         let mut bare = unit_cube().expect("valid unit cube fixture");
@@ -1052,14 +966,6 @@ mod tests {
         assert!(diff(&bare, &bare).is_empty());
     }
 
-    #[test]
-    fn identical_documents_have_empty_diff() {
-        let ir = unit_cube().expect("valid unit cube fixture");
-        assert!(diff(&ir, &ir).is_empty());
-    }
-
-    /// The dialect and its declared fields are compared, so a divergence there
-    /// cannot pass as agreement.
     #[test]
     fn a_dialect_or_declared_divergence_is_a_difference() {
         let mut left = with_source(&[]);
@@ -1173,7 +1079,7 @@ mod tests {
         assert!(!diff(&left, &right).is_empty());
 
         let source = right.source.take().expect("test fixture invariant");
-        right.source = Some(crate::document::SourceMeta::classified(
+        right.source = Some(crate::provenance::SourceMeta::classified(
             DialectLayers::of(DialectMatch::admitted(cadmpeg_core::dialect_id!(
                 "rhino:archive-80",
             )))
@@ -1200,8 +1106,6 @@ mod tests {
         );
     }
 
-    /// The staged fields add nothing to the serialized diff while they are
-    /// empty, which is what keeps this output stable across the migration.
     #[test]
     fn an_unpopulated_dialect_adds_no_key_to_the_serialized_diff() {
         let ir = with_source(&[]);

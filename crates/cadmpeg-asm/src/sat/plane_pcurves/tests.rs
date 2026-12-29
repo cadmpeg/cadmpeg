@@ -16,8 +16,6 @@ fn refs(fields: &[i64]) -> Vec<Token> {
     fields.iter().copied().map(Token::Ref).collect()
 }
 
-/// A ring of `count` coedges from `first`, owned by loop `owner`, each bound
-/// to pcurve `pcurve + position`.
 fn ring(first: i64, count: i64, owner: i64, pcurve: i64) -> Vec<Record> {
     (0..count)
         .map(|coedge| {
@@ -30,7 +28,6 @@ fn ring(first: i64, count: i64, owner: i64, pcurve: i64) -> Vec<Record> {
 
 #[test]
 fn faces_sharing_one_loop_bind_its_pcurves_once_per_kind() {
-    // Walking the ring once per face would take 2^24 steps.
     const FACES: i64 = 1 << 12;
     const COEDGES: i64 = 1 << 12;
     const PCURVES: i64 = 1 << 30;
@@ -64,7 +61,6 @@ fn faces_sharing_one_loop_bind_its_pcurves_once_per_kind() {
 
 #[test]
 fn many_blocks_of_one_owner_convert_with_one_copy() {
-    // Copying the owner's tokens once per block would clone 2^28 tokens.
     const BLOCKS: i64 = 1 << 12;
     let (face, plane, lp, first_coedge) = (0, 1, 2, 3);
     let first_pcurve = first_coedge + BLOCKS;
@@ -127,23 +123,53 @@ fn many_blocks_of_one_owner_convert_with_one_copy() {
 }
 
 #[test]
-fn pcurve_offset_conversion_leaves_dangling_and_other_record_references_for_topology() {
-    for target in [4, 1 << 30] {
-        let mut records = vec![
-            record(0, "face", refs(&[-1, -1, -1, -1, 2, -1, -1, 1])),
-            record(1, "plane", Vec::new()),
-            record(2, "loop", refs(&[-1, -1, -1, -1, 3, 0])),
-        ];
-        records.extend(ring(3, 1, 2, target));
-        records.push(record(
-            4,
-            "edge",
-            vec![Token::Double(2.0), Token::Double(3.0)],
-        ));
-        convert(&mut records, &[(0, 25.4)]).expect("topology resolves the pcurve reference");
-        assert_eq!(
-            &*records[4].tokens,
-            &[Token::Double(2.0), Token::Double(3.0)]
+fn shared_plane_and_nonplane_pcurve_reports_conflict_when_scaled() {
+    let source = "700 0 1 0\n\
+4 ACIS 3 7.0 9 Synthetic\n\
+25.4 1e-6 1e-10\n\
+body $-1 -1 $-1 $1 $-1 $-1 #\n\
+lump $-1 -1 $-1 $-1 $2 $0 #\n\
+shell $-1 -1 $-1 $-1 $-1 $3 $-1 $1 #\n\
+face $-1 -1 $-1 $4 $5 $2 $-1 $7 forward single #\n\
+face $-1 -1 $-1 $-1 $6 $2 $-1 $8 forward single #\n\
+loop $-1 -1 $-1 $-1 $9 $3 #\n\
+loop $-1 -1 $-1 $-1 $10 $4 #\n\
+plane-surface $-1 -1 $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #\n\
+cone-surface $-1 -1 $-1 0 0 0 0 0 1 1 0 0 1 I I 0 1 1 forward I I I I #\n\
+coedge $-1 -1 $-1 $9 $9 $-1 $-1 forward $5 $11 #\n\
+coedge $-1 -1 $-1 $10 $10 $-1 $-1 forward $6 $11 #\n\
+pcurve $-1 -1 $-1 0 forward { exp_par_cur nubs 1 open 2 0 1 1 1 0 0 1 0 0 null_surface } 0 0 #\n\
+End-of-ACIS-data\n";
+    crate::test_support::with_service_context(source.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, source.as_bytes()).unwrap();
+        assert!(
+            parsed
+                .framing
+                .iter()
+                .any(|d| d.kind == crate::sat::StreamDiagnosticKind::SharedPcurveUnit),
+            "expected shared plane/non-plane pcurve diagnostic, got {:?}",
+            parsed.framing
         );
-    }
+    })
+    .unwrap();
+}
+
+#[test]
+fn shared_pcurve_without_trailing_double_pair_is_not_flagged() {
+    let mut records = vec![
+        record(0, "face", refs(&[-1, -1, -1, -1, 2, -1, -1, 4])),
+        record(1, "face", refs(&[-1, -1, -1, -1, 3, -1, -1, 5])),
+        record(2, "loop", refs(&[-1, -1, -1, -1, 6, 0])),
+        record(3, "loop", refs(&[-1, -1, -1, -1, 7, 1])),
+        record(4, "plane", Vec::new()),
+        record(5, "cone", Vec::new()),
+    ];
+    records.extend(ring(6, 1, 2, 8));
+    records.extend(ring(7, 1, 3, 8));
+    records.push(record(8, "pcurve", vec![Token::Long(0), Token::Ref(4)]));
+    let conflicts = convert(&mut records, &[(0, 25.4)]).unwrap();
+    assert!(
+        conflicts.is_empty(),
+        "expected no conflict, got {conflicts:?}"
+    );
 }

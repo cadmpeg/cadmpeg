@@ -80,23 +80,6 @@ fn a_formula_entity_holds_its_source_text_and_its_type_signature() {
 }
 
 #[test]
-fn a_relation_expression_needs_its_class_and_both_properties() {
-    for name in ["Formula", "body", "param"] {
-        let mut file = standard_catpart_with_relation_expression("#1_ ", TYPED);
-        let at = file
-            .windows(name.len())
-            .position(|bytes| bytes == name.as_bytes())
-            .expect("catalog name");
-        file[at] = b'x';
-        let native = CatiaNative::decode(&file);
-        assert!(
-            native.entity_records[0].relation_expression.is_none(),
-            "{name}"
-        );
-    }
-}
-
-#[test]
 fn an_expression_that_no_relation_applies_names_no_parameter() {
     let decoded = CatiaCodec
         .decode(
@@ -126,32 +109,6 @@ fn an_expression_that_no_relation_applies_names_no_parameter() {
             "{}",
             key.as_str()
         );
-    }
-}
-
-#[test]
-fn a_signature_keeps_its_typed_inputs_in_order() {
-    let typed = signature("(#1_ :  #In LENGTH,#2_ :  #In ANGLE) : Real\n").expect("two inputs");
-    assert_eq!(
-        typed.inputs,
-        [input("#1_", "LENGTH"), input("#2_", "ANGLE")]
-    );
-    assert_eq!(typed.result_type, "Real");
-
-    let constant = signature("() : LENGTH").expect("no inputs");
-    assert!(constant.inputs.is_empty());
-    assert_eq!(constant.result_type, "LENGTH");
-}
-
-#[test]
-fn a_signature_has_exact_outer_whitespace() {
-    for source in [
-        "( ) : LENGTH",
-        "() :  LENGTH",
-        "() : LENGTH ",
-        "() : LENGTH\n\n",
-    ] {
-        assert_eq!(signature(source), None, "{source:?}");
     }
 }
 

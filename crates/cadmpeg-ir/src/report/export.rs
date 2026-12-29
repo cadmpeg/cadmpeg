@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::design::feature::{Feature, FeatureOperation, OperationFamily};
 use crate::design::ids::{FeatureId, ParameterId};
-use crate::document::CensusKey;
 use crate::report::loss::LossNote;
+use crate::report::CensusKey;
 
 /// Entity census and fidelity details from a successful export.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -228,7 +228,7 @@ pub enum CensusBasis {
 }
 
 /// Explicitly based entity counts for one export.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct EntityCensus {
@@ -285,38 +285,20 @@ impl ExportReport {
         }
     }
 
-    /// Constructs a report for the neutral CADIR document, which has no native
-    /// dialect target.
     #[must_use]
-    pub(crate) fn cadir(
+    pub(crate) fn new(
+        target: Option<DialectId>,
         census: EntityCensus,
         write_path: WritePath,
         losses: Vec<LossNote>,
         notes: Vec<String>,
     ) -> Self {
+        let identity = match target {
+            None => ExportIdentity::Cadir {},
+            Some(target) => ExportIdentity::Native { target },
+        };
         Self {
-            identity: ExportIdentity::Cadir {},
-            census,
-            write_path,
-            synthesis_cause: None,
-            losses,
-            notes,
-            lowering: None,
-        }
-    }
-
-    /// Constructs a native-format report with its required dialect target.
-    ///
-    #[must_use]
-    pub(crate) fn native(
-        target: DialectId,
-        census: EntityCensus,
-        write_path: WritePath,
-        losses: Vec<LossNote>,
-        notes: Vec<String>,
-    ) -> Self {
-        Self {
-            identity: ExportIdentity::Native { target },
+            identity,
             census,
             write_path,
             synthesis_cause: None,
@@ -379,7 +361,7 @@ pub enum LoweringOutcome {
 }
 
 /// One source feature's lowering into the written file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FeatureLowering {
@@ -419,7 +401,7 @@ impl FeatureLowering {
 }
 
 /// The features a writer froze, and the dependencies that freeze severed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FreezeBoundary {
@@ -438,7 +420,7 @@ pub struct FreezeBoundary {
 }
 
 /// Per-feature lowering outcomes and the freeze boundaries they required.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct LoweringReport {

@@ -39,25 +39,10 @@ fn rectangle_profiles(offset: f64, transpose: bool) -> usize {
 }
 
 #[test]
-fn closed_profile_u_cell_refuses_positive_i64_overflow() {
-    assert_eq!(rectangle_profiles(0.0, false), 1);
-    assert_eq!(rectangle_profiles(1.0e30, false), 0);
-}
-
-#[test]
-fn closed_profile_u_cell_refuses_negative_i64_overflow() {
-    assert_eq!(rectangle_profiles(0.0, false), 1);
-    assert_eq!(rectangle_profiles(-1.0e30, false), 0);
-}
-
-#[test]
-fn closed_profile_v_cell_refuses_positive_i64_overflow() {
-    assert_eq!(rectangle_profiles(0.0, true), 1);
-    assert_eq!(rectangle_profiles(1.0e30, true), 0);
-}
-
-#[test]
-fn closed_profile_v_cell_refuses_negative_i64_overflow() {
-    assert_eq!(rectangle_profiles(0.0, true), 1);
-    assert_eq!(rectangle_profiles(-1.0e30, true), 0);
+fn a_profile_beyond_the_range_of_a_grid_cell_is_found() {
+    for transpose in [false, true] {
+        for offset in [0.0, 1.0e30, -1.0e30] {
+            assert_eq!(rectangle_profiles(offset, transpose), 1, "{offset}");
+        }
+    }
 }

@@ -4,46 +4,67 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::text::insert_attribute_text;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::decode::DecodeTransfer;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::SourceFidelity;
+use cadmpeg_ir::SourceMeta;
 
-/// Source attribute holding the metres per scene unit.
+use crate::loss::UsdLossCode;
+
 const ATTRIBUTE_METERS_PER_UNIT: &str = "meters_per_unit";
-/// Source attribute naming the default prim.
 const ATTRIBUTE_DEFAULT_PRIM: &str = "default_prim";
 
 pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Decoded, CodecError> {
-    let mut source = crate::usdz::source::source(ctx, root)?;
-    let layer = crate::usdz::source::parse(ctx, &mut source)?;
+    let mut source = crate::usdz::source::source(ctx, root, None)?;
+    let layer = crate::usdz::source::parse(ctx, &mut source, None)?;
     let metrics = crate::model::metrics(&layer);
     let mut attributes = BTreeMap::from([(
         cadmpeg_core::nonblank_const!(ATTRIBUTE_METERS_PER_UNIT),
         metrics.meters_per_unit.to_string(),
     )]);
-    if let Some(default_prim) = &metrics.default_prim {
-        attributes.insert(
+    let controls_omitted = metrics.default_prim.as_ref().is_some_and(|default_prim| {
+        insert_attribute_text(
+            &mut attributes,
             cadmpeg_core::nonblank_const!(ATTRIBUTE_DEFAULT_PRIM),
-            default_prim.clone(),
-        );
-    }
+            default_prim,
+        )
+    });
     let mut ir = CadIr::decoded(SourceMeta::classified(source.layers, attributes));
     ir.up_axis = Some(metrics.up_axis);
     let mut body = {
         let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
         body.losses = source.losses;
+        if controls_omitted {
+            body.losses
+                .push(UsdLossCode::HeaderControlsOmitted.note(format!(
+                    "source attribute {ATTRIBUTE_DEFAULT_PRIM} contained control characters that \
+                 were omitted"
+                )));
+        }
         body
     };
+    let mut given_up: Vec<GivenUpPart> = source.given_up.into_iter().collect();
     if !ctx.container_only() {
-        let layers = crate::layers::load(ctx, layer, source.package.take())?;
+        let mut layers = crate::layers::load(ctx, layer, source.package.take())?;
         let transferred = crate::model::build(ctx, &layers, &metrics, &mut ir, &mut body)?;
         body.transfer = DecodeTransfer::at(ctx.depth(), transferred);
+        given_up.append(&mut layers.given_up);
     }
+    let mut source_fidelity = SourceFidelity::for_root(root);
+    GivenUpPart::commit_all(
+        given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+        &mut body.losses,
+    )?;
     Ok(Decoded {
         ir,
         body,
-        source_fidelity: SourceFidelity::for_root(root),
+        source_fidelity,
     })
 }

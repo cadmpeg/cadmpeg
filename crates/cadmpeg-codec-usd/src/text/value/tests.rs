@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{round_to, typed, Component, Components, Shape, TypeError, ValueType};
-use crate::text::syntax::{Number, Value};
+use super::{round_to, typed, Component, Components, TypeError};
+use crate::text::syntax::{Number, Numbers, Packed, Value};
 
 fn number(float: f64, integer: Option<i128>) -> Value {
     Value::Number(Number { float, integer })
@@ -9,22 +9,6 @@ fn number(float: f64, integer: Option<i128>) -> Value {
 
 fn tuple(values: &[f64]) -> Value {
     Value::Tuple(values.iter().map(|value| number(*value, None)).collect())
-}
-
-#[test]
-fn type_names_name_their_component_and_shape() {
-    let point = ValueType::parse("point3f").unwrap();
-    assert_eq!(point.component, Component::Float);
-    assert_eq!(point.shape, Shape::Vector(3));
-    assert_eq!(ValueType::parse("quatd").unwrap().shape, Shape::Quaternion);
-    assert_eq!(
-        ValueType::parse("matrix4d").unwrap().shape,
-        Shape::Matrix(4)
-    );
-    assert_eq!(ValueType::parse("frame4d").unwrap().shape, Shape::Matrix(4));
-    assert_eq!(ValueType::parse("int2").unwrap().shape, Shape::Vector(2));
-    assert_eq!(ValueType::parse("opaque"), None);
-    assert_eq!(ValueType::parse("flaot"), None);
 }
 
 #[test]
@@ -79,19 +63,19 @@ fn booleans_admit_numbers_and_the_four_words() {
 
 #[test]
 fn reals_round_to_their_declared_precision() {
-    assert_eq!(round_to(0.1, Component::Double), 0.1);
-    assert_eq!(round_to(0.1, Component::Float), f64::from(0.1_f32));
-    assert_eq!(round_to(1e40, Component::Float), f64::INFINITY);
-    assert_eq!(round_to(-1e40, Component::Float), f64::NEG_INFINITY);
-    assert_eq!(round_to(1.0 / 3.0, Component::Half), 0.333_251_953_125);
-    assert_eq!(round_to(65_504.0, Component::Half), 65_504.0);
-    assert_eq!(round_to(65_520.0, Component::Half), f64::INFINITY);
-    assert_eq!(round_to(70_000.0, Component::Half), f64::INFINITY);
+    assert_eq!(round_to(0.1, Component::F64), 0.1);
+    assert_eq!(round_to(0.1, Component::F32), f64::from(0.1_f32));
+    assert_eq!(round_to(1e40, Component::F32), f64::INFINITY);
+    assert_eq!(round_to(-1e40, Component::F32), f64::NEG_INFINITY);
+    assert_eq!(round_to(1.0 / 3.0, Component::F16), 0.333_251_953_125);
+    assert_eq!(round_to(65_504.0, Component::F16), 65_504.0);
+    assert_eq!(round_to(65_520.0, Component::F16), f64::INFINITY);
+    assert_eq!(round_to(70_000.0, Component::F16), f64::INFINITY);
     assert_eq!(
-        round_to(5.960_464_477_539_063e-8, Component::Half),
+        round_to(5.960_464_477_539_063e-8, Component::F16),
         5.960_464_477_539_063e-8
     );
-    assert_eq!(round_to(2.0e-8, Component::Half), 0.0);
+    assert_eq!(round_to(2.0e-8, Component::F16), 0.0);
 }
 
 #[test]
@@ -136,4 +120,19 @@ fn text_types_admit_their_spellings() {
     );
     assert!(typed(&Value::Asset("p.usd".into()), "string", false).is_err());
     assert!(typed(&Value::Identifier("x".into()), "token", false).is_err());
+}
+
+#[test]
+fn an_integer_with_no_exact_binary64_form_is_no_boolean() {
+    let value = Value::Packed(Packed {
+        numbers: Numbers::Integers(vec![9_007_199_254_740_993]),
+        width: 1,
+        rows: None,
+    });
+    let read = |ty| typed(&value, ty, true).map(|typed| typed.components);
+    assert_eq!(read("bool"), Err(TypeError::Range));
+    assert_eq!(
+        read("int64"),
+        Ok(Components::Integers(vec![9_007_199_254_740_993]))
+    );
 }

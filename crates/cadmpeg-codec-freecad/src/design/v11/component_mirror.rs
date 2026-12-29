@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use cadmpeg_ir::design::construction::{Construction, PlaneValue};
+use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::assembly::{MirrorComponents, MirrorResult};
 use cadmpeg_ir::design::selection::{Anchor, Members, Picks, Selection};
@@ -17,8 +17,6 @@ use crate::product::ProductNodes;
 
 use super::{joints, operations};
 
-/// The operation of each mirror of `nodes`, by its object. A mirror whose
-/// source has no occurrence below definition `root` has none.
 pub(super) fn project<'a>(
     ir: &CadIr,
     root: &ProductDefinitionId,
@@ -53,38 +51,28 @@ fn operation(
     let result = occurrence(&mirror.object, "instance")?;
     owners.get(&result)?;
     let seed = joints::pick(container_path(&mirror.source, root, owners)?, String::new());
-    let seeds = Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(vec![seed]).ok()?),
-        native: None,
-    };
+    let seeds = Selection::new(
+        Anchor::Current,
+        Picks::Named(Members::new(vec![seed]).ok()?),
+    );
     Some(FeatureOperation::MirrorComponents(Box::new(
         MirrorComponents {
-            seeds,
-            plane: Construction {
-                inputs: Vec::new(),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved: Some(PlaneValue {
-                    origin: mirror.origin,
-                    normal: mirror.normal,
-                    x_axis: operations::across(mirror.normal)?,
-                }),
-                resolved_in: BTreeMap::new(),
-            },
-            results: vec![MirrorResult {
-                occurrence: result,
-                orientation: None,
-            }],
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            results: vec![MirrorResult::new(result)],
+            ..MirrorComponents::new(
+                seeds,
+                Construction {
+                    inputs: Vec::new(),
+                    after: Vec::new(),
+                    solution: None,
+                    mode: None,
+                    resolved: Some(operations::plane(mirror.origin, mirror.normal)),
+                    resolved_in: BTreeMap::new(),
+                },
+            )
         },
     )))
 }
 
-/// The path from definition `root` to the occurrence its first container
-/// places of object `object`.
 fn container_path(
     object: &str,
     root: &ProductDefinitionId,

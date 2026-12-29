@@ -13,14 +13,12 @@ fn shell(bytes: &[u8]) -> Value {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     operation(feature(&wire(result.ir()), "Shell1"), "shell").clone()
 }
 
-/// The faces that a removed-face selection names, through its stored set or
-/// its seeds.
 fn removed_faces(shell: &Value) -> usize {
     let picks = &shell["removed"]["picks"];
     match picks["kind"].as_str() {

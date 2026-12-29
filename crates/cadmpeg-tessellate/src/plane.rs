@@ -4,7 +4,6 @@
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-/// A parameter-plane point `(u, v)`.
 pub(crate) type Uv = [f64; 2];
 
 pub(crate) fn cross2(origin: Uv, a: Uv, b: Uv) -> f64 {
@@ -14,30 +13,8 @@ pub(crate) fn cross2(origin: Uv, a: Uv, b: Uv) -> f64 {
 /// Twice the signed area of a closed polygon; positive when it runs
 /// counterclockwise.
 pub(crate) fn signed_area(points: &[Uv]) -> f64 {
-    let mut sum = 0.0;
-    for (index, point) in points.iter().enumerate() {
-        let next = points[(index + 1) % points.len()];
-        sum += point[0] * next[1] - next[0] * point[1];
-    }
-    sum
-}
-
-/// Whether `point` lies inside the closed polygon `points`, by the
-/// even-odd rule.
-pub(crate) fn contains(points: &[Uv], point: Uv) -> bool {
-    let mut inside = false;
-    let count = points.len();
-    for index in 0..count {
-        let a = points[index];
-        let b = points[(index + count - 1) % count];
-        if (a[1] > point[1]) != (b[1] > point[1]) {
-            let cut = a[0] + (point[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
-            if point[0] < cut {
-                inside = !inside;
-            }
-        }
-    }
-    inside
+    cadmpeg_ir::numeric::planar::polygon_area_twice(points)
+        .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
 }
 
 pub(crate) fn midpoint(a: Uv, b: Uv) -> Uv {
@@ -72,7 +49,6 @@ pub(crate) fn scaled(a: Vector3, factor: f64) -> Vector3 {
     Vector3::new(a.x * factor, a.y * factor, a.z * factor)
 }
 
-/// `a` with unit length, or `None` when it has no direction.
 pub(crate) fn unit(a: Vector3) -> Option<Vector3> {
     let size = length(a);
     (size.is_finite() && size > 0.0).then(|| scaled(a, 1.0 / size))
@@ -94,7 +70,6 @@ pub(crate) fn centroid3(a: Point3, b: Point3, c: Point3) -> Point3 {
     )
 }
 
-/// The angle between two vectors, in radians.
 pub(crate) fn angle(a: Vector3, b: Vector3) -> f64 {
     let sin = length(cross(a, b));
     let cos = dot(a, b);
@@ -105,4 +80,26 @@ pub(crate) fn angle(a: Vector3, b: Vector3) -> f64 {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::signed_area;
+
+    #[test]
+    fn signed_area_keeps_precision_far_from_origin() {
+        let origin = 1.0e7_f64;
+        let side = 1.0e-3_f64;
+        let mut square = [
+            [origin, origin],
+            [origin + side, origin],
+            [origin + side, origin + side],
+            [origin, origin + side],
+        ];
+        let area = signed_area(&square);
+        assert!(area > 0.0 && (area - 2.0e-6).abs() < 1.0e-9, "got {area}");
+        square.reverse();
+        let reversed = signed_area(&square);
+        assert!(
+            reversed < 0.0 && (reversed + 2.0e-6).abs() < 1.0e-9,
+            "got {reversed}"
+        );
+    }
+}

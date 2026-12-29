@@ -11,13 +11,10 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::ParameterInterval;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::CadIr;
 
-/// Lays the first edge of `ir` on the intersection of a unit cylinder about the Z axis and the
-/// bicubic spline surface `z = 0.3 x y`. The curve's coarse degree-one chart samples the
-/// intersection. The linear tolerance is `1e-5`. `tag` names the added carriers.
 pub(crate) fn attach_cylinder_on_spline_edge(ir: &mut CadIr, tag: &str) {
     ir.tolerances.linear = cadmpeg_ir::scalar::PositiveLength::new(1.0e-5).unwrap();
     let grid = [-2.0, -2.0 / 3.0, 2.0 / 3.0, 2.0];
@@ -46,11 +43,9 @@ pub(crate) fn attach_cylinder_on_spline_edge(ir: &mut CadIr, tag: &str) {
     .unwrap();
     let mut add_surface = |name: &str, geometry: SolvedSurfaceGeometry| {
         let id = SurfaceId::mint(name).unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(Surface::new(id.clone(), SurfaceGeometry::Solved(geometry)));
         id
     };
     let cyl_id = add_surface(
@@ -76,7 +71,7 @@ pub(crate) fn attach_cylinder_on_spline_edge(ir: &mut CadIr, tag: &str) {
     let proc_id = ProceduralCurveId::mint(format!("test:model:procedural-curve#{tag}")).unwrap();
     let side = |surface| IntcurveSupportSide {
         surface: Some(surface),
-        pcurve: None,
+        ..IntcurveSupportSide::new()
     };
     let context = IntcurveSupportContext::try_new(
         [side(cyl_id), side(spline_id)],
@@ -92,15 +87,13 @@ pub(crate) fn attach_cylinder_on_spline_edge(ir: &mut CadIr, tag: &str) {
             cache: None,
         },
     ));
-    ir.geometry.curves.push(Curve {
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Procedural {
             construction: proc_id,
             cache: Some(SolvedCurveGeometry::Nurbs(chart)),
         },
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     let edge = &mut ir.geometry.edges[0];
     edge.set_curve(Some(curve_id)).unwrap();
     edge.set_param_range(Some(

@@ -4,8 +4,8 @@
 A new drop path adds a `*LossCode` variant in the codec's `src/loss.rs`
 (CLAUDE.md). The pinned-string test in `loss.rs` proves the spelling, not
 that any decode or export path emits the code. This check warns when a
-variant the branch adds is named by no test outside `loss.rs`. A test
-counts when it sits in a test file (`tests.rs`, `tests/`) or inside a
+variant the branch adds is named by no test outside `loss.rs`, neither as
+the variant nor by the text that `loss.rs` gives it. A test counts when it sits in a test file (`tests.rs`, `tests/`) or inside a
 `#[cfg(test)]` module or `#[test]` function of any source file of the crate;
 a mention in comments or ordinary code does not.
 """
@@ -126,8 +126,16 @@ def added_variants(context, path: str) -> list[str]:
             if (match := VARIANT.match(text))]
 
 
-def mentioned_in_tests(context, crate: str, name: str, cache) -> bool:
-    arguments = ["grep", "-l", "-w", "-F", "-e", name]
+def names_of(source: str, variant: str) -> list[str]:
+    """The variant, and the end of the string literal that states its code."""
+    arm = re.search(rf'::{variant}\b[^"=]*=>\s*\{{?\s*"([^"]+")', source)
+    return [variant, arm.group(1)] if arm else [variant]
+
+
+def mentioned_in_tests(context, crate: str, names: list[str], cache) -> bool:
+    arguments = ["grep", "-l", "-w", "-F"]
+    for name in names:
+        arguments += ["-e", name]
     if context.rev:
         arguments.append(context.rev)
     else:
@@ -140,7 +148,8 @@ def mentioned_in_tests(context, crate: str, name: str, cache) -> bool:
             continue
         if is_test_path(path) or "tests" in PurePosixPath(path).stem:
             return True
-        if path.endswith(".rs") and named_in_test_code(context, path, name, cache):
+        if path.endswith(".rs") and any(
+                named_in_test_code(context, path, name, cache) for name in names):
             return True
     return False
 
@@ -152,13 +161,14 @@ def run(context):
         if not LOSS.match(path):
             continue
         crate = crate_of(path)
+        source = context.read(path) or ""
         for name in added_variants(context, path):
-            if not mentioned_in_tests(context, crate, name, cache):
+            if not mentioned_in_tests(context, crate, names_of(source, name), cache):
                 untested.append(f"{path}: {name}")
     if not untested:
         return context.passed("every added loss code is named by a test")
     return context.warned(
         f"{len(untested)} added loss code(s) have no emission test",
         *untested,
-        "fix: add a test that decodes or exports an input and asserts the code is emitted",
+        "fix: add a boundary decode/export test asserting the *LossCode variant or its code text (not message prose); avoid mocking private internals for unreachable branches",
     )

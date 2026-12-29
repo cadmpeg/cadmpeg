@@ -19,6 +19,7 @@ use cadmpeg_ir::declared_measures::{
     DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
 };
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
@@ -28,27 +29,18 @@ use cadmpeg_ir::CadIr;
 use crate::report::{BodyMeasures, MeasureReport, ShellRole};
 use crate::select::Selection;
 use crate::session::cut::BodyReads;
-use crate::session::{MeasureError, MeasureInput, MeasureOptions, Measurer};
+use crate::session::{MeasureError, MeasureInput, MeasureOptions, MeasureSession};
 use crate::value::{Point, Quantity, Scalar};
 
-/// Why a declared measure has no measured counterpart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Gap {
-    /// The target names no bodies of the document.
     TargetUnresolved,
-    /// The target is a state of the design, not the current geometry.
     TargetState,
-    /// The target definition has child occurrences.
     TargetAssembly,
-    /// A centroid has no member body, or its members weigh nothing.
     NoMembers,
-    /// A wetted area covers a body with a void shell.
     VoidShell,
-    /// The measurement reports no such quantity for a member body.
     NotReported,
-    /// Aggregation cannot produce a finite value and error allowance.
     AggregateUnavailable,
-    /// A geometry-level target has a different geometry class.
     GeometryClass,
 }
 
@@ -67,8 +59,6 @@ impl Gap {
     }
 }
 
-/// A declared measure with no measured counterpart: the reason code, the
-/// entity it names, and human text.
 #[derive(Debug)]
 struct Unmeasured {
     code: &'static str,
@@ -86,7 +76,6 @@ impl Unmeasured {
     }
 }
 
-/// A measured aggregate with its two error terms.
 #[derive(Debug, Clone, Copy)]
 struct Reading<T> {
     value: T,
@@ -94,19 +83,13 @@ struct Reading<T> {
     model_uncertainty: f64,
 }
 
-/// Resolved targets and required body scope for a document's declared measures.
 pub(crate) struct ResolvedDeclared<'ir> {
     members: Vec<Result<Vec<&'ir Body>, Unmeasured>>,
     pub(crate) scope: BTreeSet<&'ir str>,
 }
 
-/// Resolve each declared measure of `ir` to its member bodies and collect the
-/// union of body ids that must be measured.
 pub(crate) fn resolve_declared(ir: &CadIr) -> ResolvedDeclared<'_> {
-    let mut bodies: FastMap<&str, &Body> = fast_map_with_capacity(ir.geometry.bodies.len());
-    for body in &ir.geometry.bodies {
-        bodies.insert(body.id.as_str(), body);
-    }
+    let records = TopologyRecords::new(&ir.geometry);
     let mut definitions: FastMap<&str, &cadmpeg_ir::products::ProductDefinition> =
         fast_map_with_capacity(ir.model.product_definitions.len());
     for definition in &ir.model.product_definitions {
@@ -116,7 +99,7 @@ pub(crate) fn resolve_declared(ir: &CadIr) -> ResolvedDeclared<'_> {
         .model
         .declared_measures
         .iter()
-        .map(|measure| member_bodies(&bodies, &definitions, measure))
+        .map(|measure| member_bodies(&records, &definitions, measure))
         .collect();
     let scope: BTreeSet<&str> = members
         .iter()
@@ -127,7 +110,6 @@ pub(crate) fn resolve_declared(ir: &CadIr) -> ResolvedDeclared<'_> {
     ResolvedDeclared { members, scope }
 }
 
-/// Compare each declared measure of `ir` against precomputed body rows.
 pub(crate) fn findings_from_rows(
     ir: &CadIr,
     resolved: ResolvedDeclared<'_>,
@@ -167,18 +149,20 @@ pub(crate) fn findings_from_rows(
                     }
                 }
                 Finding {
-                    rule: cadmpeg_ir::rule_name!("measure/declared.declared-not-compared"),
-                    check: Check::DeclaredMeasure,
-                    severity: Severity::Warning,
-                    message: format!(
-                        "declared {} {} is not compared ({}): {}",
-                        quantity_description(measure),
-                        declared_text(&measure.quantity),
-                        unmeasured.code,
-                        unmeasured.message
-                    ),
                     entity: Some(measure.id.to_string()),
                     related,
+                    ..Finding::new(
+                        Check::DeclaredMeasure,
+                        cadmpeg_ir::rule_name!("measure/declared.declared-not-compared"),
+                        Severity::Warning,
+                        format!(
+                            "declared {} {} is not compared ({}): {}",
+                            quantity_description(measure),
+                            declared_text(&measure.quantity),
+                            unmeasured.code,
+                            unmeasured.message
+                        ),
+                    )
                 }
             }
         };
@@ -194,6 +178,26 @@ pub(crate) fn findings_from_rows(
 pub fn declared_findings(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
+    options: MeasureOptions,
+) -> Result<Vec<Finding>, CodecError> {
+    declared_findings_inner(ctx, ir, None, options)
+}
+
+/// [`declared_findings`] reusing a prebuilt [`cadmpeg_ir::index::ModelIndex`]
+/// for `ir` instead of constructing a second index.
+pub fn declared_findings_with_index<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir CadIr,
+    index: &cadmpeg_ir::index::ModelIndex<'ir>,
+    options: MeasureOptions,
+) -> Result<Vec<Finding>, CodecError> {
+    declared_findings_inner(ctx, ir, Some(index), options)
+}
+
+fn declared_findings_inner<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir CadIr,
+    index: Option<&cadmpeg_ir::index::ModelIndex<'ir>>,
     options: MeasureOptions,
 ) -> Result<Vec<Finding>, CodecError> {
     if ir.model.declared_measures.is_empty() {
@@ -219,8 +223,12 @@ pub fn declared_findings(
             fidelity: None,
             geometry_transferred: true,
         };
+        let measurer = match index {
+            Some(index) => MeasureSession::with_index(input, options, index),
+            None => MeasureSession::new(input, options),
+        };
         Some(
-            Measurer::new(input, options)
+            measurer
                 .measure_reading(ctx, &selection, Some(&reads))
                 .map_err(|error| match error {
                     MeasureError::Codec(error) => error,
@@ -236,8 +244,6 @@ pub fn declared_findings(
     Ok(findings_from_rows(ir, resolved, &rows))
 }
 
-/// What the comparisons of `ir`'s declared measures read of each member
-/// body.
 pub(crate) fn body_reads<'ir>(
     ir: &CadIr,
     resolved: &ResolvedDeclared<'ir>,
@@ -268,7 +274,6 @@ pub(crate) fn body_reads<'ir>(
     reads
 }
 
-/// The identities the target names.
 fn target_ids(target: &DeclaredTarget) -> Vec<String> {
     match target {
         DeclaredTarget::Definition { definition } => vec![definition.to_string()],
@@ -277,13 +282,19 @@ fn target_ids(target: &DeclaredTarget) -> Vec<String> {
     }
 }
 
-/// The bodies a declared measure covers.
 fn member_bodies<'ir>(
-    bodies_by_id: &FastMap<&'ir str, &'ir Body>,
+    records: &TopologyRecords<'ir>,
     definitions_by_id: &FastMap<&'ir str, &'ir cadmpeg_ir::products::ProductDefinition>,
     measure: &DeclaredMeasure,
 ) -> Result<Vec<&'ir Body>, Unmeasured> {
-    let body = |id: &BodyId| bodies_by_id.get(id.as_str()).copied();
+    let lookup = |id: &BodyId| {
+        records.bodies(id.as_str()).ok_or_else(|| {
+            Unmeasured::gap(
+                Gap::TargetUnresolved,
+                format!("the target body {id} is not in the document"),
+            )
+        })
+    };
     match &measure.target {
         DeclaredTarget::Unresolved => Err(Unmeasured::gap(
             Gap::TargetUnresolved,
@@ -304,14 +315,7 @@ fn member_bodies<'ir>(
                 .iter()
                 .collect::<BTreeSet<_>>()
                 .into_iter()
-                .map(|id| {
-                    body(id).ok_or_else(|| {
-                        Unmeasured::gap(
-                            Gap::TargetUnresolved,
-                            format!("the target body {id} is not in the document"),
-                        )
-                    })
-                })
+                .map(lookup)
                 .collect()
         }
         DeclaredTarget::Definition { definition } => {
@@ -336,20 +340,21 @@ fn member_bodies<'ir>(
                     BodyKind::Sheet
                 }
             };
-            Ok(found
+            let resolved: Vec<&'ir Body> = found
                 .bodies
                 .iter()
                 .collect::<BTreeSet<_>>()
                 .into_iter()
-                .filter_map(body)
+                .map(lookup)
+                .collect::<Result<_, _>>()?;
+            Ok(resolved
+                .into_iter()
                 .filter(|body| body.kind == class && body.visible != Some(false))
                 .collect())
         }
     }
 }
 
-/// `None` when the measured quantity agrees with the declared one, the
-/// disagreement text when it does not.
 fn compare(
     measure: &DeclaredMeasure,
     bodies: &[&Body],
@@ -433,7 +438,6 @@ fn compare(
     }
 }
 
-/// A body-row quantity and its name.
 type Field<T> = (&'static str, fn(&BodyMeasures) -> Option<&Quantity<T>>);
 
 const VOLUME: Field<Scalar> = ("volume", |row| row.volume().as_ref());
@@ -441,7 +445,6 @@ const AREA: Field<Scalar> = ("area", |row| row.area().as_ref());
 const CENTROID: Field<Point> = ("centroid", |row| row.centroid().as_ref());
 const AREA_CENTROID: Field<Point> = ("area centroid", |row| row.area_centroid().as_ref());
 
-/// The measured value of `quantity` on `row`, or the reason it has none.
 fn measured<'a, T>(
     row: &BodyMeasures,
     name: &str,
@@ -466,7 +469,6 @@ fn measured<'a, T>(
     }
 }
 
-/// The sum of a scalar over the member rows; errors add.
 fn sum(
     rows: &[&BodyMeasures],
     (name, quantity): Field<Scalar>,
@@ -494,8 +496,6 @@ fn sum(
     Ok(total)
 }
 
-/// The centroid weighted by volume or area. Error bounds include uncertainty
-/// in both the member locations and their weights.
 fn centroid(
     rows: &[&BodyMeasures],
     (weight_name, weight): Field<Scalar>,
@@ -577,6 +577,28 @@ fn distance(a: Point3, b: Point3) -> f64 {
     (a.x - b.x).hypot(a.y - b.y).hypot(a.z - b.z)
 }
 
+fn disagreement<T>(
+    measured: &Reading<T>,
+    difference: f64,
+    source_error: f64,
+    prefix: impl FnOnce() -> String,
+) -> Result<Option<String>, Unmeasured> {
+    let allowed = combined_error_allowance(
+        measured.numeric_error,
+        measured.model_uncertainty,
+        source_error,
+    )?;
+    Ok((difference > allowed).then(|| {
+        format!(
+            "{}, more than its numeric error {} plus model uncertainty {} plus source error {}",
+            prefix(),
+            measured.numeric_error,
+            measured.model_uncertainty,
+            source_error,
+        )
+    }))
+}
+
 fn scalar_disagreement(
     name: &str,
     declared: f64,
@@ -585,21 +607,13 @@ fn scalar_disagreement(
     source_error: f64,
 ) -> Result<Option<String>, Unmeasured> {
     let difference = (measured.value - declared).abs();
-    let allowed = combined_error_allowance(
-        measured.numeric_error,
-        measured.model_uncertainty,
-        source_error,
-    )?;
-    Ok((difference > allowed).then(|| {
+    disagreement(&measured, difference, source_error, || {
         format!(
             "declared {name} {declared} {unit} differs from the measured {value} {unit} by \
-             {difference} {unit}, more than its numeric error {numeric} plus model uncertainty \
-             {model} plus source error {source_error}",
+             {difference} {unit}",
             value = measured.value,
-            numeric = measured.numeric_error,
-            model = measured.model_uncertainty,
         )
-    }))
+    })
 }
 
 fn point_disagreement(
@@ -609,30 +623,20 @@ fn point_disagreement(
     source_error: f64,
 ) -> Result<Option<String>, Unmeasured> {
     let difference = distance(measured.value, declared);
-    let allowed = combined_error_allowance(
-        measured.numeric_error,
-        measured.model_uncertainty,
-        source_error,
-    )?;
-    Ok((difference > allowed).then(|| {
+    disagreement(&measured, difference, source_error, || {
         format!(
             "declared {name} ({}, {}, {}) mm lies {difference} mm from the measured ({}, {}, {}) \
-             mm, more than its numeric error {} plus model uncertainty {} plus source error {}",
+             mm",
             declared.x,
             declared.y,
             declared.z,
             measured.value.x,
             measured.value.y,
             measured.value.z,
-            measured.numeric_error,
-            measured.model_uncertainty,
-            source_error,
         )
-    }))
+    })
 }
 
-/// The distance within which a stored point lies of the computed point when
-/// each of its three coordinates lies within `precision` of its own.
 fn point_error(precision: f64) -> f64 {
     precision * 3.0_f64.sqrt()
 }
@@ -682,6 +686,59 @@ fn declared_text(quantity: &DeclaredQuantity) -> String {
             format!("({}, {}, {}) mm", point.x, point.y, point.z)
         }
     }
+}
+
+/// Both orientation findings ([`findings`]) and declared-measure findings
+/// ([`crate::declared_findings`]) in a single measurement pass over `ir`.
+///
+/// A body that `ir.model.declared_measures` references is measured once, for
+/// the comparison and for the orientation checks. The pass of the other bodies
+/// measures the edges and faces that its own pass did not finish, so that a
+/// declared measure never hides a check.
+pub fn check_findings(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    options: MeasureOptions,
+) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
+    check_findings_inner(ctx, ir, None, options)
+}
+
+/// [`check_findings`] reusing a prebuilt [`cadmpeg_ir::index::ModelIndex`]
+/// for `ir` instead of constructing a second index.
+pub fn check_findings_with_index<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir CadIr,
+    index: &cadmpeg_ir::index::ModelIndex<'ir>,
+    options: MeasureOptions,
+) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
+    check_findings_inner(ctx, ir, Some(index), options)
+}
+
+fn check_findings_inner<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir CadIr,
+    index: Option<&cadmpeg_ir::index::ModelIndex<'ir>>,
+    options: MeasureOptions,
+) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
+    let resolved = crate::declared::resolve_declared(ir);
+    let input = MeasureInput {
+        ir,
+        fidelity: None,
+        geometry_transferred: true,
+    };
+    let measurer = match index {
+        Some(index) => MeasureSession::with_index(input, options, index),
+        None => MeasureSession::new(input, options),
+    };
+    let (mut all, body_rows) = measurer
+        .combined_findings_and_rows(ctx, &resolved.scope)
+        .map_err(CodecError::ResourceLimit)?;
+    let rows: std::collections::BTreeMap<&str, &BodyMeasures> = body_rows
+        .iter()
+        .map(|row| (row.body().as_str(), row))
+        .collect();
+    all.extend(crate::declared::findings_from_rows(ir, resolved, &rows));
+    Ok(all)
 }
 
 #[cfg(test)]

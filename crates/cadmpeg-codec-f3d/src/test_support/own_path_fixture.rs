@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Own component paths of external occurrences.
 
-use crate::records::xref::XrefOwnedPose;
 use crate::test_support::{local_reference, typed_cross_document_reference};
+use cadmpeg_f3d_native::records::xref::XrefOwnedPose;
 
 const ROOT_COMPONENT: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 
-/// A component-path record: its path elements, its matrix or the identity
-/// flag, its closing chain, and the tagged or the plain closing form.
 pub(crate) fn component_path(
     record: u64,
     elements: impl IntoIterator<Item = Vec<u8>, IntoIter: ExactSizeIterator>,
@@ -46,8 +44,6 @@ pub(crate) fn component_path(
     bytes
 }
 
-/// The own path of `placement`, an occurrence of `role`, with a closing chain
-/// of local records, outermost first.
 pub(crate) fn own_path(
     record: u64,
     role: &str,
@@ -71,7 +67,6 @@ pub(crate) fn own_path(
     )
 }
 
-/// The retained pose of [`own_path`], whose chain names local owners.
 pub(crate) fn own_pose(
     record: u64,
     role: &str,
@@ -82,8 +77,6 @@ pub(crate) fn own_pose(
     retained(own_path(record, role, placement, chain, transform))
 }
 
-/// The retained pose of an own path that lists `owners`, innermost first,
-/// among its elements.
 pub(crate) fn listed_pose(
     record: u64,
     role: &str,

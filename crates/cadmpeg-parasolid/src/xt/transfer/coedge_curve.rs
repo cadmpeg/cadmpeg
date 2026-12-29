@@ -7,41 +7,30 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry};
 use cadmpeg_ir::ids::{CoedgeId, CurveId};
-use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::CoedgeUseCurve;
 
 use super::extras::PrimaryExtras;
 use crate::xt::graph::ParsedStreams;
 use crate::xt::identity::{XtIdentityKind, XtProfiles, XtScopeRole};
 use crate::xt::issue::XtLoss;
 use crate::xt::node_kind::NodeKind;
-use crate::xt::project::ordered_curve_candidates;
 use crate::xt::record::FixedLayout;
 
-/// One resolved coedge-local 3D curve.
 pub(crate) struct CoedgeCurveFact {
-    /// FIN-carried identity of the owning coedge.
     pub(crate) fin_xmt: u32,
-    /// Neutral curve carrier.
     pub(crate) curve: CurveId,
-    /// Solved curve geometry, used when the shared projection emitted no carrier.
     pub(crate) geometry: CurveGeometry,
-    /// Ordered parameter interval on the carrier.
     pub(crate) parameters: [f64; 2],
 }
 
-/// The coedge-local 3D curves one transmit stream states.
 pub(crate) struct StreamCoedgeCurves {
-    /// Global ordinal of the stream.
     pub(crate) ordinal: usize,
-    /// Resolved local curves.
     pub(crate) facts: Vec<CoedgeCurveFact>,
-    /// Local curve references with no resolvable carrier or interval.
     pub(crate) unresolved: usize,
-    /// Surface curves with no serialized parameter-space carrier.
     pub(crate) unserialized_pcurves: usize,
 }
 
-/// Resolves the FIN-carried coedge-local 3D curves of one transmit stream.
 pub(crate) fn stream_coedge_curves(
     parsed: &ParsedStreams<'_>,
     index: usize,
@@ -54,24 +43,15 @@ pub(crate) fn stream_coedge_curves(
     let graph = &stream.graph;
     let scope = profiles.identity.scope(XtScopeRole::Stream(ordinal))?;
     let mut curves = BTreeMap::<u32, (CurveId, CurveGeometry)>::new();
-    for (ci, (geometry, node)) in ordered_curve_candidates(graph).into_iter().enumerate() {
-        let id: CurveId = scope.id_from_display_kind(
-            profiles.identity.kind(XtIdentityKind::Curve),
-            profiles.identity.carrier_key(ci, Some(node.xmt())),
-        )?;
-        curves.insert(node.xmt(), (id, geometry));
-    }
+    super::insert_analytic_curve_carriers(graph, &scope, profiles.identity, &mut curves)?;
     let nurbs = parsed.parse_nurbs(index, layout);
-    for (ci, curve) in nurbs.curves.iter().enumerate() {
-        let Some(node) = graph.at_pos(curve.pos) else {
-            continue;
-        };
-        let id: CurveId = scope.id_from_display_kind(
-            profiles.identity.kind(XtIdentityKind::NurbsCurve),
-            profiles.identity.carrier_key(ci, Some(node.xmt())),
-        )?;
-        curves.insert(node.xmt(), (id, curve.geometry.clone()));
-    }
+    super::insert_nurbs_curve_carriers(
+        graph,
+        &scope,
+        profiles.identity,
+        &nurbs.curves,
+        &mut curves,
+    )?;
     let mut trimmed = BTreeMap::new();
     for curve in graph.trimmed_curves() {
         trimmed.insert(curve.xmt, curve.state);
@@ -103,14 +83,10 @@ pub(crate) fn stream_coedge_curves(
                 (basis, parameters, is_curve)
             }
             None => {
-                // A direct 3D curve reference keeps no local interval; the
-                // shared projection already states it as the edge carrier.
                 continue;
             }
         };
         if !trimmed_basis_is_curve {
-            // A trimmed surface curve states a pcurve, which the shared
-            // projection reads.
             continue;
         }
         let Some((id, geometry)) = curves.get(&basis) else {
@@ -136,14 +112,6 @@ pub(crate) fn stream_coedge_curves(
     })
 }
 
-/// Attaches resolved coedge-local 3D curves to their neutral coedges.
-///
-/// The loss facts keep stream order, and within one stream the two counts
-/// precede the per-FIN facts.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when a coedge identity cannot be minted.
 pub(crate) fn attach_coedge_curves(
     ir: &mut CadIr,
     profiles: XtProfiles<'_>,
@@ -186,12 +154,9 @@ pub(crate) fn attach_coedge_curves(
         }
         for fact in stream.facts {
             if curve_ids.insert(fact.curve.as_str().to_owned()) {
-                ir.geometry.curves.push(Curve {
-                    id: fact.curve.clone(),
-                    geometry: fact.geometry,
-                    parameter_range: None,
-                    source_object: None,
-                });
+                ir.geometry
+                    .curves
+                    .push(Curve::new(fact.curve.clone(), fact.geometry));
             }
             let coedge_id: CoedgeId = scope.id_from_display_kind(
                 profiles.identity.kind(XtIdentityKind::Coedge),

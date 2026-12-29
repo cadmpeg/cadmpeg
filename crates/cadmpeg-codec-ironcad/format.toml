@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "ironcad"
+name = "IronCAD"
+scopes = ["ironcad"]
+codec = "IronCadCodec"
+extensions = ["ics", "icd"]

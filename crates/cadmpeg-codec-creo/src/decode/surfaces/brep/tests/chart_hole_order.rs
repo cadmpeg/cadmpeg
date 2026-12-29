@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
@@ -19,11 +19,9 @@ fn half_edge(curve_id: u32) -> crate::topology::HalfEdgeId {
 
 fn line_curve(id: u32, start: [f64; 2], end: [f64; 2]) -> Curve {
     let length = (end[0] - start[0]).hypot(end[1] - start[1]);
-    Curve {
-        id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("id"),
-        parameter_range: None,
-        source_object: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    Curve::new(
+        CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("id"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(start[0], start[1], 0.0),
                 Vector3::new(
@@ -34,13 +32,13 @@ fn line_curve(id: u32, start: [f64; 2], end: [f64; 2]) -> Curve {
             )
             .expect("line"),
         )),
-    }
+    )
 }
 
 fn half_circle_curve(id: u32, center: [f64; 2], radius: f64, reference: f64) -> Curve {
     Curve {
         parameter_range: Some(
-            cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, std::f64::consts::PI])
+            cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, std::f64::consts::PI])
                 .expect("half turn"),
         ),
         ..circle_curve(
@@ -52,8 +50,6 @@ fn half_circle_curve(id: u32, center: [f64; 2], radius: f64, reference: f64) -> 
     }
 }
 
-/// Orders an L-shaped cap with one circular hole per case and returns the
-/// first loop's first curve.
 fn first_loop_curve(holes: &[([f64; 2], f64)]) -> Option<u32> {
     let face = std::num::NonZeroU32::new(5);
     let outer_points = [
@@ -79,7 +75,6 @@ fn first_loop_curve(holes: &[([f64; 2], f64)]) -> Option<u32> {
         points.insert(id, [start[0], start[1], 0.0]);
         bindings.push((id, id, outer_ids[next]));
     }
-    let mut nonlinear = BTreeSet::new();
     for (hole, (center, radius)) in holes.iter().enumerate() {
         let first = 10 + 2 * u32::try_from(hole).expect("hole index");
         let [start, end] = [first, first + 1];
@@ -93,7 +88,6 @@ fn first_loop_curve(holes: &[([f64; 2], f64)]) -> Option<u32> {
         points.insert(end, [center[0] - radius, center[1], 0.0]);
         bindings.push((first, start, end));
         bindings.push((first + 1, end, start));
-        nonlinear.extend([first, first + 1]);
     }
     let bindings: Vec<_> = bindings
         .into_iter()
@@ -119,18 +113,21 @@ fn first_loop_curve(holes: &[([f64; 2], f64)]) -> Option<u32> {
         ordered_chart_polygon_hole_loops(
             ctx,
             &loop_refs,
-            (5, &surface),
-            &incidence,
-            &points,
-            &NativePcurveCandidates::new(),
-            NativeCurveEvidence {
-                model_curves: &curves,
-                curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
-                    curves.iter().map(|curve| curve.id.as_str()),
-                    "creo:visibgeom:curve#",
-                ),
-                typed_nonlinear_curve_ids: &nonlinear,
-                source_carriers: &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            &super::super::FaceBoundary {
+                face_id: 5,
+                surface: &surface,
+                incidence: &incidence,
+                vertices: &points,
+                native_pcurves: &NativePcurveCandidates::new(),
+                chart_paths: &crate::curve::ChartPaths::default(),
+                curves: NativeCurveEvidence {
+                    model_curves: &curves,
+                    curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
+                        curves.iter().map(|curve| curve.id.as_str()),
+                        "creo:visibgeom:curve#",
+                    ),
+                    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers::default(),
+                },
             },
         )
     })

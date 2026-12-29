@@ -1,0 +1,848 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::parameter_in_domain;
+use crate::validate::validate_neutral;
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::examples::unit_cube;
+use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::ids::{CurveId, UnknownId};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::native::unknown::NativeUnknownRecord;
+use cadmpeg_ir::report::check::Check;
+use cadmpeg_ir::test_support::depth::{nurbs_pcurve_leaf, placed_pcurve};
+use cadmpeg_ir::test_support::make_first_face_surface_unknown;
+
+#[test]
+fn parameter_domain_accepts_serialization_rounding_at_a_boundary() {
+    let lower = 0.1_f64;
+    let upper = std::f64::consts::TAU;
+    let one_ulp_below_lower = f64::from_bits(lower.to_bits() - 1);
+    let one_ulp_above_upper = f64::from_bits(upper.to_bits() + 1);
+
+    assert!(parameter_in_domain(one_ulp_below_lower, [lower, upper]));
+    assert!(parameter_in_domain(one_ulp_above_upper, [lower, upper]));
+    assert!(!parameter_in_domain(lower - 1.0e-8, [lower, upper]));
+    assert!(!parameter_in_domain(upper + 1.0e-8, [lower, upper]));
+}
+
+#[test]
+fn face_on_unknown_surface_validates_clean() {
+    let mut ir = unit_cube().expect("valid unit cube fixture");
+    let rec = UnknownId::mint("synthetic:cube:unknown#0").expect("valid identity");
+    ir.set_native_unknowns(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        "synthetic",
+        &[NativeUnknownRecord::new(rec.clone())],
+    )
+    .unwrap();
+    make_first_face_surface_unknown(&mut ir, Some(rec));
+
+    cadmpeg_ir::examples::add_document_root(&mut ir);
+    let report = validate_neutral(&ir).expect("validate the neutral model");
+    assert!(
+        report.is_ok(),
+        "a face on an unknown surface is legal, got: {:?}",
+        report.findings
+    );
+    assert_eq!(ir.geometry.faces.len(), 6);
+    assert_eq!(
+        report.entity_counts.get("surfaces_unknown_geometry"),
+        Some(&1)
+    );
+}
+
+#[test]
+fn unknown_surface_dangling_record_is_flagged() {
+    let mut ir = unit_cube().expect("valid unit cube fixture");
+    make_first_face_surface_unknown(
+        &mut ir,
+        Some(UnknownId::mint("test:model:entity#missing").expect("valid identity")),
+    );
+    let report = validate_neutral(&ir).expect("validate the neutral model");
+    assert!(report.findings.iter().any(|finding| {
+        finding.check == Check::ReferentialIntegrity
+            && finding.rule.as_str() == "topology.references-missing"
+            && finding.message.contains("test:model:entity#missing")
+    }));
+}
+
+#[test]
+fn malformed_unknown_does_not_erase_another_records_carrier_link() {
+    let mut ir = unit_cube().unwrap();
+    let mut carrier = ir.geometry.curves[0].clone();
+    carrier.id = CurveId::mint("test:model:curve#native-only").unwrap();
+    let carrier_id = carrier.id.as_str().to_owned();
+    ir.geometry.curves.push(carrier);
+    ir.finalize();
+    let mut wire = json::to_value(&ir).unwrap();
+    wire["native"] = cadmpeg_core::json!({"test": {"unknowns": [
+        {"id": "test:source:unknown#good", "links": [carrier_id]},
+        {"id": "test:source:unknown#malformed", "links": [null]}
+    ]}});
+    let parsed = cadmpeg_ir::CadIr::from_json(&wire.to_string()).unwrap();
+    let findings = validate_neutral(&parsed)
+        .expect("validate the neutral model")
+        .findings;
+    assert!(findings
+        .iter()
+        .any(|finding| finding.check == Check::NativeLinks
+            && finding.entity.as_deref() == Some("test:source:unknown#malformed")));
+    assert!(
+        !findings
+            .iter()
+            .any(|finding| finding.check == Check::CarrierReachability
+                && finding.entity.as_deref() == Some(carrier_id.as_str())),
+        "{findings:?}"
+    );
+
+    wire["native"]["test"]["unknowns"][0]["links"] = cadmpeg_core::json!([]);
+    let orphan = cadmpeg_ir::CadIr::from_json(&wire.to_string()).unwrap();
+    assert!(validate_neutral(&orphan)
+        .expect("validate the neutral model")
+        .findings
+        .iter()
+        .any(|finding| finding.check == Check::CarrierReachability
+            && finding.entity.as_deref() == Some(carrier_id.as_str())));
+}
+
+#[test]
+fn periodic_curve_parameter_domain_is_checked() {
+    let mut ir = unit_cube().expect("valid unit cube fixture");
+    let curve_id = ir.geometry.edges[0].curve().cloned().unwrap();
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id == curve_id)
+        .unwrap()
+        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .unwrap(),
+    ));
+    ir.geometry.edges[0].carrier = cadmpeg_ir::topology::EdgeCarrier::new(
+        ir.geometry.edges[0].curve().cloned(),
+        Some([0.0, 7.0]),
+    )
+    .unwrap();
+    assert!(validate_neutral(&ir)
+        .expect("validate the neutral model")
+        .findings
+        .iter()
+        .any(|finding| finding.check == Check::ParameterDomain));
+
+    ir.geometry.edges[0].carrier = cadmpeg_ir::topology::EdgeCarrier::new(
+        ir.geometry.edges[0].curve().cloned(),
+        Some([-std::f64::consts::PI, std::f64::consts::PI]),
+    )
+    .unwrap();
+    assert!(!validate_neutral(&ir)
+        .expect("validate the neutral model")
+        .findings
+        .iter()
+        .any(|finding| finding.check == Check::ParameterDomain));
+}
+
+#[test]
+fn periodic_nurbs_rejects_an_edge_wider_than_its_large_finite_period() {
+    let mut ir = unit_cube().expect("valid unit cube fixture");
+    let curve_id = ir.geometry.edges[0].curve().cloned().unwrap();
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id == curve_id)
+        .unwrap()
+        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, f64::MAX, f64::MAX],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+            None,
+            true,
+        )
+        .unwrap(),
+    ));
+    ir.geometry.edges[0].carrier =
+        cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), Some([-f64::MAX, f64::MAX]))
+            .unwrap();
+    assert!(validate_neutral(&ir)
+        .expect("validate the neutral model")
+        .findings
+        .iter()
+        .any(|finding| finding.check == Check::ParameterDomain));
+}
+
+#[test]
+fn pcurve_bounded_domain_requirement_stops_at_the_admitted_nesting_depth() {
+    cadmpeg_ir::test_support::depth::under_admitted_nesting(|ctx| {
+        let accepted = placed_pcurve(
+            cadmpeg_ir::geometry::MAX_GEOMETRY_NESTING,
+            nurbs_pcurve_leaf(),
+        )
+        .expect("admitted nesting");
+        assert!(super::pcurve_requires_bounded_domain(ctx, &accepted).unwrap());
+
+        assert_eq!(
+            placed_pcurve(
+                cadmpeg_ir::geometry::MAX_GEOMETRY_NESTING + 1,
+                nurbs_pcurve_leaf()
+            ),
+            Err("PlacedPcurve.basis nests past the admitted inline basis depth")
+        );
+    });
+}
+
+fn trimmed_over_the_nurbs_leaf() -> PcurveGeometry {
+    PcurveGeometry::Trimmed(
+        cadmpeg_ir::geometry::pcurve::TrimmedPcurve::try_new(
+            [0.25, 0.75],
+            true,
+            Box::new(nurbs_pcurve_leaf()),
+        )
+        .unwrap(),
+    )
+}
+
+fn offset_over_the_nurbs_leaf() -> PcurveGeometry {
+    PcurveGeometry::Offset(
+        cadmpeg_ir::geometry::pcurve::OffsetPcurve::try_new(0.5, Box::new(nurbs_pcurve_leaf()))
+            .unwrap(),
+    )
+}
+
+fn cube_with_one_coedge_pcurve(
+    geometry: PcurveGeometry,
+    range: [f64; 2],
+) -> cadmpeg_ir::document::CadIr {
+    let id =
+        cadmpeg_ir::ids::PcurveId::mint("synthetic:cube:pcurve#nested").expect("valid identity");
+    let mut ir = unit_cube().expect("valid unit cube fixture");
+    ir.geometry
+        .pcurves
+        .push(cadmpeg_ir::geometry::pcurve::Pcurve {
+            id: id.clone(),
+            geometry,
+            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
+        });
+    let coedge = ir
+        .geometry
+        .coedges
+        .iter_mut()
+        .find(|coedge| {
+            coedge.id.as_str().contains("bottom") && coedge.edge.as_str() == "synthetic:cube:edge#0"
+        })
+        .expect("bottom face uses edge #0");
+    coedge.pcurves = vec![cadmpeg_ir::topology::PcurveUse {
+        parameter_range: Some(cadmpeg_ir::scalar::DirectedParameterRange::new(range).unwrap()),
+        ..cadmpeg_ir::topology::PcurveUse::new(id)
+    }];
+    ir
+}
+
+fn coedge_pcurve_range_reported(ir: &cadmpeg_ir::document::CadIr) -> bool {
+    validate_neutral(ir)
+        .expect("validate the neutral model")
+        .findings
+        .iter()
+        .any(|finding| {
+            finding.check == Check::ParameterDomain
+                && finding.rule.as_str()
+                    == "carriers_parameterization.coedge-pcurve-range-outside-carrier-domain"
+        })
+}
+
+#[test]
+fn a_coedge_range_outside_a_trimmed_pcurve_interval_is_out_of_domain() {
+    assert!(!coedge_pcurve_range_reported(&cube_with_one_coedge_pcurve(
+        trimmed_over_the_nurbs_leaf(),
+        [0.25, 0.75]
+    )));
+    assert!(coedge_pcurve_range_reported(&cube_with_one_coedge_pcurve(
+        trimmed_over_the_nurbs_leaf(),
+        [0.0, 1.0]
+    )));
+}
+
+#[test]
+fn a_coedge_range_outside_an_offset_pcurve_basis_domain_is_out_of_domain() {
+    assert!(!coedge_pcurve_range_reported(&cube_with_one_coedge_pcurve(
+        offset_over_the_nurbs_leaf(),
+        [0.0, 1.0]
+    )));
+    assert!(coedge_pcurve_range_reported(&cube_with_one_coedge_pcurve(
+        offset_over_the_nurbs_leaf(),
+        [0.0, 2.0]
+    )));
+}
+
+fn undomained_nurbs_pcurve_leaf() -> PcurveGeometry {
+    PcurveGeometry::Nurbs {
+        nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 0.0, 0.0],
+            vec![
+                cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                cadmpeg_ir::math::Point2::new(1.0, 1.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap(),
+    }
+}
+
+fn line_pcurve_leaf() -> PcurveGeometry {
+    PcurveGeometry::Line(
+        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+            cadmpeg_ir::math::Point2::new(0.0, 0.0),
+            cadmpeg_ir::math::Point2::new(1.0, 1.0),
+        )
+        .unwrap(),
+    )
+}
+
+fn degenerate_trim_over(basis: PcurveGeometry) -> PcurveGeometry {
+    PcurveGeometry::Trimmed(
+        cadmpeg_ir::geometry::pcurve::TrimmedPcurve::try_new([0.5, 0.5], true, Box::new(basis))
+            .unwrap(),
+    )
+}
+
+fn offset_over(basis: PcurveGeometry) -> PcurveGeometry {
+    PcurveGeometry::Offset(
+        cadmpeg_ir::geometry::pcurve::OffsetPcurve::try_new(0.5, Box::new(basis)).unwrap(),
+    )
+}
+
+#[test]
+fn a_trim_and_an_offset_inherit_the_basis_bounded_domain_requirement() {
+    assert!(coedge_pcurve_range_reported(&cube_with_one_coedge_pcurve(
+        degenerate_trim_over(undomained_nurbs_pcurve_leaf()),
+        [0.0, 1.0]
+    )));
+    assert!(coedge_pcurve_range_reported(&cube_with_one_coedge_pcurve(
+        offset_over(undomained_nurbs_pcurve_leaf()),
+        [0.0, 1.0]
+    )));
+
+    assert!(!coedge_pcurve_range_reported(&cube_with_one_coedge_pcurve(
+        degenerate_trim_over(line_pcurve_leaf()),
+        [0.0, 1.0]
+    )));
+    assert!(!coedge_pcurve_range_reported(&cube_with_one_coedge_pcurve(
+        offset_over(line_pcurve_leaf()),
+        [0.0, 1.0]
+    )));
+}
+
+#[test]
+fn numerical_audit_parameter_domain_roundoff_is_relative_to_width() {
+    for d in [1., 1e-16] {
+        assert!(super::parameter_in_domain(0., [0., d]));
+        assert!(super::parameter_in_domain(d, [0., d]));
+        assert!(!super::parameter_in_domain(2. * d, [0., d]));
+    }
+}
+
+#[test]
+fn pcurve_requires_bounded_domain_preserves_session_depth_refusals() {
+    let geometry = placed_pcurve(2, nurbs_pcurve_leaf()).unwrap();
+    cadmpeg_ir::test_support::depth::assert_session_depth_refusals(
+        "pcurve bounded domain nesting",
+        |ctx| super::pcurve_requires_bounded_domain(ctx, &geometry),
+    );
+}
+
+#[test]
+fn carrier_reachability_follows_composite_segments_through_cycles_and_repeats() {
+    use cadmpeg_ir::geometry::{CompositeCurveSegment, CompositeCurveTransition};
+    let mut ir = unit_cube().unwrap();
+    let root = ir.geometry.curves[0].id.clone();
+    let mut first = ir.geometry.curves[0].clone();
+    first.id = "test:model:curve#first".try_into().unwrap();
+    first.source_object = None;
+    let mut second = first.clone();
+    second.id = "test:model:curve#second".try_into().unwrap();
+    let segment = |curve| CompositeCurveSegment {
+        curve,
+        same_sense: true,
+        transition: CompositeCurveTransition::Discontinuous,
+    };
+    ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+        segments: vec![
+            segment(first.id.clone()),
+            segment(first.id.clone()),
+            segment(second.id.clone()),
+        ]
+        .try_into()
+        .unwrap(),
+        self_intersect: None,
+    });
+    first.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+        segments: vec![segment(root)].try_into().unwrap(),
+        self_intersect: None,
+    });
+    second.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+        segments: vec![segment(first.id.clone())].try_into().unwrap(),
+        self_intersect: None,
+    });
+    ir.geometry.curves.extend([first, second]);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut findings = Vec::new();
+    super::check_carrier_reachability(
+        &ctx,
+        cadmpeg_ir::document::native_view::NativeView::new(&ir, None),
+        &ir.geometry,
+        &mut findings,
+    )
+    .unwrap();
+    assert!(findings.is_empty(), "{findings:?}");
+}
+
+#[test]
+fn a_placed_composite_reaches_its_segments_under_every_placement() {
+    use cadmpeg_ir::geometry::{
+        CompositeCurveSegment, CompositeCurveTransition, PlacedCurve, MAX_GEOMETRY_NESTING,
+    };
+    let mut ir = unit_cube().unwrap();
+    let mut segment = ir.geometry.curves[0].clone();
+    segment.id = "test:model:curve#segment".try_into().unwrap();
+    segment.source_object = None;
+    let mut placed = SolvedCurveGeometry::Composite {
+        segments: vec![CompositeCurveSegment {
+            curve: segment.id.clone(),
+            same_sense: true,
+            transition: CompositeCurveTransition::Discontinuous,
+        }]
+        .try_into()
+        .unwrap(),
+        self_intersect: None,
+    };
+    for _ in 0..MAX_GEOMETRY_NESTING {
+        placed = SolvedCurveGeometry::Transformed(
+            PlacedCurve::try_new(
+                Box::new(placed),
+                cadmpeg_ir::transform::Transform::identity(),
+            )
+            .unwrap(),
+        );
+    }
+    ir.geometry.curves[0].geometry = CurveGeometry::Solved(placed);
+    ir.geometry.curves.push(segment);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut findings = Vec::new();
+    super::check_carrier_reachability(
+        &ctx,
+        cadmpeg_ir::document::native_view::NativeView::new(&ir, None),
+        &ir.geometry,
+        &mut findings,
+    )
+    .unwrap();
+    assert!(findings.is_empty(), "{findings:?}");
+}
+
+#[test]
+fn carrier_reachability_preserves_orphan_arena_order() {
+    let mut ir = unit_cube().unwrap();
+    let mut surface = ir.geometry.surfaces[0].clone();
+    surface.id = "test:model:surface#orphan".try_into().unwrap();
+    surface.source_object = None;
+    ir.geometry.surfaces.push(surface);
+    let mut curve = ir.geometry.curves[0].clone();
+    curve.id = "test:model:curve#orphan".try_into().unwrap();
+    curve.source_object = None;
+    ir.geometry.curves.push(curve);
+    ir.geometry
+        .pcurves
+        .push(cadmpeg_ir::geometry::pcurve::Pcurve {
+            id: "test:model:pcurve#orphan".try_into().unwrap(),
+            geometry: line_pcurve_leaf(),
+            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
+        });
+    let mut point = ir.geometry.points[0].clone();
+    point.id = "test:model:point#orphan".try_into().unwrap();
+    point.source_object = None;
+    ir.geometry.points.push(point);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut findings = Vec::new();
+    super::check_carrier_reachability(
+        &ctx,
+        cadmpeg_ir::document::native_view::NativeView::new(&ir, None),
+        &ir.geometry,
+        &mut findings,
+    )
+    .unwrap();
+    assert_eq!(findings.len(), 4);
+    for (finding, kind) in findings.iter().zip(["surface", "curve", "pcurve", "point"]) {
+        assert_eq!(finding.check, Check::CarrierReachability);
+        assert_eq!(finding.severity, cadmpeg_ir::report::Severity::Error);
+        assert_eq!(
+            finding.entity.as_deref(),
+            Some(format!("test:model:{kind}#orphan").as_str())
+        );
+        assert_eq!(finding.message, format!("orphan {kind} carrier"));
+    }
+}
+
+fn subset_edge_domain_findings(range: [f64; 2], cache: Option<SolvedCurveGeometry>) -> Vec<String> {
+    use cadmpeg_ir::geometry::analytic::LineCurve;
+    use cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction;
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::{Curve, ProceduralCurve};
+    use cadmpeg_ir::ids::ProceduralCurveId;
+    use cadmpeg_ir::scalar::ParameterInterval;
+
+    let mut ir = unit_cube().unwrap();
+    let root = CurveId::mint("test:model:curve#root").unwrap();
+    ir.geometry.curves.push(Curve::new(
+        root.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        )),
+    ));
+    let edge = ir.geometry.edges[0].clone();
+    let curve = edge.curve().unwrap().clone();
+    let construction = ProceduralCurveId::mint("test:model:construction#subset").unwrap();
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|item| item.id == curve)
+        .unwrap()
+        .geometry = CurveGeometry::Procedural {
+        construction: construction.clone(),
+        cache: None,
+    };
+    ir.geometry
+        .add_procedural_curve(
+            &curve,
+            ProceduralCurve::new(
+                construction.clone(),
+                ProceduralCurveDefinition::Subset(
+                    SubsetCurveConstruction::try_new(root, [2.0, 3.0], true, None).unwrap(),
+                ),
+            ),
+        )
+        .unwrap();
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|item| item.id == curve)
+        .unwrap()
+        .geometry = CurveGeometry::Procedural {
+        construction,
+        cache,
+    };
+    ir.geometry.edges[0].set_param_range(Some(ParameterInterval::new(range).unwrap()));
+    let edge = ir.geometry.edges[0].id.clone();
+    validate_neutral(&ir)
+        .unwrap()
+        .findings
+        .into_iter()
+        .filter(|finding| {
+            finding.check == Check::ParameterDomain
+                && finding.entity.as_deref() == Some(edge.as_str())
+        })
+        .map(|finding| finding.message)
+        .collect()
+}
+
+#[test]
+fn an_edge_on_a_subset_curve_stays_in_the_local_domain() {
+    assert!(subset_edge_domain_findings([0.0, 1.0], None).is_empty());
+    assert!(!subset_edge_domain_findings([2.0, 3.0], None).is_empty());
+}
+
+#[test]
+fn a_subset_edge_past_its_local_domain_and_its_cache_has_one_finding() {
+    assert!(subset_edge_domain_findings([0.0, 1.0], Some(unit_line_nurbs(false))).is_empty());
+    let findings = subset_edge_domain_findings([0.0, 1.5], Some(unit_line_nurbs(false)));
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(
+        findings[0].contains("outside the local domain [0, 1] of its subset curve"),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn periodic_pcurve_ranges_accept_one_unwrapped_period_and_reject_longer_uses() {
+    use cadmpeg_ir::geometry::pcurve::{OffsetPcurve, PcurveNurbs, PlacedPcurve, TrimmedPcurve};
+    use cadmpeg_ir::math::Point2;
+    for (period, range) in [
+        (
+            0.005_123_231_207_432_89,
+            [0.002_564_023_778_11, 0.007_687_254_985_543],
+        ),
+        (
+            0.005_118_414_858_650_36,
+            [0.002_559_207_429_328, 0.007_677_622_287_978],
+        ),
+    ] {
+        let geometry = PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 0.5 * period, period, period],
+                vec![
+                    Point2::new(0.0, 0.0),
+                    Point2::new(1.0, 0.0),
+                    Point2::new(0.0, 0.0),
+                ],
+                None,
+                true,
+            )
+            .unwrap(),
+        };
+        let placed = PcurveGeometry::Transformed(
+            PlacedPcurve::try_new(
+                Box::new(geometry.clone()),
+                cadmpeg_ir::transform::Transform2::identity(),
+            )
+            .unwrap(),
+        );
+        let offset =
+            PcurveGeometry::Offset(OffsetPcurve::try_new(0.1, Box::new(placed.clone())).unwrap());
+        for carrier in [geometry.clone(), placed, offset] {
+            assert!(!coedge_pcurve_range_reported(&cube_with_one_coedge_pcurve(
+                carrier.clone(),
+                range
+            )));
+            assert!(!coedge_pcurve_range_reported(&cube_with_one_coedge_pcurve(
+                carrier.clone(),
+                [range[1], range[0]]
+            )));
+            assert!(coedge_pcurve_range_reported(&cube_with_one_coedge_pcurve(
+                carrier,
+                [range[0], range[0] + 1.01 * period]
+            )));
+        }
+        let trimmed = PcurveGeometry::Trimmed(
+            TrimmedPcurve::try_new([0.4 * period, 0.6 * period], true, Box::new(geometry)).unwrap(),
+        );
+        assert!(!coedge_pcurve_range_reported(&cube_with_one_coedge_pcurve(
+            trimmed.clone(),
+            [0.4 * period, 0.6 * period]
+        )));
+        assert!(coedge_pcurve_range_reported(&cube_with_one_coedge_pcurve(
+            trimmed, range
+        )));
+    }
+}
+
+#[test]
+fn periodic_pcurve_range_span_comparison_handles_width_overflow() {
+    let domain = [-f64::MAX, f64::MAX];
+    assert!(super::periodic_pcurve_range_in_domain(
+        domain[0], domain[1], domain
+    ));
+    assert!(super::periodic_pcurve_range_in_domain(
+        domain[1], domain[0], domain
+    ));
+    assert!(!super::periodic_pcurve_range_in_domain(
+        -f64::MAX,
+        f64::MAX,
+        [0.0, f64::MAX]
+    ));
+}
+
+fn use_curve_on_a_line_nurbs(knot_end: f64, range: [f64; 2], periodic: bool) -> Vec<String> {
+    let mut ir = unit_cube().expect("valid unit cube fixture");
+    let curve_id = ir.geometry.edges[0].curve().cloned().unwrap();
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id == curve_id)
+        .unwrap()
+        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, knot_end, knot_end],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+            None,
+            periodic,
+        )
+        .unwrap(),
+    ));
+    ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
+        curve: curve_id,
+        parameter_range: cadmpeg_ir::scalar::ParameterInterval::new(range).unwrap(),
+    });
+    validate_neutral(&ir)
+        .expect("validate the neutral model")
+        .findings
+        .into_iter()
+        .filter(|finding| {
+            finding.check == Check::ParameterDomain
+                && finding.rule.as_str()
+                    == "carriers_parameterization.coedge-use-curve-range-outside-carrier"
+        })
+        .map(|finding| finding.message)
+        .collect()
+}
+
+#[test]
+fn use_curve_range_admits_roundoff_relative_to_the_knot_domain() {
+    assert!(use_curve_on_a_line_nurbs(1.0e3, [0.0, 1.0e3 + 1.0e-10], false).is_empty());
+    assert!(use_curve_on_a_line_nurbs(1.0e3, [-1.0e-7, 1.0e3], false).is_empty());
+    let findings = use_curve_on_a_line_nurbs(1.0e3, [0.0, 1.0e3 + 1.0e-3], false);
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0].contains("is outside its carrier domain"));
+}
+
+fn range_domain_findings(
+    geometry: CurveGeometry,
+    range: [f64; 2],
+) -> Vec<crate::validate::Finding> {
+    let mut ir = unit_cube().expect("valid unit cube fixture");
+    let curve_id = ir.geometry.edges[0].curve().cloned().unwrap();
+    if let Some(construction) = geometry.procedural_construction() {
+        ir.geometry
+            .procedural_curves
+            .push(cadmpeg_ir::geometry::ProceduralCurve::new(
+                construction.clone(),
+                cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Exact {
+                    cache: None,
+                },
+            ));
+    }
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id == curve_id)
+        .unwrap()
+        .geometry = geometry;
+    let interval = cadmpeg_ir::scalar::ParameterInterval::new(range).unwrap();
+    ir.geometry.edges[0].set_param_range(Some(interval));
+    ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
+        curve: curve_id,
+        parameter_range: interval,
+    });
+    let entities = [
+        ir.geometry.edges[0].id.as_str().to_owned(),
+        ir.geometry.coedges[0].id.as_str().to_owned(),
+    ];
+    validate_neutral(&ir)
+        .expect("validate the neutral model")
+        .findings
+        .into_iter()
+        .filter(|finding| {
+            finding.check == Check::ParameterDomain
+                && finding
+                    .entity
+                    .as_ref()
+                    .is_some_and(|entity| entities.contains(entity))
+        })
+        .collect()
+}
+
+fn unit_line_nurbs(periodic: bool) -> SolvedCurveGeometry {
+    SolvedCurveGeometry::Nurbs(
+        cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+            None,
+            periodic,
+        )
+        .unwrap(),
+    )
+}
+
+fn cached(cache: SolvedCurveGeometry) -> CurveGeometry {
+    CurveGeometry::Procedural {
+        construction: cadmpeg_ir::ids::ProceduralCurveId::mint("test:model:construction#cached")
+            .unwrap(),
+        cache: Some(cache),
+    }
+}
+
+#[test]
+fn a_range_past_a_procedural_carriers_nurbs_cache_is_out_of_domain() {
+    assert!(range_domain_findings(cached(unit_line_nurbs(false)), [0.0, 1.0]).is_empty());
+    let findings = range_domain_findings(cached(unit_line_nurbs(false)), [0.0, 2.0]);
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert!(findings.iter().any(|finding| finding.rule.as_str()
+        == "carriers_parameterization.edge-parameter-range-outside-canonical-carrier"));
+    assert!(findings.iter().any(|finding| finding.rule.as_str()
+        == "carriers_parameterization.coedge-use-curve-range-outside-carrier"
+        && finding.message.contains("[0, 2]")));
+}
+
+#[test]
+fn a_range_on_a_periodic_cache_may_wrap_one_period() {
+    assert!(range_domain_findings(cached(unit_line_nurbs(true)), [0.9, 1.1]).is_empty());
+    assert_eq!(
+        range_domain_findings(cached(unit_line_nurbs(true)), [0.0, 1.5]).len(),
+        2
+    );
+}
+
+#[test]
+fn a_range_past_a_placed_curves_basis_domain_is_out_of_domain() {
+    let placed = |basis| {
+        CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
+            cadmpeg_ir::geometry::PlacedCurve::try_new(
+                Box::new(basis),
+                cadmpeg_ir::transform::Transform::affine([
+                    [1.0, 0.0, 0.0, 5.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                ])
+                .unwrap(),
+            )
+            .unwrap(),
+        ))
+    };
+    assert!(range_domain_findings(placed(unit_line_nurbs(false)), [0.25, 0.75]).is_empty());
+    assert_eq!(
+        range_domain_findings(placed(unit_line_nurbs(false)), [-0.5, 0.75]).len(),
+        2
+    );
+}
+
+#[test]
+fn a_range_past_a_polylines_sample_parameters_is_out_of_domain() {
+    use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
+    let points = vec![
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(1.0, 0.0, 0.0),
+        Point3::new(1.0, 1.0, 0.0),
+    ];
+    let indexed = || {
+        CurveGeometry::Solved(SolvedCurveGeometry::Polyline(
+            PolylineCurve::new(
+                PolylineSamples::Unparameterized {
+                    points: points.clone().try_into().unwrap(),
+                },
+                0.0,
+            )
+            .unwrap(),
+        ))
+    };
+    let descending = || {
+        CurveGeometry::Solved(SolvedCurveGeometry::Polyline(
+            PolylineCurve::new(
+                PolylineSamples::Parameterized {
+                    vertices: points
+                        .iter()
+                        .zip([4.0, 2.0, 0.0])
+                        .map(|(point, parameter)| PolylineVertex {
+                            parameter,
+                            point: *point,
+                        })
+                        .collect::<Vec<_>>()
+                        .try_into()
+                        .unwrap(),
+                },
+                0.0,
+            )
+            .unwrap(),
+        ))
+    };
+    assert!(range_domain_findings(indexed(), [0.0, 2.0]).is_empty());
+    assert_eq!(range_domain_findings(indexed(), [0.0, 3.0]).len(), 2);
+    assert!(range_domain_findings(descending(), [0.0, 4.0]).is_empty());
+    assert_eq!(range_domain_findings(descending(), [-1.0, 4.0]).len(), 2);
+}

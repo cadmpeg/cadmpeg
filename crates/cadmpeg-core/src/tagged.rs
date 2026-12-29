@@ -131,9 +131,7 @@ pub fn adjacently<'de, D: Deserializer<'de>>(
 /// text walked every value in it under its own depth limit, so this one has
 /// none.
 pub fn payload(text: &str) -> serde_json::Deserializer<StrRead<'_>> {
-    let mut deserializer = serde_json::Deserializer::from_str(text);
-    deserializer.disable_recursion_limit();
-    deserializer
+    crate::serde_erase::str_deserializer(text)
 }
 
 /// Completes the read of a payload: refuses text after the value, and
@@ -144,10 +142,9 @@ pub fn payload(text: &str) -> serde_json::Deserializer<StrRead<'_>> {
 /// Returns the refusal of `read`, or of text after the value.
 pub fn end<T>(
     read: Result<T, serde_json::Error>,
-    mut deserializer: serde_json::Deserializer<StrRead<'_>>,
+    deserializer: serde_json::Deserializer<StrRead<'_>>,
 ) -> Result<T, String> {
-    read.and_then(|value| deserializer.end().map(|()| value))
-        .map_err(|error| crate::serde_erase::without_position(error).to_string())
+    crate::serde_erase::finish_json_str(read, deserializer).map_err(|error| error.to_string())
 }
 
 /// Reads `T` from the text of a payload.
@@ -205,7 +202,6 @@ pub fn missing_field(field: &'static str) -> String {
 
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
-/// Writes `text` as a JSON string.
 fn quote(out: &mut String, text: &str) {
     out.push('"');
     for character in text.chars() {
@@ -225,24 +221,58 @@ fn quote(out: &mut String, text: &str) {
     out.push('"');
 }
 
-/// Writes one value as JSON text, after `separator`.
-struct Capture<'o> {
-    out: &'o mut String,
-    separator: Option<char>,
+fn capture_delimited<E>(
+    out: &mut String,
+    open: char,
+    close: char,
+    mut next: impl FnMut(&mut String, Option<char>) -> Result<bool, E>,
+) -> Result<(), E> {
+    out.push(open);
+    let mut separator = None;
+    while next(out, separator)? {
+        separator = Some(',');
+    }
+    out.push(close);
+    Ok(())
 }
 
-impl<'de> DeserializeSeed<'de> for Capture<'_> {
+struct Separated<'o, V> {
+    out: &'o mut String,
+    separator: Option<char>,
+    visit: fn(&'o mut String) -> V,
+}
+
+impl<'o> Separated<'o, Text<'o>> {
+    fn value(out: &'o mut String, separator: Option<char>) -> Self {
+        Self {
+            out,
+            separator,
+            visit: Text,
+        }
+    }
+}
+
+impl<'o> Separated<'o, KeyText<'o>> {
+    fn key(out: &'o mut String, separator: Option<char>) -> Self {
+        Self {
+            out,
+            separator,
+            visit: KeyText,
+        }
+    }
+}
+
+impl<'de, V: Visitor<'de, Value = ()>> DeserializeSeed<'de> for Separated<'_, V> {
     type Value = ();
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
         if let Some(separator) = self.separator {
             self.out.push(separator);
         }
-        deserializer.deserialize_any(Text(self.out))
+        deserializer.deserialize_any((self.visit)(self.out))
     }
 }
 
-/// Writes one value as JSON text and returns the text.
 struct Captured;
 
 impl<'de> DeserializeSeed<'de> for Captured {
@@ -250,11 +280,7 @@ impl<'de> DeserializeSeed<'de> for Captured {
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<String, D::Error> {
         let mut out = String::new();
-        Capture {
-            out: &mut out,
-            separator: None,
-        }
-        .deserialize(deserializer)?;
+        Separated::value(&mut out, None).deserialize(deserializer)?;
         Ok(out)
     }
 }
@@ -282,8 +308,6 @@ impl<'de> Visitor<'de> for Text<'_> {
     }
 
     fn visit_f64<E: de::Error>(self, value: f64) -> Result<(), E> {
-        // `serde_json` prints a float with a point or an exponent, so the
-        // text reads back as the same float.
         match serde_json::Number::from_f64(value) {
             Some(number) => write!(self.0, "{number}").map_err(E::custom),
             None => Err(E::invalid_value(Unexpected::Float(value), &self)),
@@ -313,58 +337,21 @@ impl<'de> Visitor<'de> for Text<'_> {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
-        let out = self.0;
-        out.push('[');
-        let mut separator = None;
-        while seq
-            .next_element_seed(Capture {
-                out: &mut *out,
-                separator,
-            })?
-            .is_some()
-        {
-            separator = Some(',');
-        }
-        out.push(']');
-        Ok(())
+        capture_delimited(self.0, '[', ']', |out, separator| {
+            Ok(seq
+                .next_element_seed(Separated::value(out, separator))?
+                .is_some())
+        })
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
-        let out = self.0;
-        out.push('{');
-        let mut separator = None;
-        while map
-            .next_key_seed(Key {
-                out: &mut *out,
-                separator,
-            })?
-            .is_some()
-        {
-            map.next_value_seed(Capture {
-                out: &mut *out,
-                separator: Some(':'),
-            })?;
-            separator = Some(',');
-        }
-        out.push('}');
-        Ok(())
-    }
-}
-
-/// Writes one object key as a JSON string, after `separator`.
-struct Key<'o> {
-    out: &'o mut String,
-    separator: Option<char>,
-}
-
-impl<'de> DeserializeSeed<'de> for Key<'_> {
-    type Value = ();
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        if let Some(separator) = self.separator {
-            self.out.push(separator);
-        }
-        deserializer.deserialize_any(KeyText(self.out))
+        capture_delimited(self.0, '{', '}', |out, separator| {
+            if map.next_key_seed(Separated::key(out, separator))?.is_none() {
+                return Ok(false);
+            }
+            map.next_value_seed(Separated::value(out, Some(':')))?;
+            Ok(true)
+        })
     }
 }
 
@@ -443,7 +430,6 @@ impl<'de> Visitor<'de> for EnumTag<'_> {
     }
 }
 
-/// A key of an object read as an enum tagged by `tag` alone.
 enum Member {
     Tag,
     Other,
@@ -523,10 +509,7 @@ impl<'de> Visitor<'de> for Internal<'_> {
                     tagged = true;
                 }
                 Member::Other => {
-                    map.next_value_seed(Capture {
-                        out: &mut out,
-                        separator: Some(':'),
-                    })?;
+                    map.next_value_seed(Separated::value(&mut out, Some(':')))?;
                     separator = Some(',');
                 }
             }
@@ -543,24 +526,16 @@ impl<'de> Visitor<'de> for Internal<'_> {
         if seq.next_element_seed(Identifier(read_tag))?.is_none() {
             return Err(A::Error::missing_field(tag));
         }
-        let mut out = String::from("[");
-        let mut separator = None;
-        while seq
-            .next_element_seed(Capture {
-                out: &mut out,
-                separator,
-            })?
-            .is_some()
-        {
-            separator = Some(',');
-        }
-        out.push(']');
+        let mut out = String::new();
+        capture_delimited(&mut out, '[', ']', |out, separator| {
+            Ok(seq
+                .next_element_seed(Separated::value(out, separator))?
+                .is_some())
+        })?;
         Ok(out)
     }
 }
 
-/// A key of an object read as an enum tagged by `tag` and `content` that
-/// the reader reads.
 enum Field {
     Tag,
     Content,
@@ -568,6 +543,7 @@ enum Field {
 
 /// Reads a key with `deserialize_identifier`, as serde does. `None` is a key
 /// that the reader skips.
+#[derive(Clone, Copy)]
 struct FieldKey<'f>(&'f Adjacent);
 
 impl<'de> DeserializeSeed<'de> for FieldKey<'_> {
@@ -579,13 +555,23 @@ impl<'de> DeserializeSeed<'de> for FieldKey<'_> {
 }
 
 impl FieldKey<'_> {
-    fn field(&self, value: &[u8]) -> Option<Field> {
+    fn field(self, value: &[u8]) -> Option<Field> {
         if value == self.0.tag.as_bytes() {
             Some(Field::Tag)
         } else if value == self.0.content.as_bytes() {
             Some(Field::Content)
         } else {
             None
+        }
+    }
+    fn resolve<E: de::Error>(
+        self,
+        field: Option<Field>,
+        unexpected: Unexpected<'_>,
+    ) -> Result<Option<Field>, E> {
+        match field {
+            None if self.0.deny_unknown_fields => Err(E::invalid_value(unexpected, &self)),
+            field => Ok(field),
         }
     }
 }
@@ -603,37 +589,23 @@ impl Visitor<'_> for FieldKey<'_> {
     }
 
     fn visit_u64<E: de::Error>(self, value: u64) -> Result<Option<Field>, E> {
-        match value {
-            0 => Ok(Some(Field::Tag)),
-            1 => Ok(Some(Field::Content)),
-            _ if self.0.deny_unknown_fields => {
-                Err(E::invalid_value(Unexpected::Unsigned(value), &self))
-            }
-            _ => Ok(None),
-        }
+        let field = match value {
+            0 => Some(Field::Tag),
+            1 => Some(Field::Content),
+            _ => None,
+        };
+        self.resolve(field, Unexpected::Unsigned(value))
     }
 
     fn visit_str<E: de::Error>(self, value: &str) -> Result<Option<Field>, E> {
-        match self.field(value.as_bytes()) {
-            None if self.0.deny_unknown_fields => {
-                Err(E::invalid_value(Unexpected::Str(value), &self))
-            }
-            field => Ok(field),
-        }
+        self.resolve(self.field(value.as_bytes()), Unexpected::Str(value))
     }
 
     fn visit_bytes<E: de::Error>(self, value: &[u8]) -> Result<Option<Field>, E> {
-        match self.field(value) {
-            None if self.0.deny_unknown_fields => {
-                Err(E::invalid_value(Unexpected::Bytes(value), &self))
-            }
-            field => Ok(field),
-        }
+        self.resolve(self.field(value), Unexpected::Bytes(value))
     }
 }
 
-/// The next key that the reader reads. A key that it skips has its value
-/// skipped.
 fn next_field<'de, A: MapAccess<'de>>(
     map: &mut A,
     form: &Adjacent,
@@ -649,7 +621,6 @@ fn next_field<'de, A: MapAccess<'de>>(
     Ok(None)
 }
 
-/// Refuses a key that restates the tag or the content after both are read.
 fn rest<'de, A: MapAccess<'de>>(map: &mut A, form: &Adjacent) -> Result<(), A::Error> {
     match next_field(map, form)? {
         Some(Field::Tag) => Err(A::Error::duplicate_field(form.tag)),
@@ -721,7 +692,6 @@ impl<'de> Visitor<'de> for AdjacentVisitor<'_, '_> {
     }
 }
 
-/// Reads the content of a unit variant: `null` alone.
 struct UnitContent<'e> {
     expecting: &'e str,
 }
@@ -742,7 +712,6 @@ impl Visitor<'_> for UnitContent<'_> {
     }
 }
 
-/// The deserializer of a field that the object does not state, as serde's.
 struct Missing(&'static str);
 
 impl<'de> Deserializer<'de> for Missing {
@@ -756,28 +725,10 @@ impl<'de> Deserializer<'de> for Missing {
         visitor.visit_none()
     }
 
-    fn deserialize_struct<V: Visitor<'de>>(
-        self,
-        _name: &'static str,
-        _fields: &'static [&'static str],
-        visitor: V,
-    ) -> Result<V::Value, Self::Error> {
-        self.deserialize_any(visitor)
-    }
-
-    fn deserialize_enum<V: Visitor<'de>>(
-        self,
-        _name: &'static str,
-        _variants: &'static [&'static str],
-        visitor: V,
-    ) -> Result<V::Value, Self::Error> {
-        self.deserialize_any(visitor)
-    }
-
     serde::forward_to_deserialize_any! {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
         bytes byte_buf unit unit_struct newtype_struct seq tuple
-        tuple_struct map identifier ignored_any
+        tuple_struct map struct enum identifier ignored_any
     }
 }
 

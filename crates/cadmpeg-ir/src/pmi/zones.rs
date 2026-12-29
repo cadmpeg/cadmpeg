@@ -11,7 +11,7 @@ use crate::references::InstanceTarget;
 use crate::scalar::{Length, PositiveLength};
 
 /// The form of one geometric tolerance zone and its projected extents.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ToleranceZone {
@@ -37,7 +37,7 @@ pub enum ToleranceZoneForm {
 }
 
 /// A projected tolerance zone and its terminating feature.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ToleranceProjection {
@@ -70,6 +70,11 @@ impl ToleranceProjection {
     /// Features that bound or terminate this projection.
     pub fn targets(&self) -> impl Iterator<Item = &InstanceTarget<PmiTarget>> {
         self.boundaries.iter().chain(&self.end)
+    }
+
+    /// Mutable features that bound or terminate this projection.
+    pub(crate) fn targets_mut(&mut self) -> impl Iterator<Item = &mut InstanceTarget<PmiTarget>> {
+        self.boundaries.iter_mut().chain(&mut self.end)
     }
 }
 

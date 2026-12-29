@@ -20,13 +20,11 @@ fn nested_solid_transmit_has_feature_input_solid_body_retained_loss() {
     let sheet = triangle_sheet(&[owned_triangle_with_kind(0, 700, 0.0, 3)]).stream_body();
     let mut payload = parasolid_with_body("profile", "SCH_SW_33103_11000", &triangle_body());
     payload.extend(
-        cadmpeg_parasolid::xt::encode::write_described_transmit_stream(
+        cadmpeg_parasolid::xt::encode::write_transmit_stream_with(
             &cadmpeg_ir::examples::unit_cube().unwrap(),
-            &crate::writer::emitter_profile(
-                cadmpeg_parasolid::xt::encode::SchemaDiscriminant::SchSw33103,
-                0.001,
-            ),
-            description,
+            &crate::writer::emitter_profile(),
+            None,
+            Some(description),
         )
         .unwrap(),
     );
@@ -111,10 +109,6 @@ fn nested_solid_transmit_has_feature_input_solid_body_retained_loss() {
     }
 }
 
-/// A support-face snapshot whose face lies off the plane of the profile sketch
-/// keeps its native form. The face is either parallel to that plane at another
-/// offset or at an angle to it, so a comparison of the normals alone and one of
-/// the offsets alone each reject both sheets.
 #[test]
 fn support_face_sheet_off_the_sketch_planes_is_retained() {
     let description = ": TRANSMIT FILE created by modeller version 2400000";
@@ -213,9 +207,11 @@ fn geometry_depth_keeps_no_annotation_of_an_unstated_sketch() {
     assert!(result.ir().design.sketches.is_empty());
     assert!(result.ir().design.sketch_entities.is_empty());
     assert!(!result.ir().geometry.faces.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
-            .unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
+        result.ir(),
+        result.source_fidelity(),
+    )
+    .unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -241,9 +237,11 @@ fn an_assembly_keeps_no_annotation_of_a_sketch_that_it_does_not_state() {
             .unwrap(),
     );
     assert!(result.ir().design.sketches.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
-            .unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
+        result.ir(),
+        result.source_fidelity(),
+    )
+    .unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -261,8 +259,6 @@ fn drawn_sketch_on_face_binds_marker_entities_instead_of_support_face() {
     let result = decode(bytes);
     let design = &result.ir().design;
 
-    // Both Sketch1 and Sketch2 bind their drawn `sketch#markers:` geometry;
-    // the support-face sheet transmit in Sketch2 is not emitted as a sketch.
     assert_eq!(design.sketches.len(), 2);
     assert!(design
         .sketches

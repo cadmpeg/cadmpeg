@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+use cadmpeg_container::compression::inflate_exact_into;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec};
 use cadmpeg_core::serde_erase::json;
-use std::io::Read;
+use cadmpeg_core::CodecError;
 
 use base64::Engine;
 use serde_json::{Map, Value};
@@ -17,13 +19,10 @@ fn refused() -> Refusal {
     Refusal::form("the compressed query encoding is not supported yet")
 }
 
-/// Whether the stored query string states a query object, compressed or in plain text.
 pub(super) fn is_expression(string: &str) -> bool {
     string.contains("qCompressed(") || script::is_script(string)
 }
 
-/// Whether the stored query is the plain-text form of a `DUMMY` query, the form of a built-in
-/// plane or datum operation.
 pub(super) fn is_plain_dummy(query: &Value) -> bool {
     query
         .get("queryString")
@@ -55,7 +54,6 @@ pub(super) fn resolved_leaves(source: &Value) -> Reading<Vec<Value>> {
     while let Some(node) = pending.pop() {
         let expanded = match node.get("queryString").and_then(Value::as_str) {
             Some(text) if text.contains("qCompressed(") => Some(resolved(&node)?),
-            // A plain query that this reader cannot state stays a selection by its ids.
             Some(text) if script::is_script(text) => resolved(&node).ok(),
             _ => None,
         };
@@ -120,7 +118,7 @@ pub(super) fn resolved_leaves(source: &Value) -> Reading<Vec<Value>> {
             .len()
             .checked_add(leaves.len())
             .ok_or("the query union exceeds the row limit")?
-            > super::ROWS
+            > crate::archive::ROWS
         {
             return Err("the query union exceeds the row limit".into());
         }
@@ -128,13 +126,19 @@ pub(super) fn resolved_leaves(source: &Value) -> Reading<Vec<Value>> {
     Ok(leaves)
 }
 
-pub(crate) fn resolved(query: &Value) -> Reading<Value> {
-    let source = super::text(query, "queryString")?;
+/// The argument of a stored `qCompressed` call.
+enum Compressed {
+    Literal(String),
+    /// A zlib member that states its expanded size.
+    Member {
+        size: u64,
+        bytes: Vec<u8>,
+    },
+}
+
+fn compressed(source: &str) -> Reading<Compressed> {
     if source.len() > BYTES {
         return Err("the compressed query exceeds the size limit".into());
-    }
-    if script::is_script(source) {
-        return script::resolved(source);
     }
     let source = source
         .trim()
@@ -150,26 +154,65 @@ pub(crate) fn resolved(query: &Value) -> Reading<Value> {
         return Err(refused());
     }
     let literal: String = serde_json::from_str(literal.trim()).map_err(|_| refused())?;
-    let expanded = if let Some(compressed) = literal.strip_prefix('&') {
-        let (size, data) = compressed.split_once('$').ok_or_else(refused)?;
-        let size = usize::from_str_radix(size, 16).map_err(|_| refused())?;
-        if size > BYTES {
-            return Err("the compressed query exceeds the size limit".into());
+    let Some(member) = literal.strip_prefix('&') else {
+        return Ok(Compressed::Literal(literal));
+    };
+    let (size, data) = member.split_once('$').ok_or_else(refused)?;
+    let size = u64::from_str_radix(size, 16).map_err(|_| refused())?;
+    if size > u64_from_index(BYTES) {
+        return Err("the compressed query exceeds the size limit".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|_| refused())?;
+    Ok(Compressed::Member { size, bytes })
+}
+
+/// Charges `ctx` for the expansion of each compressed query in `record`. The
+/// reader of a query reports data that does not expand.
+pub(super) fn admit(ctx: &DecodeContext<'_>, record: &Value) -> Result<(), CodecError> {
+    match record {
+        Value::Array(items) => items.iter().try_for_each(|item| admit(ctx, item)),
+        Value::Object(fields) => {
+            if let Some(Ok(Compressed::Member { bytes, .. })) = fields
+                .get("queryString")
+                .and_then(Value::as_str)
+                .map(compressed)
+            {
+                let mut writer = ctx.begin_expand(ExpandSpec::Unknown)?;
+                let mut charged = Ok(());
+                let expanded = inflate_exact_into(&bytes, true, u64_from_index(BYTES), |chunk| {
+                    if charged.is_ok() {
+                        charged = writer.write(chunk);
+                    }
+                });
+                drop(expanded);
+                charged?;
+            }
+            fields.values().try_for_each(|field| admit(ctx, field))
         }
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(data)
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn resolved(query: &Value) -> Reading<Value> {
+    let source = super::text(query, "queryString")?;
+    if source.len() <= BYTES && script::is_script(source) {
+        return script::resolved(source);
+    }
+    let expanded = match compressed(source)? {
+        Compressed::Literal(literal) => literal,
+        Compressed::Member { size, bytes } => {
+            let mut expanded = Vec::new();
+            inflate_exact_into(&bytes, true, u64_from_index(BYTES), |chunk| {
+                expanded.extend_from_slice(chunk);
+            })
             .map_err(|_| refused())?;
-        let mut expanded = String::new();
-        flate2::read::ZlibDecoder::new(bytes.as_slice())
-            .take(cadmpeg_core::decode::u64_from_index(BYTES + 1))
-            .read_to_string(&mut expanded)
-            .map_err(|_| refused())?;
-        if expanded.len() != size {
-            return Err("the compressed query length does not match its data".into());
+            if u64_from_index(expanded.len()) != size {
+                return Err("the compressed query length does not match its data".into());
+            }
+            String::from_utf8(expanded).map_err(|_| refused())?
         }
-        expanded
-    } else {
-        literal
     };
     let mut reader = Reader {
         rest: expanded.strip_prefix('%').ok_or_else(refused)?,
@@ -185,13 +228,10 @@ pub(crate) fn resolved(query: &Value) -> Reading<Value> {
     Ok(value)
 }
 
-/// One value of the compressed query.
 #[derive(Clone)]
 struct Expanded {
     value: Value,
-    /// The length of the compact JSON form.
     bytes: usize,
-    /// The container levels under the value's own.
     height: usize,
 }
 
@@ -227,14 +267,14 @@ impl Reader<'_> {
 
     fn count(&mut self) -> Reading<usize> {
         let count = usize::try_from(self.integer()?).map_err(|_| refused())?;
-        if count > super::ROWS {
+        if count > crate::archive::ROWS {
             return Err("the compressed query exceeds the row limit".into());
         }
         Ok(count)
     }
 
     fn intern(&mut self, string: String) -> Reading<String> {
-        if self.strings.len() >= super::ROWS {
+        if self.strings.len() >= crate::archive::ROWS {
             return Err("the compressed query exceeds the reference limit".into());
         }
         self.charge(string.len())?;
@@ -284,7 +324,7 @@ impl Reader<'_> {
 
     fn value(&mut self, depth: usize) -> Reading<Expanded> {
         self.nodes += 1;
-        if depth > 64 || self.nodes > super::ROWS {
+        if depth > 64 || self.nodes > crate::archive::ROWS {
             return Err("the compressed query exceeds the nesting or row limit".into());
         }
         let tag = self.rest.chars().next().ok_or_else(refused)?;
@@ -303,8 +343,6 @@ impl Reader<'_> {
             }
             return self.value(depth + 1);
         }
-        // Compact JSON containers add two delimiters, commas and one colon per field.
-        // All child sizes have already been charged against CACHE_BYTES.
         let mut size = 2;
         let mut height = 0;
         let value = match tag {
@@ -364,7 +402,11 @@ impl Reader<'_> {
             bytes: size,
             height,
         };
-        self.values.push(expanded.clone());
+        // A Boolean is written in place each time: the encoding gives it no back-reference
+        // index, so it does not take a slot of the value table.
+        if !matches!(tag, 'T' | 'F') {
+            self.values.push(expanded.clone());
+        }
         Ok(expanded)
     }
 }

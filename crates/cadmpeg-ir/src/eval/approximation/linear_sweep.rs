@@ -1,0 +1,348 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Carriers of surfaces swept along a fixed direction. Such a surface is
+//! `S(u, v) = D(u) + v·d` for its moved directrix `D`, so it is exact at
+//! degree one in `v` and needs a fit along `u` only.
+
+use super::{
+    keep_refusal, parameter, sample, Axis, Evaluate, FitBudget, FitEvaluation, Grid, SEED_PATCHES,
+};
+use crate::eval::decode::nurbs_curve_point_at;
+use crate::geometry::nurbs::nurbs_curve_parameter_domain;
+use crate::geometry::nurbs::{knots_nondecreasing, NurbsCurve, NurbsPoles3, NurbsSurface};
+use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use crate::geometry::{CurveGeometry, ProceduralSurface, SolvedCurveGeometry};
+use crate::ids::CurveId;
+use crate::index::{ModelIndex, StandardIndex};
+use crate::math::Vector3;
+use crate::scalar::FinitePoint3;
+use crate::scalar::FiniteReal;
+
+const EPS_PARALLEL: f64 = 1e-12;
+
+const EPS_KNOT_DOMAIN: f64 = 1.0e-9;
+
+pub(super) struct LinearSweep<'ir> {
+    spline: Option<&'ir NurbsCurve>,
+    direction: Vector3,
+    carrier: Carrier,
+}
+
+#[derive(Clone, Copy)]
+enum Carrier {
+    Identity {
+        domain: Option<[f64; 2]>,
+        reversed: bool,
+    },
+    Affine {
+        surface: [f64; 2],
+        directrix: [f64; 2],
+        reversed: bool,
+    },
+    Unstated,
+}
+
+impl Carrier {
+    fn reversed(self) -> bool {
+        match self {
+            Self::Identity { reversed, .. } | Self::Affine { reversed, .. } => reversed,
+            Self::Unstated => false,
+        }
+    }
+
+    fn domain(self) -> Option<[f64; 2]> {
+        match self {
+            Self::Identity { domain, .. } => domain,
+            Self::Affine { surface, .. } => Some(surface),
+            Self::Unstated => None,
+        }
+    }
+
+    fn forward(self, u: f64) -> Option<f64> {
+        let parameter = match self {
+            Self::Identity { .. } => u,
+            Self::Affine {
+                surface, directrix, ..
+            } => {
+                let derivative = (directrix[1] - directrix[0]) / (surface[1] - surface[0]);
+                (u - surface[0]).mul_add(derivative, directrix[0])
+            }
+            Self::Unstated => return None,
+        };
+        let parameter = if self.reversed() {
+            -parameter
+        } else {
+            parameter
+        };
+        parameter.is_finite().then_some(parameter)
+    }
+
+    fn backward(self, t: f64) -> Option<f64> {
+        let t = if self.reversed() { -t } else { t };
+        let u = match self {
+            Self::Identity { .. } => t,
+            Self::Affine {
+                surface, directrix, ..
+            } => parameter(surface, (t - directrix[0]) / (directrix[1] - directrix[0])),
+            Self::Unstated => return None,
+        };
+        u.is_finite().then_some(u)
+    }
+}
+
+impl<'ir> LinearSweep<'ir> {
+    pub(super) fn of(index: &ModelIndex<'ir>, procedural: &'ir ProceduralSurface) -> Option<Self> {
+        let spline = |directrix: &CurveId| -> Option<&'ir NurbsCurve> {
+            if index
+                .procedural_curves_for_curve(directrix.as_str(), StandardIndex)
+                .is_some_and(|constructions| !constructions.is_empty())
+            {
+                return None;
+            }
+            match &index.curves(directrix.as_str(), StandardIndex)?.geometry {
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline)) if !spline.periodic() => {
+                    Some(spline)
+                }
+                _ => None,
+            }
+        };
+        match procedural.definition() {
+            ProceduralSurfaceDefinition::LinearSweep(sweep) => Some(Self {
+                spline: spline(sweep.directrix()),
+                direction: sweep.direction().get(),
+                carrier: Carrier::Identity {
+                    domain: None,
+                    reversed: false,
+                },
+            }),
+            ProceduralSurfaceDefinition::Extrusion(extrusion) => {
+                let directrix_interval = extrusion
+                    .parameter_interval()
+                    .map(crate::scalar::IncreasingParameterInterval::endpoints);
+                let surface_interval = procedural
+                    .directrix_carrier_interval()
+                    .map(|interval| interval.map(FiniteReal::get));
+                let reversed = extrusion
+                    .revision_form()
+                    .and_then(|form| form.flags.first())
+                    .copied()
+                    .unwrap_or(false);
+                let increasing = |interval: [f64; 2]| interval[0] < interval[1];
+                let carrier = match (directrix_interval, surface_interval) {
+                    (Some(directrix), Some(surface))
+                        if increasing(directrix)
+                            && increasing(surface)
+                            && (directrix[1] - directrix[0]).is_finite()
+                            && (surface[1] - surface[0]).is_finite() =>
+                    {
+                        Carrier::Affine {
+                            surface,
+                            directrix,
+                            reversed,
+                        }
+                    }
+                    (Some(interval), None) | (None, Some(interval))
+                        if increasing(interval) && (interval[1] - interval[0]).is_finite() =>
+                    {
+                        Carrier::Identity {
+                            domain: Some(interval),
+                            reversed,
+                        }
+                    }
+                    (None, None) => Carrier::Identity {
+                        domain: None,
+                        reversed,
+                    },
+                    _ => Carrier::Unstated,
+                };
+                Some(Self {
+                    spline: spline(extrusion.directrix()),
+                    direction: extrusion.direction().get(),
+                    carrier,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn fit(
+        &self,
+        [u_range, v_range]: [[f64; 2]; 2],
+        u_breaks: &[f64],
+        tolerance: f64,
+        evaluation: &FitEvaluation<'_>,
+        budget: &mut FitBudget,
+        evaluate: &mut Evaluate<'_>,
+    ) -> Option<NurbsSurface> {
+        if v_range[0] >= v_range[1] || v_range.iter().any(|v| !v.is_finite()) {
+            return None;
+        }
+        if let Some(moved) = self.moved_directrix(u_range) {
+            if Self::agrees(&moved, u_range, tolerance, evaluation, budget, evaluate)? {
+                return self.extrude(&moved, v_range, budget);
+            }
+        }
+        let Grid {
+            rows,
+            knots: [knots, _],
+            ..
+        } = sample(
+            [
+                Axis::new(u_range, u_breaks, SEED_PATCHES)?,
+                Axis::new([0.0, 1.0], &[], 1)?,
+            ],
+            true,
+            tolerance,
+            budget,
+            evaluate,
+        )?;
+        let points = rows
+            .into_iter()
+            .map(|row| row.first().copied().and_then(FinitePoint3::new))
+            .collect::<Option<Vec<_>>>()?;
+        let fitted = NurbsCurve::new(3, knots, NurbsPoles3::Polynomial { points }, false).ok()?;
+        self.extrude(&fitted, v_range, budget)
+    }
+
+    fn moved_directrix(&self, u_range: [f64; 2]) -> Option<NurbsCurve> {
+        let (carrier, directrix) = (self.carrier, self.spline?);
+        if let Some(domain) = carrier.domain() {
+            if u_range[0] < domain[0] || u_range[1] > domain[1] {
+                return None;
+            }
+        }
+        let [lower, upper] = nurbs_curve_parameter_domain(directrix)?.endpoints();
+        for u in u_range {
+            let t = carrier.forward(u)?;
+            if t < lower || t > upper {
+                return None;
+            }
+        }
+        let moved = self.remapped()?;
+        let [start, end] = nurbs_curve_parameter_domain(&moved)?.endpoints();
+        (start <= u_range[0] && u_range[1] <= end).then_some(moved)
+    }
+
+    pub(super) fn exact_directrix(&self) -> Option<NurbsCurve> {
+        let directrix = self.spline?;
+        let [lower, upper] = nurbs_curve_parameter_domain(directrix)?.endpoints();
+        // The stated interval on the directrix parameter, before any reversal.
+        // It is compared as stored: mapping the interval's end forward can
+        // round past the last knot.
+        let stated = match self.carrier {
+            Carrier::Identity {
+                domain: Some(domain),
+                reversed,
+            } => Some(if reversed {
+                [-domain[1], -domain[0]]
+            } else {
+                domain
+            }),
+            Carrier::Identity { domain: None, .. } => None,
+            Carrier::Affine {
+                directrix,
+                reversed,
+                ..
+            } => Some(if reversed {
+                [-directrix[1], -directrix[0]]
+            } else {
+                directrix
+            }),
+            Carrier::Unstated => return None,
+        };
+        // Rounding can put a stated end past its knot by a few ulps.
+        let slack = EPS_KNOT_DOMAIN * (upper - lower).max(1.0);
+        if stated.is_some_and(|[start, end]| start < lower - slack || end > upper + slack) {
+            return None;
+        }
+        let moved = self.remapped()?;
+        let points = moved.control_points();
+        let first = points.first()?.get();
+        let length = self.direction.norm();
+        let sweeps_area = points.iter().any(|point| {
+            let point = point.get();
+            let chord = Vector3::new(point.x - first.x, point.y - first.y, point.z - first.z);
+            chord.cross(self.direction).norm() > EPS_PARALLEL * chord.norm() * length
+        });
+        sweeps_area.then_some(moved)
+    }
+
+    fn remapped(&self) -> Option<NurbsCurve> {
+        let directrix = self.spline?;
+        // Equal intervals state no map. Arithmetic on them can move a knot.
+        let carrier = match self.carrier {
+            Carrier::Affine {
+                surface,
+                directrix,
+                reversed,
+            } if surface == directrix => Carrier::Identity {
+                domain: Some(surface),
+                reversed,
+            },
+            carrier => carrier,
+        };
+        let mut knots = directrix
+            .knots()
+            .as_slice()
+            .iter()
+            .map(|&t| carrier.backward(t))
+            .collect::<Option<Vec<_>>>()?;
+        let mut poles = directrix.pole_rows().clone();
+        if carrier.reversed() {
+            knots.reverse();
+            poles.reverse();
+        }
+        // Affine rounding can step a knot below the one before it by an ulp.
+        for at in 1..knots.len() {
+            knots[at] = knots[at].max(knots[at - 1]);
+        }
+        if !knots_nondecreasing(&knots) {
+            return None;
+        }
+        NurbsCurve::new(directrix.degree(), knots, poles, false).ok()
+    }
+
+    fn agrees(
+        moved: &NurbsCurve,
+        u_range: [f64; 2],
+        tolerance: f64,
+        evaluation: &FitEvaluation<'_>,
+        budget: &mut FitBudget,
+        evaluate: &mut Evaluate<'_>,
+    ) -> Option<bool> {
+        for fraction in [0.0, 0.5, 1.0] {
+            let u = parameter(u_range, fraction);
+            budget.take_sample()?;
+            let exact = evaluate(u, 0.0)?;
+            let point = keep_refusal(
+                &evaluation.refusal,
+                evaluation
+                    .admission()
+                    .within_work_slice(&evaluation.work, |admission| {
+                        nurbs_curve_point_at(admission, moved, u)
+                    }),
+            )?;
+            let residual = point.get().distance(exact);
+            if residual.is_nan() || residual > tolerance {
+                return Some(false);
+            }
+        }
+        Some(true)
+    }
+
+    fn extrude(
+        &self,
+        directrix: &NurbsCurve,
+        v_range: [f64; 2],
+        budget: &mut FitBudget,
+    ) -> Option<NurbsSurface> {
+        let count = directrix.pole_count().checked_mul(2)?;
+        budget.largest_grid = budget.largest_grid.max(count);
+        let left = budget.poles.checked_sub(count)?;
+        let surface = NurbsSurface::extruded(directrix, self.direction, v_range).ok()?;
+        budget.poles = left;
+        Some(surface)
+    }
+}
+
+#[cfg(test)]
+mod tests;

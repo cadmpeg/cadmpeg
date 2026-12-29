@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "cadmpeg-codec-inventor"
-description = "Inspect and decode Autodesk Inventor IPT and IAM documents."
+description = "Inspect and decode Autodesk Inventor IPT, IAM, IDW, and IPN documents."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,18 +10,18 @@ homepage.workspace = true
 rust-version.workspace = true
 readme = "README.md"
 documentation = "https://docs.rs/cadmpeg-codec-inventor"
-keywords = ["cad", "inventor", "ipt", "iam", "parser"]
+keywords = ["cad", "inventor", "ipt", "iam", "idw"]
 categories = ["encoding", "parser-implementations", "graphics"]
 exclude = ["tests/golden/**"]
 
 [dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-asm.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-derive.workspace = true
 cadmpeg-ir.workspace = true
 cadmpeg-protein.workspace = true
-encoding_rs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

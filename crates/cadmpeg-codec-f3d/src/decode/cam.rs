@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native CAM document capture.
 
-use crate::records::cam::CamToolDocument;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::cam::CamToolDocument;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::CadIr;
@@ -25,7 +25,7 @@ pub(super) fn capture(
             continue;
         };
         documents.push(CamToolDocument {
-            id: crate::ids::native_scoped_id(&entry.name, "cam-tool-document", 0),
+            id: cadmpeg_f3d_native::ids::native_scoped_id(&entry.name, "cam-tool-document", 0),
             stream: entry.name.clone(),
             bytes: NativeBytes::new(view.window()),
         });

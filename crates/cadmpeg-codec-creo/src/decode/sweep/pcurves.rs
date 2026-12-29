@@ -12,7 +12,10 @@ use crate::decode::section::SectionGeometry;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::analytic_surface_parameters_solved;
+use cadmpeg_ir::geometry::analytic::TorusSurface;
 use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
+use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::geometry::{
     pcurve::{Pcurve, PcurveGeometry},
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -39,26 +42,24 @@ fn nurbs_sense_sample(lower: f64, upper: f64) -> (f64, f64) {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum PcurveAdmission<'a> {
-    Existing(
-        &'a crate::decode::source_carriers::SourceUnitCarriers,
-        &'a SurfaceId,
-    ),
-    Pending(
-        &'a crate::decode::source_carriers::SourceUnitCarriers,
-        &'a SurfaceGeometry,
-    ),
+/// A pcurve of a body that a feature sweeps, with the offset of the feature.
+pub(super) struct SweptPcurve {
+    pub(super) id: PcurveId,
+    pub(super) source_offset: usize,
+    pub(super) geometry: PcurveGeometry,
 }
 
 pub(super) fn add_extrusion_pcurve(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
-    admission: PcurveAdmission<'_>,
-    id: PcurveId,
-    source_offset: usize,
-    geometry: PcurveGeometry,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    surface_id: &SurfaceId,
+    SweptPcurve {
+        id,
+        source_offset,
+        geometry,
+    }: SweptPcurve,
 ) -> Result<PcurveId, cadmpeg_core::CodecError> {
     let parameter_range = match &geometry {
         PcurveGeometry::Nurbs { nurbs } => usize::try_from(nurbs.degree())
@@ -88,20 +89,17 @@ pub(super) fn add_extrusion_pcurve(
         metadata: PcurveMetadata::general(
             None,
             Some(
-                cadmpeg_ir::units::FiniteVector::new(parameter_range)
+                cadmpeg_ir::scalar::FiniteVector::new(parameter_range)
                     .ok_or(PcurveMetadata::NON_FINITE_PARAMETER_RANGE)
                     .map_err(cadmpeg_core::CodecError::malformed)?,
             ),
             None,
         ),
     };
-    match admission {
-        PcurveAdmission::Pending(source_carriers, source_surface) => {
-            source_carriers.admit_pcurve_with_source_surface(ctx, ir, pcurve, source_surface)?;
-        }
-        PcurveAdmission::Existing(source_carriers, surface_id) => {
-            source_carriers.admit_pcurve(ctx, ir, pcurve, surface_id)?;
-        }
+    if !source_carriers.admit_pcurve(ctx, ir, pcurve, surface_id)? {
+        return Err(cadmpeg_core::CodecError::NotImplemented(
+            "a trim of a swept body has a coordinate with no finite value in millimetres".into(),
+        ));
     }
     Ok(id)
 }
@@ -117,42 +115,22 @@ fn revolution_boundary_pcurve(
     else {
         return Ok(None);
     };
-    let axis_origin = [axis.origin.x, axis.origin.y, axis.origin.z];
-    let point_from = |origin: Point3| {
-        [
-            point[0] - origin.x,
-            point[1] - origin.y,
-            point[2] - origin.z,
-        ]
+    let turn_about = |carrier_axis: Vector3| {
+        if carrier_axis
+            .dot(Vector3::from(axis_direction))
+            .is_sign_negative()
+        {
+            -std::f64::consts::TAU
+        } else {
+            std::f64::consts::TAU
+        }
     };
-    let vector = |value: Vector3| [value.x, value.y, value.z];
-    let azimuth = |relative: [f64; 3], carrier_axis: [f64; 3], reference: [f64; 3]| {
-        let tangent = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(carrier_axis)
-                .cross(cadmpeg_ir::math::Vector3::from(reference)),
-        );
-        dot(relative, tangent).atan2(dot(relative, reference))
-    };
+    let point = Point3::from(point);
     Ok(match surface {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-            let origin = plane_surface.origin().get();
-            let normal = plane_surface.frame().axis().as_raw();
-            let u_axis = plane_surface.frame().reference().as_raw();
-            let normal = vector(*normal);
-            let u_axis = vector(*u_axis);
-            let v_axis = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(normal)
-                    .cross(cadmpeg_ir::math::Vector3::from(u_axis)),
-            );
-            let axis_relative = [
-                axis_origin[0] - origin.x,
-                axis_origin[1] - origin.y,
-                axis_origin[2] - origin.z,
-            ];
-            let center = [dot(axis_relative, u_axis), dot(axis_relative, v_axis)];
-            let relative = point_from(origin);
-            let uv = [dot(relative, u_axis), dot(relative, v_axis)];
-            let radial = [uv[0] - center[0], uv[1] - center[1]];
+            let (center, _) = plane_surface.project(axis.origin.get());
+            let (at, _) = plane_surface.project(point);
+            let radial = [at.u - center.u, at.v - center.v];
             let radius = radial[0].hypot(radial[1]);
             if !matches!(
                 (radius).partial_cmp(&(EPS_RADIUS_NONZERO)),
@@ -161,104 +139,47 @@ fn revolution_boundary_pcurve(
                 return Ok(None);
             }
             let start = radial[1].atan2(radial[0]);
-            let direction = if dot(normal, axis_direction).is_sign_negative() {
-                -std::f64::consts::TAU
-            } else {
-                std::f64::consts::TAU
-            };
-            return circular_pcurve(center, radius, start, start + direction, record, refusal);
+            let direction = turn_about(*plane_surface.frame().axis().as_raw());
+            let center = [center.u, center.v];
+            return Ok(circular_pcurve(
+                center,
+                radius,
+                start,
+                start + direction,
+                record,
+                refusal,
+            ));
         }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
-            let origin = cylinder_surface.origin().get();
-            let axis = cylinder_surface.frame().axis().as_raw();
-            let ref_direction = cylinder_surface.frame().reference().as_raw();
-            let carrier_axis = vector(*axis);
-            let relative = point_from(origin);
-            let u = azimuth(relative, carrier_axis, vector(*ref_direction));
-            let v = dot(relative, carrier_axis);
-            let direction = if dot(carrier_axis, axis_direction).is_sign_negative() {
-                -std::f64::consts::TAU
-            } else {
-                std::f64::consts::TAU
-            };
-            line_pcurve([u, v], [u + direction, v])
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))
+            if !is_on_torus(torus_surface, point) =>
+        {
+            None
         }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) => {
-            let origin = cone_surface.origin().get();
-            let axis = cone_surface.frame().axis().as_raw();
-            let ref_direction = cone_surface.frame().reference().as_raw();
-            let carrier_axis = vector(*axis);
-            let relative = point_from(origin);
-            let u = azimuth(relative, carrier_axis, vector(*ref_direction));
-            let v = dot(relative, carrier_axis);
-            let direction = if dot(carrier_axis, axis_direction).is_sign_negative() {
-                -std::f64::consts::TAU
-            } else {
-                std::f64::consts::TAU
-            };
-            line_pcurve([u, v], [u + direction, v])
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)) => {
-            let center = sphere_surface.center().get();
-            let axis = sphere_surface.frame().axis().as_raw();
-            let ref_direction = sphere_surface.frame().reference().as_raw();
-            let carrier_axis = vector(*axis);
-            let relative = point_from(center);
-            let u = azimuth(relative, carrier_axis, vector(*ref_direction));
-            let axial = dot(relative, carrier_axis);
-            let radial = std::array::from_fn::<_, 3, _>(|index| {
-                relative[index] - axial * carrier_axis[index]
-            });
-            let v = axial.atan2(dot(radial, radial).sqrt());
-            line_pcurve([u, v], [u + std::f64::consts::TAU, v])
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-            let center = torus_surface.center().get();
-            let axis = torus_surface.frame().axis().as_raw();
-            let ref_direction = torus_surface.frame().reference().as_raw();
-            let major_radius = torus_surface.major_radius().get();
-            let minor_radius = torus_surface.minor_radius().get();
-            let carrier_axis = vector(*axis);
-            let reference = vector(*ref_direction);
-            let relative = point_from(center);
-            let axial = dot(relative, carrier_axis);
-            let radial = std::array::from_fn::<_, 3, _>(|index| {
-                relative[index] - axial * carrier_axis[index]
-            });
-            let radial_distance = dot(radial, radial).sqrt();
-            let positive_residual = ((radial_distance - major_radius)
-                .mul_add(radial_distance - major_radius, axial * axial)
-                - minor_radius * minor_radius)
-                .abs();
-            let negative_residual = ((-radial_distance - major_radius)
-                .mul_add(-radial_distance - major_radius, axial * axial)
-                - minor_radius * minor_radius)
-                .abs();
-            let base_u = azimuth(relative, carrier_axis, reference);
-            let (u, signed_ring) = if negative_residual < positive_residual {
-                (base_u + std::f64::consts::PI, -radial_distance)
-            } else {
-                (base_u, radial_distance)
-            };
-            let scale = minor_radius.abs().max(radial_distance).max(1.0);
-            if !matches!(
-                (positive_residual.min(negative_residual))
-                    .partial_cmp(&(EPS_RESIDUAL_AGREEMENT * scale * scale)),
-                Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-            ) {
+        SurfaceGeometry::Solved(solved) => {
+            let (Some(form), Some(at)) = (
+                RevolvedForm::of(solved),
+                analytic_surface_parameters_solved(solved, point),
+            ) else {
                 return Ok(None);
-            }
-            let v = axial.atan2(signed_ring - major_radius);
-            line_pcurve([u, v], [u + std::f64::consts::TAU, v])
+            };
+            line_pcurve([at.u, at.v], [at.u + turn_about(form.z), at.v])
         }
-        SurfaceGeometry::Solved(
-            SolvedSurfaceGeometry::Nurbs(_)
-            | SolvedSurfaceGeometry::Polygonal(_)
-            | SolvedSurfaceGeometry::Transformed(_)
-            | SolvedSurfaceGeometry::Unknown { .. },
-        )
-        | SurfaceGeometry::Procedural { .. } => None,
+        SurfaceGeometry::Procedural { .. } => None,
     })
+}
+
+fn is_on_torus(torus: &TorusSurface, point: Point3) -> bool {
+    let from_center = point.vector_from(torus.center().get());
+    let axis = *torus.frame().axis().as_raw();
+    let axial = from_center.dot(axis);
+    let radial = (from_center - axis.scale(axial)).norm();
+    let major = torus.major_radius().get();
+    let minor = torus.minor_radius().get();
+    let residual = |signed: f64| {
+        ((signed - major).mul_add(signed - major, axial * axial) - minor * minor).abs()
+    };
+    let scale = minor.abs().max(radial).max(1.0);
+    residual(radial).min(residual(-radial)) <= EPS_RESIDUAL_AGREEMENT * scale * scale
 }
 
 pub(in super::super) fn revolved_brep_surface(
@@ -280,7 +201,6 @@ pub(in super::super) fn revolved_brep_surface(
     revolved_section_surface(transform, geometry, axis)
 }
 
-/// An endpoint boundary of a revolved profile segment.
 #[derive(Clone, Copy)]
 pub(in super::super) enum RevolutionBoundary {
     Start,
@@ -288,7 +208,6 @@ pub(in super::super) enum RevolutionBoundary {
 }
 
 impl RevolutionBoundary {
-    /// The boundary key used in native identities.
     pub(super) const fn key(self) -> &'static str {
         match self {
             Self::Start => "start",
@@ -296,7 +215,6 @@ impl RevolutionBoundary {
         }
     }
 
-    /// The other endpoint boundary.
     pub(super) const fn opposite(self) -> Self {
         match self {
             Self::Start => Self::End,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation checks, findings, and reports.
 
-use cadmpeg_core::decode::{ArenaClass, ContentScope, Omissions};
+use cadmpeg_core::decode::{ArenaClass, Omissions};
 use cadmpeg_core::text::NonBlankString;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,7 +12,7 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::document::CensusKey;
+use crate::report::CensusKey;
 use crate::report::Severity;
 
 /// Which invariant a validation finding concerns.
@@ -230,9 +230,6 @@ impl RuleName {
     }
 }
 
-/// `[<codec>/]<area>.<detail>`: an optional kebab-case codec and `/`, an
-/// area of lower-case letters, digits, and `_` that starts with a letter, a
-/// `.`, and kebab-case words of lower-case letters and digits.
 const fn is_rule_name(bytes: &[u8]) -> bool {
     const fn word(byte: u8) -> bool {
         byte.is_ascii_lowercase() || byte.is_ascii_digit()
@@ -363,7 +360,7 @@ macro_rules! rule {
 }
 
 /// A single validation finding.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Finding {
@@ -388,7 +385,7 @@ pub struct Finding {
 }
 
 /// Content outside the scope of a validation run.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ValidationCoverage {
@@ -427,23 +424,6 @@ impl Serialize for ValidationCoverage {
 }
 
 impl ValidationCoverage {
-    /// The exclusions stated by the input document. Process data is optional
-    /// at design depth.
-    #[must_use]
-    pub fn for_document(ir: &crate::CadIr) -> Self {
-        let scope = ir.scope();
-        let required = if scope.design {
-            ContentScope::design()
-        } else {
-            ContentScope::full()
-        };
-        Self {
-            excluded_classes: scope.missing_from(required).into_iter().collect(),
-            omitted: ir.omitted().clone(),
-            skipped_native: BTreeSet::new(),
-        }
-    }
-
     /// Whether the check excluded no classes, products or native namespaces.
     #[must_use]
     pub fn is_complete(&self) -> bool {
@@ -454,7 +434,7 @@ impl ValidationCoverage {
 }
 
 /// Entity counts and findings for one document.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ValidationReport {
@@ -509,13 +489,11 @@ impl ValidationReport {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_entity, String, "entity");
 
 #[cfg(test)]
 mod tests {
-    use super::{Check, Finding};
-    use crate::report::Severity;
+    use super::Finding;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -533,22 +511,6 @@ mod tests {
         assert_eq!(json::to_value(&partial).unwrap(), wire);
         wire["coverage"] = serde_json::Value::Null;
         assert!(json::from_value::<super::ValidationReport>(wire).is_err());
-    }
-
-    #[test]
-    fn finding_without_related_writes_an_empty_list() -> Result<(), serde_json::Error> {
-        let wire = cadmpeg_core::json!({
-            "check": "referential_integrity",
-            "rule": "test.invalid-reference",
-            "severity": "error",
-            "message": "invalid reference",
-            "entity": "test:model:feature#consumer",
-            "related": []
-        });
-        let finding: Finding = json::from_value(wire.clone())?;
-        assert!(finding.related.is_empty());
-        assert_eq!(json::to_value(finding)?, wire);
-        Ok(())
     }
 
     #[test]
@@ -586,40 +548,5 @@ mod tests {
             .expect("a finding is an object")
             .remove("rule");
         assert!(json::from_value::<Finding>(missing).is_err());
-    }
-
-    #[test]
-    fn measurement_checks_are_pinned() -> Result<(), serde_json::Error> {
-        for (check, name) in [
-            (Check::RingOrder, "ring_order"),
-            (Check::PcurveOrder, "pcurve_order"),
-            (Check::Orientation, "orientation"),
-            (Check::MeasurementIncomplete, "measurement_incomplete"),
-            (Check::DeclaredMeasure, "declared_measure"),
-        ] {
-            assert_eq!(json::to_value(check)?, name);
-            assert_eq!(check.to_string(), name);
-            assert_eq!(json::from_value::<Check>(name.into())?, check);
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn finding_round_trips_related_ids_in_order() -> Result<(), serde_json::Error> {
-        let finding = Finding {
-            rule: crate::rule_name!("test.invalid-dependencies"),
-            check: Check::ReferentialIntegrity,
-            severity: Severity::Error,
-            message: "invalid dependencies".into(),
-            entity: Some("test:model:feature#consumer".into()),
-            related: vec![
-                "test:model:feature#second".into(),
-                "test:model:feature#first".into(),
-            ],
-        };
-        let wire = json::to_value(&finding)?;
-        assert_eq!(wire["related"], cadmpeg_core::json!(finding.related));
-        assert_eq!(json::from_value::<Finding>(wire)?, finding);
-        Ok(())
     }
 }

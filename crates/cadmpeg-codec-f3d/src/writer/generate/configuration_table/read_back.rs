@@ -4,9 +4,9 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::value_unwritable;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::configuration::PartNumber;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
@@ -17,13 +17,16 @@ use cadmpeg_ir::CadIr;
 use super::columns::Columns;
 use super::{Destinations, Written};
 use crate::design::configurations::{root_document, CellValue, Configuration};
-use crate::design_v11::configurations::agree;
+use crate::design_v11::configurations::{agree, chain};
 use crate::design_v11::parameters::formula::Vocabulary;
-use crate::ids::{neutral_configuration_id, neutral_parameter_id_parts};
 use crate::loss::F3dLossCode;
-use crate::records::configuration::table::{test_row_differences, TestRowTarget};
-use crate::records::configuration::{DesignConfiguration, DesignConfigurationActiveRow};
-use crate::writer::generate::design::root_scope;
+use crate::writer::{read_written, read_written_document};
+use cadmpeg_f3d_native::ids::{neutral_configuration_id, neutral_parameter_id_parts};
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::configuration::table::{test_row_differences, TestRowTarget};
+use cadmpeg_f3d_native::records::configuration::{
+    DesignConfiguration, DesignConfigurationActiveRow,
+};
 
 struct ParameterPlacement {
     id: ParameterId,
@@ -37,11 +40,8 @@ struct NativeComparison {
     matches_plan: bool,
 }
 
-/// Final placement and the configuration facts requested at that placement.
 pub(in crate::writer) struct Destination<'a> {
     pub(in crate::writer) documents: Cow<'a, [DesignConfiguration]>,
-    /// The configuration of each written row, with the values that the row's
-    /// cells state, keyed by the configuration id the row reads back as.
     rows: BTreeMap<String, Configuration>,
     test_rows: Option<(usize, BTreeMap<String, TestRowTarget>)>,
     parameters: BTreeMap<ParameterId, ParameterPlacement>,
@@ -113,7 +113,7 @@ impl<'a> Destination<'a> {
         destinations: Option<&Destinations<'_>>,
         bulk_stream: &str,
     ) -> Self {
-        let stream = crate::ids::native_scope(bulk_stream);
+        let stream = cadmpeg_f3d_native::ids::native_scope(bulk_stream);
         let parameters: BTreeMap<_, _> = destinations
             .into_iter()
             .flat_map(|destinations| &destinations.parameters)
@@ -217,68 +217,55 @@ impl<'a> Destination<'a> {
         policy: &DecodePolicy,
         archive: &[u8],
         target: &CadIr,
-        losses: &mut Vec<LossNote>,
-    ) {
+    ) -> Vec<LossNote> {
         if self.documents.is_empty() {
-            return;
+            return Vec::new();
         }
-        #[cfg(test)]
-        let corrupted = crate::integration_tests::configuration_wire::read_back::corrupted(archive);
-        #[cfg(test)]
-        let archive = corrupted.as_deref().unwrap_or(archive);
-        let arena = DecodeArena::new();
-        let back =
-            DecodeContext::from_root_bytes(archive, &arena, policy).and_then(|(local, root)| {
-                let losses = if self.rows.is_empty() {
-                    let scan = crate::container::scan_configurations(&local, root)?;
-                    let decoded = crate::design::configurations::decode_configurations(
-                        &local,
-                        &scan,
-                        &mut Vec::new(),
-                    )?;
-                    self.compare_wire(&decoded.documents).losses
-                } else {
-                    let scan = crate::container::scan_for_write(&local, root)?;
-                    let decoded = crate::f3z::decode_scanned(&local, token, &scan)?;
-                    let read = decoded.ir;
-                    let documents = read
-                        .native
-                        .own(token)
-                        .map(|namespace| {
-                            namespace.arena_as_for_decode(&local, "design_configurations")
-                        })
-                        .transpose()?
-                        .unwrap_or_default();
-                    let NativeComparison {
-                        mut losses,
-                        matches_plan,
-                    } = self.compare_wire(&documents);
-                    if matches_plan {
-                        self.compare_parameters(target, &read, &mut losses);
-                        self.compare_v11(target, &read, &mut losses);
-                    }
-                    losses
-                };
-                local
-                    .resource_refusal()
-                    .map_or(Ok(losses), |limit| Err(limit.into()))
-            });
-        match back {
-            Ok(notes) => losses.extend(notes),
-            Err(error) => {
-                let mut ids: Vec<_> = self.documents.iter().map(DesignConfiguration::id).collect();
-                ids.sort_unstable();
-                ids.dedup();
-                losses.push(F3dLossCode::WriterConfigurationReadBackUnread.note(format!(
-                    "the F3D write cannot read the written configuration records ({error}): {}",
-                    ids.join(", ")
-                )));
-            }
+        if self.rows.is_empty() {
+            read_written(archive, policy, |ctx, root| {
+                let scan = crate::container::scan_configurations(ctx, root)?;
+                let decoded = crate::design::configurations::decode_configurations(
+                    ctx,
+                    &scan,
+                    &mut Vec::new(),
+                )?;
+                Ok(self.compare_wire(&decoded.documents).losses)
+            })
+        } else {
+            read_written_document(archive, policy, token, |read, native| {
+                self.differences(target, read, native)
+            })
         }
+        .unwrap_or_else(|error| vec![self.unread(&error)])
     }
 
-    /// Compare the Design record of each configured parameter the write
-    /// places with what the write states for it.
+    pub(in crate::writer) fn differences(
+        &self,
+        target: &CadIr,
+        read: &CadIr,
+        native: &F3dNative,
+    ) -> Vec<LossNote> {
+        let NativeComparison {
+            mut losses,
+            matches_plan,
+        } = self.compare_wire(&native.design_configurations);
+        if matches_plan && !self.rows.is_empty() {
+            self.compare_parameters(target, read, &mut losses);
+            self.compare_v11(target, read, &mut losses);
+        }
+        losses
+    }
+
+    pub(in crate::writer) fn unread(&self, error: &CodecError) -> LossNote {
+        let mut ids: Vec<_> = self.documents.iter().map(DesignConfiguration::id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        F3dLossCode::WriterConfigurationReadBackUnread.note(format!(
+            "the F3D write cannot read the written configuration records ({error}): {}",
+            ids.join(", ")
+        ))
+    }
+
     fn compare_parameters(&self, target: &CadIr, read: &CadIr, losses: &mut Vec<LossNote>) {
         if read.design.scopes.is_empty() {
             return;
@@ -289,40 +276,53 @@ impl<'a> Destination<'a> {
             .iter()
             .map(|parameter| (&parameter.id, parameter))
             .collect::<BTreeMap<_, _>>();
-        let vocabulary = Vocabulary::new(&read.design.parameters);
         let named = self
             .rows
             .values()
             .flat_map(|row| row.parameters.keys())
             .chain(&self.configured_parameters)
             .collect::<BTreeSet<_>>();
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "reads these configuration parameters from Design with a different name, own expression or value",
             named.into_iter().filter_map(|id| {
                 let ParameterPlacement { id: placed, name, expression, value } =
                     self.parameters.get(id)?;
-                let Some(actual) = actual.get(placed) else {
+                let Some(actual_param) = actual.get(placed) else {
                     return Some(format!("{id}: expected Design parameter {name:?}"));
                 };
                 let value_agrees = match (
                     value,
-                    actual.value.as_ref().and_then(|value| CellValue::stated(value, actual.kind.as_ref())),
+                    actual_param.value.as_ref().and_then(|value| CellValue::stated(value, actual_param.kind.as_ref())),
                 ) {
                     (Some(want), Some(got)) => agree(want, &got, &target.tolerances),
                     (want, got) => want.as_ref() == got.as_ref(),
                 };
-                let agrees = actual.name.as_ref().is_some_and(|read| read.as_str() == name)
-                    && (matches!(actual.definition, ParameterDefinition::Driven)
-                        || actual.definition
+                let scoped = match &actual_param.definition {
+                    ParameterDefinition::Expression(expr) => expr
+                        .references()
+                        .into_iter()
+                        .filter_map(|reference| match &reference.target {
+                            cadmpeg_ir::design::dimension::RefTarget::Parameter(ref_id) => {
+                                actual.get(ref_id).copied()
+                            }
+                            cadmpeg_ir::design::dimension::RefTarget::External { .. } => None,
+                        })
+                        .collect::<Vec<_>>(),
+                    _ => Vec::new(),
+                };
+                let vocabulary = Vocabulary::new(scoped);
+                let agrees = actual_param.name.as_ref().is_some_and(|read| read.as_str() == name)
+                    && (matches!(actual_param.definition, ParameterDefinition::Driven)
+                        || actual_param.definition
                             == ParameterDefinition::Expression(
-                                vocabulary.expression(expression, actual),
+                                vocabulary.expression(expression, actual_param),
                             ))
                     && value_agrees;
                 (!agrees).then(|| {
                     format!(
                         "{id}: expected {name:?} {expression:?} {value:?}, reads {:?} {:?} {:?}",
-                        actual.name, actual.definition, actual.value
+                        actual_param.name, actual_param.definition, actual_param.value
                     )
                 })
             }),
@@ -484,13 +484,14 @@ impl<'a> Destination<'a> {
         }
         NativeComparison {
             matches_plan,
-            losses: value_unwritable(
-                "F3D",
-                "reads different configuration facts from the written archive",
-                changes,
-            )
-            .into_iter()
-            .collect(),
+            losses: ListedExportLoss::ValueUnwritable
+                .note(
+                    "F3D",
+                    "reads different configuration facts from the written archive",
+                    changes,
+                )
+                .into_iter()
+                .collect(),
         }
     }
 
@@ -532,7 +533,9 @@ impl<'a> Destination<'a> {
                 continue;
             };
             let scope = if self.generated
-                && root_scope(target).is_some_and(|root| root.definition == authored_row.scope)
+                && target
+                    .root_scope()
+                    .is_some_and(|root| root.definition == authored_row.scope)
             {
                 crate::tree::file_root_id()
             } else {
@@ -554,17 +557,10 @@ impl<'a> Destination<'a> {
             if (active.get(&actual.scope) == Some(&&actual.id)) != expected.active {
                 missing.push(format!("{path}: expected active state {}", expected.active));
             }
-            let mut ancestor = Some(*authored_row);
-            let mut seen = BTreeSet::new();
-            let mut description = false;
-            while let Some(row) =
-                ancestor.filter(|row| row.scope == authored_row.scope && seen.insert(&row.id))
-            {
-                if let Some(fields) = row.overrides.definitions.get(&authored_row.scope) {
-                    description |= fields.description.is_some();
-                }
-                ancestor = row.parent.as_ref().and_then(|id| authored.get(id).copied());
-            }
+            let description = chain(authored_row, &authored)
+                .iter()
+                .filter_map(|level| level.overrides.definitions.get(&authored_row.scope))
+                .any(|fields| fields.description.is_some());
             if !expected.active {
                 let mut vocabulary = Vocabulary::default();
                 for parameter in target
@@ -644,10 +640,104 @@ impl<'a> Destination<'a> {
                 }
             }
         }
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "reads these configuration values differently in CADIR v11",
             missing,
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+    use cadmpeg_ir::design::expr::{AddOp, Expression, Neutral, Node};
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
+    use cadmpeg_ir::design::scope::DesignScope;
+    use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
+    use cadmpeg_ir::ids::ProductDefinitionId;
+    use cadmpeg_ir::scalar::{FiniteReal, Length};
+
+    #[test]
+    fn compare_parameters_uses_scoped_vocabulary_for_colliding_names() {
+        let scope = ProductDefinitionId::mint("test:design:def#0").unwrap();
+        let feature = FeatureId::mint("test:design:feature#0").unwrap();
+        let doc_x_id = ParameterId::mint("test:design:param#doc_x").unwrap();
+        let feat_x_id = ParameterId::mint("test:design:param#feat_x").unwrap();
+        let feat_y_id = ParameterId::mint("test:design:param#feat_y").unwrap();
+        let mm = Unit::from(UnitSymbol::Mm);
+        let mk_param = |id: ParameterId,
+                        owner: Option<ParameterOwner>,
+                        name: &str,
+                        definition: ParameterDefinition,
+                        value: f64| {
+            DesignParameter {
+                owner,
+                name: Some(cadmpeg_core::text::NonBlankString::new(name).unwrap()),
+                kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
+                unit: Some(mm.clone()),
+                value: Some(ParameterValue::Number(FiniteReal::new(value).unwrap())),
+                ..DesignParameter::new(id, scope.clone(), definition)
+            }
+        };
+        let doc_x = mk_param(
+            doc_x_id,
+            None,
+            "x",
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(
+                Node::literal(10.0, UnitSymbol::Mm.into()).unwrap(),
+            ))),
+            10.0,
+        );
+        let feat_x = mk_param(
+            feat_x_id.clone(),
+            Some(ParameterOwner::Feature(feature.clone())),
+            "x",
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(
+                Node::literal(2.0, UnitSymbol::Mm.into()).unwrap(),
+            ))),
+            2.0,
+        );
+        let feat_y = mk_param(
+            feat_y_id.clone(),
+            Some(ParameterOwner::Feature(feature)),
+            "y",
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::add(
+                Node::Reference(ParameterRef::new(RefTarget::Parameter(feat_x_id))),
+                AddOp::Add,
+                Node::literal(1.0, UnitSymbol::Mm.into()).unwrap(),
+            )))),
+            3.0,
+        );
+        let mut ir = CadIr::empty();
+        ir.design.scopes.push(DesignScope::new(scope));
+        ir.design.parameters = vec![doc_x, feat_x, feat_y];
+        let mut parameters = BTreeMap::new();
+        parameters.insert(
+            feat_y_id.clone(),
+            ParameterPlacement {
+                id: feat_y_id.clone(),
+                name: "y".to_owned(),
+                expression: "x + 1 mm".to_owned(),
+                value: Some(CellValue::Length(Length::new(3.0).unwrap())),
+            },
+        );
+        let mut configured_parameters = BTreeSet::new();
+        configured_parameters.insert(feat_y_id);
+        let destination = Destination {
+            documents: Cow::Owned(Vec::new()),
+            rows: BTreeMap::new(),
+            test_rows: None,
+            parameters,
+            features: BTreeMap::new(),
+            configured_parameters,
+            part_numbers: BTreeMap::new(),
+            generated: true,
+        };
+        let mut losses = Vec::new();
+        destination.compare_parameters(&ir, &ir, &mut losses);
+        assert!(losses.is_empty(), "unexpected false losses: {losses:#?}");
     }
 }

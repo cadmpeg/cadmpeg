@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sampled minima of a parameter objective over selected knot spans.
 
-use super::{f64_from_index, golden_section_minimum, INVERSE_SAMPLE_COUNT};
+use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
 
-/// [`super::sampled_parameter_minima`] over the knot spans `keep_span` admits, by
-/// span index. A span it refuses is not sampled and states no candidate.
-pub(super) fn sampled_parameter_minima_in<F, K>(
+use super::{f64_from_index, INVERSE_SAMPLE_COUNT, NEAREST_REFINEMENTS};
+
+/// The parameter and value of each sample of the kept knot spans, and of the
+/// refined minimum about each lowest one. `objective` is a squared distance. An
+/// end of a span that lies within `settled` is a minimum as it stands.
+pub(super) fn sampled_parameter_minima<F, K>(
     knots: &[f64],
     domain: [f64; 2],
+    settled: f64,
     mut objective: F,
     mut keep_span: K,
 ) -> Result<Option<Vec<(f64, f64)>>, cadmpeg_core::CodecError>
@@ -36,7 +40,8 @@ where
             else {
                 return Ok(None);
             };
-            let Some(parameter) = cadmpeg_ir::math::interpolate(start, end, position / span_count)
+            let Some(parameter) =
+                cadmpeg_ir::scalar::interpolate(start, end, position / span_count)
             else {
                 return Ok(None);
             };
@@ -47,18 +52,27 @@ where
             samples.push((parameter, distance));
         }
         candidates.extend(samples.iter().copied());
-        for index in 1..INVERSE_SAMPLE_COUNT {
-            if samples[index].1 <= samples[index - 1].1 && samples[index].1 <= samples[index + 1].1
-            {
-                let Some(minimum) = golden_section_minimum(
-                    samples[index - 1].0,
-                    samples[index + 1].0,
-                    &mut objective,
-                )?
-                else {
-                    return Ok(None);
-                };
-                candidates.push(minimum);
+        for (index, &(parameter, value)) in samples.iter().enumerate() {
+            let [before, after] = [
+                index - usize::from(index > 0),
+                (index + 1).min(INVERSE_SAMPLE_COUNT),
+            ];
+            if before + 1 == after && value <= settled * settled {
+                continue;
+            }
+            if value <= samples[before].1 && value <= samples[after].1 {
+                let found = narrowed(
+                    [samples[before].0, samples[after].0],
+                    Minimum { parameter, value },
+                    NEAREST_REFINEMENTS,
+                    f64::NEG_INFINITY,
+                    |parameter| objective(parameter).map_err(Some)?.ok_or(None),
+                );
+                match found {
+                    Ok(found) => candidates.push((found.parameter, found.value)),
+                    Err(None) => return Ok(None),
+                    Err(Some(error)) => return Err(error),
+                }
             }
         }
     }

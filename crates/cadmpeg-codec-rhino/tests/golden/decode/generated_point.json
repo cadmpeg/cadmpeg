@@ -31,7 +31,7 @@
             "r": 0.0
           },
           "id": "rhino:object:body#d000213c-3fed-dfd4-5d93-120ab2084742",
-          "kind": "general",
+          "kind": "wire",
           "visible": true
         }
       ],
@@ -203,7 +203,7 @@
         "materials": [],
         "object_presentation": [
           {
-            "active_space": 0,
+            "active_space": 1,
             "clipping_plane_label_style": 0,
             "clipping_plane_uuids": [],
             "clipping_proof": false,

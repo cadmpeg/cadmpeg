@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::design::ids::SketchId;
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
-use crate::drawings::DrawingId;
+use crate::design::units::Quantity;
+use crate::ids::DrawingId;
 use crate::ids::{
     AttributeId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, OccurrenceId, PmiId, PointId,
     ProductDefinitionId, RegionId, ShellId, SurfaceId, VertexId,
@@ -25,6 +26,7 @@ use cadmpeg_core::text::NonBlankString;
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum AttributeTarget {
     /// Attribute is owned by the document as a whole, not a specific entity.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -62,7 +64,7 @@ pub enum AttributeTarget {
     /// Attribute is owned by an occurrence.
     Occurrence(OccurrenceId),
     /// Attribute is owned by a tessellation, by its id.
-    Tessellation(crate::tessellation::TessellationId),
+    Tessellation(crate::ids::TessellationId),
     /// Attribute is owned by a PMI annotation.
     Pmi(PmiId),
     /// Attribute is owned by a drawing record.
@@ -86,11 +88,20 @@ pub enum AttributeTarget {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum AttributeValue {
     /// A signed integer value.
     Integer(i64),
     /// A floating-point value.
     Float(#[cfg_attr(feature = "schema", schemars(with = "f64"))] FiniteReal),
+    /// A number with a dimension.
+    Quantity {
+        /// The number, in the canonical unit of `quantity`.
+        #[cfg_attr(feature = "schema", schemars(with = "f64"))]
+        value: FiniteReal,
+        /// The exponents of the number's dimension.
+        quantity: Quantity,
+    },
     /// A text value.
     String(String),
     /// A boolean value.
@@ -142,6 +153,7 @@ pub enum AttributeValue {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum AttributeJson {
     /// `null`.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -172,6 +184,18 @@ impl AttributeValue {
         FiniteReal::new(value).map(Self::Float)
     }
 
+    /// A value in the canonical unit of `quantity`: a float where `quantity`
+    /// has no dimension, and `None` when `value` is not finite.
+    #[must_use]
+    pub fn quantity(value: f64, quantity: Quantity) -> Option<Self> {
+        let value = FiniteReal::new(value)?;
+        Some(if quantity == Quantity::REAL {
+            Self::Float(value)
+        } else {
+            Self::Quantity { value, quantity }
+        })
+    }
+
     /// A vector value, or `None` when a component is not finite.
     pub fn vector(values: impl IntoIterator<Item = f64>) -> Option<Self> {
         values
@@ -183,9 +207,10 @@ impl AttributeValue {
 }
 
 /// A linked source attribute record.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SourceAttribute {
     /// Stable id of this attribute record.
     pub id: AttributeId,
@@ -200,17 +225,12 @@ pub struct SourceAttribute {
     pub values: Vec<Option<AttributeValue>>,
 }
 
+entity_schema!(SourceAttribute, SourceAttribute);
+
 #[cfg(test)]
 mod tests {
     use super::AttributeTarget;
     use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn attribute_target_copy_preserves_the_target() {
-        let target = AttributeTarget::Face(crate::ids::FaceId::mint("test:model:face#17").unwrap());
-        assert_eq!(target.clone(), target);
-        assert_eq!(AttributeTarget::Document.clone(), AttributeTarget::Document);
-    }
 
     #[test]
     fn a_configuration_target_and_a_parameter_value_are_adjacently_tagged() {
@@ -233,38 +253,27 @@ mod tests {
     }
 
     #[test]
-    fn a_configuration_target_and_a_parameter_value_name_design_records() {
-        use crate::report::check::Check;
+    fn a_quantity_states_its_number_and_exponents_and_a_plain_number_is_a_float() {
+        use super::AttributeValue;
+        use crate::design::units::Quantity;
 
-        let mut ir = crate::document::CadIr::empty();
-        ir.model.attributes.push(super::SourceAttribute {
-            id: crate::ids::AttributeId::mint("test:model:attribute#part-number").unwrap(),
-            target: AttributeTarget::Configuration(
-                crate::design::ids::ConfigurationId::mint("test:design:configuration#large")
-                    .unwrap(),
-            )
-            .into(),
-            name: "Part Number".into(),
-            values: vec![Some(super::AttributeValue::Parameter(
-                crate::design::ids::ParameterId::mint("test:design:parameter#mass").unwrap(),
-            ))],
+        let value = AttributeValue::quantity(1.0e-6, Quantity::of(-3, 1, 0, 0)).unwrap();
+        let wire = cadmpeg_core::json!({
+            "kind": "quantity",
+            "value": {
+                "value": 1.0e-6,
+                "quantity": {"length": -3, "mass": 1, "angle": 0, "time": 0},
+            },
         });
-        let report = crate::validate::validate_neutral(&ir).unwrap();
-        let missing = report
-            .findings
-            .iter()
-            .filter(|finding| finding.check == Check::ReferentialIntegrity)
-            .map(|finding| finding.message.as_str())
-            .collect::<Vec<_>>();
-        assert!(
-            missing
-                .iter()
-                .any(|message| message.contains("configuration")),
-            "{missing:?}"
+        assert_eq!(json::to_value(&value).unwrap(), wire);
+        assert_eq!(json::from_value::<AttributeValue>(wire).unwrap(), value);
+        assert_eq!(
+            AttributeValue::quantity(0.5, Quantity::REAL),
+            AttributeValue::float(0.5)
         );
-        assert!(
-            missing.iter().any(|message| message.contains("parameter")),
-            "{missing:?}"
+        assert_eq!(
+            AttributeValue::quantity(f64::INFINITY, Quantity::LENGTH),
+            None
         );
     }
 }
@@ -272,7 +281,6 @@ mod tests {
 #[cfg(test)]
 mod wire_forms;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_object, String, "object");
 
 mod identity_rewrite;

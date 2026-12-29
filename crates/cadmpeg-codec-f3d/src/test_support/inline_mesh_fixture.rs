@@ -14,7 +14,6 @@ const SCOPE: u32 = 1400;
 const MESH: u32 = 1410;
 const TIMELINE: u64 = 35;
 
-/// The vertices of a tetrahedron, in centimetres.
 pub(crate) const POSITIONS: [[f32; 3]; 4] = [
     [0.0, 0.0, 0.0],
     [1.5, 0.0, 0.0],
@@ -24,7 +23,6 @@ pub(crate) const POSITIONS: [[f32; 3]; 4] = [
 pub(crate) const TRIANGLES: [[u32; 3]; 4] = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]];
 pub(crate) const EDGES: [[u32; 2]; 6] = [[0, 2], [2, 1], [1, 0], [1, 3], [3, 0], [2, 3]];
 
-/// An indexed header and the ten zero bytes after it.
 fn header(tag: &[u8; 3], record: u32) -> Vec<u8> {
     let mut bytes = 3_u32.to_le_bytes().to_vec();
     bytes.extend(tag);
@@ -33,8 +31,6 @@ fn header(tag: &[u8; 3], record: u32) -> Vec<u8> {
     bytes
 }
 
-/// The frame of the `Mesh` scope `record`, which stores `count` meshes and
-/// names the mesh record `mesh`.
 pub(crate) fn mesh_scope(tag: &[u8; 3], record: u32, count: u32, mesh: u32) -> Vec<u8> {
     let mut bytes = header(tag, record);
     bytes.extend(count.to_le_bytes());
@@ -54,8 +50,6 @@ pub(crate) fn mesh_scope(tag: &[u8; 3], record: u32, count: u32, mesh: u32) -> V
     bytes
 }
 
-/// The mesh record `record` of the scope `scope`: its fixed head, box,
-/// positions, topology words, triangles and edges.
 pub(crate) fn mesh_record(
     tag: &[u8; 3],
     record: u32,
@@ -105,7 +99,6 @@ pub(crate) fn mesh_record(
     bytes
 }
 
-/// The frame of a feature timeline whose one item is the scope `item`.
 fn timeline(tag: &str, item: u64) -> Vec<u8> {
     let mut bytes = Vec::new();
     lp_ascii(&mut bytes, tag);
@@ -118,9 +111,15 @@ fn timeline(tag: &str, item: u64) -> Vec<u8> {
     bytes
 }
 
-/// An archive whose `Mesh` scope stores `count` meshes and names `named`, or
-/// the one mesh record of the design where `named` is absent.
 pub(crate) fn f3d_with_inline_mesh(count: u32, named: Option<u32>) -> Vec<u8> {
+    f3d_with_inline_mesh_versions(count, named, [1, 9])
+}
+
+pub(crate) fn f3d_with_inline_mesh_versions(
+    count: u32,
+    named: Option<u32>,
+    [scope_version, mesh_version]: [u32; 2],
+) -> Vec<u8> {
     let (mut bulk, mut records) = generated_design_bulkstream();
     let mut types = generated_design_types(GeneratedDesignMetastreamVariant::Base);
     let mut append = |row, record: u32, frame: &dyn Fn(&[u8; 3]) -> Vec<u8>| {
@@ -136,7 +135,7 @@ pub(crate) fn f3d_with_inline_mesh(count: u32, named: Option<u32>) -> Vec<u8> {
         (
             "6050B41C-C7D0-49DF-B5B9-DEC19A6682D2",
             "2FCB0587-233E-449B-9724-9AAE5AA23647",
-            1,
+            scope_version,
             "Fusion",
             &[1400],
         ),
@@ -147,7 +146,7 @@ pub(crate) fn f3d_with_inline_mesh(count: u32, named: Option<u32>) -> Vec<u8> {
         (
             "A8D4060F-FDFA-4149-B877-5D651339221E",
             "CB844AB6-240D-4FC9-9C9F-3679DC896D6F",
-            9,
+            mesh_version,
             "Fusion",
             &[1410],
         ),

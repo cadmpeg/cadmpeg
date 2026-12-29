@@ -12,7 +12,6 @@ fn decode(selector: u8) -> cadmpeg_ir::codec::DecodeResult {
         prefix.extend([1, 0, 0, 0, 0]);
     }
     prefix.extend([0; 6]);
-    // Zero is a required endpoint, and duplicate relation keys remain ordered.
     prefix.extend([1, 3, 7, 0, 0x80, 1, 7, 0, 0x80, 1]);
     prefix.extend([1, 1, 255, 0, 0, 0, 0, 0, 0, 3, 4, 0xc3, 0xa9, 0]);
     decode_single_operation("EXTRACT_FACE", prefix)
@@ -43,7 +42,8 @@ fn extract_face_pipeline_retains_relations_without_inventing_authored_face_roles
     ));
     assert_eq!(extract.reversed, None);
     let (mut ir, _report, fidelity) = result.into_parts();
-    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
+    let validation =
+        cadmpeg_check::validate::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     crate::test_support::with_decode_context(|ctx| {
         assert!(native_findings(ctx, &ir).is_empty());

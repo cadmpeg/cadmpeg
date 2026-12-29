@@ -2,15 +2,16 @@
 //! Feature-family, input-class, and history-record classifiers.
 
 use crate::classification::{
-    classify, classify_type_token, classify_xml_element, native_object_class,
-    principal_plane_with_siblings, FeatureClass, NativeClassKind, TreeNodeRole,
+    classify_type_token, classify_xml_element, native_object_class, FeatureClass, NativeClassKind,
+    PrincipalPlane, TreeNodeRole,
 };
+use crate::records::{classify, principal_plane_with_siblings};
 use crate::records::{Feature, FeatureContent};
+use crate::sole::{sole, unanimous};
 use cadmpeg_ir::design::options::BooleanOp;
 use std::cell::OnceCell;
-use std::collections::HashMap;
 
-use crate::history::literals::parse_dimension_length_mm;
+use crate::history::literals::parse_dimension_display_length;
 use crate::records::FeatureSource;
 
 pub(super) fn is_custom_property(feature: &Feature) -> bool {
@@ -33,8 +34,6 @@ fn is_attribute_definition(feature: &Feature) -> bool {
         && !feature.name.is_empty()
 }
 
-/// Recognizes the metadata records of one history. A classless reserved
-/// record is metadata when one of the history's attributes is named after it.
 pub(crate) struct HistoryMetadata<'a> {
     attribute_names: Vec<&'a str>,
 }
@@ -113,14 +112,11 @@ impl<'a> HistoryRoles<'a> {
     }
 }
 
-/// Whether only the type token of `feature` gives it a light role: no reserved
-/// source id and no bound class states one.
 #[cfg(test)]
 pub(crate) fn scene_role_is_assumed(feature: &Feature, history_features: &[Feature]) -> bool {
     HistoryRoles::new(history_features).scene_role_is_assumed(feature)
 }
 
-/// The light role that the type token of a classless, empty record names.
 fn scene_type_role(feature: &Feature) -> Option<TreeNodeRole> {
     if !classless_builtin_node(feature) || !feature.xml_tag.eq_ignore_ascii_case("Feature") {
         return None;
@@ -137,9 +133,6 @@ fn scene_type_role(feature: &Feature) -> Option<TreeNodeRole> {
     }
 }
 
-/// The role of a classless, empty record whose type token names a tree folder.
-///
-/// The source writes the materials token in every display language.
 fn folder_type_role(feature: &Feature) -> Option<TreeNodeRole> {
     if !classless_builtin_node(feature) || !feature.xml_tag.eq_ignore_ascii_case("Feature") {
         return None;
@@ -152,11 +145,8 @@ fn folder_type_role(feature: &Feature) -> Option<TreeNodeRole> {
     }
 }
 
-/// Keywords element of the count that a cut-list item holds.
 const CUT_LIST_QUANTITY_ELEMENT: &str = "Quantity";
 
-/// The count node nested in a cut-list item: a `Quantity` element whose tree
-/// parent is a cut-list item. It holds a count as text and models nothing.
 fn cut_list_quantity_role(feature: &Feature, history_features: &[Feature]) -> Option<TreeNodeRole> {
     if !feature
         .xml_tag
@@ -174,18 +164,10 @@ fn cut_list_quantity_role(feature: &Feature, history_features: &[Feature]) -> Op
         .map(|_| TreeNodeRole::CutListQuantity)
 }
 
-/// Keywords type token of the node that opens a mate-reference group.
 const MATE_REFERENCES_TOKEN: &str = "MateReferences";
 
-/// Suffix of the name of the folder that closes a group of nodes.
-const END_TAG_SUFFIX: &str = "___EndTag___";
+pub(crate) const END_TAG_SUFFIX: &str = "___EndTag___";
 
-/// The node of the mate-reference group that `feature` belongs to.
-///
-/// The group is a classless opening node of type `MateReferences`, the
-/// classless folder next in order whose name is the opener's name and the end
-/// tag, and the classless node written just before the opener. None of them
-/// holds a parameter, a property, or text.
 fn mate_reference_role(feature: &Feature, history_features: &[Feature]) -> Option<TreeNodeRole> {
     if !classless_builtin_node(feature) || !feature.xml_tag.eq_ignore_ascii_case("Feature") {
         return None;
@@ -213,13 +195,8 @@ fn mate_reference_role(feature: &Feature, history_features: &[Feature]) -> Optio
     .then_some(TreeNodeRole::MateReferences)
 }
 
-/// Keywords operation-family token of the equations container.
 const EQUATION_DRIVEN_TOKEN: &str = "EquationDriven";
 
-/// The equations container identified by its Keywords operation-family token.
-///
-/// The token is a role code: it identifies the container without a native class
-/// or a reserved source identifier.
 fn equation_container_role(feature: &Feature) -> Option<TreeNodeRole> {
     (feature.input_class.is_none()
         && feature.xml_tag.eq_ignore_ascii_case("Feature")
@@ -235,7 +212,6 @@ fn reserved_feature_tree_node_role(
         return None;
     }
     if feature.xml_tag.eq_ignore_ascii_case("Feature") && feature.name.is_empty() {
-        // The two nodes that the source leaves unnamed, whatever the layout.
         return feature.source_id.map(|source| match source.value() {
             Some(_) => TreeNodeRole::ExplodedViews,
             None => TreeNodeRole::SheetMetal,
@@ -380,19 +356,19 @@ enum FeatureManagerLayout {
 fn feature_manager_layout(features: &[Feature]) -> Option<FeatureManagerLayout> {
     let matches_roster = |roster: &[(u32, &str)]| {
         roster.iter().all(|(source, class)| {
-            let mut matches = features.iter().filter(|feature| {
+            sole(features.iter().filter(|feature| {
                 feature.source_value() == Some(*source)
                     && feature.input_class.as_deref() == Some(*class)
-            });
-            matches.next().is_some() && matches.next().is_none()
+            }))
+            .is_some()
         })
     };
     let matches_builtin_sources = |sources: &[u32]| {
         sources.iter().all(|source| {
-            let mut matches = features.iter().filter(|feature| {
+            sole(features.iter().filter(|feature| {
                 feature.source_value() == Some(*source) && classless_or_scene_builtin_node(feature)
-            });
-            matches.next().is_some() && matches.next().is_none()
+            }))
+            .is_some()
         })
     };
     let legacy = matches_roster(&[
@@ -428,17 +404,17 @@ fn feature_manager_layout(features: &[Feature]) -> Option<FeatureManagerLayout> 
     let folders_at_seven = default_frame
         && matches_roster(&[(7, "moSolidBodyFolder_c"), (8, "moSurfaceBodyFolder_c")])
         && matches_builtin_sources(&[6, 10, 11, 12]);
-    let mut layouts = [
-        (origin_at_six, FeatureManagerLayout::OriginAtSix),
-        (lights_at_six, FeatureManagerLayout::LightsAtSix),
-        (folders_at_seven, FeatureManagerLayout::FoldersAtSeven),
-        (legacy, FeatureManagerLayout::Legacy),
-        (current, FeatureManagerLayout::Current),
-    ]
-    .into_iter()
-    .filter_map(|(matches, layout)| matches.then_some(layout));
-    let layout = layouts.next()?;
-    layouts.next().is_none().then_some(layout)
+    sole(
+        [
+            (origin_at_six, FeatureManagerLayout::OriginAtSix),
+            (lights_at_six, FeatureManagerLayout::LightsAtSix),
+            (folders_at_seven, FeatureManagerLayout::FoldersAtSeven),
+            (legacy, FeatureManagerLayout::Legacy),
+            (current, FeatureManagerLayout::Current),
+        ]
+        .into_iter()
+        .filter_map(|(matches, layout)| matches.then_some(layout)),
+    )
 }
 
 fn repeated_builtin_node_kind(
@@ -464,14 +440,11 @@ fn repeated_builtin_node_kind(
         (FeatureManagerLayout::Current, TreeNodeRole::DirectionalLight) => 13,
         _ => return false,
     };
-    let mut anchors = features.iter().filter(|candidate| {
+    let anchors = features.iter().filter(|candidate| {
         candidate.source_value() == Some(reserved_source)
             && classless_or_scene_builtin_node(candidate)
     });
-    let Some(anchor) = anchors.next() else {
-        return false;
-    };
-    anchors.next().is_none() && !anchor.kind.is_empty() && feature.kind == anchor.kind
+    sole(anchors).is_some_and(|anchor| !anchor.kind.is_empty() && feature.kind == anchor.kind)
 }
 
 pub(super) fn feature_family(feature: &Feature, family: &str) -> bool {
@@ -498,26 +471,20 @@ pub(super) fn is_extrude(feature: &Feature) -> bool {
     classify(feature) == Some(FeatureClass::Extrude)
 }
 
-/// The sole distinct Keywords dimension of a feature.
 pub(crate) fn source_depth(feature: &Feature) -> Option<&str> {
-    let mut source_dimensions = feature.content.iter().filter_map(|content| match content {
+    let source_dimensions = feature.content.iter().filter_map(|content| match content {
         FeatureContent::Dimension(name) => Some(name.as_str()),
         FeatureContent::Feature(_) | FeatureContent::Text(_) => None,
     });
-    source_dimensions
-        .next()
-        .filter(|first| source_dimensions.all(|name| name == *first))
+    unanimous(source_dimensions)
 }
 
-/// The classless Keywords `Extrusion` element.
 pub(crate) fn is_legacy_history_extrusion(feature: &Feature) -> bool {
     feature.input_class.is_none()
         && feature.xml_tag.eq_ignore_ascii_case("Extrusion")
         && source_depth(feature).is_some()
 }
 
-/// Whether the classless Keywords `Extrusion` element `feature` joins because
-/// one of `candidates` is an earlier sketch.
 pub(crate) fn joins_by_default<'a>(
     feature: &Feature,
     candidates: impl IntoIterator<Item = &'a Feature>,
@@ -536,9 +503,6 @@ pub(crate) fn joins_by_default<'a>(
 }
 
 pub(crate) fn extrude_feature_op(feature: &Feature) -> Option<BooleanOp> {
-    // The native cut class is authoritative over the localized
-    // Keywords type token. A localized BossExtrude token can remain on a
-    // feature whose feature-input object is the cut class.
     (feature.input_class.as_deref() == Some("moCut_c"))
         .then_some(BooleanOp::Cut)
         .or_else(|| extrude_op(&feature.kind))
@@ -549,65 +513,58 @@ pub(super) fn is_offset_plane(feature: &Feature) -> bool {
         && feature
             .parameters
             .get("D1")
-            .and_then(|value| parse_dimension_length_mm(value))
+            .and_then(|value| parse_dimension_display_length(value))
             .is_some()
 }
 
-pub(crate) fn principal_plane_in_history(
-    feature: &Feature,
-    features_by_source: &HashMap<FeatureSource, &Feature>,
-    history_features: &[Feature],
-) -> Option<crate::classification::PrincipalPlane> {
-    use crate::classification::PrincipalPlane;
+pub(crate) struct PrincipalPlanes<'a> {
+    features: &'a [Feature],
+    legacy: Option<[&'a Feature; 3]>,
+}
 
-    if let Some(plane) = principal_plane_with_siblings(feature, history_features) {
-        return Some(plane);
-    }
-    let legacy_shape = |record: &Feature| {
-        record.input_class.is_none()
-            && record.xml_tag.eq_ignore_ascii_case("Feature")
-            && record.parameters.is_empty()
-            && record.properties.is_empty()
-            && !record.kind.is_empty()
-    };
-    let source_triplet = [2, 3, 4].map(|source| {
-        FeatureSource::from_value(source)
-            .and_then(|source| features_by_source.get(&source).copied())
-    });
-    if let [Some(front), Some(top), Some(right)] = source_triplet {
-        if [front, top, right].into_iter().all(legacy_shape)
-            && front.kind == top.kind
-            && front.kind == right.kind
-        {
-            return match feature.source_value() {
-                Some(2) => Some(PrincipalPlane::Front),
-                Some(3) => Some(PrincipalPlane::Top),
-                Some(4) => Some(PrincipalPlane::Right),
-                _ => None,
-            };
+impl<'a> PrincipalPlanes<'a> {
+    pub(crate) fn new(features: &'a [Feature]) -> Self {
+        Self {
+            features,
+            legacy: numbered_plane_triplet(features).or_else(|| unnumbered_plane_triplet(features)),
         }
     }
 
-    // Only idless plane candidates can match the fallback triplet.
-    if !history_features.iter().any(|record| {
-        record.id == feature.id
-            && record.source_id.is_none()
-            && record.tree_parent.is_none()
-            && record.parameters.is_empty()
-            && record
-                .input_class
-                .as_deref()
-                .is_none_or(|class| native_object_class(class) == NativeClassKind::ReferencePlane)
-    }) {
-        return None;
+    pub(crate) fn of(&self, feature: &Feature) -> Option<PrincipalPlane> {
+        principal_plane_with_siblings(feature, self.features).or_else(|| {
+            let legacy = self.legacy?;
+            PrincipalPlane::ALL
+                .into_iter()
+                .zip(legacy)
+                .find_map(|(plane, candidate)| (candidate.id == feature.id).then_some(plane))
+        })
     }
-    let mut source_features = history_features.iter().collect::<Vec<_>>();
+}
+
+fn numbered_plane_triplet(features: &[Feature]) -> Option<[&Feature; 3]> {
+    let plane = |source| {
+        crate::sole::sole(features.iter().filter(|record| {
+            record.source_value() == Some(source)
+                && record.input_class.is_none()
+                && record.xml_tag.eq_ignore_ascii_case("Feature")
+                && record.parameters.is_empty()
+                && record.properties.is_empty()
+                && !record.kind.is_empty()
+        }))
+    };
+    let triplet = [plane(2)?, plane(3)?, plane(4)?];
+    let [front, top, right] = triplet;
+    (front.kind == top.kind && front.kind == right.kind).then_some(triplet)
+}
+
+fn unnumbered_plane_triplet(features: &[Feature]) -> Option<[&Feature; 3]> {
+    let mut source_features = features.iter().collect::<Vec<_>>();
     source_features.sort_by_key(|feature| feature.source_ordinal());
-    let mut triplets = source_features.windows(4).filter_map(|records| {
+    crate::sole::sole(source_features.windows(4).filter_map(|records| {
         let [front, top, right, successor] = records else {
             return None;
         };
-        let triplet = [front, top, right];
+        let triplet = [*front, *top, *right];
         if !triplet.into_iter().all(|record| {
             record.xml_tag.eq_ignore_ascii_case("Feature")
                 && record.parameters.is_empty()
@@ -636,18 +593,8 @@ pub(crate) fn principal_plane_in_history(
         {
             return None;
         }
-        Some([*front, *top, *right])
-    });
-    let [front, top, right] = triplets.next()?;
-    if triplets.next().is_some() {
-        return None;
-    }
-    match feature.id.as_str() {
-        id if id == front.id => Some(PrincipalPlane::Front),
-        id if id == top.id => Some(PrincipalPlane::Top),
-        id if id == right.id => Some(PrincipalPlane::Right),
-        _ => None,
-    }
+        Some(triplet)
+    }))
 }
 
 pub(super) fn extrude_op(kind: &str) -> Option<BooleanOp> {
@@ -680,9 +627,9 @@ pub(crate) fn is_thin_revolve(feature: &Feature) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::principal_plane_in_history;
+    use super::PrincipalPlanes;
+    use crate::classification::PrincipalPlane;
     use crate::history::tests::feature;
-    use std::collections::HashMap;
 
     #[test]
     fn idless_planes_keep_source_classification_after_origin_moves_first() {
@@ -701,16 +648,16 @@ mod tests {
             feature.ordinal = u32::try_from(ordinal).unwrap();
         }
         assert_eq!(
-            principal_plane_in_history(&records[1], &HashMap::new(), &records),
-            Some(crate::classification::PrincipalPlane::Front)
+            PrincipalPlanes::new(&records).of(&records[1]),
+            Some(PrincipalPlane::Front)
         );
         assert_eq!(
-            principal_plane_in_history(&records[2], &HashMap::new(), &records),
-            Some(crate::classification::PrincipalPlane::Top)
+            PrincipalPlanes::new(&records).of(&records[2]),
+            Some(PrincipalPlane::Top)
         );
         assert_eq!(
-            principal_plane_in_history(&records[3], &HashMap::new(), &records),
-            Some(crate::classification::PrincipalPlane::Right)
+            PrincipalPlanes::new(&records).of(&records[3]),
+            Some(PrincipalPlane::Right)
         );
     }
 }

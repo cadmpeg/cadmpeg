@@ -2,11 +2,47 @@
 
 use crate::loss::F3dLossCode;
 use crate::test_support::native_fixture::f3d_native;
+use crate::test_support::rgba_owner_fixture::{
+    synthetic_rgba_f3d, synthetic_rgba_protein_zip, RgbaOwnerSpec,
+};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh_and_protein;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::DecodeOptions;
-use std::io::{Cursor, Write};
+
+#[test]
+fn an_entity_that_only_the_act_table_names_gives_its_channels_to_the_binding() {
+    let f3d = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
+    let native = f3d_native(result.ir());
+    let mut entity = json::to_value(&native.act_entities[0]).unwrap();
+    entity
+        .as_object_mut()
+        .unwrap()
+        .remove("channel_entity_id_offset")
+        .unwrap();
+    let entity: cadmpeg_f3d_native::records::act::ActEntity = json::from_value(entity).unwrap();
+    crate::test_support::zip_fixture::with_scan(&f3d, |scan| {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let assets = crate::materials::decode_assets(&ctx, scan).unwrap();
+        let assignments = assets.design_assignments();
+        let materials = crate::materials::bind_with_body_bindings(
+            &ctx,
+            assets,
+            &[entity],
+            &assignments,
+            &native.design_body_bindings,
+        )
+        .unwrap();
+        assert_eq!(
+            materials.bindings[0]
+                .channels
+                .get("Appearance")
+                .map(String::as_str),
+            Some("aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb")
+        );
+    });
+}
 
 #[test]
 fn decode_transfers_generated_protein_appearance() {
@@ -87,7 +123,7 @@ fn decode_transfers_generated_protein_appearance() {
     );
     assert_eq!(
         f3d_native(result.ir()).act_component_links[0].registry_flag,
-        crate::records::act::ActRegistryFlag::On
+        cadmpeg_f3d_native::records::act::ActRegistryFlag::On
     );
     assert_eq!(
         Some(f3d_native(result.ir()).act_entities[0].channel_class_tag()),
@@ -117,7 +153,7 @@ fn decode_transfers_generated_protein_appearance() {
     assert_eq!(f3d_native(result.ir()).construction_recipes.len(), 1);
     assert_eq!(
         f3d_native(result.ir()).construction_recipes[0].kind,
-        crate::records::recipes::ConstructionRecipeKind::Body
+        cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Body
     );
     assert_eq!(
         f3d_native(result.ir()).construction_recipes[0]
@@ -143,7 +179,7 @@ fn decode_transfers_generated_protein_appearance() {
         .any(|reference| {
             reference.value == 440
                 && reference.kind
-                    == crate::records::references::PersistentReferenceKind::CurvePrimary
+                    == cadmpeg_f3d_native::records::references::PersistentReferenceKind::CurvePrimary
         }));
     assert_eq!(f3d_native(result.ir()).lost_edge_references.len(), 1);
     assert_eq!(
@@ -192,7 +228,7 @@ fn decode_transfers_generated_protein_appearance() {
     assert!(sketch_header.optional_slot_present);
     assert_eq!(
         sketch_header.module(),
-        Some(crate::records::entity_header::DESIGN_MODULE_SKETCH)
+        Some(cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH)
     );
     assert_eq!(
         sketch_header
@@ -231,7 +267,7 @@ fn decode_transfers_generated_protein_appearance() {
     );
     assert_eq!(
         f3d_native(result.ir()).sketch_relations[0].constraint_kinds(),
-        [crate::records::sketch_relations::SketchConstraintKind::Parallel]
+        [cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind::Parallel]
     );
     assert_eq!(
         f3d_native(result.ir()).sketch_relations[0].unknown_constraint_bits(),
@@ -280,12 +316,12 @@ fn decode_transfers_generated_protein_appearance() {
     );
     assert!(matches!(
         f3d_native(result.ir()).sketch_curve_identities[0].geometry,
-        Some(crate::records::sketch_geometry::SketchCurveGeometry::Arc { radius, .. })
+        Some(cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry::Arc { radius, .. })
             if radius.get() == 30.0
     ));
     assert!(matches!(
         &f3d_native(result.ir()).sketch_curve_identities[1].geometry,
-        Some(crate::records::sketch_geometry::SketchCurveGeometry::Nurbs {
+        Some(cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry::Nurbs {
             carrier_reference: Some(42),
             geometry,
             ..
@@ -310,237 +346,6 @@ fn decode_transfers_generated_protein_appearance() {
         crate::validate::validate_native(ctx, result.ir()).expect("validate the native namespace")
     })
     .is_empty());
-}
-
-fn page_protein_records(records: &[&[u8]]) -> Vec<u8> {
-    let page_size = cadmpeg_protein::PAGE_SIZE;
-    let body_cap = page_size - 8;
-    let mut out = Vec::new();
-    out.extend_from_slice(&u32::try_from(page_size).unwrap().to_le_bytes());
-    out.extend_from_slice(&[0xff; 8]);
-    out.extend_from_slice(&0u32.to_le_bytes());
-    for record in records {
-        if record.len() <= body_cap {
-            let page_start = out.len();
-            out.extend_from_slice(cadmpeg_protein::TERMINAL_MARKER);
-            out.extend_from_slice(&u16::try_from(record.len()).unwrap().to_le_bytes());
-            out.extend_from_slice(&1_u16.to_le_bytes());
-            out.extend_from_slice(record);
-            out.resize(page_start + page_size, 0);
-            continue;
-        }
-        out.extend_from_slice(&0_u32.to_le_bytes());
-        out.extend_from_slice(cadmpeg_protein::RECORD_MARKER);
-        out.extend_from_slice(&record[..body_cap]);
-        let mut rest = &record[body_cap..];
-        while rest.len() > body_cap {
-            out.extend_from_slice(&0_u32.to_le_bytes());
-            out.extend_from_slice(cadmpeg_protein::CONTINUATION_MARKER);
-            out.extend_from_slice(&rest[..body_cap]);
-            rest = &rest[body_cap..];
-        }
-        let page_start = out.len();
-        out.extend_from_slice(cadmpeg_protein::TERMINAL_MARKER);
-        out.extend_from_slice(&u16::try_from(rest.len()).unwrap().to_le_bytes());
-        out.extend_from_slice(&0_u16.to_le_bytes());
-        out.extend_from_slice(rest);
-        out.resize(page_start + page_size, 0);
-    }
-    out
-}
-
-fn push_protein_lp(out: &mut Vec<u8>, value: &str) {
-    out.extend_from_slice(&u32::try_from(value.len()).unwrap().to_le_bytes());
-    out.extend_from_slice(value.as_bytes());
-}
-
-fn synthetic_rgba_protein_zip(
-    appearances: &[(&str, &str, [f64; 4])],
-    materials: &[(&str, &str, &str, &str, f64)],
-) -> Vec<u8> {
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    let mut records: Vec<Vec<u8>> = Vec::new();
-    for (guid, name, rgba) in appearances {
-        let mut rec = Vec::new();
-        for field in ["GenericSchema", *guid, *name, ""] {
-            push_protein_lp(&mut rec, field);
-        }
-        for c in rgba {
-            rec.extend_from_slice(&c.to_le_bytes());
-        }
-        records.push(rec);
-    }
-    for (phys_guid, token, label, aspect_guid, density_kg_m3) in materials {
-        let mut aspect = Vec::new();
-        for field in ["StructuralMetalSchema", *aspect_guid, token, ""] {
-            push_protein_lp(&mut aspect, field);
-        }
-        aspect.extend_from_slice(&0x11001_u32.to_le_bytes());
-        aspect.extend_from_slice(&density_kg_m3.to_le_bytes());
-        records.push(aspect);
-
-        let mut phys = Vec::new();
-        for field in ["PhysMatSchema", *phys_guid, token, ""] {
-            push_protein_lp(&mut phys, field);
-        }
-        push_protein_lp(&mut phys, label);
-        phys.extend_from_slice(&[1, 1]);
-        phys.extend_from_slice(&1_u32.to_le_bytes());
-        push_protein_lp(&mut phys, aspect_guid);
-        records.push(phys);
-    }
-    let refs = records.iter().map(Vec::as_slice).collect::<Vec<_>>();
-    let instance_bin = page_protein_records(&refs);
-
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    for (path, body) in [
-        (
-            "Schemas/GenericSchema.xml",
-            r#"<AssetSchema><UID val="GenericSchema"/><Color id="generic_diffuse" val="0 0 0 1"/></AssetSchema>"#.as_bytes(),
-        ),
-        (
-            "Schemas/StructuralMetalSchema.xml",
-            r#"<AssetSchema><UID val="StructuralMetalSchema"/><Float id="structural_Density" unit="KilogramPerCubicMeter" val="100"/></AssetSchema>"#.as_bytes(),
-        ),
-        (
-            "Schemas/PhysMatSchema.xml",
-            r#"<AssetSchema><UID val="PhysMatSchema"/><String id="physmat_Label" val=""/><Reference id="physmat_aspects" allowconnectedassets="multiple" val=""/></AssetSchema>"#.as_bytes(),
-        ),
-    ] {
-        zip.start_file(path, stored).unwrap();
-        zip.write_all(body).unwrap();
-    }
-    zip.start_file("AssetData/InstanceProperties.bin", stored)
-        .unwrap();
-    zip.write_all(&instance_bin).unwrap();
-    zip.finish().unwrap().into_inner()
-}
-
-struct RgbaOwnerSpec<'a> {
-    entity: u64,
-    rgba: [f32; 4],
-    phys_guid: &'a str,
-    phys_token: &'a str,
-    body_name: &'a str,
-    visual_guid: &'a str,
-}
-
-fn synthetic_rgba_f3d(
-    body_map_pairs: &[(u64, u64)],
-    owners: &[RgbaOwnerSpec<'_>],
-    protein_zip: &[u8],
-) -> Vec<u8> {
-    use crate::design::body::{
-        BODY_MAP_CARRIER_BASE_TYPE_GUID, BODY_MAP_CARRIER_TYPE_GUID, BODY_MAP_CARRIER_TYPE_VERSION,
-        GENERATED_BODY_MAP_ZERO_PREFIX_LEN,
-    };
-    use crate::records::entity_header::DESIGN_MODULE_BODY;
-    use crate::records::presentation::{
-        APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_TYPE_GUID,
-        BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID, BODY_SCENE_NODE_TYPE_VERSION,
-        BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
-    };
-    use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
-
-    let mut bulk = Vec::new();
-    let mut records = Vec::new();
-    records.push((899_u64, u64::try_from(bulk.len()).unwrap()));
-    lp_ascii(&mut bulk, "257");
-    bulk.extend_from_slice(&899_u32.to_le_bytes());
-    bulk.extend_from_slice(&[0; GENERATED_BODY_MAP_ZERO_PREFIX_LEN]);
-    bulk.extend_from_slice(&u32::try_from(body_map_pairs.len()).unwrap().to_le_bytes());
-    for (asm_key, entity_suffix) in body_map_pairs {
-        bulk.extend_from_slice(&asm_key.to_le_bytes());
-        bulk.extend_from_slice(&entity_suffix.to_le_bytes());
-    }
-    bulk.extend_from_slice(&1793_u64.to_le_bytes());
-    bulk.extend_from_slice(&0_u32.to_le_bytes());
-    lp_utf16(&mut bulk, "BREP.synthetic.smbh");
-
-    let mut owner_entities = Vec::new();
-    let mut scene_nodes = Vec::new();
-    for owner in owners {
-        owner_entities.push(owner.entity);
-        scene_nodes.push(owner.entity + 1);
-        records.push((owner.entity, u64::try_from(bulk.len()).unwrap()));
-        lp_ascii(&mut bulk, "256");
-        bulk.extend_from_slice(&owner.entity.to_le_bytes());
-        bulk.extend_from_slice(&[0; 6]);
-        lp_utf16(&mut bulk, &format!("0_{}", owner.entity));
-        for c in owner.rgba {
-            bulk.extend_from_slice(&c.to_le_bytes());
-        }
-        bulk.extend_from_slice(&[1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        lp_utf16(&mut bulk, owner.phys_guid);
-        lp_utf16(&mut bulk, PHYSICAL_MATERIAL_LIBRARY_ID);
-        lp_utf16(&mut bulk, owner.phys_token);
-        push_reference_u64(&mut bulk, 7);
-        bulk.push(0);
-        push_reference_u64(&mut bulk, owner.entity + 1);
-        lp_utf16(&mut bulk, owner.body_name);
-        bulk.extend_from_slice(&1.0_f32.to_le_bytes());
-        bulk.extend_from_slice(&[1, 1]);
-        lp_utf16(&mut bulk, owner.visual_guid);
-        lp_utf16(&mut bulk, APPEARANCE_LIBRARY_ID);
-    }
-
-    let meta = crate::test_support::streams_fixture::design_metastream_with_records(
-        &[
-            (
-                BODY_PRESENTATION_TYPE_GUID,
-                BODY_PRESENTATION_BASE_TYPE_GUID,
-                BODY_PRESENTATION_TYPE_VERSION,
-                DESIGN_MODULE_BODY,
-                &owner_entities,
-            ),
-            (
-                BODY_MAP_CARRIER_TYPE_GUID,
-                BODY_MAP_CARRIER_BASE_TYPE_GUID,
-                BODY_MAP_CARRIER_TYPE_VERSION,
-                DESIGN_MODULE_BODY,
-                &[899],
-            ),
-            (
-                BREP_CONTAINER_TYPE_GUID,
-                "",
-                BREP_CONTAINER_TYPE_VERSION,
-                "",
-                &[7],
-            ),
-            (
-                BODY_SCENE_NODE_TYPE_GUID,
-                "",
-                BODY_SCENE_NODE_TYPE_VERSION,
-                "",
-                &scene_nodes,
-            ),
-        ],
-        &records,
-    );
-
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    let smbh = crate::test_support::smbh_geometry_fixture::synthetic_two_body_smbh([42, 43]);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(
-        "FusionAssetName[Active]/Breps.BlobParts/BREP.synthetic.smbh",
-        stored,
-    )
-    .unwrap();
-    zip.write_all(&smbh).unwrap();
-    zip.start_file(
-        "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein",
-        stored,
-    )
-    .unwrap();
-    zip.write_all(protein_zip).unwrap();
-    zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
-        .unwrap();
-    zip.write_all(&bulk).unwrap();
-    zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", stored)
-        .unwrap();
-    zip.write_all(&meta).unwrap();
-    zip.finish().unwrap().into_inner()
 }
 
 #[test]
@@ -650,8 +455,6 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         &[(phys, "PrismMaterial-018", "Tool Steel", aspect, 7850.0)],
     );
 
-    // Case 1: owner has a BodyMap entry pointing to missing ASM body key 999
-    // (native assignment is kept, nothing is bound, and loss is charged).
     let f3d_missing_body = synthetic_rgba_f3d(
         &[(999, 985)],
         &[RgbaOwnerSpec {
@@ -685,7 +488,6 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         .iter()
         .any(|loss| loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()));
 
-    // Case 2: owner has no BodyMap entry at all.
     let f3d_no_map = synthetic_rgba_f3d(
         &[],
         &[RgbaOwnerSpec {
@@ -715,68 +517,16 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         .any(|loss| loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()));
 }
 
-/// The report names a history-only body once, with its presentation.
 #[test]
-fn the_owner_of_a_history_only_pair_charges_no_unresolved_owner() {
-    let vis = "11111111-2222-3333-4444-555555555511";
-    let phys = "22222222-2222-3333-4444-555555555511";
-    let aspect = "33333333-2222-3333-4444-555555555511";
-    let protein = synthetic_rgba_protein_zip(
-        &[(vis, "Steel Satin", [0.2, 0.4, 0.6, 1.0])],
-        &[(phys, "PrismMaterial-018", "Tool Steel", aspect, 7850.0)],
-    );
+fn a_physical_material_that_no_library_states_charges_a_loss() {
+    let vis = "11111111-2222-3333-4444-555555555521";
+    let protein = synthetic_rgba_protein_zip(&[(vis, "Steel Satin", [0.2, 0.4, 0.6, 1.0])], &[]);
     let f3d = synthetic_rgba_f3d(
-        &[(999, 985)],
+        &[(42, 985)],
         &[RgbaOwnerSpec {
             entity: 985,
             rgba: [0.2, 0.4, 0.6, 1.0],
-            phys_guid: phys,
-            phys_token: "PrismMaterial-018",
-            body_name: "GhostPlate",
-            visual_guid: vis,
-        }],
-        &protein,
-    );
-    let result = crate::test_support::native_fixture::decode_full(&f3d);
-    let mut bindings = f3d_native(result.ir()).design_body_bindings.clone();
-    let [binding] = bindings.as_slice() else {
-        panic!("one body-map pair")
-    };
-    assert_eq!(binding.body, None);
-    let unresolved = |bindings: &[crate::records::bodies::DesignBodyBinding]| {
-        crate::test_support::zip_fixture::with_scan(&f3d, |scan| {
-            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-            let materials =
-                crate::materials::decode_with_body_bindings(&ctx, scan, bindings).unwrap();
-            assert!(materials.bindings.is_empty());
-            assert!(materials.physical_materials.is_empty());
-            let code = F3dLossCode::BodyPresentationOwnerUnresolved.kind();
-            let losses = materials.losses.iter();
-            losses.filter(|loss| loss.code == code).count()
-        })
-    };
-    assert_eq!(unresolved(&bindings), 1);
-    bindings[0].history_only = true;
-    assert_eq!(unresolved(&bindings), 0);
-}
-
-/// Two body-map entries with the entity of one body-presentation record do not
-/// say which body it describes.
-#[test]
-fn an_owner_with_two_body_map_entries_charges_loss_and_binds_nothing() {
-    let vis = "11111111-2222-3333-4444-555555555511";
-    let phys = "22222222-2222-3333-4444-555555555511";
-    let aspect = "33333333-2222-3333-4444-555555555511";
-    let protein = synthetic_rgba_protein_zip(
-        &[(vis, "Steel Satin", [0.2, 0.4, 0.6, 1.0])],
-        &[(phys, "PrismMaterial-018", "Tool Steel", aspect, 7850.0)],
-    );
-    let f3d = synthetic_rgba_f3d(
-        &[(42, 985), (43, 985)],
-        &[RgbaOwnerSpec {
-            entity: 985,
-            rgba: [0.2, 0.4, 0.6, 1.0],
-            phys_guid: phys,
+            phys_guid: "22222222-2222-3333-4444-555555555521",
             phys_token: "PrismMaterial-018",
             body_name: "LeftPlate",
             visual_guid: vis,
@@ -784,13 +534,114 @@ fn an_owner_with_two_body_map_entries_charges_loss_and_binds_nothing() {
         &protein,
     );
     let result = crate::test_support::native_fixture::decode_full(&f3d);
-    let model = &result.ir().model;
-    assert!(model.appearance_bindings.is_empty());
-    assert!(model.physical_materials.is_empty());
-    let bodies = &result.ir().geometry.bodies;
-    assert!(bodies.iter().all(|body| body.name.is_none()));
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()
-            && loss.message.contains("1 body entity or entities")
-    }));
+    assert_eq!(result.ir().model.appearance_bindings.len(), 1);
+    assert!(result.ir().model.mass_properties.is_empty());
+    let charges = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::BodyPhysicalMaterialUnresolved.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(charges.len(), 1);
+    assert!(charges[0].message.contains("PrismMaterial-018"));
+}
+
+/// A second body can have a material assignment with the token of the override,
+/// which gives an appearance with the identifiers of the token and no look.
+#[test]
+fn an_override_with_an_undecoded_token_replaces_no_decoded_appearance() {
+    use crate::test_support::appearance_fixture::{
+        f3d_with_appearance_record_and_assets, BODY_VISUAL, EARLIER_BODY_PRESENTATION,
+    };
+    use crate::test_support::protein_fixture::GENERATED_COLOR;
+    use cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire;
+
+    const UNDECODED: &str = "00000000-2222-3333-4444-555555555555";
+    const OWN_UNDECODED: &str = "22222222-2222-3333-4444-555555555555";
+    for (own_token, other_body, shown, snapshot, losses) in [
+        (Some(BODY_VISUAL), true, BODY_VISUAL, false, 1),
+        (Some(BODY_VISUAL), true, BODY_VISUAL, true, 1),
+        (Some(OWN_UNDECODED), true, UNDECODED, false, 1),
+        // The record of the body itself is left out here.
+        (Some(OWN_UNDECODED), false, OWN_UNDECODED, true, 2),
+        (None, true, UNDECODED, false, 1),
+        (None, true, UNDECODED, true, 1),
+    ] {
+        let assets = [(BODY_VISUAL, GENERATED_COLOR)];
+        let f3d = f3d_with_appearance_record_and_assets(
+            &synthetic_geometry_smbh(),
+            EARLIER_BODY_PRESENTATION,
+            UNDECODED,
+            &assets,
+        );
+        let result = crate::test_support::native_fixture::decode_full(&f3d);
+        let mut native = f3d_native(result.ir());
+        for binding in &mut native.design_body_bindings {
+            if snapshot {
+                let mut wire = DesignBodyBindingWire::from(binding.clone());
+                wire.blob_name = wire.blob_name.replace(".smbh", ".smb");
+                *binding = wire.try_into().unwrap();
+            }
+            assert_eq!(binding.of_snapshot_map(), snapshot);
+        }
+        crate::test_support::zip_fixture::with_scan(&f3d, |scan| {
+            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+            let mut assets = crate::materials::decode_assets(&ctx, scan).unwrap();
+            let assets_decoded = assets.appearances.len();
+            for stream in &mut assets.bulkstreams {
+                let set = &mut stream.body_appearances.set;
+                set.retain(|(_, token)| other_body || &**token != BODY_VISUAL);
+            }
+            let own = assets.design_assignments();
+            let mut other = own[0].clone();
+            other.id.push_str("-other");
+            other.asm_body_key += 1;
+            other.visual_guid = UNDECODED.to_owned().try_into().unwrap();
+            other.visual_preset = None;
+            let assignments = own
+                .into_iter()
+                .filter_map(|mut own| {
+                    own.visual_guid = own_token?.to_owned().try_into().unwrap();
+                    own.visual_preset = None;
+                    Some(own)
+                })
+                .chain(other_body.then_some(other))
+                .collect::<Vec<_>>();
+            let materials = crate::materials::bind_with_body_bindings(
+                &ctx,
+                assets,
+                &[],
+                &assignments,
+                &native.design_body_bindings,
+            )
+            .unwrap();
+            let [binding] = materials.bindings.as_slice() else {
+                panic!("one binding: {:#?}", materials.bindings)
+            };
+            let bound = materials
+                .appearances
+                .iter()
+                .find(|appearance| appearance.id == binding.appearance)
+                .unwrap();
+            assert_eq!(bound.visual_guid.as_deref(), Some(shown));
+            assert_eq!(materials.decoded_appearances(), assets_decoded);
+            let cadmpeg_ir::appearance::AppearanceTarget::Body(body) = &binding.target.entity
+            else {
+                panic!("a body")
+            };
+            assert_eq!(
+                materials.occurrence_appearances.yields(body),
+                snapshot,
+                "{own_token:?}"
+            );
+            let unread = F3dLossCode::BodyAppearanceUnread.kind();
+            let unread = materials.losses.iter().filter(|loss| loss.code == unread);
+            assert_eq!(
+                unread.count(),
+                losses,
+                "{own_token:?} {:#?}",
+                materials.losses
+            );
+        });
+    }
 }

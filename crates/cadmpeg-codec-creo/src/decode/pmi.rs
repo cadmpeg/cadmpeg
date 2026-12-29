@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometric tolerances from neutral attributes and annotation elements.
 
-pub(crate) mod attributes;
 mod dimensions;
 mod elements;
 pub(super) mod tags;
@@ -23,13 +22,15 @@ use cadmpeg_ir::pmi::{
     PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
-use crate::container::ContainerScan;
+use crate::attributes;
+use crate::container::{ContainerScan, UnitHeapConflict};
 use crate::loss::CreoLossCode;
 
-use self::attributes::{Attribute, Value};
+use crate::attributes::{Attribute, Value};
 
 #[derive(Default)]
 struct Tolerance<'a> {
@@ -53,7 +54,7 @@ struct DatumLabel<'a> {
 #[derive(Default)]
 struct DatumState {
     ids: BTreeMap<String, PmiId>,
-    unresolved: usize,
+    unresolved: Vec<String>,
 }
 
 pub(super) fn transfer(
@@ -87,7 +88,7 @@ pub(super) fn transfer(
         }
     };
     let mut tolerances = BTreeMap::<(u32, u32), Tolerance<'_>>::new();
-    let mut unresolved = 0usize;
+    let mut unresolved = Vec::new();
     let mut unformed = Vec::new();
     let mut ownerless_tolerances = Vec::new();
     let unit_overrides = attributes
@@ -100,12 +101,17 @@ pub(super) fn transfer(
                         || dimensions::dimension_field(attribute.name)))
                     || attribute.name == b"PTC_GTOL_2_TOL_STRING")
         })
-        .count();
-    if unit_overrides != 0 {
-        losses.push(CreoLossCode::PmiAttributeUnitAssumed.note(format!(
-            "{unit_overrides} PMI attribute(s) have a unit field; their values use the model length unit or stored radians by assumption."
-        )));
-    }
+        .map(|attribute| {
+            let name = String::from_utf8_lossy(attribute.name);
+            format!("{name} at byte {}", attribute.offset)
+        })
+        .collect::<Vec<_>>();
+    losses.extend(CreoLossCode::PmiAttributeUnitAssumed.notes_naming(
+        "PMI attributes have a unit field; their values use the model length unit or stored radians \
+         by assumption",
+        &unit_overrides,
+    ));
+    let mut owners_with_unhandled_gtol_attrs = std::collections::BTreeSet::new();
     for attribute in attributes.iter().flatten().copied() {
         let (Some(owner), Some(owner_type)) = (attribute.owner, attribute.owner_type) else {
             if attribute.name == b"PTC_GTOL_TYPE" {
@@ -113,17 +119,11 @@ pub(super) fn transfer(
             }
             continue;
         };
-        if matches!(
-            attribute.name,
-            b"PTC_GTOL_TYPE"
-                | b"PTC_GTOL_PRIMARY_TOL"
-                | b"PTC_GTOL_2_TOL_STRING"
-                | b"PTC_GTOL_ALLAROUND_SYMBOL"
-                | b"PTC_GTOL_TEXT_BELOW"
-        ) || datum_field(attribute.name).is_some()
-        {
+        if handled_gtol_field(attribute.name) {
             let tolerance = tolerances.entry((owner, owner_type)).or_default();
             add_attribute(tolerance, attribute);
+        } else if attribute.name.starts_with(b"PTC_GTOL_") {
+            owners_with_unhandled_gtol_attrs.insert((owner, owner_type));
         }
     }
     let mut owners = BTreeMap::<(u32, u32), Option<(elements::Element, &str)>>::new();
@@ -132,15 +132,32 @@ pub(super) fn transfer(
         let Some(section) = section(scan, name) else {
             continue;
         };
-        let Some(elements) = elements::elements(ctx, section)? else {
-            continue;
+        let elements = match elements::elements(ctx, section)? {
+            elements::ElementsTable::Absent => continue,
+            elements::ElementsTable::Read(elements) => elements,
+            elements::ElementsTable::Unread(unread) => {
+                losses.push(CreoLossCode::PmiRecordUnresolved.note(format!(
+                    "{name} annot_elems unread ({:?}): {}",
+                    unread.cause, unread.why
+                )));
+                continue;
+            }
         };
         for element in elements.iter().flatten().copied() {
             if element.annotation_type != Some(32) || element.annotation.is_none() {
                 continue;
             }
             let key = (element.owner, element.owner_type);
-            crate::insert_unique(&mut owners, key, (element, name));
+            match owners.entry(key) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(Some((element, name)));
+                }
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    if entry.get().is_some_and(|(existing, _)| existing != element) {
+                        entry.insert(None);
+                    }
+                }
+            }
         }
         element_tables.push((name, elements));
     }
@@ -148,6 +165,7 @@ pub(super) fn transfer(
         .framing
         .principal_unit
         .and_then(crate::legacy::PrincipalUnitSystem::length_scale_mm);
+    let unit_conflict = scan.framing.unit_heap_conflict.as_ref();
     let dimension_targets = targets::dimension_targets(scan, &element_tables, ir, losses);
     let ownerless_dimensions = dimensions::transfer(
         ctx,
@@ -158,6 +176,7 @@ pub(super) fn transfer(
         },
         &dimensions::DimensionSource {
             length_scale_mm: scale.map(cadmpeg_ir::scalar::PositiveReal::get),
+            length_unit_conflict: unit_conflict.map(UnitHeapConflict::disagreement),
             release_major: crate::container::banner_release_major(&scan.framing.data),
         },
         ir,
@@ -174,16 +193,17 @@ pub(super) fn transfer(
         losses,
     )?;
     let mut emitted = 0usize;
-    let mut text_magnitudes = 0usize;
-    let mut conflicting = 0usize;
+    let mut missing_associations = 0usize;
+    let mut unresolved_modifiers = 0usize;
+    let mut text_magnitudes = Vec::new();
+    let mut conflicting = Vec::new();
     let mut datum_state = DatumState::default();
-    let mut inferred_targets = 0usize;
-    let mut dimension_targets_used = 0usize;
+    let mut inferred_targets = Vec::new();
+    let mut dimension_targets_used = Vec::new();
     for ((owner, owner_type), tolerance) in tolerances {
         let first_key = format!("{owner_type}:{owner}");
         match owners.get(&(owner, owner_type)) {
             Some(Some(_)) => {}
-            // More than one annotation element claims the owner.
             Some(None) | None => {
                 unformed.push(pmi_record(&first_key));
                 continue;
@@ -194,12 +214,11 @@ pub(super) fn transfer(
         let target_faces = target
             .map(targets::ToleranceTarget::faces)
             .unwrap_or_default();
-        let surface_target =
-            usize::from(matches!(target, Some(targets::ToleranceTarget::Surface(_))));
-        let dimension_target = usize::from(matches!(
-            target,
-            Some(targets::ToleranceTarget::Dimension(_))
-        ));
+        let inferred = match target {
+            Some(targets::ToleranceTarget::Surface(_)) => Some(&mut inferred_targets),
+            Some(targets::ToleranceTarget::Dimension(_)) => Some(&mut dimension_targets_used),
+            None => None,
+        };
         let references = datum_system(
             ctx,
             ir,
@@ -222,8 +241,10 @@ pub(super) fn transfer(
             continue;
         };
         if tolerance.duplicate {
-            conflicting += 1;
+            conflicting.push(pmi_record(&first_key));
         }
+        let has_unhandled_modifiers =
+            owners_with_unhandled_gtol_attrs.contains(&(owner, owner_type));
         if let Some(value) = tolerance
             .magnitude
             .and_then(|value| {
@@ -234,6 +255,12 @@ pub(super) fn transfer(
             })
             .and_then(PmiMagnitude::new)
         {
+            if target_faces.is_empty() || references.1.is_some() {
+                missing_associations += 1;
+            }
+            if has_unhandled_modifiers {
+                unresolved_modifiers += 1;
+            }
             let id = push_tolerance(
                 ctx,
                 ir,
@@ -245,8 +272,6 @@ pub(super) fn transfer(
             )?;
             semantics.push(id);
             emitted += 1;
-            inferred_targets += surface_target;
-            dimension_targets_used += dimension_target;
         } else {
             unformed.push(pmi_record(&first_key));
         }
@@ -267,6 +292,13 @@ pub(super) fn transfer(
                 })
                 .and_then(PmiMagnitude::new)
             {
+                if target_faces.is_empty() || second_references.1.is_some() {
+                    missing_associations += 1;
+                }
+                if has_unhandled_modifiers || tolerance.secondary.is_some_and(states_diameter_zone)
+                {
+                    unresolved_modifiers += 1;
+                }
                 let id = push_tolerance(
                     ctx,
                     ir,
@@ -278,16 +310,17 @@ pub(super) fn transfer(
                 )?;
                 semantics.push(id);
                 emitted += 1;
-                text_magnitudes += 1;
-                inferred_targets += surface_target;
-                dimension_targets_used += dimension_target;
+                text_magnitudes.push(pmi_record(&second_key));
             } else {
                 unformed.push(pmi_record(&second_key));
             }
         }
-        // A decoration attribute of another value type is a partial fact
-        // of a tolerance that transferred.
-        unresolved += usize::from(tolerance.invalid_decoration && !semantics.is_empty());
+        if let Some(inferred) = inferred {
+            inferred.extend(semantics.iter().map(ToString::to_string));
+        }
+        if tolerance.invalid_decoration && !semantics.is_empty() {
+            unresolved.push(pmi_record(&first_key));
+        }
         if let Some((text, offset)) = tolerance.text_below.filter(|(text, _)| !text.is_empty()) {
             match std::str::from_utf8(text) {
                 Ok(text) if !semantics.is_empty() => {
@@ -320,16 +353,16 @@ pub(super) fn transfer(
                         source_settings: NativeOptions::new(),
                     });
                 }
-                // The frame text annotates tolerances, none of which
-                // transferred, or is not UTF-8.
                 _ => unformed.push(pmi_record(format_args!("{first_key}:text-below"))),
             }
         }
     }
     ir.model.pmi.sort_unstable_by(|a, b| a.id.cmp(&b.id));
-    if unresolved != 0 {
-        losses.push(CreoLossCode::PmiRecordUnresolved.note(format!("{unresolved} transferred geometric tolerance(s) have an all-around or text-below attribute of another value type.")));
-    }
+    losses.extend(CreoLossCode::PmiRecordUnresolved.notes_naming(
+        "Transferred geometric tolerances have an all-around or text-below attribute of another \
+         value type",
+        &unresolved,
+    ));
     let code = CreoLossCode::PmiRecordUnresolved.kind();
     for record in &unformed {
         losses.push(
@@ -361,37 +394,52 @@ pub(super) fn transfer(
             )?);
         }
     }
-    if conflicting != 0 {
-        losses.push(CreoLossCode::PmiFirstAttributeAssumed.note(format!(
-            "{conflicting} geometric tolerance(s) use the first value of conflicting attributes."
-        )));
-    }
-    if emitted != 0 {
+    losses.extend(CreoLossCode::PmiFirstAttributeAssumed.notes_naming(
+        "Geometric tolerances use the first value of conflicting attributes",
+        &conflicting,
+    ));
+    if missing_associations != 0 {
         losses.push(CreoLossCode::PmiAssociationsUnresolved.note(
             "Geometric-tolerance datum-feature and geometric-target associations remain incomplete."
         ));
+    }
+    if unresolved_modifiers != 0 {
         losses.push(CreoLossCode::PmiModifiersUnresolved.note(format!(
-            "{emitted} geometric tolerance(s) retain unresolved modifiers and zone constraints."
+            "{unresolved_modifiers} geometric tolerance(s) retain unresolved modifiers and zone constraints."
         )));
-        if scale.is_none() {
+    }
+    if emitted != 0 {
+        if let Some(conflict) = unit_conflict {
+            losses.push(CreoLossCode::PmiLengthUnitAssumed.note(format!(
+                "Geometric-tolerance values use the stored scale while {}",
+                conflict.disagreement()
+            )));
+        } else if scale.is_none() {
             losses.push(
                 CreoLossCode::PmiLengthUnitAssumed
                     .note("Geometric-tolerance values use the default millimetre unit."),
             );
         }
     }
-    if inferred_targets != 0 {
-        losses.push(CreoLossCode::PmiToleranceTargetInferred.note(format!(
-            "{inferred_targets} geometric tolerance(s) use the unique face of the referenced surface as the target."
-        )));
-    }
-    if dimension_targets_used != 0 {
-        losses.push(CreoLossCode::PmiToleranceTargetInferred.note(format!(
-            "{dimension_targets_used} geometric tolerance(s) attached to a dimension use that dimension's targets."
-        )));
-    }
-    if text_magnitudes != 0 {
-        losses.push(CreoLossCode::PmiTextMagnitudeInferred.note(format!("{text_magnitudes} composite tolerance segment(s) use the leading numeric value of the formatted magnitude. Trailing text and segment grouping are unresolved.")));
+    for (code, text, names) in [
+        (
+            CreoLossCode::PmiToleranceTargetInferred,
+            "Geometric tolerances use the unique face of the referenced surface as the target",
+            inferred_targets,
+        ),
+        (
+            CreoLossCode::PmiToleranceTargetInferred,
+            "Geometric tolerances attached to a dimension use the targets of that dimension",
+            dimension_targets_used,
+        ),
+        (
+            CreoLossCode::PmiTextMagnitudeInferred,
+            "Composite tolerance segments use the leading numeric value of the formatted \
+             magnitude; trailing text and segment grouping are unresolved",
+            text_magnitudes,
+        ),
+    ] {
+        losses.extend(code.notes_naming(text, &names));
     }
     if !datum_state.ids.is_empty() {
         losses.push(
@@ -399,25 +447,17 @@ pub(super) fn transfer(
                 .note("Datum references with the same label use an inferred shared identity."),
         );
     }
-    if datum_state.unresolved != 0 {
-        losses.push(CreoLossCode::PmiDatumLabelUnresolved.note(format!(
-            "{} datum-reference label(s) could not be decoded.",
-            datum_state.unresolved
-        )));
-    }
+    losses.extend(CreoLossCode::PmiDatumLabelUnresolved.notes_naming(
+        "Datum-reference labels of these geometric tolerances could not be decoded",
+        &datum_state.unresolved,
+    ));
     Ok(targets::dimension_targets_by_slot(&dimension_targets))
 }
 
-/// The id a PMI record of `key` takes in the document.
 fn pmi_record(key: impl std::fmt::Display) -> String {
     format!("creo:annotation:pmi#{key}")
 }
 
-/// Gives up `part`, an extent of the `neutral` section, as a part of `kind`.
-/// The passthrough record of the section retains its bytes, so the part
-/// keeps only their length and digest and its stub links to that record.
-/// Each such part breaks the attribute-table grammar or names no owner, so
-/// it is unreadable.
 fn give_up_neutral(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -444,7 +484,7 @@ fn give_up_neutral(
             .contained_in(cadmpeg_ir::ids::Identity::from(section))
             .digest_only(),
         cause,
-        super::give_up_error(cause, why),
+        cause.error(why),
     )
 }
 
@@ -519,6 +559,17 @@ fn add_attribute<'a>(tolerance: &mut Tolerance<'a>, attribute: Attribute<'a>) {
     }
 }
 
+fn handled_gtol_field(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"PTC_GTOL_TYPE"
+            | b"PTC_GTOL_PRIMARY_TOL"
+            | b"PTC_GTOL_2_TOL_STRING"
+            | b"PTC_GTOL_ALLAROUND_SYMBOL"
+            | b"PTC_GTOL_TEXT_BELOW"
+    ) || datum_field(name).is_some()
+}
+
 fn datum_field(name: &[u8]) -> Option<(usize, usize)> {
     match name {
         b"PTC_GTOL_1_DTM_PRIM_STRING" => Some((0, 0)),
@@ -531,6 +582,8 @@ fn datum_field(name: &[u8]) -> Option<(usize, usize)> {
     }
 }
 
+type SegmentDatums = (Option<PmiId>, Option<Unstated>);
+
 fn datum_system(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -538,26 +591,25 @@ fn datum_system(
     state: &mut DatumState,
     labels: &[Option<DatumLabel<'_>>; 3],
     key: &str,
-) -> Result<Option<PmiId>, CodecError> {
+) -> Result<SegmentDatums, CodecError> {
     let mut references = Vec::new();
     let mut offset = None;
+    let mut unstated = None;
     for (index, field) in labels.iter().enumerate() {
         let Some(field) = field else { continue };
         if field.text.is_empty() {
             continue;
         }
-        let Some(text) = std::str::from_utf8(field.text).ok() else {
-            state.unresolved += 1;
-            continue;
-        };
-        let parts = text.split('-');
-        let count = parts.clone().count();
-        if count == 0 || !parts.clone().all(|part| datum_part(part).is_some()) {
-            state.unresolved += 1;
-            continue;
-        }
-        let Some(precedence) = u32::try_from(index + 1).ok().and_then(NonZeroU32::new) else {
-            state.unresolved += 1;
+        let parts = std::str::from_utf8(field.text)
+            .ok()
+            .map(|text| text.split('-'))
+            .filter(|parts| parts.clone().all(|part| datum_part(part).is_some()));
+        let precedence = u32::try_from(index + 1).ok().and_then(NonZeroU32::new);
+        let (Some(parts), Some(precedence)) = (parts, precedence) else {
+            state
+                .unresolved
+                .push(format!("{} (datum {})", pmi_record(key), index + 1));
+            unstated = Some(Unstated::Members);
             continue;
         };
         offset.get_or_insert(field.offset);
@@ -596,14 +648,13 @@ fn datum_system(
                 id
             };
             references.push(DatumReference {
-                datum,
-                precedence,
                 modifiers: modifier.into_iter().collect(),
+                ..DatumReference::new(datum, precedence)
             });
         }
     }
-    let Some(offset) = offset else {
-        return Ok(None);
+    let (Some(offset), None) = (offset, unstated) else {
+        return Ok((None, unstated));
     };
     let id = PmiId::try_from(format!("creo:annotation:pmi#system:{key}"))
         .map_err(|_| CodecError::malformed("invalid Creo datum-system identity"))?;
@@ -627,7 +678,7 @@ fn datum_system(
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     });
-    Ok(Some(id))
+    Ok((Some(id), None))
 }
 
 fn datum_part(text: &str) -> Option<(&str, Option<DatumModifier>)> {
@@ -645,13 +696,18 @@ fn datum_part(text: &str) -> Option<(&str, Option<DatumModifier>)> {
     .then_some((label, modifier))
 }
 
-fn text_magnitude(mut text: &[u8]) -> Option<f64> {
-    if let Some(rest) = text.strip_prefix(b"\xe8") {
-        text = rest;
-    }
-    if let Some(rest) = text.strip_prefix("⌀".as_bytes()) {
-        text = rest;
-    }
+fn diameter_zone(text: &[u8]) -> (bool, &[u8]) {
+    let text = text.strip_prefix(b"\xe8").unwrap_or(text);
+    text.strip_prefix("⌀".as_bytes())
+        .map_or((false, text), |rest| (true, rest))
+}
+
+fn states_diameter_zone(text: &[u8]) -> bool {
+    diameter_zone(text).0
+}
+
+fn text_magnitude(text: &[u8]) -> Option<f64> {
+    let (_, text) = diameter_zone(text);
     let count = text
         .iter()
         .take_while(|byte| byte.is_ascii_digit() || **byte == b'.')
@@ -669,7 +725,7 @@ fn push_tolerance(
     annotations: &mut AnnotationBuilder,
     source: (&str, usize),
     definition: (GeometricToleranceKind, PmiMagnitude, bool),
-    datum_system: Option<PmiId>,
+    (datum_system, unstated): SegmentDatums,
     targets: Vec<PmiTarget>,
 ) -> Result<PmiId, CodecError> {
     let (key, offset) = source;
@@ -685,7 +741,7 @@ fn push_tolerance(
         Exactness::Derived,
     )?;
     ir.model.pmi.push(PmiAnnotation {
-        unstated: None,
+        unstated,
         id: id.clone(),
         name: None,
         visible: None,

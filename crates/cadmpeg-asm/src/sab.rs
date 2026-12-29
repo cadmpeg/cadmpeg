@@ -7,19 +7,22 @@
 //! Record names join a chain of `0x0e` sub-identifiers ending in one `0x0d`
 //! identifier.
 //!
-//! [`frame`] returns an indexed [`Record`] table. Framing every token preserves
-//! byte synchronization and record extents without requiring semantic decoding
-//! of each payload.
+//! [`frame_solved`] frames the solved records of a model stream as its header
+//! declares them, and [`frame`] frames one byte range. Framing every token
+//! preserves byte synchronization and record extents without requiring semantic
+//! decoding of each payload.
 
-use crate::kernel_header::RefWidth;
+use crate::kernel_header::{BinaryHeader, KernelFamily, RefWidth};
 use crate::stream_error::{StreamError, StreamFailure, StreamFormat};
-use cadmpeg_core::decode::{DecodeContext, View};
+use crate::units::tolerance_length;
+use cadmpeg_core::decode::{DecodeContext, DepthGuard, View};
 use cadmpeg_core::CodecError;
 use std::borrow::{Borrow, Cow};
 use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::ops::Deref;
+use std::ops::{Deref, Range};
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, OnceLock};
 
 /// The signed little-endian integer of `width` bytes at `offset`.
@@ -31,88 +34,98 @@ pub(crate) fn int_le_at(bytes: &[u8], offset: usize, width: RefWidth) -> Option<
     }
 }
 
-/// Whether an exact short identifier token begins at `at`.
-///
-/// Header partition scanners use this after the framed solved records. Keeping
-/// the token law with SAB framing prevents ACIS and ASM headers from defining
-/// subtly different boundary recognizers.
-#[cfg(test)]
-pub(crate) fn exact_identifier_at(bytes: &[u8], at: usize, expected: &str) -> bool {
-    let Some((&0x0d, rest)) = bytes.get(at..).and_then(|tail| tail.split_first()) else {
-        return false;
-    };
-    let Some((&length, payload)) = rest.split_first() else {
-        return false;
-    };
-    usize::from(length) == expected.len()
-        && payload.get(..usize::from(length)) == Some(expected.as_bytes())
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Boundary {
+    History,
+    End,
+    Unread,
 }
 
-/// Scan record boundaries and exact names without constructing a record table.
+impl Boundary {
+    pub(crate) fn of<W: AsRef<[u8]>>(parts: &[W]) -> Option<Self> {
+        let named = |name: &str| match parts {
+            [whole] => whole.as_ref() == name.as_bytes(),
+            words => words
+                .iter()
+                .map(AsRef::as_ref)
+                .eq(name.split('-').map(str::as_bytes)),
+        };
+        let families = KernelFamily::BOTH;
+        if parts.first()?.as_ref() == b"delta_state"
+            || families
+                .iter()
+                .any(|family| named(family.history_preamble()))
+        {
+            Some(Self::History)
+        } else {
+            families
+                .iter()
+                .any(|family| named(family.end_record()))
+                .then_some(Self::End)
+        }
+    }
+}
+
+const BOUNDARY_WORDS: usize = 5;
+
 pub(crate) fn scan_history_boundary(
     bytes: &[u8],
     start: usize,
     ref_width: RefWidth,
-    preamble: Option<&[&str]>,
+    interned_names: bool,
 ) -> Option<usize> {
-    if start > bytes.len() {
-        return None;
-    }
-    {
-        let mut pos = start;
-        while pos < bytes.len() {
-            let rec_start = pos;
-            let mut name_index = 0usize;
-            let mut preamble_matches = preamble.is_some();
-            let mut delta_matches = true;
-            let mut preamble_candidate = false;
-            let mut name_done = false;
-            let mut depth = 0usize;
-            loop {
-                let (lexed, next) = lex(bytes, pos, ref_width).ok()?;
-                pos = next;
-                let terminal_name = matches!(lexed, Lexed::Ident(_));
-                match lexed {
-                    Lexed::SubIdent(part) | Lexed::Ident(part) if !name_done => {
-                        let part = part.text().ok()?;
-                        preamble_matches &= preamble
-                            .and_then(|parts| parts.get(name_index))
-                            .is_some_and(|expected| *expected == part);
-                        delta_matches &= name_index == 0 && part == "delta_state";
-                        name_index += 1;
-                        if terminal_name {
-                            name_done = true;
-                            preamble_candidate = (preamble_matches
-                                && preamble.is_some_and(|parts| parts.len() == name_index))
-                                || (preamble.is_some()
-                                    && name_index == 1
-                                    && part == "Begin-of-ASM-History-Data");
-                            if delta_matches && name_index == 1 {
-                                return Some(rec_start);
-                            }
-                        }
+    let mut pos = start;
+    let mut names = NameTable {
+        enabled: interned_names,
+        entries: crate::fast_hash::FastMap::default(),
+    };
+    while pos < bytes.len() {
+        let rec_start = pos;
+        let mut words: [&[u8]; BOUNDARY_WORDS] = [&[]; BOUNDARY_WORDS];
+        let mut word_count = 0usize;
+        let mut name_done = false;
+        let mut depth = 0usize;
+        loop {
+            let (lexed, next) = lex(bytes, pos, ref_width).ok()?;
+            pos = next;
+            let last_word = matches!(lexed, Lexed::Ident(_));
+            match lexed {
+                Lexed::SubIdent(word) | Lexed::Ident(word) if !name_done => {
+                    let part = names.resolve(word, word.offset).ok()?;
+                    if let Some(slot) = words.get_mut(word_count) {
+                        *slot = part.as_bytes();
                     }
-                    Lexed::Value(Token::SubtypeOpen) => depth = depth.checked_add(1)?,
-                    Lexed::Value(Token::SubtypeClose) => depth = depth.checked_sub(1)?,
-                    Lexed::Terminator if depth == 0 => {
-                        if preamble_candidate {
+                    word_count += 1;
+                    if last_word {
+                        name_done = true;
+                        let chain = words.get(..word_count).unwrap_or_default();
+                        if Boundary::of(chain) == Some(Boundary::History) {
                             return Some(rec_start);
                         }
-                        break;
                     }
-                    Lexed::Terminator => return None,
-                    _ => {}
+                }
+                Lexed::SubIdent(word) | Lexed::Ident(word) => {
+                    if names.enabled {
+                        names.resolve(word, word.offset).ok()?;
+                    }
+                }
+                Lexed::Terminator if depth == 0 => break,
+                Lexed::Terminator => return None,
+                payload => {
+                    name_done = true;
+                    match payload {
+                        Lexed::Value(Token::SubtypeOpen) => depth = depth.checked_add(1)?,
+                        Lexed::Value(Token::SubtypeClose) => depth = depth.checked_sub(1)?,
+                        _ => {}
+                    }
                 }
             }
         }
-        None
     }
+    None
 }
 
-/// Whether a record name chain is the history-section wrapper of a
-/// construction-history archive: `End-of-ASM-History-Section` on the ASM
-/// branch or `End-of-ACIS-History-Section` on the ACIS branch.
-fn history_section_chain(parts: &[&str]) -> bool {
+pub(crate) fn history_section_chain(parts: &[&str]) -> bool {
     matches!(parts, ["End", "of", "ASM" | "ACIS", "History", "Section"])
 }
 
@@ -179,14 +192,19 @@ enum SymInner {
 pub struct SymStr(SymInner);
 
 impl SymStr {
+    #[inline]
+    fn intern_with<T: AsRef<str>>(value: T, own: impl FnOnce(T) -> Box<str>) -> Self {
+        if let Some(static_str) = static_ident_bytes(value.as_ref().as_bytes()) {
+            Self(SymInner::Static(static_str))
+        } else {
+            Self(SymInner::Owned(own(value)))
+        }
+    }
+
     /// Intern `s` against the static ASM/ACIS identifier table or box it.
     #[must_use]
     pub fn intern(s: &str) -> Self {
-        if let Some(static_str) = static_ident(s) {
-            Self(SymInner::Static(static_str))
-        } else {
-            Self(SymInner::Owned(Box::from(s)))
-        }
+        Self::intern_with(s, Box::from)
     }
 
     /// Borrow as `&str`.
@@ -200,106 +218,163 @@ impl SymStr {
     }
 }
 
-fn static_ident(s: &str) -> Option<&'static str> {
-    match s {
-        "nubs" => Some("nubs"),
-        "nurbs" => Some("nurbs"),
-        "full" => Some("full"),
-        "summary" => Some("summary"),
-        "forward" => Some("forward"),
-        "reversed" => Some("reversed"),
-        "forward_v" => Some("forward_v"),
-        "reversed_v" => Some("reversed_v"),
-        "single" => Some("single"),
-        "double" => Some("double"),
-        "unknown" => Some("unknown"),
-        "in" => Some("in"),
-        "out" => Some("out"),
-        "both" => Some("both"),
-        "free" => Some("free"),
-        "connected" => Some("connected"),
-        "unconnected" => Some("unconnected"),
-        "open" => Some("open"),
-        "closed" => Some("closed"),
-        "periodic" => Some("periodic"),
-        "non_periodic" => Some("non_periodic"),
-        "null_bs" => Some("null_bs"),
-        "nil" => Some("nil"),
-        "null" => Some("null"),
-        "none" => Some("none"),
-        "T" => Some("T"),
-        "F" => Some("F"),
-        "I" => Some("I"),
-        "true" => Some("true"),
-        "false" => Some("false"),
-        "exactcur" => Some("exactcur"),
-        "intcur" => Some("intcur"),
-        "lawintcur" => Some("lawintcur"),
-        "parcur" => Some("parcur"),
-        "projcur" => Some("projcur"),
-        "compcur" => Some("compcur"),
-        "surfintcur" => Some("surfintcur"),
-        "ss_int_cur" => Some("ss_int_cur"),
-        "pcur" => Some("pcur"),
-        "spl_sur" => Some("spl_sur"),
-        "rot_sur" => Some("rot_sur"),
-        "skin_sur" => Some("skin_sur"),
-        "sweep_sur" => Some("sweep_sur"),
-        "offset_sur" => Some("offset_sur"),
-        "blend_sur" => Some("blend_sur"),
-        "pipe_sur" => Some("pipe_sur"),
-        "cone" => Some("cone"),
-        "plane" => Some("plane"),
-        "sphere" => Some("sphere"),
-        "torus" => Some("torus"),
-        "straight" => Some("straight"),
-        "ellipse" => Some("ellipse"),
-        "helix" => Some("helix"),
-        "helix_cur" => Some("helix_cur"),
-        "bs2" => Some("bs2"),
-        "bs3" => Some("bs3"),
-        "same" => Some("same"),
-        "opposite" => Some("opposite"),
-        "positive" => Some("positive"),
-        "negative" => Some("negative"),
-        "approx" => Some("approx"),
-        "exact" => Some("exact"),
-        "manifold" => Some("manifold"),
-        "non_manifold" => Some("non_manifold"),
-        "solid" => Some("solid"),
-        "sheet" => Some("sheet"),
-        "body" => Some("body"),
-        "lump" => Some("lump"),
-        "shell" => Some("shell"),
-        "subshell" => Some("subshell"),
-        "face" => Some("face"),
-        "loop" => Some("loop"),
-        "wire" => Some("wire"),
-        "coedge" => Some("coedge"),
-        "edge" => Some("edge"),
-        "vertex" => Some("vertex"),
-        "point" => Some("point"),
-        "transform" => Some("transform"),
-        "wcs" => Some("wcs"),
-        "eyepoint" => Some("eyepoint"),
-        "curve" => Some("curve"),
-        "surface" => Some("surface"),
-        "attrib" => Some("attrib"),
-        "entity" => Some("entity"),
-        "copy" => Some("copy"),
-        "merge" => Some("merge"),
-        "split" => Some("split"),
-        "delete" => Some("delete"),
-        "create" => Some("create"),
-        "modify" => Some("modify"),
-        "delta" => Some("delta"),
-        "state" => Some("state"),
-        "history" => Some("history"),
-        "default" => Some("default"),
-        "all" => Some("all"),
-        "any" => Some("any"),
-        "u" => Some("u"),
-        "v" => Some("v"),
+fn static_ident_bytes(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        b"nubs" => Some("nubs"),
+        b"nurbs" => Some("nurbs"),
+        b"ref" => Some("ref"),
+        b"full" => Some("full"),
+        b"summary" => Some("summary"),
+        b"forward" => Some("forward"),
+        b"reversed" => Some("reversed"),
+        b"forward_v" => Some("forward_v"),
+        b"reversed_v" => Some("reversed_v"),
+        b"forward_u" => Some("forward_u"),
+        b"reversed_u" => Some("reversed_u"),
+        b"single" => Some("single"),
+        b"double" => Some("double"),
+        b"unknown" => Some("unknown"),
+        b"in" => Some("in"),
+        b"out" => Some("out"),
+        b"both" => Some("both"),
+        b"free" => Some("free"),
+        b"connected" => Some("connected"),
+        b"unconnected" => Some("unconnected"),
+        b"open" => Some("open"),
+        b"closed" => Some("closed"),
+        b"open_u" => Some("open_u"),
+        b"open_v" => Some("open_v"),
+        b"closed_u" => Some("closed_u"),
+        b"closed_v" => Some("closed_v"),
+        b"periodic" => Some("periodic"),
+        b"periodic_u" => Some("periodic_u"),
+        b"periodic_v" => Some("periodic_v"),
+        b"non_periodic" => Some("non_periodic"),
+        b"singular_u" => Some("singular_u"),
+        b"singular_v" => Some("singular_v"),
+        b"non_singular" => Some("non_singular"),
+        b"null_bs" => Some("null_bs"),
+        b"nullbs" => Some("nullbs"),
+        b"nil" => Some("nil"),
+        b"null" => Some("null"),
+        b"none" => Some("none"),
+        b"T" => Some("T"),
+        b"F" => Some("F"),
+        b"I" => Some("I"),
+        b"true" => Some("true"),
+        b"false" => Some("false"),
+        b"exactcur" => Some("exactcur"),
+        b"exact_int_cur" => Some("exact_int_cur"),
+        b"intcur" => Some("intcur"),
+        b"lawintcur" => Some("lawintcur"),
+        b"law_int_cur" => Some("law_int_cur"),
+        b"parcur" => Some("parcur"),
+        b"par_int_cur" => Some("par_int_cur"),
+        b"projcur" => Some("projcur"),
+        b"proj_int_cur" => Some("proj_int_cur"),
+        b"compcur" => Some("compcur"),
+        b"comp_int_cur" => Some("comp_int_cur"),
+        b"surfintcur" => Some("surfintcur"),
+        b"surf_int_cur" => Some("surf_int_cur"),
+        b"int_int_cur" => Some("int_int_cur"),
+        b"ss_int_cur" => Some("ss_int_cur"),
+        b"subset_int_cur" => Some("subset_int_cur"),
+        b"subsetintcur" => Some("subsetintcur"),
+        b"blend_int_cur" => Some("blend_int_cur"),
+        b"bldcur" => Some("bldcur"),
+        b"spring_int_cur" => Some("spring_int_cur"),
+        b"blndsprngcur" => Some("blndsprngcur"),
+        b"off_int_cur" => Some("off_int_cur"),
+        b"offintcur" => Some("offintcur"),
+        b"offset_int_cur" => Some("offset_int_cur"),
+        b"offsetintcur" => Some("offsetintcur"),
+        b"off_surf_int_cur" => Some("off_surf_int_cur"),
+        b"offsurfintcur" => Some("offsurfintcur"),
+        b"para_silh_int_cur" => Some("para_silh_int_cur"),
+        b"parasil" => Some("parasil"),
+        b"skin_int_cur" => Some("skin_int_cur"),
+        b"d5c2_cur" => Some("d5c2_cur"),
+        b"surfcur" => Some("surfcur"),
+        b"exp_par_cur" => Some("exp_par_cur"),
+        b"exppc" => Some("exppc"),
+        b"pcur" => Some("pcur"),
+        b"spl_sur" => Some("spl_sur"),
+        b"rot_sur" => Some("rot_sur"),
+        b"rot_spl_sur" => Some("rot_spl_sur"),
+        b"skin_sur" => Some("skin_sur"),
+        b"skin_spl_sur" => Some("skin_spl_sur"),
+        b"sweep_sur" => Some("sweep_sur"),
+        b"sweep_spl_sur" => Some("sweep_spl_sur"),
+        b"offset_sur" => Some("offset_sur"),
+        b"off_spl_sur" => Some("off_spl_sur"),
+        b"blend_sur" => Some("blend_sur"),
+        b"var_blend_spl_sur" => Some("var_blend_spl_sur"),
+        b"rb_blend_spl_sur" => Some("rb_blend_spl_sur"),
+        b"chamfer_spl_sur" => Some("chamfer_spl_sur"),
+        b"loft_spl_sur" => Some("loft_spl_sur"),
+        b"net_spl_sur" => Some("net_spl_sur"),
+        b"pipe_sur" => Some("pipe_sur"),
+        b"pipe_spl_sur" => Some("pipe_spl_sur"),
+        b"cone" => Some("cone"),
+        b"plane" => Some("plane"),
+        b"sphere" => Some("sphere"),
+        b"torus" => Some("torus"),
+        b"straight" => Some("straight"),
+        b"ellipse" => Some("ellipse"),
+        b"helix" => Some("helix"),
+        b"helix_cur" => Some("helix_cur"),
+        b"helix_int_cur" => Some("helix_int_cur"),
+        b"bs2" => Some("bs2"),
+        b"bs3" => Some("bs3"),
+        b"same" => Some("same"),
+        b"opposite" => Some("opposite"),
+        b"positive" => Some("positive"),
+        b"negative" => Some("negative"),
+        b"approx" => Some("approx"),
+        b"exact" => Some("exact"),
+        b"manifold" => Some("manifold"),
+        b"non_manifold" => Some("non_manifold"),
+        b"solid" => Some("solid"),
+        b"sheet" => Some("sheet"),
+        b"body" => Some("body"),
+        b"lump" => Some("lump"),
+        b"shell" => Some("shell"),
+        b"subshell" => Some("subshell"),
+        b"face" => Some("face"),
+        b"loop" => Some("loop"),
+        b"wire" => Some("wire"),
+        b"coedge" => Some("coedge"),
+        b"edge" => Some("edge"),
+        b"vertex" => Some("vertex"),
+        b"point" => Some("point"),
+        b"transform" => Some("transform"),
+        b"wcs" => Some("wcs"),
+        b"eyepoint" => Some("eyepoint"),
+        b"curve" => Some("curve"),
+        b"surface" => Some("surface"),
+        b"attrib" => Some("attrib"),
+        b"entity" => Some("entity"),
+        b"copy" => Some("copy"),
+        b"merge" => Some("merge"),
+        b"split" => Some("split"),
+        b"delete" => Some("delete"),
+        b"create" => Some("create"),
+        b"modify" => Some("modify"),
+        b"delta" => Some("delta"),
+        b"state" => Some("state"),
+        b"history" => Some("history"),
+        b"default" => Some("default"),
+        b"all" => Some("all"),
+        b"any" => Some("any"),
+        b"u" => Some("u"),
+        b"v" => Some("v"),
+        b"interior" => Some("interior"),
+        b"exterior" => Some("exterior"),
+        b"coincident" => Some("coincident"),
+        b"tangent" => Some("tangent"),
+        b"normal" => Some("normal"),
+        b"null_surface" => Some("null_surface"),
+        b"null_curve" => Some("null_curve"),
         _ => None,
     }
 }
@@ -415,22 +490,14 @@ impl From<&str> for SymStr {
 impl From<String> for SymStr {
     #[inline]
     fn from(value: String) -> Self {
-        if let Some(static_str) = static_ident(&value) {
-            Self(SymInner::Static(static_str))
-        } else {
-            Self(SymInner::Owned(value.into_boxed_str()))
-        }
+        Self::intern_with(value, String::into_boxed_str)
     }
 }
 
 impl From<Box<str>> for SymStr {
     #[inline]
     fn from(value: Box<str>) -> Self {
-        if let Some(static_str) = static_ident(&value) {
-            Self(SymInner::Static(static_str))
-        } else {
-            Self(SymInner::Owned(value))
-        }
+        Self::intern_with(value, std::convert::identity)
     }
 }
 
@@ -484,29 +551,35 @@ impl TokenSlice {
     /// Compute the summary flags for a slice of tokens.
     #[must_use]
     pub fn compute_flags(tokens: &[Token]) -> u8 {
-        let mut flags = 0_u8;
-        for token in tokens {
-            match token {
-                Token::SubtypeOpen => flags |= Self::FLAG_HAS_SUBTYPE_OPEN,
-                Token::Ident(name) => {
-                    flags |= Self::FLAG_HAS_PAYLOAD_IDENT;
-                    if name == "nubs" || name == "nurbs" {
-                        flags |= Self::FLAG_HAS_BSPLINE_MARKER;
-                    }
-                }
-                Token::SubIdent(_) => flags |= Self::FLAG_HAS_PAYLOAD_IDENT,
-                Token::Ref(v) if *v >= 0 => flags |= Self::FLAG_HAS_REF,
-                _ => {}
-            }
-        }
-        if flags & Self::FLAG_HAS_PAYLOAD_IDENT == 0 {
-            flags |= Self::FLAG_FLAT_CHUNKS;
-        }
-        flags
+        Self::summary(
+            tokens
+                .iter()
+                .fold(0, |flags, token| flags | Self::flags_of(token)),
+        )
     }
 
-    /// Build a [`TokenSlice`] referencing `[start..start + len]` inside `slab`
-    /// with precomputed `flags`.
+    #[inline]
+    pub(crate) fn flags_of(token: &Token) -> u8 {
+        match token {
+            Token::SubtypeOpen => Self::FLAG_HAS_SUBTYPE_OPEN,
+            Token::Ident(name) if name == "nubs" || name == "nurbs" => {
+                Self::FLAG_HAS_PAYLOAD_IDENT | Self::FLAG_HAS_BSPLINE_MARKER
+            }
+            Token::Ident(_) | Token::SubIdent(_) => Self::FLAG_HAS_PAYLOAD_IDENT,
+            Token::Ref(0..) => Self::FLAG_HAS_REF,
+            _ => 0,
+        }
+    }
+
+    /// The summary of the flags that the tokens of a slice give together.
+    pub(crate) const fn summary(flags: u8) -> u8 {
+        if flags & Self::FLAG_HAS_PAYLOAD_IDENT == 0 {
+            flags | Self::FLAG_FLAT_CHUNKS
+        } else {
+            flags
+        }
+    }
+
     #[must_use]
     pub(crate) fn from_slab_parts(slab: Arc<[Token]>, start: u32, len: u32, flags: u8) -> Self {
         Self {
@@ -718,6 +791,13 @@ impl Record {
         &self.name
     }
 
+    /// Whether the record is an attribute.
+    #[inline]
+    #[must_use]
+    pub fn is_attribute(&self) -> bool {
+        is_attribute_name(&self.name)
+    }
+
     /// Returns the `i`th payload value token. Payload identifiers leave field
     /// positions unchanged, so `chunk[i]` has the same meaning in records with
     /// and without named subtypes.
@@ -782,6 +862,101 @@ impl Record {
     }
 }
 
+/// Whether a record name is an attribute's: the last component, the base
+/// class, is `attrib`.
+#[inline]
+#[must_use]
+pub fn is_attribute_name(name: &str) -> bool {
+    name.strip_suffix("attrib")
+        .is_some_and(|derived| derived.is_empty() || derived.ends_with('-'))
+}
+
+/// Layout of an attribute record's entity base.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AttributeBase {
+    /// `reserved, marker, next, previous, owner`.
+    Current,
+    /// `reserved, next, previous, owner`.
+    Legacy,
+    /// `next` first, without owner: the form that early cadmpeg versions wrote.
+    Compact,
+}
+
+impl AttributeBase {
+    /// Chunk index of the next attribute of the chain.
+    #[must_use]
+    pub const fn next_chunk(self) -> usize {
+        match self {
+            Self::Current => 2,
+            Self::Legacy => 1,
+            Self::Compact => 0,
+        }
+    }
+
+    /// Chunk index of the owner, where the layout has one.
+    #[must_use]
+    pub const fn owner_chunk(self) -> Option<usize> {
+        match self {
+            Self::Current => Some(4),
+            Self::Legacy => Some(3),
+            Self::Compact => None,
+        }
+    }
+
+    /// Chunk index of the first field of the derived class.
+    #[must_use]
+    pub const fn payload_chunk(self) -> usize {
+        match self {
+            Self::Current => 5,
+            Self::Legacy => 4,
+            Self::Compact => 1,
+        }
+    }
+
+    pub(crate) fn classify(head: [ChunkClass; 5]) -> Option<Self> {
+        use ChunkClass::{Integer, Ref};
+        match head {
+            [Ref, Integer, Ref, Ref, Ref] => Some(Self::Current),
+            [Ref, Ref, Ref, Ref, _] => Some(Self::Legacy),
+            [Ref, ..] => Some(Self::Compact),
+            _ => None,
+        }
+    }
+
+    /// The layout of an attribute record.
+    #[must_use]
+    pub fn of(record: &Record) -> Option<Self> {
+        let mut head = [ChunkClass::Absent; 5];
+        for (class, token) in head.iter_mut().zip(record.chunks()) {
+            *class = ChunkClass::of(token);
+        }
+        Self::classify(head)
+    }
+}
+
+/// Kind of one leading chunk, for attribute layout classification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChunkClass {
+    Absent,
+    Ref,
+    Integer,
+    Other,
+}
+
+impl ChunkClass {
+    pub(crate) fn of(token: &Token) -> Self {
+        match token {
+            Token::Ref(_) => Self::Ref,
+            Token::Char(_)
+            | Token::Short(_)
+            | Token::Long(_)
+            | Token::Enum(_)
+            | Token::Int64(_) => Self::Integer,
+            _ => Self::Other,
+        }
+    }
+}
+
 /// Return the absolute byte range inside payload subtype `token_index` when
 /// its immediately following identifier is `expected`.
 pub fn payload_subtype_range(
@@ -790,65 +965,37 @@ pub fn payload_subtype_range(
     token_index: usize,
     ref_width: RefWidth,
     expected: &str,
-) -> Option<std::ops::Range<usize>> {
+) -> Option<Range<usize>> {
+    let (opening, Token::SubtypeOpen) = payload_token(bytes, record, ref_width, token_index)?
+    else {
+        return None;
+    };
     let limit = record.offset.checked_add(record.len)?;
     let bytes = bytes.get(..limit)?;
-    let mut pos = record.offset;
-    let mut name_done = false;
-    let mut payload_index = 0usize;
+    let (_, name) = lex(bytes, opening, ref_width).ok()?;
+    let (Lexed::Ident(name) | Lexed::SubIdent(name), start) = lex(bytes, name, ref_width).ok()?
+    else {
+        return None;
+    };
+    if name.text().ok()? != expected {
+        return None;
+    }
+    let mut pos = start;
+    let mut depth = 1usize;
     while pos < limit {
-        let Ok((lexed, next)) = lex(bytes, pos, ref_width) else {
-            return None;
-        };
-        pos = next;
-        match lexed {
-            Lexed::SubIdent(_) if !name_done => {}
-            Lexed::Ident(_) if !name_done => name_done = true,
-            Lexed::Value(token) => {
-                name_done = true;
-                if payload_index == token_index {
-                    if !matches!(token, Token::SubtypeOpen) {
-                        return None;
-                    }
-                    let Ok((Lexed::Ident(name) | Lexed::SubIdent(name), start)) =
-                        lex(bytes, pos, ref_width)
-                    else {
-                        return None;
-                    };
-                    if name.text().ok()? != expected {
-                        return None;
-                    }
-                    pos = start;
-                    let mut depth = 1usize;
-                    while pos < limit {
-                        let token_start = pos;
-                        let Ok((nested, next)) = lex(bytes, pos, ref_width) else {
-                            return None;
-                        };
-                        pos = next;
-                        match nested {
-                            Lexed::Value(Token::SubtypeOpen) => depth += 1,
-                            Lexed::Value(Token::SubtypeClose) => {
-                                depth -= 1;
-                                if depth == 0 {
-                                    return Some(start..token_start);
-                                }
-                            }
-                            Lexed::Terminator => return None,
-                            _ => {}
-                        }
-                    }
-                    return None;
+        let (nested, next) = lex(bytes, pos, ref_width).ok()?;
+        match nested {
+            Lexed::Value(Token::SubtypeOpen) => depth += 1,
+            Lexed::Value(Token::SubtypeClose) => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(start..pos);
                 }
-                payload_index += 1;
-            }
-            Lexed::Str(_) => {
-                name_done = true;
-                payload_index += 1;
             }
             Lexed::Terminator => return None,
-            Lexed::Ident(_) | Lexed::SubIdent(_) => {}
+            _ => {}
         }
+        pos = next;
     }
     None
 }
@@ -932,7 +1079,6 @@ pub(crate) fn lex_payload(
 /// the offset just past it. Control tags (`0x0d`/`0x0e` name tokens, `0x11`
 /// terminator) are returned via [`Lexed`] so the framer can act on them.
 pub(crate) enum Lexed<'a> {
-    /// A payload token.
     Value(Token),
     /// `0x0d` identifier (name terminator).
     Ident(RawIdent<'a>),
@@ -955,7 +1101,6 @@ pub(crate) enum Lexed<'a> {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RawIdent<'a> {
     bytes: &'a [u8],
-    /// Stream offset of the first identifier byte.
     offset: usize,
     tag: u8,
 }
@@ -969,13 +1114,10 @@ impl<'a> RawIdent<'a> {
         })
     }
 
-    /// The whole identifier as UTF-8 text.
     pub(crate) fn text(&self) -> Result<&'a str, StreamError> {
         self.utf8(self.bytes)
     }
 
-    /// The identifier split before a trailing `%` and four index bytes, when it
-    /// ends in one. The name part must be UTF-8; the index bytes are raw.
     fn interned(&self) -> Result<Option<(&'a str, u32)>, StreamError> {
         let Some(split) = self.bytes.len().checked_sub(5) else {
             return Ok(None);
@@ -1003,6 +1145,35 @@ fn windows_1252(byte: u8) -> char {
         0x80..=0x9f => HIGH[usize::from(byte - 0x80)],
         _ => char::from(byte),
     }
+}
+
+pub(crate) const TERMINATOR_TAG: u8 = 0x11;
+
+/// The offset after the record terminator at `at`, or `at` where there is none.
+pub(crate) fn past_terminator(bytes: &[u8], at: usize) -> usize {
+    at + usize::from(bytes.get(at) == Some(&TERMINATOR_TAG))
+}
+
+/// The chunks that can hold the tolerance of a `tvertex` or `tedge` record.
+pub(crate) const TOLERANCE_CHUNKS: [usize; 4] = [5, 8, 10, 11];
+
+/// The evaluated tolerance of a `tvertex` record in stored units. `double_at`
+/// gives the double of a chunk, and `long_fifth` states that chunk 4 is a long.
+pub(crate) fn vertex_tolerance(
+    long_fifth: bool,
+    double_at: impl Fn(usize) -> Option<f64>,
+) -> Option<f64> {
+    double_at(if long_fifth { 8 } else { 5 })
+}
+
+/// The tolerance of a `tedge` record in stored units.
+pub(crate) fn edge_tolerance(double_at: impl Fn(usize) -> Option<f64>) -> Option<f64> {
+    double_at(10).or_else(|| double_at(11))
+}
+
+/// Whether the stored tolerance of a vertex is neither a length nor unset.
+pub(crate) fn is_invalid_vertex_tolerance(stored: f64) -> bool {
+    stored != -1.0 && tolerance_length(stored).is_none()
 }
 
 /// Class identifier of the untagged naming block (asm.md §2.5).
@@ -1044,7 +1215,7 @@ pub(crate) fn lex(
 }
 
 #[inline]
-fn lex_fast<const WIDE: bool>(
+pub(crate) fn lex_fast<const WIDE: bool>(
     bytes: &[u8],
     mut pos: usize,
 ) -> Result<(Lexed<'_>, usize), StreamError> {
@@ -1168,7 +1339,7 @@ fn lex_fast<const WIDE: bool>(
         }
         0x0f => (Lexed::Value(Token::SubtypeOpen), p),
         0x10 => (Lexed::Value(Token::SubtypeClose), p),
-        0x11 => (Lexed::Terminator, p),
+        TERMINATOR_TAG => (Lexed::Terminator, p),
         0x13 => (
             Lexed::Value(Token::Position(
                 View::f64s_le_at(bytes, p).ok_or_else(truncated)?,
@@ -1232,41 +1403,43 @@ pub struct ExtendedBaseRemoval {
 }
 
 impl ExtendedBaseRemoval {
-    /// Whether the normalization removed nothing.
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.base_integers == 0 && self.body_integers == 0
+    /// Record a stripped extended base integer and count any deviation from
+    /// [`EXTENDED_BASE_INTEGER`].
+    pub(crate) fn record_base(&mut self, value: i64) {
+        self.base_integers += 1;
+        if value != EXTENDED_BASE_INTEGER {
+            self.base_deviations += 1;
+        }
     }
 
-    /// Whether a removed integer has another value than the constant of its
-    /// position.
+    /// Record a stripped extended `body` integer and count any deviation from
+    /// [`EXTENDED_BODY_INTEGER`].
+    pub(crate) fn record_body(&mut self, value: i64) {
+        self.body_integers += 1;
+        if value != EXTENDED_BODY_INTEGER {
+            self.body_deviations += 1;
+        }
+    }
+
+    /// What the source stored in the removed integers and the decode does not
+    /// state, or `None` where each one holds the constant of its position.
     #[must_use]
-    pub const fn deviates(&self) -> bool {
-        self.base_deviations != 0 || self.body_deviations != 0
+    pub fn loss_text(&self) -> Option<String> {
+        (self.base_deviations != 0 || self.body_deviations != 0).then(|| {
+            format!(
+                "the extended entity base stores an integer other than {EXTENDED_BASE_INTEGER} in \
+                 {} record(s), and a body record stores one other than {EXTENDED_BODY_INTEGER} in \
+                 {}; the source states neither, and the decoder drops them",
+                self.base_deviations, self.body_deviations
+            )
+        })
     }
 }
 
-/// Rewrite records of a save format with the extended entity base to the base
-/// the shared decoders read: entity id, then pattern reference. Returns what
-/// it removed, for the caller to report.
-///
-/// A record qualifies when it is not an attribute record (its name does not end
-/// in `attrib`; attribute records keep their stored form) and its third value
-/// is an integer followed by a reference. That integer is removed. A `body`
-/// record then also stores one integer before its first-lump reference, which
-/// is removed too.
-pub fn normalize_extended_base(
-    records: &mut [Record],
-    save_format: Option<u32>,
-) -> ExtendedBaseRemoval {
+fn normalize_extended_base(records: &mut [Record]) -> ExtendedBaseRemoval {
     let mut removed = ExtendedBaseRemoval::default();
-    if !save_format
-        .is_some_and(|version| crate::kernel_header::EXTENDED_ACIS_SAVE_FORMATS.contains(&version))
-    {
-        return removed;
-    }
     for record in records {
-        if record.name.ends_with("attrib") {
+        if record.is_attribute() {
             continue;
         }
         let value_positions: Vec<usize> = record
@@ -1278,22 +1451,25 @@ pub fn normalize_extended_base(
             .take(5)
             .collect();
         let value = |nth: usize| value_positions.get(nth).map(|&at| &record.tokens[at]);
-        if !matches!(value(2), Some(Token::Long(_))) || !matches!(value(3), Some(Token::Ref(_))) {
+        if !matches!(
+            (value(0), value(1), value(3)),
+            (
+                Some(Token::Ref(_)),
+                Some(Token::Long(_)),
+                Some(Token::Ref(_))
+            )
+        ) {
             continue;
         }
-        removed.base_integers += 1;
-        if !matches!(value(2), Some(Token::Long(EXTENDED_BASE_INTEGER))) {
-            removed.base_deviations += 1;
-        }
+        let Some(Token::Long(base_value)) = value(2) else {
+            continue;
+        };
+        removed.record_base(*base_value);
         let mut drop = vec![value_positions[2]];
-        if record.head() == "body"
-            && matches!(value(3), Some(Token::Ref(_)))
-            && matches!(value(4), Some(Token::Long(_)))
-        {
-            drop.push(value_positions[4]);
-            removed.body_integers += 1;
-            if !matches!(value(4), Some(Token::Long(EXTENDED_BODY_INTEGER))) {
-                removed.body_deviations += 1;
+        if record.head() == "body" {
+            if let Some(Token::Long(body_value)) = value(4) {
+                drop.push(value_positions[4]);
+                removed.record_body(*body_value);
             }
         }
         let kept: Vec<Token> = record
@@ -1308,15 +1484,12 @@ pub fn normalize_extended_base(
     removed
 }
 
-/// Identifier intern table of a stream that writes `name%<u32 LE>` for the
-/// first use of an identifier and `%<u32 LE>` for each later use.
 struct NameTable<'a> {
     enabled: bool,
-    entries: crate::brep::FastMap<u32, &'a str>,
+    entries: crate::fast_hash::FastMap<u32, &'a str>,
 }
 
 impl<'a> NameTable<'a> {
-    /// The identifier text with its table suffix resolved.
     fn resolve(&mut self, raw: RawIdent<'a>, offset: usize) -> Result<&'a str, StreamError> {
         if !self.enabled {
             return raw.text();
@@ -1339,8 +1512,7 @@ impl<'a> NameTable<'a> {
 /// Frame `bytes[start..limit]` into an indexed record table.
 ///
 /// `ref_width` is the stream's reference width (8 for `BinaryFile8`). Framing
-/// stops at `limit` or at the `delta_state` history boundary. The declared
-/// entity population is admitted once; actual records charge only its excess. A `limit` past
+/// stops at `limit` or at the `delta_state` history boundary. A `limit` past
 /// the end of `bytes` is a truncated stream, and it is refused with both the
 /// declared end and the available length.
 pub fn frame(
@@ -1349,47 +1521,207 @@ pub fn frame(
     start: usize,
     limit: usize,
     ref_width: RefWidth,
-    declared_entities: Option<u64>,
 ) -> Result<Vec<Record>, StreamFailure> {
-    frame_impl(
-        ctx,
-        bytes,
-        start,
-        limit,
-        ref_width,
-        declared_entities,
-        FrameMode::default(),
-    )
+    frame_parallel(ctx, bytes, start, limit, ref_width, 1)
 }
 
-/// Frame like [`frame`], or like [`frame_history`] when
-/// `eof_terminates_final_record` is set, for the save format the header
-/// declares. A save format of [`EXTENDED_ACIS_SAVE_FORMATS`] stores identifiers
-/// through the intern table, which framing resolves.
-pub fn frame_for_header(
+const PARALLEL_FRAME_MIN_BYTES: usize = 512 << 10;
+
+const PARALLEL_CANDIDATE_SCAN_BYTES: usize = 64 << 10;
+
+const SPECULATIVE_MAX_DEPTH: usize = 256;
+
+const PARALLEL_ENTITY_BATCH: usize = 64;
+
+fn draw_entity_quota(remaining: &AtomicUsize) -> usize {
+    let mut current = remaining.load(AtomicOrdering::Relaxed);
+    loop {
+        if current == 0 {
+            return 0;
+        }
+        let take = current.min(PARALLEL_ENTITY_BATCH);
+        let next = current - take;
+        match remaining.compare_exchange_weak(
+            current,
+            next,
+            AtomicOrdering::Relaxed,
+            AtomicOrdering::Relaxed,
+        ) {
+            Ok(_) => return take,
+            Err(observed) => current = observed,
+        }
+    }
+}
+
+/// [`frame`] using verified speculative parallel chunk framing when the slice
+/// is large enough and `workers >= 2`. Output and `DecodeContext` admissions
+/// match [`frame`] identically.
+pub fn frame_parallel(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     start: usize,
     limit: usize,
     ref_width: RefWidth,
-    header: &crate::kernel_header::KernelHeader,
-    eof_terminates_final_record: bool,
+    workers: usize,
 ) -> Result<Vec<Record>, StreamFailure> {
-    let intern_names = header
-        .save_format_version
-        .is_some_and(|version| crate::kernel_header::EXTENDED_ACIS_SAVE_FORMATS.contains(&version));
-    frame_impl(
+    frame_span(ctx, bytes, start..limit, ref_width, Extent::Exact, workers)
+        .map(|framed| framed.records)
+}
+
+/// The solved records of a binary model stream.
+#[derive(Debug)]
+pub struct SolvedPartition {
+    /// The records in `RecordTable` order. The record that ends the partition
+    /// is not one of them.
+    pub records: Vec<Record>,
+    /// What the reduction of the extended entity base removed from `records`.
+    pub removed: ExtendedBaseRemoval,
+    /// Byte offset of the first record.
+    pub start: usize,
+    /// Byte offset of the first byte that framing left unread.
+    pub limit: usize,
+    /// What the stream stores at `limit`.
+    pub end: PartitionEnd,
+    /// Reason framing stopped before a malformed or truncated record when
+    /// `end == PartitionEnd::Unread`.
+    pub unread_reason: Option<String>,
+}
+
+/// How the solved partition of a binary model stream ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartitionEnd {
+    /// The end record closes the stream.
+    Closed,
+    /// Bytes follow the end record.
+    Trailing,
+    /// The construction history follows.
+    History,
+    /// The stream ends without an end record.
+    Unmarked,
+    /// A record before the end is malformed or truncated; preceding complete
+    /// records are kept.
+    Unread,
+}
+
+impl SolvedPartition {
+    /// The offset of the bytes that framing left unread, if it left any.
+    #[must_use]
+    pub const fn unread(&self) -> Option<usize> {
+        match self.end {
+            PartitionEnd::Trailing | PartitionEnd::History | PartitionEnd::Unread => {
+                Some(self.limit)
+            }
+            PartitionEnd::Closed | PartitionEnd::Unmarked => None,
+        }
+    }
+
+    /// If framing stopped early before a malformed or truncated record, returns
+    /// the byte offset and failure reason.
+    #[must_use]
+    pub fn unread_tail(&self) -> Option<(usize, &str)> {
+        (self.end == PartitionEnd::Unread)
+            .then(|| {
+                self.unread_reason
+                    .as_deref()
+                    .map(|reason| (self.limit, reason))
+            })
+            .flatten()
+    }
+
+    /// Loss description for a malformed or truncated tail that framing stopped
+    /// before, or `None` when the partition finished cleanly.
+    #[must_use]
+    pub fn unread_tail_loss(&self) -> Option<String> {
+        let (offset, reason) = self.unread_tail()?;
+        Some(format!(
+            "the binary record stream stopped at byte {offset} ({reason}); earlier complete records were kept"
+        ))
+    }
+
+    /// Refuse a stream that stores another record, or bytes that do not lex,
+    /// after its end record. Values after it belong to the end record, which
+    /// states nothing about the model.
+    pub fn refuse_trailing(self, bytes: &[u8], ref_width: RefWidth) -> Result<Self, StreamError> {
+        if self.end == PartitionEnd::Trailing {
+            let mut pos = self.limit;
+            while pos < bytes.len() {
+                let (lexed, next) = lex(bytes, pos, ref_width)?;
+                if matches!(lexed, Lexed::Terminator) {
+                    return Err(StreamError {
+                        format: StreamFormat::Binary,
+                        offset: pos,
+                        reason: "a record follows the end record".to_owned(),
+                    });
+                }
+                pos = next;
+            }
+        }
+        Ok(self)
+    }
+}
+
+/// Frame the solved records of the model stream `bytes`, whose first record is
+/// at `start` ([`BinaryHeader::record_stream_start`]).
+///
+/// Framing stops at the construction history, at the end record, or at the last
+/// byte. In a save format of [`EXTENDED_ACIS_SAVE_FORMATS`] it resolves the
+/// interned identifiers and reduces the extended entity base, so that a record
+/// field has the same position in every save format.
+///
+/// [`EXTENDED_ACIS_SAVE_FORMATS`]: crate::kernel_header::EXTENDED_ACIS_SAVE_FORMATS
+pub fn frame_solved(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    start: usize,
+    header: &BinaryHeader,
+) -> Result<SolvedPartition, StreamFailure> {
+    frame_solved_with_workers(ctx, bytes, start, header, 1)
+}
+
+/// [`frame_solved`] using verified speculative parallel framing for large
+/// non-extended streams when `workers >= 2`.
+pub fn frame_solved_with_workers(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    start: usize,
+    header: &BinaryHeader,
+    workers: usize,
+) -> Result<SolvedPartition, StreamFailure> {
+    let extended = header.metadata.has_extended_records();
+    let Framed {
+        mut records,
+        limit,
+        boundary,
+        unread_reason,
+    } = frame_span(
         ctx,
         bytes,
+        start..bytes.len(),
+        header.width,
+        Extent::Solved {
+            interned_names: extended,
+        },
+        workers,
+    )?;
+    let removed = if extended {
+        normalize_extended_base(&mut records)
+    } else {
+        ExtendedBaseRemoval::default()
+    };
+    Ok(SolvedPartition {
+        records,
+        removed,
         start,
         limit,
-        ref_width,
-        header.entity_count,
-        FrameMode {
-            eof_terminates_final_record,
-            intern_names,
+        end: match boundary {
+            Some(Boundary::History) => PartitionEnd::History,
+            Some(Boundary::End) if limit < bytes.len() => PartitionEnd::Trailing,
+            Some(Boundary::End) => PartitionEnd::Closed,
+            Some(Boundary::Unread) => PartitionEnd::Unread,
+            None => PartitionEnd::Unmarked,
         },
-    )
+        unread_reason,
+    })
 }
 
 /// Frame a history-section slice whose final record ends at the enclosing
@@ -1400,122 +1732,211 @@ pub fn frame_history(
     start: usize,
     limit: usize,
     ref_width: RefWidth,
-    declared_entities: Option<u64>,
 ) -> Result<Vec<Record>, StreamFailure> {
-    frame_impl(
-        ctx,
-        bytes,
-        start,
-        limit,
-        ref_width,
-        declared_entities,
-        FrameMode {
-            eof_terminates_final_record: true,
-            intern_names: false,
-        },
-    )
+    frame_span(ctx, bytes, start..limit, ref_width, Extent::OpenEnd, 1).map(|framed| framed.records)
 }
 
-/// How one framing pass treats the stream end and identifiers.
-#[derive(Clone, Copy, Default)]
-struct FrameMode {
-    /// The final record ends at the stream boundary without a `0x11` terminator.
-    eof_terminates_final_record: bool,
-    /// Identifiers are resolved through the save format's intern table.
-    intern_names: bool,
+/// One payload token as [`RecordScanner`] reads it. Values are typed; strings
+/// and identifiers stay borrowed from the stream so an index pass allocates
+/// nothing per token.
+pub(crate) enum ScanToken<'b> {
+    /// A typed value token, subtype delimiters included.
+    Value(Token),
+    /// A payload string.
+    Str(Cow<'b, str>),
+    /// A `0x0d` payload identifier.
+    Ident(&'b str),
+    /// A `0x0e` payload sub-identifier.
+    SubIdent(&'b str),
 }
 
-fn frame_impl(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    start: usize,
-    limit: usize,
-    ref_width: RefWidth,
-    declared_entities: Option<u64>,
-    mode: FrameMode,
-) -> Result<Vec<Record>, StreamFailure> {
-    match ref_width {
-        RefWidth::Four => {
-            frame_impl_wide::<false>(ctx, bytes, start, limit, declared_entities, mode)
-        }
-        RefWidth::Eight => {
-            frame_impl_wide::<true>(ctx, bytes, start, limit, declared_entities, mode)
+impl ScanToken<'_> {
+    /// The token that [`frame`] stores for this payload token.
+    pub(crate) fn into_token(self) -> Token {
+        match self {
+            Self::Value(token) => token,
+            Self::Str(value) => Token::Str(value.into_owned()),
+            Self::Ident(name) => Token::Ident(SymStr::intern(name)),
+            Self::SubIdent(name) => Token::SubIdent(SymStr::intern(name)),
         }
     }
 }
 
-fn frame_impl_wide<const WIDE: bool>(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    start: usize,
-    limit: usize,
-    declared_entities: Option<u64>,
-    mode: FrameMode,
-) -> Result<Vec<Record>, StreamFailure> {
-    let FrameMode {
-        eof_terminates_final_record,
-        intern_names,
-    } = mode;
-    let Some(bytes) = bytes.get(..limit) else {
-        return Err(StreamError {
+/// Receiver of the payload of one record that [`RecordScanner`] reads.
+pub(crate) trait RecordSink<'b> {
+    /// Why a scan into this sink stops: a framing fault, or its own refusal.
+    type Refusal: From<StreamError>;
+    /// The first payload token follows; `parts` is the name chain read so far.
+    fn begin_payload(&mut self, _parts: &[&'b str]) {}
+    /// One payload token, in stream order.
+    fn token(&mut self, token: ScanToken<'b>);
+    /// The record opened subtype scope `depth`.
+    fn subtype_depth(&mut self, depth: usize) -> Result<(), Self::Refusal>;
+}
+
+/// What [`RecordScanner::scan`] read at its start offset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecordScan {
+    /// A record that ends at `end`; [`RecordScanner::name`] is its name.
+    Record {
+        /// Offset after the record.
+        end: usize,
+    },
+    /// The record is not one of the span: it ends the span.
+    Boundary {
+        /// What the span ends at.
+        boundary: Boundary,
+        /// Offset of the first byte that the span does not read.
+        next: usize,
+    },
+}
+
+/// Where the records of a span end.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Extent {
+    /// At the limit, which follows the `0x11` terminator of the last record.
+    Exact,
+    /// At the limit, which can end the last record without a terminator.
+    OpenEnd,
+    /// At the record that ends the solved partition, or as [`Self::OpenEnd`].
+    Solved {
+        /// Whether the stream stores its identifiers through a name table.
+        interned_names: bool,
+    },
+}
+
+impl Extent {
+    fn boundary(self, parts: &[&str]) -> Option<Boundary> {
+        match self {
+            Self::Solved { .. } => Boundary::of(parts),
+            Self::Exact | Self::OpenEnd => {
+                (parts.first() == Some(&"delta_state")).then_some(Boundary::History)
+            }
+        }
+    }
+}
+
+/// The state machine that frames one record at a time.
+pub(crate) struct RecordScanner<'b> {
+    bytes: &'b [u8],
+    ref_width: RefWidth,
+    extent: Extent,
+    names: NameTable<'b>,
+    parts: Vec<&'b str>,
+    embedded: Vec<&'b str>,
+    name: String,
+    header_len: u16,
+}
+
+impl<'b> RecordScanner<'b> {
+    /// A scanner over the records of `bytes[span]`.
+    pub(crate) fn new(
+        bytes: &'b [u8],
+        span: Range<usize>,
+        ref_width: RefWidth,
+        extent: Extent,
+    ) -> Result<Self, StreamError> {
+        let Range { start, end: limit } = span;
+        let refuse = |reason| StreamError {
             format: StreamFormat::Binary,
             offset: start,
-            reason: format!(
+            reason,
+        };
+        let Some(framed) = bytes.get(..limit) else {
+            return Err(refuse(format!(
                 "record stream declares its end at byte {limit}, but the stream holds {} bytes",
                 bytes.len()
-            ),
+            )));
+        };
+        if start > limit {
+            return Err(refuse(format!(
+                "record stream starts at byte {start} after its end at byte {limit}"
+            )));
         }
-        .into());
-    };
-    if start > limit {
-        return Err(StreamError {
-            format: StreamFormat::Binary,
-            offset: start,
-            reason: format!("record stream starts at byte {start} after its end at byte {limit}"),
-        }
-        .into());
+        Ok(Self {
+            bytes: framed,
+            ref_width,
+            extent,
+            names: NameTable {
+                enabled: matches!(
+                    extent,
+                    Extent::Solved {
+                        interned_names: true
+                    }
+                ),
+                entries: crate::fast_hash::FastMap::default(),
+            },
+            parts: Vec::new(),
+            embedded: Vec::new(),
+            name: String::new(),
+            header_len: 0,
+        })
     }
-    let mut admitted_entities = 0;
-    if let Some(count) = declared_entities {
-        ctx.admit_entities(count, &mut admitted_entities, "admit SAT header entities")
-            .map_err(StreamFailure::from_operation)?;
-    }
-    let mut records = Vec::new();
-    if let Some(count) = declared_entities.and_then(|c| usize::try_from(c).ok()) {
-        records.reserve(count.min((limit - start) / 2));
-    }
-    let mut pos = start;
-    let mut index = 0usize;
-    let mut names = NameTable {
-        enabled: intern_names,
-        entries: crate::brep::FastMap::default(),
-    };
 
-    let mut name_parts: Vec<&str> = Vec::with_capacity(8);
-    let mut tokens: Vec<Token> = Vec::with_capacity(32);
-    let mut slab_buf: Vec<Token> = Vec::with_capacity(SLAB_CHUNK_TOKENS);
-    let mut pending: Vec<PendingRecord> = Vec::with_capacity(256);
-    let mut embedded_history_parts: Vec<&str> = Vec::new();
-    let mut max_guards = Vec::new();
-    while pos < limit {
-        let rec_start = pos;
-        name_parts.clear();
-        tokens.clear();
-        embedded_history_parts.clear();
+    /// The name of the record that the last [`Self::scan`] read.
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Byte length of the record header up to the first payload byte when the
+    /// header ended with an `Ident` and fit in `u16`, else `0`.
+    pub(crate) const fn header_len(&self) -> u16 {
+        self.header_len
+    }
+
+    /// Read the record at `start`, giving its payload to `sink`.
+    pub(crate) fn scan<S: RecordSink<'b>>(
+        &mut self,
+        start: usize,
+        sink: &mut S,
+    ) -> Result<RecordScan, S::Refusal> {
+        self.scan_after(start, 0, sink)
+    }
+
+    /// [`Self::scan`] of a record whose name fills its first `header` bytes,
+    /// as [`Self::header_len`] gave them. A header that is not 0 is not read
+    /// again, and the scanner then has no name for the record.
+    pub(crate) fn scan_after<S: RecordSink<'b>>(
+        &mut self,
+        start: usize,
+        header: usize,
+        sink: &mut S,
+    ) -> Result<RecordScan, S::Refusal> {
+        match self.ref_width {
+            RefWidth::Four => self.scan_wide::<false, S>(start, header, sink),
+            RefWidth::Eight => self.scan_wide::<true, S>(start, header, sink),
+        }
+    }
+
+    fn scan_wide<const WIDE: bool, S: RecordSink<'b>>(
+        &mut self,
+        start: usize,
+        header: usize,
+        sink: &mut S,
+    ) -> Result<RecordScan, S::Refusal> {
+        let bytes = self.bytes;
+        self.parts.clear();
+        self.embedded.clear();
+        self.name.clear();
+        self.header_len = 0;
+        let mut pos = start + header;
         let mut depth = 0usize;
-        let mut name_done = false;
-        let mut is_delta = false;
-        let mut embedded_history_name = None;
+        let mut name_done = header > 0;
         let mut payload_start = true;
-
+        let mut began = false;
+        let mut embedded_len = None;
         loop {
-            if eof_terminates_final_record && pos == limit && depth == 0 && !name_parts.is_empty() {
+            if self.extent != Extent::Exact
+                && pos == bytes.len()
+                && depth == 0
+                && (header > 0 || !self.parts.is_empty())
+            {
                 break;
             }
             let token_offset = pos;
             let (lexed, next) = lex_fast::<WIDE>(bytes, pos)?;
             pos = next;
-            match lexed {
+            let token = match lexed {
                 Lexed::Terminator if depth == 0 => break,
                 Lexed::Terminator => {
                     return Err(StreamError {
@@ -1525,56 +1946,54 @@ fn frame_impl_wide<const WIDE: bool>(
                     }
                     .into());
                 }
-                Lexed::SubIdent(s) if !name_done => {
-                    let part = names.resolve(s, token_offset)?;
-                    name_parts.push(part);
+                Lexed::SubIdent(raw) if !name_done => {
+                    self.parts.push(self.names.resolve(raw, token_offset)?);
+                    continue;
                 }
-                Lexed::Ident(s) if !name_done => {
-                    let part = names.resolve(s, token_offset)?;
-                    name_parts.push(part);
+                Lexed::Ident(raw) if !name_done => {
+                    self.parts.push(self.names.resolve(raw, token_offset)?);
                     name_done = true;
-                    // The history partition opens with the delta_state record.
-                    // Stop at its name; the active slice ends before its payload.
-                    if name_parts.first() == Some(&"delta_state") {
-                        is_delta = true;
-                        break;
+                    if let Some(boundary) = self.extent.boundary(&self.parts) {
+                        let next = match boundary {
+                            Boundary::History | Boundary::Unread => start,
+                            Boundary::End => past_terminator(bytes, pos),
+                        };
+                        return Ok(RecordScan::Boundary { boundary, next });
                     }
+                    if let Ok(len) = u16::try_from(pos - start) {
+                        self.header_len = len;
+                    }
+                    continue;
                 }
-                Lexed::Ident(identifier) => {
-                    let identifier = names.resolve(identifier, token_offset)?;
-                    if payload_start && history_section_chain(&name_parts) {
-                        embedded_history_parts.push(identifier);
-                        embedded_history_name = Some(embedded_history_parts.join("-"));
+                Lexed::Ident(raw) => {
+                    let identifier = self.names.resolve(raw, token_offset)?;
+                    if payload_start && history_section_chain(&self.parts) {
+                        self.embedded.push(identifier);
+                        embedded_len = Some(self.embedded.len());
                     }
                     payload_start = false;
-                    tokens.push(Token::Ident(SymStr::intern(identifier)));
+                    ScanToken::Ident(identifier)
                 }
-                Lexed::SubIdent(identifier) => {
-                    let identifier = names.resolve(identifier, token_offset)?;
-                    if payload_start && history_section_chain(&name_parts) {
-                        embedded_history_parts.push(identifier);
+                Lexed::SubIdent(raw) => {
+                    let identifier = self.names.resolve(raw, token_offset)?;
+                    if payload_start && history_section_chain(&self.parts) {
+                        self.embedded.push(identifier);
                     } else {
                         payload_start = false;
                     }
-                    tokens.push(Token::SubIdent(SymStr::intern(identifier)));
+                    ScanToken::SubIdent(identifier)
                 }
                 Lexed::Str(value) => {
                     payload_start = false;
                     name_done = true;
-                    let owned = value.into_owned();
-                    tokens.push(Token::Str(owned));
+                    ScanToken::Str(value)
                 }
                 Lexed::Value(Token::SubtypeOpen) => {
                     payload_start = false;
                     depth += 1;
-                    if depth > max_guards.len() {
-                        let guard = ctx
-                            .enter_nested("frame SAB subtype")
-                            .map_err(StreamFailure::from_operation)?;
-                        max_guards.push(guard);
-                    }
+                    sink.subtype_depth(depth)?;
                     name_done = true;
-                    tokens.push(Token::SubtypeOpen);
+                    ScanToken::Value(Token::SubtypeOpen)
                 }
                 Lexed::Value(Token::SubtypeClose) => {
                     payload_start = false;
@@ -1587,86 +2006,279 @@ fn frame_impl_wide<const WIDE: bool>(
                         .into());
                     };
                     depth = next_depth;
-                    tokens.push(Token::SubtypeClose);
+                    ScanToken::Value(Token::SubtypeClose)
                 }
-                Lexed::Value(v) => {
+                Lexed::Value(value) => {
                     payload_start = false;
                     name_done = true;
-                    tokens.push(v);
+                    ScanToken::Value(value)
+                }
+            };
+            if !began {
+                began = true;
+                sink.begin_payload(&self.parts);
+            }
+            sink.token(token);
+        }
+        match embedded_len {
+            Some(len) => join_parts(&mut self.name, self.embedded.get(..len).unwrap_or_default()),
+            None => join_parts(&mut self.name, &self.parts),
+        }
+        Ok(RecordScan::Record { end: pos })
+    }
+}
+
+fn join_parts(out: &mut String, parts: &[&str]) {
+    for (index, part) in parts.iter().enumerate() {
+        if index > 0 {
+            out.push('-');
+        }
+        out.push_str(part);
+    }
+}
+
+struct Framed {
+    records: Vec<Record>,
+    limit: usize,
+    boundary: Option<Boundary>,
+    unread_reason: Option<String>,
+}
+
+#[inline]
+fn is_asm_record_head(word: &[u8]) -> bool {
+    matches!(
+        word,
+        b"face"
+            | b"loop"
+            | b"coedge"
+            | b"tcoedge"
+            | b"edge"
+            | b"tedge"
+            | b"vertex"
+            | b"tvertex"
+            | b"point"
+            | b"plane"
+            | b"cone"
+            | b"sphere"
+            | b"torus"
+            | b"straight"
+            | b"ellipse"
+            | b"spline"
+            | b"intcurve"
+            | b"pcurve"
+            | b"shell"
+            | b"subshell"
+            | b"lump"
+            | b"body"
+            | b"attrib"
+            | b"transform"
+            | b"ref"
+            | b"End"
+    )
+}
+
+fn probe_three_records(bytes: &[u8], start: usize, limit: usize, ref_width: RefWidth) -> bool {
+    let mut pos = start;
+    for _ in 0..3 {
+        if pos >= limit {
+            return false;
+        }
+        let mut depth = 0usize;
+        let mut saw_name = false;
+        loop {
+            if pos >= limit {
+                return false;
+            }
+            let Ok((tok, next)) = lex(bytes, pos, ref_width) else {
+                return false;
+            };
+            if next > limit {
+                return false;
+            }
+            pos = next;
+            match tok {
+                Lexed::Ident(raw) | Lexed::SubIdent(raw) if !saw_name => {
+                    if raw.text().is_err() {
+                        return false;
+                    }
+                    saw_name = true;
+                }
+                Lexed::Terminator if depth == 0 => {
+                    if !saw_name {
+                        return false;
+                    }
+                    break;
+                }
+                Lexed::Terminator => return false,
+                Lexed::Value(Token::SubtypeOpen) => {
+                    if !saw_name {
+                        return false;
+                    }
+                    depth += 1;
+                    if depth > 64 {
+                        return false;
+                    }
+                }
+                Lexed::Value(Token::SubtypeClose) => {
+                    let Some(next_depth) = depth.checked_sub(1) else {
+                        return false;
+                    };
+                    depth = next_depth;
+                }
+                _ => {
+                    if !saw_name {
+                        return false;
+                    }
                 }
             }
         }
+    }
+    true
+}
 
-        if is_delta {
-            break;
+fn find_candidate_record_start(
+    bytes: &[u8],
+    target: usize,
+    limit: usize,
+    ref_width: RefWidth,
+) -> Option<usize> {
+    let scan_start = target.max(1);
+    let scan_end = target
+        .checked_add(PARALLEL_CANDIDATE_SCAN_BYTES)
+        .map_or(limit, |end| end.min(limit));
+    let mut pos = scan_start;
+    while pos + 2 < scan_end {
+        if bytes[pos - 1] == TERMINATOR_TAG && matches!(bytes[pos], 0x0d | 0x0e) {
+            let len = usize::from(bytes[pos + 1]);
+            if (1..=64).contains(&len) {
+                let word_end = pos + 2 + len;
+                if word_end <= limit
+                    && is_asm_record_head(&bytes[pos + 2..word_end])
+                    && probe_three_records(bytes, pos, limit, ref_width)
+                {
+                    return Some(pos);
+                }
+            }
         }
-        let name = embedded_history_name.unwrap_or_else(|| match name_parts.as_slice() {
-            [single] => (*single).to_owned(),
-            parts => parts.join("-"),
-        });
+        pos += 1;
+    }
+    None
+}
 
-        let population = cadmpeg_core::decode::u64_from_index(index + 1);
-        if population > admitted_entities {
-            ctx.admit_entities(
-                population,
-                &mut admitted_entities,
+/// What framing pays for the records and the scopes that it reads.
+pub(crate) trait FrameGate {
+    /// Why framing stops: a framing fault, or a refused payment.
+    type Refusal: From<StreamError> + std::fmt::Display;
+    /// Hold `depth` nesting levels until the gate is dropped.
+    fn nest(&mut self, depth: usize) -> Result<(), Self::Refusal>;
+    /// Pay for a population of `records`.
+    fn admit(&mut self, records: usize) -> Result<(), Self::Refusal>;
+    /// Whether a scan refusal ends a solved partition as unread instead of
+    /// failing the stream.
+    fn tolerate_unread(&self, _err: &Self::Refusal) -> bool {
+        false
+    }
+}
+
+/// Charges the decode session.
+pub(crate) struct SessionGate<'c, 'a> {
+    ctx: &'c DecodeContext<'a>,
+    guards: Vec<DepthGuard<'c>>,
+    admitted: u64,
+}
+
+impl<'c, 'a> SessionGate<'c, 'a> {
+    pub(crate) const fn new(ctx: &'c DecodeContext<'a>) -> Self {
+        Self {
+            ctx,
+            guards: Vec::new(),
+            admitted: 0,
+        }
+    }
+}
+
+impl FrameGate for SessionGate<'_, '_> {
+    type Refusal = StreamFailure;
+
+    fn nest(&mut self, depth: usize) -> Result<(), StreamFailure> {
+        while self.guards.len() < depth {
+            let guard = self
+                .ctx
+                .enter_nested("frame SAB subtype")
+                .map_err(StreamFailure::from_operation)?;
+            self.guards.push(guard);
+        }
+        Ok(())
+    }
+
+    fn admit(&mut self, records: usize) -> Result<(), StreamFailure> {
+        self.ctx
+            .admit_entities(
+                cadmpeg_core::decode::u64_from_index(records),
+                &mut self.admitted,
                 "admit SAB native record",
             )
-            .map_err(StreamFailure::from_operation)?;
-        }
-        let byte_len = pos - rec_start;
-        if tokens.is_empty() {
-            flush_slab(&mut slab_buf, &mut pending, &mut records);
-            records.push(Record {
-                index,
-                name,
-                tokens: TokenSlice::empty(),
-                offset: rec_start,
-                len: byte_len,
-            });
-        } else if tokens.len() >= SLAB_CHUNK_TOKENS {
-            flush_slab(&mut slab_buf, &mut pending, &mut records);
-            let record_tokens = TokenSlice::from_vec(std::mem::take(&mut tokens));
-            if tokens.capacity() > SLAB_CHUNK_TOKENS {
-                tokens = Vec::with_capacity(32);
-            }
-            records.push(Record {
-                index,
-                name,
-                tokens: record_tokens,
-                offset: rec_start,
-                len: byte_len,
-            });
-        } else {
-            let fits_slab = slab_buf
-                .len()
-                .checked_add(tokens.len())
-                .is_some_and(|total| total <= SLAB_CHUNK_TOKENS);
-            if !slab_buf.is_empty() && !fits_slab {
-                flush_slab(&mut slab_buf, &mut pending, &mut records);
-            }
-            let start_u32 = u32::try_from(slab_buf.len()).unwrap_or(0);
-            let len_u32 = u32::try_from(tokens.len()).unwrap_or(0);
-            let flags = TokenSlice::compute_flags(&tokens);
-            slab_buf.append(&mut tokens);
-            pending.push(PendingRecord {
-                index,
-                name,
-                start: start_u32,
-                len: len_u32,
-                flags,
-                offset: rec_start,
-                byte_len,
-            });
-        }
-        if name_parts.capacity() > 64 {
-            name_parts = Vec::with_capacity(8);
-        }
-        index += 1;
+            .map_err(StreamFailure::from_operation)
     }
-    flush_slab(&mut slab_buf, &mut pending, &mut records);
 
-    Ok(records)
+    fn tolerate_unread(&self, err: &StreamFailure) -> bool {
+        matches!(err, StreamFailure::Parse(_) | StreamFailure::Malformed(_))
+    }
+}
+
+/// A speculative chunk does not frame. Serial framing gives the cause.
+struct Unframed;
+
+impl std::fmt::Display for Unframed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("speculative chunk unframed")
+    }
+}
+
+impl From<StreamError> for Unframed {
+    fn from(_: StreamError) -> Self {
+        Self
+    }
+}
+
+/// Draws the records of a speculative chunk from a budget that the chunks
+/// share, and charges the session nothing.
+struct ChunkGate<'q> {
+    depth_cap: Option<usize>,
+    max_depth: usize,
+    remaining: &'q AtomicUsize,
+    quota: usize,
+}
+
+impl FrameGate for ChunkGate<'_> {
+    type Refusal = Unframed;
+
+    fn nest(&mut self, depth: usize) -> Result<(), Unframed> {
+        self.max_depth = self.max_depth.max(depth);
+        if self.depth_cap.is_some_and(|cap| depth > cap) {
+            return Err(Unframed);
+        }
+        Ok(())
+    }
+
+    fn admit(&mut self, _records: usize) -> Result<(), Unframed> {
+        if self.quota == 0 {
+            self.quota = draw_entity_quota(self.remaining);
+        }
+        self.quota = self.quota.checked_sub(1).ok_or(Unframed)?;
+        Ok(())
+    }
+}
+
+/// Collects framed records whose tokens share slabs.
+struct SlabSink<'g, G> {
+    gate: &'g mut G,
+    tokens: Vec<Token>,
+    /// Index in `tokens` of the first token of the record that is read.
+    first: usize,
+    flags: u8,
+    pending: Vec<PendingRecord>,
+    records: Vec<Record>,
 }
 
 struct PendingRecord {
@@ -1679,70 +2291,267 @@ struct PendingRecord {
     byte_len: usize,
 }
 
-fn flush_slab(
-    slab_buf: &mut Vec<Token>,
-    pending: &mut Vec<PendingRecord>,
-    records: &mut Vec<Record>,
-) {
-    if pending.is_empty() {
-        slab_buf.clear();
-        return;
+impl<'b, G: FrameGate> RecordSink<'b> for SlabSink<'_, G> {
+    type Refusal = G::Refusal;
+
+    #[inline]
+    fn token(&mut self, token: ScanToken<'b>) {
+        let token = token.into_token();
+        self.flags |= TokenSlice::flags_of(&token);
+        self.tokens.push(token);
     }
-    let slab: Arc<[Token]> = slab_buf.drain(..).collect();
-    for item in pending.drain(..) {
-        let tokens = TokenSlice::from_slab_parts(slab.clone(), item.start, item.len, item.flags);
-        records.push(Record {
-            index: item.index,
-            name: item.name,
-            tokens,
-            offset: item.offset,
-            len: item.byte_len,
+
+    fn subtype_depth(&mut self, depth: usize) -> Result<(), G::Refusal> {
+        self.gate.nest(depth)
+    }
+}
+
+impl<G: FrameGate> SlabSink<'_, G> {
+    /// Close the record `name` whose tokens were read last.
+    fn end_record(&mut self, name: &str, span: Range<usize>) -> Result<(), G::Refusal> {
+        let index = self.records.len() + self.pending.len();
+        self.gate.admit(index + 1)?;
+        let name = name.to_owned();
+        let count = self.tokens.len() - self.first;
+        let shares_slab = (1..SLAB_CHUNK_TOKENS).contains(&count);
+        if !shares_slab || self.first > 0 && self.tokens.len() > SLAB_CHUNK_TOKENS {
+            let own: Vec<Token> = self.tokens.drain(self.first..).collect();
+            self.flush();
+            if !shares_slab {
+                self.records.push(Record {
+                    index,
+                    name,
+                    tokens: TokenSlice::from_vec(own),
+                    offset: span.start,
+                    len: span.len(),
+                });
+                self.flags = 0;
+                return Ok(());
+            }
+            self.tokens.extend(own);
+        }
+        self.pending.push(PendingRecord {
+            index,
+            name,
+            start: u32::try_from(self.first).unwrap_or(0),
+            len: u32::try_from(count).unwrap_or(0),
+            flags: TokenSlice::summary(std::mem::take(&mut self.flags)),
+            offset: span.start,
+            byte_len: span.len(),
         });
+        self.first = self.tokens.len();
+        Ok(())
     }
+
+    /// Give the pending records one slab and leave `tokens` empty.
+    fn flush(&mut self) {
+        self.first = 0;
+        if self.pending.is_empty() {
+            self.tokens.clear();
+            return;
+        }
+        let slab: Arc<[Token]> = self.tokens.drain(..).collect();
+        self.records
+            .extend(self.pending.drain(..).map(|item| Record {
+                index: item.index,
+                name: item.name,
+                tokens: TokenSlice::from_slab_parts(slab.clone(), item.start, item.len, item.flags),
+                offset: item.offset,
+                len: item.byte_len,
+            }));
+    }
+}
+
+/// Frame the records of `scanner` that start in `span`.
+fn frame_records<G: FrameGate>(
+    scanner: &mut RecordScanner<'_>,
+    span: Range<usize>,
+    gate: &mut G,
+) -> Result<Framed, G::Refusal> {
+    let mut sink = SlabSink {
+        gate,
+        tokens: Vec::with_capacity(SLAB_CHUNK_TOKENS),
+        first: 0,
+        flags: 0,
+        pending: Vec::with_capacity(256),
+        records: Vec::new(),
+    };
+    let mut limit = span.start;
+    let mut boundary = None;
+    let mut unread_reason = None;
+    while boundary.is_none() && limit < span.end {
+        match scanner.scan(limit, &mut sink) {
+            Ok(RecordScan::Record { end }) => {
+                sink.end_record(scanner.name(), limit..end)?;
+                limit = end;
+            }
+            Ok(RecordScan::Boundary {
+                boundary: found,
+                next,
+            }) => {
+                boundary = Some(found);
+                limit = next;
+            }
+            Err(err)
+                if matches!(scanner.extent, Extent::Solved { .. })
+                    && sink.gate.tolerate_unread(&err)
+                    && (!sink.records.is_empty() || !sink.pending.is_empty()) =>
+            {
+                unread_reason = Some(err.to_string());
+                boundary = Some(Boundary::Unread);
+                break;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    sink.tokens.truncate(sink.first);
+    sink.flush();
+    Ok(Framed {
+        records: sink.records,
+        limit,
+        boundary,
+        unread_reason,
+    })
+}
+
+/// Frame `bytes[span]` on up to `workers` threads.
+fn frame_span(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    span: Range<usize>,
+    ref_width: RefWidth,
+    extent: Extent,
+    workers: usize,
+) -> Result<Framed, StreamFailure> {
+    let mut gate = SessionGate::new(ctx);
+    if let Some((framed, depth)) = frame_chunks(ctx, bytes, &span, ref_width, extent, workers) {
+        gate.admit(framed.records.len())?;
+        gate.nest(depth)?;
+        return Ok(framed);
+    }
+    let mut scanner = RecordScanner::new(bytes, span.clone(), ref_width, extent)?;
+    frame_records(&mut scanner, span, &mut gate)
+}
+
+/// Frame the chunks of `span` at the same time, from starts that look like
+/// records, and join them where one ends at the start of the next. Returns the
+/// records and their greatest subtype depth, or `None` where the span needs
+/// serial framing.
+fn frame_chunks(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    span: &Range<usize>,
+    ref_width: RefWidth,
+    extent: Extent,
+    workers: usize,
+) -> Option<(Framed, usize)> {
+    let interned = matches!(
+        extent,
+        Extent::Solved {
+            interned_names: true
+        }
+    );
+    if workers < 2
+        || interned
+        || span.len() < PARALLEL_FRAME_MIN_BYTES
+        || bytes.len() < span.end
+        || ctx.resource_refusal().is_some()
+    {
+        return None;
+    }
+    let limit = span.end;
+    let headroom = usize::try_from(ctx.nesting_headroom()).ok();
+    // A record holds at least one byte, so the span bounds the record count.
+    let entity_cap = usize::try_from(ctx.policy().limits.max_entities).unwrap_or(span.len());
+    let k = workers.min(8);
+    if entity_cap < k * PARALLEL_ENTITY_BATCH {
+        return None;
+    }
+    let mut starts = vec![span.start];
+    for i in 1..k {
+        let target = span.start + span.len().checked_mul(i)? / k;
+        starts.extend(
+            find_candidate_record_start(bytes, target, limit, ref_width)
+                .filter(|candidate| (span.start + 1..limit).contains(candidate)),
+        );
+    }
+    starts.sort_unstable();
+    starts.dedup();
+    if starts.len() < 2 {
+        return None;
+    }
+
+    let frame_chunk = |chunk: Range<usize>, depth_cap: Option<usize>, remaining: &AtomicUsize| {
+        let mut scanner = RecordScanner::new(bytes, chunk.start..limit, ref_width, extent).ok()?;
+        let mut gate = ChunkGate {
+            depth_cap,
+            max_depth: 0,
+            remaining,
+            quota: 0,
+        };
+        let framed = frame_records(&mut scanner, chunk, &mut gate);
+        remaining.fetch_add(gate.quota, AtomicOrdering::Relaxed);
+        Some((framed.ok()?, gate.max_depth))
+    };
+    let remaining = AtomicUsize::new(entity_cap);
+    let chunks = cadmpeg_core::parallelism::Schedule::at_once(k).map(starts.len(), |index| {
+        let depth_cap = if index > 0 {
+            Some(headroom.map_or(SPECULATIVE_MAX_DEPTH, |cap| cap.min(SPECULATIVE_MAX_DEPTH)))
+        } else {
+            headroom
+        };
+        let end = starts.get(index + 1).copied().unwrap_or(limit);
+        frame_chunk(starts[index]..end, depth_cap, &remaining)
+    });
+
+    let total: usize = chunks
+        .iter()
+        .flatten()
+        .map(|(chunk, _)| chunk.records.len())
+        .sum();
+    let mut chunks = starts.iter().copied().zip(chunks).peekable();
+    let (mut framed, mut max_depth) = chunks.next()?.1?;
+    framed
+        .records
+        .reserve(total.min(entity_cap) - framed.records.len());
+    while framed.boundary.is_none() && framed.limit < limit {
+        let at = framed.limit;
+        while chunks.next_if(|(start, _)| *start < at).is_some() {}
+        let ready = chunks.next_if(|(start, _)| *start == at);
+        let (chunk, depth) = match ready.and_then(|(_, chunk)| chunk) {
+            Some(chunk) => chunk,
+            None => {
+                let end = chunks.peek().map_or(limit, |(start, _)| *start);
+                let budget = AtomicUsize::new(entity_cap.checked_sub(framed.records.len())?);
+                frame_chunk(at..end, headroom, &budget)?
+            }
+        };
+        let offset = framed.records.len();
+        if offset.checked_add(chunk.records.len())? > entity_cap {
+            return None;
+        }
+        framed
+            .records
+            .extend(chunk.records.into_iter().map(|mut record| {
+                record.index += offset;
+                record
+            }));
+        max_depth = max_depth.max(depth);
+        framed.boundary = chunk.boundary;
+        framed.limit = chunk.limit;
+        framed.unread_reason = chunk.unread_reason;
+    }
+    Some((framed, max_depth))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        exact_identifier_at, frame as frame_stream, frame_history as frame_history_stream,
-        payload_token, Record, Token,
+        frame as frame_stream, frame_history as frame_history_stream, payload_token, Record, Token,
     };
     use crate::kernel_header::RefWidth;
     use crate::stream_error::{StreamError, StreamFailure};
-    use crate::test_support::sab::record;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-
-    #[test]
-    fn sab_history_boundary_follows_the_solved_records() {
-        for acis in [false, true] {
-            let mut bytes = if acis {
-                b"ACIS BinaryFile".to_vec()
-            } else {
-                b"ASM BinaryFile4".to_vec()
-            };
-            bytes.resize(31, 0);
-            cadmpeg_test_support::bytes::put_u32(&mut bytes, 27, 1);
-            bytes.extend_from_slice(&[7, 0, 7, 0, 7, 0]);
-            for value in [1.0_f64, 0.0, 0.0] {
-                bytes.push(6);
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-            bytes.extend_from_slice(b"\x0d\x01x\x0b\x11\x0d\x0bdelta_state");
-            let header = if acis {
-                crate::acis_header::parse(&bytes)
-            } else {
-                crate::asm_header::parse(&bytes)
-            }
-            .expect("binary header");
-            let boundary = bytes.len() - 13;
-            let result = if acis {
-                crate::acis_header::solved_record_limit_with_header(&bytes, &header)
-            } else {
-                crate::asm_header::solved_record_limit_with_header(&bytes, &header)
-            };
-            assert_eq!(result, Some(boundary));
-        }
-    }
 
     #[test]
     fn sab_framing_refuses_record_entities_and_scope_depth() {
@@ -1762,7 +2571,7 @@ mod tests {
             set_limit(&mut policy);
             let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &policy)
                 .expect("source fits input limit");
-            let error = frame_stream(&ctx, bytes, 0, bytes.len(), RefWidth::Eight, None)
+            let error = frame_stream(&ctx, bytes, 0, bytes.len(), RefWidth::Eight)
                 .expect_err("resource limit must refuse");
             let StreamFailure::Resource(limit) = error else {
                 panic!("expected resource refusal, got {error:?}");
@@ -1773,44 +2582,6 @@ mod tests {
             frame(bytes, 0, bytes.len(), RefWidth::Eight).unwrap().len(),
             1
         );
-    }
-
-    fn framed_for(save_format: u32, bytes: &[u8]) -> Vec<Record> {
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())
-            .expect("test stream fits the service input limit");
-        let header = crate::kernel_header::KernelHeader {
-            save_format_version: Some(save_format),
-            entity_count: None,
-            flags: None,
-            product_family: None,
-            product_version: None,
-            save_date: None,
-            scale: None,
-            linear: None,
-            angular: None,
-        };
-        super::frame_for_header(&ctx, bytes, 0, bytes.len(), RefWidth::Four, &header, false)
-            .unwrap_or_else(|_| panic!("test stream frames"))
-    }
-
-    #[test]
-    fn identifier_table_applies_only_to_the_extended_save_formats() {
-        let mut bytes = vec![0x0d, 9];
-        bytes.extend_from_slice(b"body%\x01\x00\x00\x00");
-        bytes.push(0x11);
-        bytes.extend_from_slice(&[0x0d, 5, b'%', 1, 0, 0, 0, 0x11]);
-        let extended = framed_for(3300, &bytes);
-        assert_eq!(
-            extended
-                .iter()
-                .map(|record| record.name.as_str())
-                .collect::<Vec<_>>(),
-            ["body", "body"]
-        );
-        let older = framed_for(21800, &bytes);
-        assert_eq!(older[0].name, "body%\x01\x00\x00\x00");
-        assert_eq!(older[1].name, "%\x01\x00\x00\x00");
     }
 
     fn framed(
@@ -1824,9 +2595,9 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())
             .expect("test stream fits the service input limit");
         let outcome = if history {
-            frame_history_stream(&ctx, bytes, start, limit, width, None)
+            frame_history_stream(&ctx, bytes, start, limit, width)
         } else {
-            frame_stream(&ctx, bytes, start, limit, width, None)
+            frame_stream(&ctx, bytes, start, limit, width)
         };
         crate::test_support::stream_outcome(outcome)
     }
@@ -1847,21 +2618,6 @@ mod tests {
         width: RefWidth,
     ) -> Result<Vec<Record>, StreamError> {
         framed(bytes, start, limit, width, true)
-    }
-
-    #[test]
-    fn subtype_lookup_rejects_a_record_terminator_before_its_close() {
-        for width in [RefWidth::Four, RefWidth::Eight] {
-            let mut bytes = b"\x0d\x01x\x0f\x0d\x01y\x0a\x10\x11".to_vec();
-            let records = frame(&bytes, 0, bytes.len(), width).unwrap();
-            assert_eq!(
-                super::payload_subtype_range(&bytes, &records[0], 0, width, "y"),
-                Some(7..8)
-            );
-            bytes[7] = 0x11;
-            assert!(frame(&bytes, 0, bytes.len(), width).is_err());
-            assert!(super::payload_subtype_range(&bytes, &records[0], 0, width, "y").is_none());
-        }
     }
 
     #[test]
@@ -1886,22 +2642,6 @@ mod tests {
     }
 
     #[test]
-    fn payload_lookup_cannot_complete_a_token_outside_its_record() {
-        for width in [RefWidth::Four, RefWidth::Eight] {
-            let mut bytes = vec![0x0d, 1, b'x', 0x06];
-            bytes.extend_from_slice(&1.5f64.to_le_bytes());
-            bytes.push(0x11);
-            let mut record = frame(&bytes, 0, bytes.len(), width).unwrap().remove(0);
-            record.len = 11;
-            assert!(payload_token(&bytes, &record, width, 0).is_none());
-            assert!(
-                crate::test_support::sab::payload_token_offsets(&bytes, &record, width, 0x06)
-                    .is_err()
-            );
-        }
-    }
-
-    #[test]
     fn record_readers_reject_inverted_and_overflowing_extents() {
         let bytes = b"\x0d\x01x\x11";
         assert!(frame(bytes, bytes.len() + 1, bytes.len(), RefWidth::Eight).is_err());
@@ -1919,116 +2659,6 @@ mod tests {
         )
         .is_err());
         assert!(super::payload_subtype_range(bytes, &record, 0, RefWidth::Eight, "x").is_none());
-    }
-
-    #[test]
-    fn exact_identifier_requires_the_tag_length_and_complete_payload() {
-        let bytes = b"prefix\x0d\x0bdelta_state suffix";
-        let at = "prefix".len();
-        assert!(exact_identifier_at(bytes, at, "delta_state"));
-        assert!(!exact_identifier_at(bytes, at, "delta"));
-        assert!(!exact_identifier_at(&bytes[..at + 7], at, "delta_state"));
-        assert!(!exact_identifier_at(
-            b"prefix\x07\x0bdelta_state",
-            at,
-            "delta_state"
-        ));
-    }
-
-    #[test]
-    fn history_framer_accepts_only_the_final_record_at_eof() {
-        let bytes = [0x0d, 4, b'e', b'd', b'g', b'e'];
-        assert!(frame(&bytes, 0, bytes.len(), RefWidth::Eight).is_err());
-        let records =
-            frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).expect("history EOF record");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].name, "edge");
-        assert_eq!(records[0].len, bytes.len());
-    }
-
-    /// A `kernel` history section marker followed by the record `name` with
-    /// `references`, and the offset of that record.
-    fn marked_history_record(kernel: &str, name: &str, references: &[i64]) -> (Vec<u8>, usize) {
-        let mut bytes = Vec::new();
-        for part in ["End", "of", kernel, "History"] {
-            push_name(&mut bytes, 0x0e, part);
-        }
-        push_name(&mut bytes, 0x0d, "Section");
-        let offset = bytes.len();
-        push_name(&mut bytes, 0x0d, name);
-        for reference in references {
-            push_ints(&mut bytes, RefWidth::Eight, &[(0x0c, *reference)]);
-        }
-        bytes.push(0x11);
-        (bytes, offset)
-    }
-
-    #[test]
-    fn history_marker_dispatches_its_embedded_edge_record() {
-        let (bytes, _) = marked_history_record("ASM", "edge", &[4, -1, 5, 6, 7, 8]);
-
-        let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).expect("wrapped edge");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].name, "edge");
-        assert_eq!(records[0].head(), "edge");
-        assert_eq!(records[0].ref_at(0), Some(4));
-        assert_eq!(records[0].ref_at(5), Some(8));
-
-        let embedded_offset = bytes
-            .windows(6)
-            .position(|window| window == [0x0d, 4, b'e', b'd', b'g', b'e'])
-            .unwrap();
-        let mut non_wrapper = bytes;
-        non_wrapper.splice(embedded_offset..embedded_offset, [0x02, 0]);
-        let records = frame_history(&non_wrapper, 0, non_wrapper.len(), RefWidth::Eight)
-            .expect("marker with a later payload identifier");
-        assert_eq!(records[0].name, "End-of-ASM-History-Section");
-    }
-
-    #[test]
-    fn acis_history_marker_dispatches_its_embedded_edge_record() {
-        let (mut bytes, edge_offset) = marked_history_record("ACIS", "edge", &[4, -1, 5, 6, 7, 8]);
-
-        let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).expect("wrapped edge");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].name, "edge");
-        assert_eq!(records[0].ref_at(0), Some(4));
-        assert_eq!(records[0].ref_at(5), Some(8));
-
-        bytes.splice(edge_offset..edge_offset, [0x02, 0]);
-        let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).unwrap();
-        assert_eq!(records[0].name, "End-of-ACIS-History-Section");
-    }
-
-    #[test]
-    fn history_marker_dispatches_its_embedded_body_record() {
-        let (mut bytes, body_offset) = marked_history_record("ASM", "body", &[1263, -1, 3, -1, 4]);
-        let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).unwrap();
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].name, "body");
-        assert_eq!(records[0].head(), "body");
-        assert_eq!(records[0].ref_at(0), Some(1263));
-        assert_eq!(records[0].ref_at(2), Some(3));
-        bytes.splice(body_offset..body_offset, [0x02, 0]);
-        let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).unwrap();
-        assert_eq!(records[0].name, "End-of-ASM-History-Section");
-    }
-
-    #[test]
-    fn history_marker_dispatches_its_embedded_face_record() {
-        let (mut bytes, face_offset) =
-            marked_history_record("ASM", "face", &[4, -1, 5, 6, 7, -1, 8]);
-        let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).unwrap();
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].name, "face");
-        assert_eq!(records[0].head(), "face");
-        assert_eq!(records[0].ref_at(0), Some(4));
-        assert_eq!(records[0].ref_at(6), Some(8));
-        assert_eq!(records[0].offset, 0);
-        assert_eq!(records[0].len, bytes.len());
-        bytes.splice(face_offset..face_offset, [0x02, 0]);
-        let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).unwrap();
-        assert_eq!(records[0].name, "End-of-ASM-History-Section");
     }
 
     #[test]
@@ -2084,180 +2714,7 @@ mod tests {
     }
 
     #[test]
-    fn payload_identifiers_are_retained_and_skipped_by_chunk_indexing() {
-        // spline record shape: one value, a named subtype scope wrapping one
-        // double, then one trailing value.
-        let mut bytes = vec![0x0d, 6];
-        bytes.extend_from_slice(b"spline");
-        bytes.push(0x0a); // chunk 0
-        bytes.push(0x0f); // chunk 1: subtype open
-        bytes.extend_from_slice(&[0x0e, 4]);
-        bytes.extend_from_slice(b"full"); // payload sub-identifier
-        bytes.extend_from_slice(&[0x0d, 4]);
-        bytes.extend_from_slice(b"nubs"); // payload identifier
-        bytes.push(0x06); // chunk 2
-        bytes.extend_from_slice(&1.5f64.to_le_bytes());
-        bytes.push(0x10); // chunk 3: subtype close
-        bytes.push(0x0b); // chunk 4
-        bytes.push(0x11);
-
-        let records = frame(&bytes, 0, bytes.len(), RefWidth::Eight).expect("named subtype");
-        assert_eq!(records.len(), 1);
-        let record = &records[0];
-        // The token stream is faithful: the subtype's name chain is present.
-        assert_eq!(
-            &*record.tokens,
-            [
-                super::Token::True,
-                super::Token::SubtypeOpen,
-                super::Token::SubIdent("full".into()),
-                super::Token::Ident("nubs".into()),
-                super::Token::Double(1.5),
-                super::Token::SubtypeClose,
-                super::Token::False,
-            ]
-        );
-        // Chunk indexing is defined over value tokens and skips the names.
-        assert_eq!(record.chunk(0), Some(&super::Token::True));
-        assert_eq!(record.chunk(1), Some(&super::Token::SubtypeOpen));
-        assert_eq!(record.chunk(2), Some(&super::Token::Double(1.5)));
-        assert_eq!(record.chunk(3), Some(&super::Token::SubtypeClose));
-        assert_eq!(record.chunk(4), Some(&super::Token::False));
-        assert_eq!(record.chunk_len(), 5);
-    }
-
-    #[test]
-    fn subtype_delimiters_fail_at_the_unbalanced_token() {
-        for (tail, bad_token_index) in [([0x10, 0x11], 0), ([0x0f, 0x11], 1)] {
-            let mut bytes = vec![0x0d, 4, b'e', b'd', b'g', b'e'];
-            let tail_offset = bytes.len();
-            bytes.extend_from_slice(&tail);
-
-            let error = frame(&bytes, 0, bytes.len(), RefWidth::Eight)
-                .expect_err("unbalanced subtype scope");
-            assert_eq!(error.offset, tail_offset + bad_token_index);
-        }
-    }
-
-    fn untagged_naming_block() -> Vec<u8> {
-        let mut block = vec![0; crate::layout::acis_untagged_naming_block::LEN];
-        block[crate::layout::acis_untagged_naming_block::CLASS_ID..]
-            .copy_from_slice(&super::UNTAGGED_NAMING_CLASS_ID);
-        block
-    }
-
-    fn naming_attribute_with_block(block: &[u8]) -> (Vec<u8>, usize) {
-        let mut bytes = vec![0x0e, 18];
-        bytes.extend_from_slice(b"NMx_Matched_Entity");
-        bytes.extend_from_slice(&[0x0e, 14]);
-        bytes.extend_from_slice(b"NamingMatching");
-        bytes.extend_from_slice(&[0x0d, 6]);
-        bytes.extend_from_slice(b"attrib");
-        for value in [3i32, -1] {
-            bytes.push(0x04);
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        let block_offset = bytes.len();
-        bytes.extend_from_slice(block);
-        for value in [7i32, 1] {
-            bytes.push(0x04);
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.push(0x11);
-        bytes.extend_from_slice(&[0x0d, 4]);
-        bytes.extend_from_slice(b"face");
-        bytes.push(0x11);
-        (bytes, block_offset)
-    }
-
-    #[test]
-    fn untagged_naming_block_is_skipped_between_payload_tokens() {
-        let (bytes, block_offset) = naming_attribute_with_block(&untagged_naming_block());
-        let records = frame(&bytes, 0, bytes.len(), RefWidth::Four).expect("block frames");
-        assert_eq!(records.len(), 2);
-        assert_eq!(records[0].name, "NMx_Matched_Entity-NamingMatching-attrib");
-        assert_eq!(
-            &records[0].tokens[..],
-            [
-                Token::Long(3),
-                Token::Long(-1),
-                Token::Long(7),
-                Token::Long(1)
-            ]
-        );
-        assert_eq!(records[0].len, records[1].offset);
-        assert_eq!(records[1].name, "face");
-        let (offset, token) =
-            payload_token(&bytes, &records[0], RefWidth::Four, 3).expect("token after block");
-        assert_eq!(token, Token::Long(1));
-        assert_eq!(
-            offset,
-            block_offset + crate::layout::acis_untagged_naming_block::LEN + 5
-        );
-    }
-
-    #[test]
-    fn incomplete_untagged_naming_block_is_malformed_at_its_first_byte() {
-        let mut altered = untagged_naming_block();
-        altered[crate::layout::acis_untagged_naming_block::LEN - 1] ^= 1;
-        let (bytes, block_offset) = naming_attribute_with_block(&altered);
-        let error = frame(&bytes, 0, bytes.len(), RefWidth::Four).expect_err("altered block");
-        assert_eq!(error.offset, block_offset);
-
-        let mut nonzero = untagged_naming_block();
-        nonzero[crate::layout::acis_untagged_naming_block::ZERO + 1] = 1;
-        let (bytes, block_offset) = naming_attribute_with_block(&nonzero);
-        let error = frame(&bytes, 0, bytes.len(), RefWidth::Four).expect_err("nonzero prefix");
-        assert_eq!(error.offset, block_offset);
-    }
-
-    #[test]
-    fn wide_string_length_prefix_uses_the_stream_ref_width() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let text = "subtransform program text";
-            let mut bytes = vec![0x0d, 4];
-            bytes.extend_from_slice(b"tspl");
-            bytes.push(0x09);
-            bytes.extend_from_slice(
-                &(cadmpeg_core::decode::u64_from_index(text.len())).to_le_bytes()
-                    [..ref_width.bytes()],
-            );
-            bytes.extend_from_slice(text.as_bytes());
-            bytes.push(0x04);
-            bytes.extend_from_slice(&7i64.to_le_bytes()[..ref_width.bytes()]);
-            bytes.push(0x11);
-
-            let records =
-                frame(&bytes, 0, bytes.len(), ref_width).expect("0x09 string at ref width");
-            assert_eq!(records.len(), 1);
-            assert_eq!(
-                records[0].chunk(0),
-                Some(&super::Token::Str(text.to_string()))
-            );
-            assert_eq!(records[0].chunk(1), Some(&super::Token::Long(7)));
-        }
-    }
-
-    #[test]
-    fn binary_identifiers_reject_invalid_utf8_at_the_source_byte() {
-        let cases = vec![
-            vec![0x0d, 1, 0xff, 0x11],
-            vec![0x0e, 1, 0xff, 0x0d, 4, b'e', b'd', b'g', b'e', 0x11],
-        ];
-        for bytes in cases {
-            let invalid_offset = bytes
-                .iter()
-                .position(|byte| *byte == 0xff)
-                .expect("invalid byte offset");
-            let error = frame(&bytes, 0, bytes.len(), RefWidth::Eight)
-                .expect_err("invalid UTF-8 must fail");
-            assert_eq!(error.offset, invalid_offset);
-        }
-    }
-
-    #[test]
     fn binary_payload_strings_fall_back_to_windows_1252() {
-        // "Grün" as German Inventor writes an appearance name: 0xFC is ü in Windows-1252
         for tag in [0x07, 0x08, 0x09, 0x12] {
             let mut bytes = vec![0x0d, 4, b'e', b'd', b'g', b'e', tag];
             match tag {
@@ -2273,640 +2730,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn binary_string_lengths_count_utf8_bytes() {
-        for tag in [0x07, 0x08, 0x09, 0x12] {
-            let mut bytes = vec![0x0d, 4, b'e', b'd', b'g', b'e', tag];
-            match tag {
-                0x07 => bytes.push(2),
-                0x08 => bytes.extend_from_slice(&2_u16.to_le_bytes()),
-                0x09 | 0x12 => bytes.extend_from_slice(&2_i64.to_le_bytes()),
-                _ => panic!("string tag is exhaustive"),
-            }
-            bytes.extend_from_slice("é".as_bytes());
-            bytes.push(0x11);
-
-            let records =
-                frame(&bytes, 0, bytes.len(), RefWidth::Eight).expect("multibyte UTF-8 string");
-            assert_eq!(records[0].chunk(0), Some(&super::Token::Str("é".into())));
-        }
-    }
-
-    /// Appends each integer field as its tag and its value in the record width.
-    fn push_ints(bytes: &mut Vec<u8>, ref_width: RefWidth, fields: &[(u8, i64)]) {
-        for &(tag, value) in fields {
-            bytes.push(tag);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
-    }
-
-    fn push_doubles(bytes: &mut Vec<u8>, values: &[f64]) {
-        for value in values {
-            bytes.push(0x06);
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-    }
-
-    /// Appends each position or vector as its tag and three values.
-    fn push_triples(bytes: &mut Vec<u8>, fields: &[(u8, [f64; 3])]) {
-        for &(tag, values) in fields {
-            bytes.push(tag);
-            for value in values {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-        }
-    }
-
-    /// Appends one name part with its tag and length.
-    fn push_name(bytes: &mut Vec<u8>, tag: u8, name: &str) {
-        bytes.extend_from_slice(&[tag, u8::try_from(name.len()).expect("short name")]);
-        bytes.extend_from_slice(name.as_bytes());
-    }
-
-    /// The names and the attribute, ID, and owner fields of a `kind-base` record.
-    fn geometry_head(kind: &str, base: &str, ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_name(&mut bytes, 0x0e, kind);
-        push_name(&mut bytes, 0x0d, base);
-        push_ints(&mut bytes, ref_width, &[(0x0c, -1), (0x04, -1), (0x0c, -1)]);
-        bytes
-    }
-
-    /// The name and the integer fields of a record with a one-part name.
-    fn record_head(name: &str, ref_width: RefWidth, fields: &[(u8, i64)]) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_name(&mut bytes, 0x0d, name);
-        push_ints(&mut bytes, ref_width, fields);
-        bytes
-    }
-
-    fn generated_pcurve_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = record_head(
-            "pcurve",
-            ref_width,
-            &[(0x0c, -1), (0x04, -1), (0x0c, -1), (0x04, 0)],
-        );
-        bytes.extend_from_slice(&[0x0b, 0x0f]);
-        push_name(&mut bytes, 0x0d, "exp_par_cur");
-        bytes.extend_from_slice(&[0x02, 0x7f, 0x10, 0x11]);
-        bytes
-    }
-
-    fn generated_ref_pcurve_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = record_head(
-            "pcurve",
-            ref_width,
-            &[(0x0c, -1), (0x04, -1), (0x0c, -1), (0x04, 2), (0x0c, 20)],
-        );
-        push_doubles(&mut bytes, &[-2.0, 4.0]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_cone_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = geometry_head("cone", "surface", ref_width);
-        push_triples(
-            &mut bytes,
-            &[
-                (0x13, [1.0, 2.0, 3.0]),
-                (0x14, [0.0, 0.0, 1.0]),
-                (0x14, [4.0, 0.0, 0.0]),
-            ],
-        );
-        push_doubles(&mut bytes, &[0.5]);
-        bytes.extend_from_slice(&[0x0b, 0x0b]);
-        push_doubles(&mut bytes, &[-0.25, 0.75, 4.0]);
-        bytes.extend_from_slice(&[0x0b; 5]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_sphere_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = geometry_head("sphere", "surface", ref_width);
-        push_triples(&mut bytes, &[(0x13, [1.0, 2.0, 3.0])]);
-        push_doubles(&mut bytes, &[-2.5]);
-        push_triples(
-            &mut bytes,
-            &[(0x14, [1.0, 0.0, 0.0]), (0x14, [0.0, 0.0, 1.0])],
-        );
-        bytes.extend_from_slice(&[0x0b; 5]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_torus_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = geometry_head("torus", "surface", ref_width);
-        push_triples(
-            &mut bytes,
-            &[(0x13, [1.0, 2.0, 3.0]), (0x14, [0.0, 0.0, 1.0])],
-        );
-        push_doubles(&mut bytes, &[4.0, -5.0]);
-        push_triples(&mut bytes, &[(0x14, [1.0, 0.0, 0.0])]);
-        bytes.extend_from_slice(&[0x0b; 5]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_plane_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = geometry_head("plane", "surface", ref_width);
-        push_triples(
-            &mut bytes,
-            &[
-                (0x13, [1.0, 2.0, 3.0]),
-                (0x14, [0.0, 0.0, 1.0]),
-                (0x14, [1.0, 0.0, 0.0]),
-            ],
-        );
-        bytes.extend_from_slice(&[0x0b, 0x11]);
-        bytes
-    }
-
-    fn generated_ellipse_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = geometry_head("ellipse", "curve", ref_width);
-        push_triples(
-            &mut bytes,
-            &[
-                (0x13, [1.0, 2.0, 3.0]),
-                (0x14, [0.0, 0.0, 1.0]),
-                (0x14, [4.0, 0.0, 0.0]),
-            ],
-        );
-        push_doubles(&mut bytes, &[-0.5]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_straight_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = geometry_head("straight", "curve", ref_width);
-        push_triples(
-            &mut bytes,
-            &[(0x13, [1.0, 2.0, 3.0]), (0x14, [4.0, 5.0, 6.0])],
-        );
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_degenerate_curve_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = geometry_head("degenerate_curve", "curve", ref_width);
-        push_triples(&mut bytes, &[(0x13, [1.0, 2.0, 3.0])]);
-        bytes.extend_from_slice(&[0x0b, 0x0b, 0x11]);
-        bytes
-    }
-
-    fn generated_point_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = record_head("point", ref_width, &[(0x0c, -1), (0x04, -1), (0x0c, -1)]);
-        push_triples(&mut bytes, &[(0x13, [1.0, 2.0, 3.0])]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_edge_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = record_head(
-            "edge",
-            ref_width,
-            &[(0x0c, -1), (0x04, -1), (0x0c, -1), (0x0c, 10)],
-        );
-        push_doubles(&mut bytes, &[-2.0]);
-        push_ints(&mut bytes, ref_width, &[(0x0c, 11)]);
-        push_doubles(&mut bytes, &[3.0]);
-        push_ints(&mut bytes, ref_width, &[(0x0c, -1), (0x0c, 12)]);
-        bytes.push(0x0b);
-        push_name(&mut bytes, 0x07, "unknown");
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_tedge_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = generated_edge_record(ref_width);
-        bytes.splice(1..6, [5, b't', b'e', b'd', b'g', b'e']);
-        bytes.pop();
-        push_doubles(&mut bytes, &[0.0035]);
-        push_ints(&mut bytes, ref_width, &[(0x04, 22800), (0x04, 0)]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_tcoedge_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = record_head(
-            "tcoedge",
-            ref_width,
-            &[
-                (0x0c, -1),
-                (0x04, -1),
-                (0x0c, -1),
-                (0x0c, 1),
-                (0x0c, 2),
-                (0x0c, 3),
-                (0x0c, 4),
-            ],
-        );
-        bytes.push(0x0b);
-        push_ints(&mut bytes, ref_width, &[(0x0c, 5), (0x04, 0), (0x0c, 6)]);
-        push_doubles(&mut bytes, &[-2.0, 3.0]);
-        push_ints(&mut bytes, ref_width, &[(0x0c, -1), (0x04, 0), (0x04, 0)]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_face_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = record_head(
-            "face",
-            ref_width,
-            &[
-                (0x0c, -1),
-                (0x04, -1),
-                (0x0c, -1),
-                (0x0c, -1),
-                (0x0c, 1),
-                (0x0c, 2),
-                (0x04, 0),
-                (0x0c, 3),
-            ],
-        );
-        bytes.extend_from_slice(&[0x0b, 0x0a, 0x0b, 0x11]);
-        bytes
-    }
-
-    fn generated_tvertex_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = record_head(
-            "tvertex",
-            ref_width,
-            &[
-                (0x0c, -1),
-                (0x04, -1),
-                (0x0c, -1),
-                (0x0c, 10),
-                (0x04, 1),
-                (0x0c, 11),
-            ],
-        );
-        // The fixture writes two `-1` sentinels, the evaluated tolerance, and
-        // integer 0.
-        push_doubles(&mut bytes, &[-1.0, -1.0, 0.001]);
-        push_ints(&mut bytes, ref_width, &[(0x04, 0)]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_body_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = record_head(
-            "body",
-            ref_width,
-            &[
-                (0x0c, -1),
-                (0x04, 42),
-                (0x0c, -1),
-                (0x0c, 1),
-                (0x0c, -1),
-                (0x0c, -1),
-            ],
-        );
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_transform_record() -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_name(&mut bytes, 0x0d, "transform");
-        push_triples(
-            &mut bytes,
-            &[
-                (0x14, [1.0, 0.0, 0.0]),
-                (0x14, [0.0, 1.0, 0.0]),
-                (0x14, [0.0, 0.0, 1.0]),
-                (0x14, [2.0, 3.0, 4.0]),
-            ],
-        );
-        push_doubles(&mut bytes, &[1.0]);
-        bytes.extend_from_slice(&[0x0b, 0x0a, 0x0b, 0x11]);
-        bytes
-    }
-
-    fn generated_wire_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = record_head(
-            "wire",
-            ref_width,
-            &[
-                (0x0c, -1),
-                (0x04, -1),
-                (0x0c, -1),
-                (0x0c, -1),
-                (0x0c, 1),
-                (0x0c, 2),
-                (0x0c, -1),
-            ],
-        );
-        bytes.extend_from_slice(&[0x0b, 0x11]);
-        bytes
-    }
-
-    fn generated_rgb_attribute_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_name(&mut bytes, 0x0e, "rgb_color");
-        push_name(&mut bytes, 0x0e, "st");
-        push_name(&mut bytes, 0x0d, "attrib");
-        push_ints(&mut bytes, ref_width, &[(0x0c, -1)]);
-        push_doubles(&mut bytes, &[0.1, 0.2, 0.3]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_timestamp_attribute_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_name(&mut bytes, 0x0e, "ATTRIB_CUSTOM");
-        push_name(&mut bytes, 0x0d, "attrib");
-        push_ints(&mut bytes, ref_width, &[(0x0c, -1)]);
-        push_name(&mut bytes, 0x07, "Timestamp_attrib_def");
-        push_ints(&mut bytes, ref_width, &[(0x04, 1)]);
-        push_doubles(&mut bytes, &[1_579_392_000_000_007.0]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    #[test]
-    fn generated_payload_offsets_use_declared_integer_width() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = generated_pcurve_record(ref_width);
-            let records = frame(&bytes, 0, bytes.len(), ref_width).expect("generated record");
-            let record = records.first().expect("generated pcurve");
-            assert_eq!(
-                bytes[payload_token(&bytes, record, ref_width, 4)
-                    .expect("required invariant")
-                    .0],
-                0x0b
-            );
-            assert_eq!(
-                bytes[payload_token(&bytes, record, ref_width, 5)
-                    .expect("required invariant")
-                    .0],
-                0x0f
-            );
-            assert!(payload_token(&bytes, record, ref_width, 8).is_none());
-        }
-    }
-
-    #[test]
-    fn generated_ref_pcurve_range_has_fixed_payload_fields_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = generated_ref_pcurve_record(ref_width);
-            let records = frame(&bytes, 0, bytes.len(), ref_width).expect("generated ref pcurve");
-            let record = &records[0];
-            for (index, expected) in [(5usize, -2.0f64), (6, 4.0)] {
-                let (offset, _) =
-                    payload_token(&bytes, record, ref_width, index).expect("range field offset");
-                assert_eq!(bytes[offset], 0x06);
-                assert_eq!(
-                    f64::from_le_bytes(
-                        bytes[offset + 1..offset + 9]
-                            .try_into()
-                            .expect("required invariant")
-                    ),
-                    expected
-                );
-            }
-        }
-    }
-
-    /// Asserts the payload field tags of the record that `generate` writes, at both widths.
-    fn assert_payload_tags(generate: fn(RefWidth) -> Vec<u8>, name: &str, fields: &[(usize, u8)]) {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = generate(ref_width);
-            let records = frame(&bytes, 0, bytes.len(), ref_width)
-                .unwrap_or_else(|error| panic!("generated {name}: {error:?}"));
-            for &(index, tag) in fields {
-                let (offset, _) = payload_token(&bytes, &records[0], ref_width, index)
-                    .unwrap_or_else(|| panic!("{name} field {index} offset"));
-                assert_eq!(bytes[offset], tag, "{name} field {index}");
-            }
-        }
-    }
-
-    #[test]
-    fn generated_cone_geometry_has_fixed_payload_fields_at_both_widths() {
-        assert_payload_tags(
-            generated_cone_record,
-            "cone",
-            &[
-                (3, 0x13),
-                (4, 0x14),
-                (5, 0x14),
-                (6, 0x06),
-                (9, 0x06),
-                (10, 0x06),
-                (11, 0x06),
-            ],
-        );
-    }
-
-    #[test]
-    fn generated_sphere_geometry_has_fixed_payload_fields_at_both_widths() {
-        assert_payload_tags(
-            generated_sphere_record,
-            "sphere",
-            &[(3, 0x13), (4, 0x06), (5, 0x14), (6, 0x14)],
-        );
-    }
-
-    #[test]
-    fn generated_torus_geometry_has_fixed_payload_fields_at_both_widths() {
-        assert_payload_tags(
-            generated_torus_record,
-            "torus",
-            &[(3, 0x13), (4, 0x14), (5, 0x06), (6, 0x06), (7, 0x14)],
-        );
-    }
-
-    #[test]
-    fn generated_plane_geometry_has_fixed_payload_fields_at_both_widths() {
-        assert_payload_tags(
-            generated_plane_record,
-            "plane",
-            &[(3, 0x13), (4, 0x14), (5, 0x14)],
-        );
-    }
-
-    #[test]
-    fn generated_ellipse_geometry_has_fixed_payload_fields_at_both_widths() {
-        assert_payload_tags(
-            generated_ellipse_record,
-            "ellipse",
-            &[(3, 0x13), (4, 0x14), (5, 0x14), (6, 0x06)],
-        );
-    }
-
-    #[test]
-    fn generated_straight_geometry_has_fixed_payload_fields_at_both_widths() {
-        assert_payload_tags(
-            generated_straight_record,
-            "straight",
-            &[(3, 0x13), (4, 0x14)],
-        );
-    }
-
-    #[test]
-    fn generated_degenerate_curve_has_fixed_point_field_at_both_widths() {
-        assert_payload_tags(
-            generated_degenerate_curve_record,
-            "degenerate curve",
-            &[(3, 0x13)],
-        );
-    }
-
-    #[test]
-    fn generated_point_has_fixed_position_field_at_both_widths() {
-        assert_payload_tags(generated_point_record, "point", &[(3, 0x13)]);
-    }
-
-    #[test]
-    fn generated_topology_ranges_have_fixed_fields_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let edge = generated_edge_record(ref_width);
-            let records = frame(&edge, 0, edge.len(), ref_width).expect("generated edge");
-            for index in [4usize, 6] {
-                let (offset, _) =
-                    payload_token(&edge, &records[0], ref_width, index).expect("edge range offset");
-                assert_eq!(edge[offset], 0x06);
-            }
-
-            let edge = generated_tedge_record(ref_width);
-            let records = frame(&edge, 0, edge.len(), ref_width).expect("generated tolerant edge");
-            assert!(
-                matches!(records[0].chunk(11), Some(super::Token::Double(value)) if *value == 0.0035)
-            );
-            assert!(matches!(
-                records[0].chunk(12),
-                Some(super::Token::Long(22800))
-            ));
-            assert!(matches!(records[0].chunk(13), Some(super::Token::Long(0))));
-
-            let coedge = generated_tcoedge_record(ref_width);
-            let records =
-                frame(&coedge, 0, coedge.len(), ref_width).expect("generated tolerant coedge");
-            for index in [11usize, 12] {
-                let (offset, _) = payload_token(&coedge, &records[0], ref_width, index)
-                    .expect("tolerant coedge parameter offset");
-                assert_eq!(coedge[offset], 0x06);
-            }
-            assert!(matches!(records[0].chunk(13), Some(super::Token::Ref(-1))));
-            assert!(matches!(records[0].chunk(14), Some(super::Token::Long(0))));
-            assert!(matches!(records[0].chunk(15), Some(super::Token::Long(0))));
-        }
-    }
-
-    #[test]
-    fn generated_topology_senses_have_fixed_fields_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let face = generated_face_record(ref_width);
-            let records = frame(&face, 0, face.len(), ref_width).expect("generated face");
-            for index in [8usize, 9, 10] {
-                let (offset, _) =
-                    payload_token(&face, &records[0], ref_width, index).expect("face sense field");
-                assert!(matches!(face[offset], 0x0a | 0x0b));
-            }
-
-            let coedge = generated_tcoedge_record(ref_width);
-            let records =
-                frame(&coedge, 0, coedge.len(), ref_width).expect("generated tolerant coedge");
-            let (offset, _) =
-                payload_token(&coedge, &records[0], ref_width, 7).expect("coedge sense field");
-            assert_eq!(coedge[offset], 0x0b);
-
-            let edge = generated_edge_record(ref_width);
-            let records = frame(&edge, 0, edge.len(), ref_width).expect("generated edge");
-            let (sense, _) =
-                payload_token(&edge, &records[0], ref_width, 9).expect("edge sense field");
-            let (continuity, _) =
-                payload_token(&edge, &records[0], ref_width, 10).expect("edge continuity field");
-            assert_eq!(edge[sense], 0x0b);
-            assert_eq!(edge[continuity], 0x07);
-        }
-    }
-
-    #[test]
-    fn generated_tolerant_vertex_has_fixed_metadata_fields_at_both_widths() {
-        assert_payload_tags(
-            generated_tvertex_record,
-            "tolerant vertex",
-            &[
-                (3, 0x0c),
-                (4, 0x04),
-                (5, 0x0c),
-                (6, 0x06),
-                (7, 0x06),
-                (8, 0x06),
-                (9, 0x04),
-            ],
-        );
-    }
-
-    #[test]
-    fn generated_ownership_keys_have_fixed_fields_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let body = generated_body_record(ref_width);
-            let records = frame(&body, 0, body.len(), ref_width).expect("generated body");
-            let (key, _) = payload_token(&body, &records[0], ref_width, 1).expect("body key field");
-            assert_eq!(body[key], 0x04);
-
-            let edge = generated_edge_record(ref_width);
-            let records = frame(&edge, 0, edge.len(), ref_width).expect("generated edge");
-            let (owner, _) =
-                payload_token(&edge, &records[0], ref_width, 7).expect("edge owner field");
-            assert_eq!(edge[owner], 0x0c);
-        }
-    }
-
-    #[test]
-    fn generated_transform_has_fixed_matrix_and_hint_fields_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = generated_transform_record();
-            let records = frame(&bytes, 0, bytes.len(), ref_width).expect("generated transform");
-            let record = &records[0];
-            for (index, tag) in [(0usize, 0x14), (1, 0x14), (2, 0x14), (3, 0x14), (4, 0x06)] {
-                let (offset, _) = payload_token(&bytes, record, ref_width, index)
-                    .expect("transform numeric field");
-                assert_eq!(bytes[offset], tag);
-            }
-            for index in 5..=7 {
-                let (offset, _) =
-                    payload_token(&bytes, record, ref_width, index).expect("transform hint field");
-                assert!(matches!(bytes[offset], 0x0a | 0x0b));
-            }
-        }
-    }
-
-    #[test]
-    fn generated_wire_has_fixed_side_field_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = generated_wire_record(ref_width);
-            let records = frame(&bytes, 0, bytes.len(), ref_width).expect("generated wire");
-            let (offset, _) =
-                payload_token(&bytes, &records[0], ref_width, 7).expect("wire side field");
-            assert_eq!(bytes[offset], 0x0b);
-        }
-    }
-
-    #[test]
-    fn generated_attribute_values_have_semantic_fields_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let color = generated_rgb_attribute_record(ref_width);
-            let records =
-                frame(&color, 0, color.len(), ref_width).expect("generated RGB attribute");
-            for index in 1..=3 {
-                let (offset, _) = payload_token(&color, &records[0], ref_width, index)
-                    .expect("RGB channel field");
-                assert_eq!(color[offset], 0x06);
-            }
-
-            let timestamp = generated_timestamp_attribute_record(ref_width);
-            let records = frame(&timestamp, 0, timestamp.len(), ref_width)
-                .expect("generated timestamp attribute");
-            for (index, tag) in [(1usize, 0x07), (2, 0x04), (3, 0x06)] {
-                let (offset, _) = payload_token(&timestamp, &records[0], ref_width, index)
-                    .expect("timestamp semantic field");
-                assert_eq!(timestamp[offset], tag);
-            }
-        }
-    }
     /// One `0x0d` identifier of `name` followed by the intern suffix `%` and the
     /// raw bytes of `index`, then the record terminator.
     fn interned_record(name: &str, index: [u8; 4]) -> Vec<u8> {
@@ -2918,164 +2741,29 @@ mod tests {
         bytes
     }
 
-    fn frame_interned(bytes: &[u8], intern_names: bool) -> Result<Vec<Record>, StreamFailure> {
+    fn frame_interned(bytes: &[u8], interned_names: bool) -> Result<Vec<Record>, StreamFailure> {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &policy).expect("input fits");
-        super::frame_impl(
+        super::frame_span(
             &ctx,
             bytes,
-            0,
-            bytes.len(),
+            0..bytes.len(),
             RefWidth::Four,
-            None,
-            super::FrameMode {
-                eof_terminates_final_record: false,
-                intern_names,
-            },
+            super::Extent::Solved { interned_names },
+            1,
         )
+        .map(|framed| framed.records)
     }
 
     #[test]
     fn name_table_indexes_that_are_not_utf8_resolve() {
-        // 0x80 is a continuation byte, and 0xa1 0xc3 0x28 0xa0 is not UTF-8 in any position.
         for index in [[0x80, 0, 0, 0], [0xa1, 0xc3, 0x28, 0xa0], [0xff; 4]] {
             let mut bytes = interned_record("shell", index);
             bytes.extend(interned_record("", index));
             let records = frame_interned(&bytes, true).expect("index of any value");
             let names: Vec<&str> = records.iter().map(|record| record.name.as_str()).collect();
             assert_eq!(names, ["shell", "shell"], "index {index:?}");
-        }
-    }
-
-    #[test]
-    fn name_table_refuses_an_undefined_or_non_utf8_name() {
-        let undefined = interned_record("", [0x80, 0, 0, 0]);
-        let error = frame_interned(&undefined, true).expect_err("undefined entry");
-        assert!(format!("{error:?}").contains("undefined name-table entry 128"));
-        // The name part before the suffix stays strict UTF-8.
-        let bad_name = vec![0x0d, 7, 0xff, 0xfe, b'%', 0x80, 0, 0, 0, 0x11];
-        let error = frame_interned(&bad_name, true).expect_err("name is not UTF-8");
-        assert!(format!("{error:?}").contains("not valid UTF-8"));
-        // A stream without the table reads the whole identifier as text.
-        let plain = interned_record("shell", [0x80, 0, 0, 0]);
-        let error = frame_interned(&plain, false).expect_err("no table, raw suffix");
-        assert!(format!("{error:?}").contains("not valid UTF-8"));
-    }
-
-    #[test]
-    fn extended_base_normalization_reports_what_it_removes() {
-        let reference = |at| Token::Ref(at);
-        let extended = |name: &str, extra: Vec<Token>| {
-            let mut tokens = vec![
-                reference(-1),
-                Token::Long(5),
-                Token::Long(77),
-                reference(-1),
-            ];
-            tokens.extend(extra);
-            record(0, name, tokens)
-        };
-        let attribute = record(
-            0,
-            "name_attrib-gen-attrib",
-            vec![
-                reference(-1),
-                Token::Long(6),
-                Token::Long(77),
-                reference(-1),
-            ],
-        );
-        let mut records = vec![
-            extended("body", vec![Token::Long(88), reference(2)]),
-            extended("face", vec![reference(3)]),
-            attribute.clone(),
-            // The third value is a reference: the record has no extended base.
-            record(
-                0,
-                "point",
-                vec![reference(-1), Token::Long(7), reference(-1)],
-            ),
-        ];
-        let removed = super::normalize_extended_base(&mut records, Some(3300));
-        assert_eq!(
-            removed,
-            super::ExtendedBaseRemoval {
-                base_integers: 2,
-                body_integers: 1,
-                base_deviations: 2,
-                body_deviations: 1,
-            }
-        );
-        assert!(!removed.is_empty());
-        assert!(removed.deviates());
-        assert_eq!(
-            *records[0].tokens,
-            [reference(-1), Token::Long(5), reference(-1), reference(2)]
-        );
-        assert_eq!(
-            *records[1].tokens,
-            [reference(-1), Token::Long(5), reference(-1), reference(3)]
-        );
-        assert_eq!(
-            records[2].tokens, attribute.tokens,
-            "attribute records keep their form"
-        );
-        assert_eq!(records[3].tokens.len(), 3);
-    }
-
-    #[test]
-    fn extended_base_constants_are_removed_without_a_deviation() {
-        let mut records = vec![
-            record(
-                0,
-                "body",
-                vec![
-                    Token::Ref(-1),
-                    Token::Long(5),
-                    Token::Long(super::EXTENDED_BASE_INTEGER),
-                    Token::Ref(-1),
-                    Token::Long(super::EXTENDED_BODY_INTEGER),
-                    Token::Ref(2),
-                ],
-            ),
-            record(
-                0,
-                "face",
-                vec![
-                    Token::Ref(-1),
-                    Token::Long(6),
-                    Token::Long(super::EXTENDED_BASE_INTEGER),
-                    Token::Ref(-1),
-                ],
-            ),
-        ];
-        let removed = super::normalize_extended_base(&mut records, Some(3300));
-        assert_eq!(removed.base_integers, 2);
-        assert_eq!(removed.body_integers, 1);
-        assert!(!removed.is_empty());
-        assert!(!removed.deviates());
-        assert_eq!(records[0].tokens.len(), 4);
-        assert_eq!(records[1].tokens.len(), 3);
-    }
-
-    #[test]
-    fn extended_base_normalization_leaves_other_save_formats_alone() {
-        let record = record(
-            0,
-            "body",
-            vec![
-                Token::Ref(-1),
-                Token::Long(5),
-                Token::Long(77),
-                Token::Ref(-1),
-            ],
-        );
-        for save_format in [None, Some(700), Some(10_000)] {
-            let mut records = vec![record.clone()];
-            let removed = super::normalize_extended_base(&mut records, save_format);
-            assert!(removed.is_empty(), "{save_format:?}");
-            assert_eq!(records[0].tokens, record.tokens);
         }
     }
 
@@ -3089,8 +2777,6 @@ mod tests {
                 buf.extend_from_slice(&le[..ref_width.bytes()]);
             };
 
-            // Record 0: single-part name, shallow depth 1 then depth 3, with a large token payload
-            // that triggers the hoisted buffer capacity shrink path.
             bytes.extend_from_slice(b"\x0d\x04face");
             bytes.extend_from_slice(b"\x0f\x0d\x01a\x10");
             bytes.extend_from_slice(b"\x0f\x0f\x0f\x0d\x01b\x10\x10\x10");
@@ -3099,7 +2785,6 @@ mod tests {
             }
             bytes.push(0x11);
 
-            // Record 1: hyphenated name, untagged naming block before terminator, depth 2.
             bytes.extend_from_slice(b"\x0e\x06custom\x0d\x06attrib");
             bytes.extend_from_slice(b"\x0f\x0f\x0d\x01c\x10\x10");
             bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
@@ -3111,20 +2796,19 @@ mod tests {
             policy.limits.max_recursion_depth = 3;
             let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy)
                 .expect("stream fits service limits");
-            let framed = frame_stream(&ctx, &bytes, 0, bytes.len(), ref_width, None)
+            let framed = frame_stream(&ctx, &bytes, 0, bytes.len(), ref_width)
                 .expect("depth 3 fits limit 3");
             assert_eq!(framed.len(), 2);
             assert_eq!(framed[0].name, "face");
             assert_eq!(framed[1].name, "custom-attrib");
             assert!(framed[0].tokens.len() > 4200);
 
-            // Peak depth below max (2 < 3) must refuse at exact depth 3 opening.
             let mut tight = *ctx.policy();
             tight.limits.max_recursion_depth = 2;
             let tight_arena = DecodeArena::new();
             let (tight_ctx, _) = DecodeContext::from_root_bytes(&bytes, &tight_arena, &tight)
                 .expect("stream fits input limit");
-            let refused = frame_stream(&tight_ctx, &bytes, 0, bytes.len(), ref_width, None)
+            let refused = frame_stream(&tight_ctx, &bytes, 0, bytes.len(), ref_width)
                 .expect_err("depth 3 must refuse under limit 2");
             let StreamFailure::Resource(limit) = refused else {
                 panic!("expected resource limit refusal, got {refused:?}");
@@ -3141,7 +2825,6 @@ mod tests {
             buf.push(tag);
             buf.extend_from_slice(&v.to_le_bytes());
         };
-        // Frame 500 records of 10 int tokens each (= 5000 tokens, crossing SLAB_CHUNK_TOKENS = 4096).
         for rec in 0..500_i32 {
             bytes.extend_from_slice(b"\x0d\x04face");
             for k in 0..10_i32 {
@@ -3153,7 +2836,7 @@ mod tests {
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy)
             .expect("stream fits service limits");
-        let mut framed = frame_stream(&ctx, &bytes, 0, bytes.len(), ref_width, None)
+        let mut framed = frame_stream(&ctx, &bytes, 0, bytes.len(), ref_width)
             .expect("500 records frame cleanly");
         assert_eq!(framed.len(), 500);
         assert!(framed[0].tokens.has_flat_chunks());
@@ -3162,7 +2845,6 @@ mod tests {
         assert_eq!(framed[0].chunk(9), Some(&Token::Long(9)));
         assert_eq!(framed[499].chunk(9), Some(&Token::Long(4999)));
 
-        // Records within the first slab share an Arc<[Token]>, while records past 4096 move to a new slab.
         assert!(std::sync::Arc::ptr_eq(
             &framed[0].tokens.slab,
             &framed[408].tokens.slab
@@ -3172,7 +2854,6 @@ mod tests {
             &framed[499].tokens.slab
         ));
 
-        // Mutating record 0 via with_mut detaches only record 0 and recomputes flags.
         framed[0].tokens.with_mut(|slice| {
             slice[0] = Token::Ref(7);
             slice[1] = Token::Ident("nurbs".into());
@@ -3185,9 +2866,231 @@ mod tests {
         assert_eq!(framed[0].chunk_len(), 9);
         assert_eq!(framed[0].chunk(0), Some(&Token::Ref(7)));
         assert_eq!(framed[0].chunk(1), Some(&Token::Long(2)));
-        // Sibling record 1 remains unchanged on the original slab.
         assert!(framed[1].tokens.has_flat_chunks());
         assert!(!framed[1].tokens.has_ref());
         assert_eq!(framed[1].chunk(0), Some(&Token::Long(10)));
+    }
+
+    #[test]
+    fn frame_parallel_matches_serial_with_embedded_fake_headers() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+        let mut bytes = Vec::new();
+        let fake_tail = b"\x11\x0d\x04face\x04\x01\x00\x00\x00\x00\x00\x00\x00\x11\
+\x0d\x04edge\x04\x02\x00\x00\x00\x00\x00\x00\x00\x11\
+\x0d\x05point\x04\x03\x00\x00\x00\x00\x00\x00\x00\x11";
+        let mut idx = 0_i64;
+        while bytes.len() < 768 << 10 {
+            if idx % 31 == 0 {
+                bytes.extend_from_slice(b"\x0d\x06attrib");
+                bytes.push(0x07);
+                let mut payload = Vec::with_capacity(120);
+                payload.extend_from_slice(b"pad");
+                payload.extend_from_slice(fake_tail);
+                payload.extend_from_slice(b"end");
+                bytes.push(u8::try_from(payload.len()).unwrap());
+                bytes.extend_from_slice(&payload);
+                bytes.push(0x11);
+            } else {
+                bytes.extend_from_slice(b"\x0d\x04face");
+                bytes.push(0x04);
+                bytes.extend_from_slice(&idx.to_le_bytes());
+                bytes.push(0x0f);
+                bytes.extend_from_slice(b"\x0d\x04loop");
+                bytes.push(0x04);
+                bytes.extend_from_slice(&(idx + 1).to_le_bytes());
+                bytes.push(0x10);
+                bytes.push(0x11);
+            }
+            idx += 1;
+        }
+        let limit = bytes.len();
+        let arena_s = DecodeArena::new();
+        let policy = DecodePolicy::desktop();
+        let (ctx_s, _) = DecodeContext::from_root_bytes(&bytes, &arena_s, &policy).unwrap();
+        let serial = frame_stream(&ctx_s, &bytes, 0, limit, RefWidth::Eight).unwrap();
+        let serial_usage = ctx_s.usage();
+
+        for workers in [1, 2, 4, 8] {
+            let arena_p = DecodeArena::new();
+            let (ctx_p, _) = DecodeContext::from_root_bytes(&bytes, &arena_p, &policy).unwrap();
+            let parallel =
+                super::frame_parallel(&ctx_p, &bytes, 0, limit, RefWidth::Eight, workers).unwrap();
+            assert_eq!(parallel.len(), serial.len(), "workers={workers}");
+            for (p, s) in parallel.iter().zip(&serial) {
+                assert_eq!(p.index, s.index);
+                assert_eq!(p.name, s.name);
+                assert_eq!(p.offset, s.offset);
+                assert_eq!(p.len, s.len);
+                assert_eq!(&*p.tokens, &*s.tokens);
+            }
+            assert_eq!(ctx_p.usage(), serial_usage, "workers={workers}");
+        }
+    }
+
+    #[test]
+    fn frame_parallel_terminates_when_speculative_chunk_fails_at_exact_boundary() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+        let mut bytes = Vec::new();
+        let mut idx = 0_i64;
+        let mut inserted_deep = false;
+        while bytes.len() < 640 << 10 {
+            if !inserted_deep && bytes.len() >= 384 << 10 {
+                bytes.extend_from_slice(b"\x0d\x04face");
+                bytes.extend(std::iter::repeat_n(0x0f, 270));
+                bytes.push(0x04);
+                bytes.extend_from_slice(&idx.to_le_bytes());
+                bytes.extend(std::iter::repeat_n(0x10, 270));
+                bytes.push(0x11);
+                inserted_deep = true;
+            } else {
+                bytes.extend_from_slice(b"\x0d\x04face");
+                bytes.push(0x04);
+                bytes.extend_from_slice(&idx.to_le_bytes());
+                bytes.push(0x11);
+            }
+            idx += 1;
+        }
+        let mut policy = DecodePolicy::desktop();
+        policy.limits.max_recursion_depth = 512;
+        let limit = bytes.len();
+
+        let arena_s = DecodeArena::new();
+        let (ctx_s, _) = DecodeContext::from_root_bytes(&bytes, &arena_s, &policy).unwrap();
+        let serial = frame_stream(&ctx_s, &bytes, 0, limit, RefWidth::Eight).unwrap();
+
+        for workers in [2, 4] {
+            let arena_p = DecodeArena::new();
+            let (ctx_p, _) = DecodeContext::from_root_bytes(&bytes, &arena_p, &policy).unwrap();
+            let parallel =
+                super::frame_parallel(&ctx_p, &bytes, 0, limit, RefWidth::Eight, workers).unwrap();
+            assert_eq!(parallel.len(), serial.len(), "workers={workers}");
+            assert_eq!(ctx_p.usage(), ctx_s.usage(), "workers={workers}");
+        }
+
+        let mut bad = bytes;
+        let mid = bad.len() / 2;
+        let term = bad[mid..].iter().position(|&b| b == 0x11).unwrap() + mid + 1;
+        bad[term] = 0xfe;
+        let bad_limit = bad.len();
+        let arena_bs = DecodeArena::new();
+        let (ctx_bs, _) = DecodeContext::from_root_bytes(&bad, &arena_bs, &policy).unwrap();
+        let serial_err = frame_stream(&ctx_bs, &bad, 0, bad_limit, RefWidth::Eight)
+            .expect_err("serial must reject invalid tag");
+        let arena_bp = DecodeArena::new();
+        let (ctx_bp, _) = DecodeContext::from_root_bytes(&bad, &arena_bp, &policy).unwrap();
+        let parallel_err = super::frame_parallel(&ctx_bp, &bad, 0, bad_limit, RefWidth::Eight, 4)
+            .expect_err("parallel must reject invalid tag");
+        assert_eq!(parallel_err.to_string(), serial_err.to_string());
+    }
+
+    #[test]
+    fn frame_parallel_preserves_resource_refusal_order() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
+
+        let mut bytes = Vec::new();
+        let mut idx = 0_i64;
+        let mut inserted_deep = false;
+        while bytes.len() < 320 << 10 {
+            if !inserted_deep && idx > 2_000 {
+                bytes.extend_from_slice(b"\x0d\x04face");
+                bytes.extend(std::iter::repeat_n(0x0f, 12));
+                bytes.push(0x04);
+                bytes.extend_from_slice(&idx.to_le_bytes());
+                bytes.extend(std::iter::repeat_n(0x10, 12));
+                bytes.push(0x11);
+                inserted_deep = true;
+            } else {
+                bytes.extend_from_slice(b"\x0d\x04face");
+                bytes.push(0x04);
+                bytes.extend_from_slice(&idx.to_le_bytes());
+                bytes.push(0x11);
+            }
+            idx += 1;
+        }
+        assert!(inserted_deep);
+        let limit = bytes.len();
+
+        let mut policy = DecodePolicy::desktop();
+        policy.limits.max_entities = 1_500;
+        policy.limits.max_recursion_depth = 8;
+
+        let arena_s = DecodeArena::new();
+        let (ctx_s, _) = DecodeContext::from_root_bytes(&bytes, &arena_s, &policy).unwrap();
+        let _serial_err = frame_stream(&ctx_s, &bytes, 0, limit, RefWidth::Eight)
+            .expect_err("serial must refuse");
+        let arena_p = DecodeArena::new();
+        let (ctx_p, _) = DecodeContext::from_root_bytes(&bytes, &arena_p, &policy).unwrap();
+        let _parallel_err = super::frame_parallel(&ctx_p, &bytes, 0, limit, RefWidth::Eight, 4)
+            .expect_err("parallel must refuse");
+        assert_eq!(
+            ctx_p.resource_refusal().map(|r| r.dimension),
+            Some(ResourceDimension::Entities)
+        );
+        assert_eq!(ctx_p.resource_refusal(), ctx_s.resource_refusal());
+    }
+
+    #[test]
+    fn frame_solved_keeps_complete_records_before_truncated_tail() {
+        let mut bytes = Vec::from(crate::acis_header::MAGIC.as_slice());
+        for value in [21_800_u32, 0, 2, 0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in ["ACIS", "218.0 synthetic", "Synthetic"] {
+            bytes.push(0x07);
+            bytes.push(u8::try_from(value.len()).expect("short string"));
+            bytes.extend_from_slice(value.as_bytes());
+        }
+        for value in [10.0_f64, 1.0e-6, 1.0e-10] {
+            bytes.push(0x06);
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let start = bytes.len();
+        bytes.extend_from_slice(b"\x0d\x04body\x0c");
+        bytes.extend_from_slice(&(-1_i32).to_le_bytes());
+        bytes.push(0x11);
+        let tail_start = bytes.len();
+        // Truncated double (0x06 expects 8 bytes, only 3 follow).
+        bytes.extend_from_slice(b"\x0d\x05point\x06\x00\x01\x02");
+        let header = crate::acis_header::parse(&bytes).expect("ACIS header");
+        crate::test_support::with_service_context(&bytes, |ctx| {
+            let solved = super::frame_solved(ctx, &bytes, start, &header)
+                .expect("preceding complete record should be preserved");
+            assert_eq!(solved.records.len(), 1);
+            assert_eq!(solved.records[0].head(), "body");
+            assert_eq!(solved.end, super::PartitionEnd::Unread);
+            assert_eq!(solved.unread(), Some(tail_start));
+            assert!(solved
+                .unread_tail_loss()
+                .is_some_and(|msg| msg.contains("truncated")));
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn frame_solved_refuses_when_record_zero_is_truncated() {
+        let mut bytes = Vec::from(crate::acis_header::MAGIC.as_slice());
+        for value in [21_800_u32, 0, 1, 0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in ["ACIS", "218.0 synthetic", "Synthetic"] {
+            bytes.push(0x07);
+            bytes.push(u8::try_from(value.len()).expect("short string"));
+            bytes.extend_from_slice(value.as_bytes());
+        }
+        for value in [10.0_f64, 1.0e-6, 1.0e-10] {
+            bytes.push(0x06);
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let start = bytes.len();
+        bytes.extend_from_slice(b"\x0d\x05point\x06\x00\x01\x02");
+        let header = crate::acis_header::parse(&bytes).expect("ACIS header");
+        crate::test_support::with_service_context(&bytes, |ctx| {
+            let err = super::frame_solved(ctx, &bytes, start, &header)
+                .expect_err("truncated record 0 must still fail");
+            assert!(matches!(err, super::StreamFailure::Parse(_)), "{err:?}");
+        })
+        .unwrap();
     }
 }

@@ -219,9 +219,6 @@ fn weight_rules_admit_a_signed_nonzero_weight_in_every_nurbs_carrier() {
         polar
     );
 
-    // A weight travels in its pole row, so a weight list beside the poles is
-    // an unknown key and a zero weight is refused at the pole's own scalar
-    // mint.
     let mut wire = json::to_value(&curve).unwrap();
     wire["weights"] = cadmpeg_core::json!([0.0, 1.0]);
     assert!(json::from_value::<NurbsCurve>(wire).is_err());
@@ -248,7 +245,7 @@ fn failed_numeric_edits_preserve_the_whole_carrier() {
         .try_map_control_points(|_, point| {
             let mut mapped = point.get();
             mapped.x = f64::INFINITY;
-            crate::units::FinitePoint3::new(mapped).ok_or(())
+            crate::scalar::FinitePoint3::new(mapped).ok_or(())
         })
         .is_err());
     assert!(curve_weights(&curve, vec![0.0, 1.0]).is_err());
@@ -302,7 +299,7 @@ fn failed_numeric_edits_preserve_the_whole_carrier() {
         .try_map_control_points(|_, point| {
             let mut mapped = point.get();
             mapped.y = f64::NEG_INFINITY;
-            crate::units::FinitePoint3::new(mapped).ok_or(())
+            crate::scalar::FinitePoint3::new(mapped).ok_or(())
         })
         .is_err());
     assert!(surface_weights(&surface, vec![vec![0.0, 1.0], vec![1.0, 1.0]]).is_err());
@@ -324,7 +321,7 @@ fn failed_numeric_edits_preserve_the_whole_carrier() {
     .is_err());
     assert!(pcurve
         .try_map_control_points(|_, point| {
-            crate::units::FinitePoint2::new(crate::math::Point2::new(f64::NAN, point.get().v))
+            crate::scalar::FinitePoint2::new(crate::math::Point2::new(f64::NAN, point.get().v))
                 .ok_or(())
         })
         .is_err());
@@ -543,7 +540,7 @@ fn in_place_pcurve_mapping_keeps_edits_before_a_refused_pole() {
         original
             .pole_rows()
             .point_at(0)
-            .map(crate::units::FinitePoint2::negated)
+            .map(crate::scalar::FinitePoint2::negated)
     );
     assert_eq!(
         edited.pole_rows().point_at(1),

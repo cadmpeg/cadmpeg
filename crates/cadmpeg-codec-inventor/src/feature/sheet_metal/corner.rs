@@ -9,7 +9,9 @@ use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, CornerSeamForm};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
 
-use super::{operands, projection, SheetMetalProperty};
+use super::operands::{self, boolean, enumeration};
+use super::{projection, SheetMetalProperty};
+use crate::feature::edge_selection::historical::EdgeKey;
 use crate::{
     feature::{
         length_reference,
@@ -36,21 +38,7 @@ pub(crate) struct Operands {
     pub(crate) secondary_form: (i16, u16),
     pub(crate) corner_form: (i16, u16),
     pub(crate) raw_value: u32,
-    pub(crate) selection_sources: Vec<u32>,
-}
-
-fn boolean(property: &PmDcFeatureProperty) -> Option<bool> {
-    match property.kind {
-        PmDcFeaturePropertyKind::Boolean { value, .. } => Some(value),
-        _ => None,
-    }
-}
-
-fn enumeration(property: &PmDcFeatureProperty) -> Option<(i16, u16)> {
-    match operands::sheet(property)? {
-        SheetMetalProperty::Enumeration { type_value, value } => Some((*type_value, *value)),
-        _ => None,
-    }
+    pub(crate) selection_sources: Vec<EdgeKey>,
 }
 
 pub(crate) fn read<'a>(
@@ -134,8 +122,6 @@ pub(crate) fn read<'a>(
     })
 }
 
-/// Whether the unchanged reading of the corner, control, relief, and secondary
-/// forms is the most likely one, not a proven one.
 fn assumed_treatment(values: &Operands) -> bool {
     !(values.corner_form == (8, 3)
         && matches!(
@@ -155,14 +141,9 @@ fn unchanged(
         && values.option
         && values.raw_value == 0
         && matches!(values.corner_form, (8, 3 | 5))
-        && inventory.generated_sources_complete
-        && inventory
-            .generated_sources
-            .as_ref()
-            .is_some_and(|names| !names.contains_key(&source))
+        && super::joint::generated_nothing(source, inventory)
 }
 
-/// The loss of an unchanged corner that has an assumed treatment form.
 fn assumed_treatment_loss(values: &Operands, node: &Node) -> Option<LossNote> {
     assumed_treatment(values).then(|| {
         InventorLossCode::FeatureCornerTreatmentAssumed.note(format!(
@@ -179,7 +160,6 @@ fn assumed_treatment_loss(values: &Operands, node: &Node) -> Option<LossNote> {
     })
 }
 
-/// The loss of an unchanged corner that selects more than one attachment edge.
 fn unchanged_edges_loss(values: &Operands, node: &Node) -> Option<LossNote> {
     let count = values.selection_sources.len();
     (count > 1).then(|| {
@@ -208,11 +188,8 @@ fn result_shared(source: &PmDcFeature, plate: &PmDcFeature) -> bool {
         .is_some_and(|plate_result| operands::same(pair.0, *plate_result))
 }
 
-/// The property count of a separate Corner Seam.
 const SEAM_SLOTS: usize = 20;
 
-/// The seam form and relief of a separate Corner Seam, or why the record has
-/// no seam reading.
 fn seam_read(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Result<SeamRead, &'static str> {
     let token = source.identity.segment_token.as_str();
     let slots = source.properties.references();
@@ -261,8 +238,6 @@ fn seam_read(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Result<SeamRe
     })
 }
 
-/// Whether `edges` names two edges of features that precede the seam in the
-/// history.
 fn seam_edges(
     edges: &EdgeRead,
     seam: u64,
@@ -284,7 +259,6 @@ fn seam_edges(
     Ok(())
 }
 
-/// Project unchanged corners and retain effectful corner controls.
 pub(in crate::feature) fn project(
     projected: &mut [HistoryItem<'_>],
     operations: &mut Operations,
@@ -333,7 +307,7 @@ pub(in crate::feature) fn project(
         ) else {
             continue;
         };
-        let plate_id = crate::feature::history_feature_id(&plate.identity)?;
+        let plate_id = crate::record_identity::history_feature_id(&plate.identity)?;
         let result_shared = result_shared(source, plate);
         let plate_active = projected
             .iter()
@@ -377,7 +351,7 @@ pub(in crate::feature) fn project(
                 values
                     .selection_sources
                     .iter()
-                    .map(u32::to_string)
+                    .map(|key| key.source.to_string())
                     .collect::<Vec<_>>()
                     .join(","),
             ),
@@ -566,28 +540,20 @@ pub(in crate::feature) fn project(
     Ok(added)
 }
 
-/// Preserve a source spelling, including an empty value, on the design feature.
 fn option(
     options: &mut cadmpeg_ir::design::options::NativeOptions,
     name: &str,
     value: String,
 ) -> Result<(), CodecError> {
     use cadmpeg_ir::design::names::CodecName;
-    use cadmpeg_ir::design::options::{BlankText, NativeOption};
+    use cadmpeg_ir::design::options::NativeOption;
     let key = CodecName::new(&cadmpeg_core::codec_id!("inventor"), name)
         .ok_or_else(|| CodecError::malformed("Inventor corner option name is invalid"))?;
-    let option = match cadmpeg_core::text::NonBlankString::new(value.clone()) {
-        Some(value) => NativeOption::Text(Dimension::Literal(value)),
-        None => NativeOption::Blank(
-            BlankText::new(value)
-                .ok_or_else(|| CodecError::malformed("Inventor corner option text is invalid"))?,
-        ),
-    };
-    options.insert(key, option);
+    options.insert(key, NativeOption::text(value));
     Ok(())
 }
 
-fn attachment_count(attachment: &EdgeRead) -> Option<usize> {
+pub(super) fn attachment_count(attachment: &EdgeRead) -> Option<usize> {
     match attachment {
         EdgeRead::Generated { edges, .. } => Some(edges.len()),
         EdgeRead::Historical { edges, .. } => Some(edges.len()),

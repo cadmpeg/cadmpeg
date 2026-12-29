@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::design::dimensions::{counted_role_relation, counted_role_relation_at_tolerance};
 use crate::design::sketches::{
-    SketchAxis, SketchConstraintDefinition, SketchEntity, SketchGeometry, SketchLocus,
+    SketchAxis, SketchConstraintDefinition, SketchEntity, SketchGeometry,
 };
-use crate::records::sketch_relations::SketchConstraintKind;
+use cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 
@@ -56,7 +57,6 @@ fn horizontal_and_vertical_owner_roles_match_two_aligned_points() {
         })
     );
 
-    // Reject mismatched axis, diagonal pairs, duplicate entity, and mixed types.
     assert!(counted_role_relation(&[&a, &b], 0x80).is_none());
     assert!(counted_role_relation(&[&a, &c], 0x40).is_none());
     assert!(counted_role_relation(&[&a, &d], 0x40).is_none());
@@ -251,7 +251,6 @@ fn tangent_owner_role_matches_line_circle_and_interior_line_arc() {
         })
     );
 
-    // Reject secant line and arc whose sweep excludes the tangency foot.
     assert!(counted_role_relation_at_tolerance(
         &[&circle, &secant_line],
         &[SketchConstraintKind::Tangent],

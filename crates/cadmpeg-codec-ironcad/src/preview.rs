@@ -5,19 +5,15 @@ use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ParseError, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
+use crate::container::{self, Spare};
 use crate::layout::preview_bitmap_header as header;
-use crate::loss::IronCadLossCode;
 
-/// The stream that holds the scene preview.
 pub(crate) const PREVIEW: &str = "Preview";
 
-/// Colour-table entries of an 8-bit preview.
 const PALETTE_ENTRIES: u64 = 256;
 
-/// Bytes of one colour-table entry.
 const PALETTE_ENTRY_LEN: u64 = 4;
 
 /// The first check of §1.3 that a `Preview` stream fails.
@@ -41,7 +37,6 @@ pub(crate) enum Refusal {
 }
 
 impl Refusal {
-    /// The check, as the pending note names it.
     pub(crate) fn check(self) -> &'static str {
         match self {
             Self::Truncated => "the stream is shorter than the 54-byte bitmap header",
@@ -63,7 +58,6 @@ impl Refusal {
     }
 }
 
-/// The fields of the 54-byte bitmap header that the checks read.
 struct Fields {
     signature: [u8; 2],
     file_size: u32,
@@ -186,44 +180,32 @@ pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
     ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
+    spare: &mut Spare,
 ) -> Result<(), CodecError> {
-    let Some(entry) = snapshot.stream(PREVIEW) else {
-        return Ok(());
-    };
-    let length = entry.logical_size();
-    if length == 0 || entry.chain_error().is_some() {
-        return Ok(());
-    }
-    let pending = |reason: &str| {
-        IronCadLossCode::SceneStreamsPending.note(format!(
-            "stream `{PREVIEW}` of {length} bytes is not decoded: {reason}"
-        ))
-    };
-    let stream = match ctx.run_part(|| snapshot.open_part(ctx, entry))? {
-        Ok(stream) => stream,
-        Err(error) => {
-            losses.push(pending(&format!("the stream does not open ({error})")));
-            return Ok(());
+    project_for(ctx, snapshot, container::DocumentKind::Scene, ir, spare)
+}
+
+pub(crate) fn project_for(
+    ctx: &DecodeContext<'_>,
+    snapshot: &CompoundSnapshot<'_>,
+    kind: container::DocumentKind,
+    ir: &mut CadIr,
+    spare: &mut Spare,
+) -> Result<(), CodecError> {
+    container::spare_stream_for(ctx, snapshot, PREVIEW, kind, spare, |stream| {
+        if let Err(refusal) = check(stream) {
+            return Ok(Err(refusal.check().to_owned()));
         }
-    };
-    if let Err(refusal) = check(stream) {
-        losses.push(pending(refusal.check()));
-        return Ok(());
-    }
-    if let Err(limit) = ctx.admit_optional(length, 1, "admit IronCAD preview asset") {
-        losses.push(pending(&format!(
-            "the {} budget left by the scene cannot hold the preview asset",
-            limit.dimension.as_str()
-        )));
-        return Ok(());
-    }
-    ir.model.assets.push(asset(stream.window())?);
+        let length = u64_from_index(stream.window().len());
+        if let Err(limit) = ctx.admit_optional(length, 1, "admit IronCAD preview asset") {
+            return Ok(Err(container::unheld(&limit, "the preview asset")));
+        }
+        ir.model.assets.push(asset(stream.window())?);
+        Ok(Ok(()))
+    })?;
     Ok(())
 }
 
-/// The document preview asset that holds `bytes`, whose bytes and entity the
-/// caller has admitted.
 pub(crate) fn asset(bytes: &[u8]) -> Result<Asset, CodecError> {
     Asset::try_new(
         AssetId::compose(

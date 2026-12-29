@@ -543,7 +543,7 @@
             "namespace": "usd"
           }
         },
-        "message": "1 texture paths name no package member or file and were kept as written: ./wood.png",
+        "message": "1 texture paths name no package member, and from the folder of the input no file: ./wood.png",
         "severity": "info"
       }
     ],

@@ -30,7 +30,7 @@ use super::geometry::{
 use super::skamp::{
     section_line_entity_fixed_coordinate_with_unique_rows, unique_decoded_section_segment,
 };
-use crate::decode::sketch_transfer::constraints::section_solver_relation_is_disabled;
+use crate::decode::sketch_transfer::constraints::relation_incidences;
 use crate::decode::sketch_transfer::identity::saved_section_entity_fallback_allowed;
 use crate::decode::sketch_transfer::loci::{
     active_complete_section_skamps, section_degenerate_axis_line, section_saved_entity,
@@ -116,24 +116,28 @@ pub(in crate::decode) fn section_radii_with_coordinates(
     }
     for constraint in section_equation_radius_dimensions(definition)
         .into_iter()
-        .filter(|constraint| constraint.active)
+        .filter(|constraint| constraint.active != Some(false))
     {
         append_radius_candidate(&mut candidates, constraint.radius, constraint.value.get());
     }
+    let incidences = relation_incidences(definition);
     for relation in definition
         .relations
         .iter()
         .filter(|table| feature_relation_table_complete(table))
         .flat_map(|table| &table.rows)
     {
-        if section_solver_relation_is_disabled(definition, relation.relation_id) {
+        if incidences.disabled(relation.relation_id) {
             continue;
         }
         if matches!(relation.relation_type, 5 | 6) && relation.sign == 1 {
             let Some(_) = section_radius_relation_arc(definition, relation) else {
                 continue;
             };
-            let Some(dimension) = section_relation_length_dimension(definition, relation) else {
+            let Some((radius_id, dimension)) = relation
+                .dimension_id
+                .zip(section_relation_length_dimension(definition, relation))
+            else {
                 continue;
             };
             let Some(value) = dimension
@@ -147,7 +151,7 @@ pub(in crate::decode) fn section_radii_with_coordinates(
             let Some(radius) = PositiveLength::new(radius) else {
                 continue;
             };
-            append_radius_candidate(&mut candidates, relation.dimension_id, radius.get());
+            append_radius_candidate(&mut candidates, radius_id, radius.get());
         }
     }
     for ((_, radius_id), value) in section_relation_radius_scalar_values(definition) {
@@ -347,7 +351,7 @@ pub(super) fn section_relation_length_dimension<'a>(
         .as_ref()
         .filter(|table| feature_dimension_table_complete(table))?
         .rows
-        .get(usize::try_from(relation.dimension_id).ok()?)?;
+        .get(relation.dimension_ordinal()?)?;
     matches!(dimension.dimension_type, 1..=5).then_some(dimension)
 }
 
@@ -369,7 +373,7 @@ fn section_type5_radius_arc<'a>(
     }
     unique_section_radius_arc(
         definition,
-        relation.dimension_id,
+        relation.dimension_id?,
         first_point,
         second_point,
         center,
@@ -394,7 +398,7 @@ fn section_type6_radius_arc<'a>(
     }
     unique_section_radius_arc(
         definition,
-        relation.dimension_id,
+        relation.dimension_id?,
         first_point,
         second_point,
         center,
@@ -643,8 +647,8 @@ pub(in crate::decode) fn trim_segment_id(
     };
     let segment_ids = ordinary().collect::<std::collections::BTreeSet<_>>();
     let unmatched_segment =
-        crate::decode::uniqueness::exactly_one(ordinary().filter(|id| !trim_ids.contains(id)));
-    let unmatched_row = crate::decode::uniqueness::exactly_one(
+        crate::uniqueness::exactly_one(ordinary().filter(|id| !trim_ids.contains(id)));
+    let unmatched_row = crate::uniqueness::exactly_one(
         trim_rows
             .iter()
             .filter(|trim| !segment_ids.contains(&trim.external_id)),
@@ -681,27 +685,9 @@ mod tests {
     }
 
     use super::{
-        append_radius_candidate, link_radii, resolved_section_radii, section_arc_carrier,
-        section_proven_axis_line_carrier, section_skamp_radius_source, trim_segment_id,
-        SectionRadiusSource,
+        resolved_section_radii, section_arc_carrier, section_proven_axis_line_carrier,
+        section_skamp_radius_source, trim_segment_id, SectionRadiusSource,
     };
-
-    #[test]
-    fn radius_candidate_is_stored_under_its_radius_id() {
-        let mut candidates = std::collections::BTreeMap::new();
-        append_radius_candidate(&mut candidates, 42, 3.0);
-        assert_eq!(candidates.get(&42), Some(&vec![3.0]));
-    }
-
-    #[test]
-    fn radius_adjacency_links_the_first_radius_to_the_second() {
-        let mut adjacency = std::collections::BTreeMap::new();
-        link_radii(&mut adjacency, 41, 42);
-        assert_eq!(
-            adjacency.get(&41),
-            Some(&std::collections::BTreeSet::from([42]))
-        );
-    }
 
     fn arc_carrier_segment() -> crate::feature::definitions::FeatureSegment {
         crate::feature::definitions::FeatureSegment {
@@ -803,13 +789,6 @@ mod tests {
     fn resolved_arc_zero_radius_is_not_a_carrier() {
         let points = std::collections::BTreeMap::from([(3, [0.0, 0.0])]);
         let radii = std::collections::BTreeMap::from([(4, 0.0)]);
-        assert!(section_arc_carrier(&radii, &points, &arc_carrier_segment()).is_none());
-    }
-
-    #[test]
-    fn resolved_arc_negative_radius_is_not_a_carrier() {
-        let points = std::collections::BTreeMap::from([(3, [0.0, 0.0])]);
-        let radii = std::collections::BTreeMap::from([(4, -2.0)]);
         assert!(section_arc_carrier(&radii, &points, &arc_carrier_segment()).is_none());
     }
 

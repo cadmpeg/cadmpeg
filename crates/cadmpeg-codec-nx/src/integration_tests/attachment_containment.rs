@@ -55,8 +55,6 @@ fn try_decode_failing_at(
     NxCodec.decode(&mut Cursor::new(bytes), &options)
 }
 
-/// The one charge that gives up the object-model container after a failed
-/// attachment.
 fn charges_the_object_model(loss: &LossNote) -> bool {
     loss.code == record_undecoded_kind()
         && loss.severity == Severity::Warning
@@ -68,7 +66,6 @@ fn charges_the_object_model(loss: &LossNote) -> bool {
             .starts_with("part object-model stream=\"nx:container\" offset=0 length=")
 }
 
-/// The stub id of the part that a charge gives up.
 fn charged_record(loss: &LossNote) -> &str {
     loss.message
         .split_once(" record=")
@@ -89,8 +86,6 @@ fn attachment_failures(result: &EditableDecodeResult) -> Vec<&LossNote> {
         .collect()
 }
 
-/// The failed attachment is one entry: the undecoded give-up of the
-/// container, which carries the error text.
 fn assert_attachment_given_up(result: &EditableDecodeResult) {
     let failures = attachment_failures(result);
     assert_eq!(failures.len(), 1, "{failures:#?}");
@@ -141,9 +136,6 @@ fn attachment_failure_keeps_geometry_and_gives_up_the_attachment() {
     assert_valid(&contained);
 }
 
-/// A failure after every write keeps the document of a failure before any
-/// write. The charge on the container names each record the attachment wrote
-/// before it failed, and only those.
 #[test]
 fn attachment_failure_after_every_write_equals_failure_before_any_write() {
     for fixture in [prt_with_arrangements, composed_feature_history_prt] {
@@ -215,8 +207,6 @@ fn attachment_failure_without_geometry_keeps_the_container_decode() {
     assert_attachment_given_up(&contained);
 }
 
-/// A topology part whose Parasolid prologue states no schema token, so no
-/// unverified kernel dialect refuses it under strict mode.
 fn schemaless_topology_prt() -> Vec<u8> {
     let mut stream = topology_partition_stream();
     let schema = find(&stream, b"SCH_").expect("fixture prologue states a schema token");

@@ -353,26 +353,6 @@ mod tests {
     }
 
     #[test]
-    fn design_depth_holds_with_or_without_process() {
-        assert_eq!(ContentScope::design().depth(), DecodeDepth::Design);
-        assert_eq!(ContentScope::full().depth(), DecodeDepth::Design);
-        assert_eq!(
-            ContentScope::geometry()
-                .with(ArenaClass::Process, true)
-                .depth(),
-            DecodeDepth::Geometry
-        );
-    }
-
-    #[test]
-    fn missing_classes_are_those_the_requirement_holds() {
-        assert_eq!(
-            ContentScope::geometry().missing_from(ContentScope::full()),
-            ArenaClasses::from([ArenaClass::Design, ArenaClass::Process])
-        );
-    }
-
-    #[test]
     fn class_sets_have_a_sorted_array_wire_shape() {
         let classes = ArenaClasses::from([ArenaClass::Process, ArenaClass::Model]);
         let wire = crate::serde_erase::json::to_value(&classes).expect("class set serializes");

@@ -27,9 +27,14 @@ fn every_asm_brep_schema_position_has_one_spelling() {
         &mut populated.stats.procedural_curve_kinds,
         &mut populated.stats.undecoded_pcurve_kinds,
         &mut populated.stats.other_record_kinds,
+        &mut populated.stats.unread_record_kinds,
     ] {
         map.insert("synthetic".to_owned(), 1);
     }
+    populated.retained_kinds.insert(
+        cadmpeg_ir::ids::UnknownId::try_from("f3d:brep:tvertex#1").expect("unknown id"),
+        cadmpeg_asm::brep::loss::RetainedKind::Vertex,
+    );
     let populated = json::to_value(populated).expect("B-rep serializes");
     let mut native = empty.clone();
     let id = "f3d:brep:entity#1";
@@ -164,10 +169,6 @@ fn every_asm_brep_schema_position_has_one_spelling() {
     assert!(report.accepting.is_empty(), "{:?}", report.accepting);
 }
 
-/// `WireMembers` writes a map keyed by `edges` or `free_vertex`, and the
-/// `JsonSchema` derive reads `#[serde(try_from = "WireMembersWire")]`, so
-/// the published schema states those two properties rather than the
-/// neutral enum's `Edges` and `Vertex` arms.
 #[test]
 fn the_wire_member_schema_states_the_keys_the_writer_states() {
     let schema = json::to_value(schemars::schema_for!(WireMembers)).expect("members schema");

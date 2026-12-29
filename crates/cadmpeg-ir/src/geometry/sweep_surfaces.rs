@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
         bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize, P: JsonSchema + Serialize"
     )
 )]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum SweepSurfaceLayout<R = f64, V = Vector3, P = Point3> {
     /// Profile-first modern ASM sweep layout.
     ProfileFirst {
@@ -208,6 +209,7 @@ pub enum SweepSurfaceLayout<R = f64, V = Vector3, P = Point3> {
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct SweepRevisionForm<R = f64> {
     /// Positive serializer-revision integer following the subtype name.
     pub revision: PositiveI64,
@@ -222,7 +224,15 @@ pub struct SweepRevisionForm<R = f64> {
 }
 
 /// Complete native `sweep_spl_sur` construction graph.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[serde(bound(
@@ -234,6 +244,7 @@ pub struct SweepRevisionForm<R = f64> {
         bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize, P: JsonSchema + Serialize"
     )
 )]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct SweepSurfaceConstruction<R = f64, V = Vector3, P = Point3> {
     /// Leading native sweep enum.
     pub primary_kind: i64,

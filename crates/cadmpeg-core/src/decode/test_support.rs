@@ -163,7 +163,6 @@ pub(super) fn record_charge(dimension: ResourceDimension, operation: &str, amoun
     RECORDING.with(|recording| {
         if let Some(recording) = recording.borrow_mut().as_mut() {
             if recording.dimension == dimension && recording.operation == operation {
-                // A total past u64::MAX keeps its earlier, already positive value.
                 if let Some(total) = recording.charged.checked_add(amount) {
                     recording.charged = total;
                 }
@@ -319,9 +318,15 @@ mod tests {
             other => panic!("expected a resource refusal: {other:?}"),
         };
         let budget = DecodeBudget::new(policy, 0);
-        budget.charge_entities(2, "before").map_err(limit)?;
-        budget.charge_entities(0, "target").map_err(limit)?;
-        budget.charge_entities(2, "target").map_err(limit)
+        budget
+            .charge_for(crate::decode::budget::Charge::Entities, 2, "before")
+            .map_err(limit)?;
+        budget
+            .charge_for(crate::decode::budget::Charge::Entities, 0, "target")
+            .map_err(limit)?;
+        budget
+            .charge_for(crate::decode::budget::Charge::Entities, 2, "target")
+            .map_err(limit)
     }
 
     #[test]

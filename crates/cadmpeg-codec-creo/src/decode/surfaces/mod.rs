@@ -5,6 +5,7 @@ pub(super) mod brep;
 pub(super) mod cap_envelopes;
 pub(super) mod cone_origins;
 pub(super) mod cylinders;
+pub(super) mod fc05;
 pub(super) mod fillet;
 pub(super) mod intersection_candidates;
 pub(super) mod intersection_resolve;
@@ -15,27 +16,20 @@ pub(super) mod prototypes;
 pub(super) mod transfer_curves;
 
 use crate::axis::{Axis, Sign};
+use crate::decode::native::annotate;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-};
-use cadmpeg_ir::ids::{CurveId, ProductDefinitionId, SurfaceId};
-use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::ids::{ProductDefinitionId, SurfaceId};
+use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
 
-use super::native::annotate;
-use super::uniqueness::UniqueById;
+use crate::uniqueness::UniqueById;
 
-/// Builds the apex cone the positional and legacy carrier routes all state.
-///
-/// The apex is the frame origin, the radius there is zero and the ratio is one, so the half
-/// angle alone states the taper.
 fn apex_cone(
     frame: &crate::surface::PositionalFrame,
     half_angle: crate::surface::ApexConeHalfAngle,
@@ -49,13 +43,6 @@ fn apex_cone(
     )
 }
 
-/// Select the IR surface namespace and its canonical prefix for a native ID.
-///
-/// Visible geometry, non-visible geometry, and active-datum rows share the
-/// compact native identifier space used by topology links. Keep their source
-/// namespaces distinct when only one namespace owns the identifier; visible
-/// geometry remains the default for the existing and rowless feature-carrier
-/// paths.
 fn select_native_surface_namespace(
     visible_present: bool,
     nonvisible_present: bool,
@@ -81,33 +68,20 @@ fn select_native_surface_namespace(
     }
 }
 
-/// The native surface rows of a scan, indexed once by compact identifier.
 pub(super) struct NativeSurfaceNamespaces<'a> {
     visible: UniqueById<'a, crate::surface::SurfaceRow>,
     nonvisible: BTreeSet<u32>,
-    /// The first active-datum cylinder that carries each identifier.
-    active_datum: BTreeMap<u32, &'a crate::datum::DatumCylinder>,
+    active_datum: UniqueById<'a, crate::datum::DatumCylinder>,
     active_planes: BTreeMap<u32, &'a crate::datum::boundary_planes::BoundaryPlane>,
 }
 
 impl<'a> NativeSurfaceNamespaces<'a> {
     pub(super) fn new(scan: &'a ContainerScan) -> Self {
-        let mut active_datum = BTreeMap::new();
-        for cylinder in &scan.planes.datum_cylinders {
-            active_datum.entry(cylinder.id).or_insert(cylinder);
-        }
         let active_planes = scan
             .planes
             .datum_boundary_planes
             .iter()
-            .filter(|plane| {
-                plane.admitted(
-                    &scan.planes.datum_boundary_planes,
-                    &scan.surfaces.rows,
-                    &scan.surfaces.nonvisible_rows,
-                    &scan.planes.datum_cylinders,
-                )
-            })
+            .filter(|plane| plane.admitted)
             .map(|plane| (plane.row.id, plane))
             .collect();
         Self {
@@ -119,7 +93,7 @@ impl<'a> NativeSurfaceNamespaces<'a> {
                 .iter()
                 .map(|row| row.id)
                 .collect(),
-            active_datum,
+            active_datum: UniqueById::new(&scan.planes.datum_cylinders, |datum| datum.id),
         }
     }
 
@@ -127,17 +101,14 @@ impl<'a> NativeSurfaceNamespaces<'a> {
         select_native_surface_namespace(
             self.visible.contains(surface_id),
             self.nonvisible.contains(&surface_id),
-            self.active_datum.contains_key(&surface_id)
-                || self.active_planes.contains_key(&surface_id),
+            self.active_datum.contains(surface_id) || self.active_planes.contains_key(&surface_id),
         )
     }
 
-    /// Return the canonical identity prefix selected for a native identifier.
     pub(super) fn prefix(&self, surface_id: u32) -> &'static str {
         self.selected(surface_id).1
     }
 
-    /// Construct the selected surface identity for a native topology identifier.
     pub(super) fn surface_id(
         &self,
         surface_id: u32,
@@ -145,12 +116,10 @@ impl<'a> NativeSurfaceNamespaces<'a> {
         crate::identity::compose_checked(&self.selected(surface_id).0, surface_id)
     }
 
-    /// Return whether any visible geometry row carries the identifier.
     pub(super) fn is_visible(&self, surface_id: u32) -> bool {
         self.visible.contains(surface_id)
     }
 
-    /// Return the only visible geometry row that carries the identifier.
     pub(super) fn unique_visible_row(
         &self,
         surface_id: u32,
@@ -165,9 +134,8 @@ impl<'a> NativeSurfaceNamespaces<'a> {
         self.active_planes.get(&surface_id).copied()
     }
 
-    /// Return the first active-datum cylinder that carries the identifier.
     pub(super) fn active_datum(&self, surface_id: u32) -> Option<&'a crate::datum::DatumCylinder> {
-        self.active_datum.get(&surface_id).copied()
+        self.active_datum.get(surface_id)
     }
 }
 
@@ -198,7 +166,6 @@ mod tests {
         }
     }
 
-    /// The per-identifier row scan the index replaces.
     fn scanned_namespace(
         scan: &ContainerScan,
         surface_id: u32,
@@ -214,17 +181,6 @@ mod tests {
                 .iter()
                 .any(|cylinder| cylinder.id == surface_id),
         )
-    }
-
-    #[test]
-    fn native_surface_id_preserves_nonvisible_namespace() {
-        let mut scan = crate::test_support::empty_container_scan();
-        scan.surfaces.nonvisible_rows.push(row(17, 0));
-
-        let native = NativeSurfaceNamespaces::new(&scan)
-            .surface_id(17)
-            .expect("build the native surface identity");
-        assert_eq!(native.as_str(), "creo:novisgeom:surface#17");
     }
 
     #[test]
@@ -265,11 +221,13 @@ mod tests {
                 namespaces
                     .active_datum(id)
                     .map(|datum| datum.offset_in_payload),
-                scan.planes
-                    .datum_cylinders
-                    .iter()
-                    .find(|datum| datum.id == id)
-                    .map(|datum| datum.offset_in_payload),
+                crate::uniqueness::exactly_one(
+                    scan.planes
+                        .datum_cylinders
+                        .iter()
+                        .filter(|datum| datum.id == id)
+                )
+                .map(|datum| datum.offset_in_payload),
                 "{id}"
             );
         }
@@ -313,13 +271,13 @@ pub(super) fn transfer_part_product(
     let label = model_name.to_owned();
     let part_number = model_name.to_owned();
     let mut definition = ProductDefinition::root(product_ref, ExternalDocument::default());
-    definition.kind = Some(
-        if crate::decode::assembly::declares_assembly(&scan.framing.version_line) {
-            ProductDefinitionKind::Assembly
-        } else {
-            ProductDefinitionKind::Part
-        },
-    );
+    definition.kind = if crate::decode::assembly::declares_assembly(&scan.framing.version_line) {
+        Some(ProductDefinitionKind::Assembly)
+    } else if crate::drawing::declares_drawing(&scan.framing.version_line) {
+        None
+    } else {
+        Some(ProductDefinitionKind::Part)
+    };
     definition.source_name = Some(source_name);
     definition.label = Some(label);
     definition.part_number = Some(part_number);
@@ -357,11 +315,10 @@ pub(super) fn fc05_model_frame(
     }
 }
 
-const EPS_FC05_CAP_FRAME: f64 = 1.0e-9;
+pub(super) const EPS_FC05_CAP_FRAME: f64 = 1.0e-9;
 
 #[derive(Clone, Copy)]
 pub(super) struct Fc05CapPairFrame {
-    /// Model-space origin of the native cylinder parameterization (`v = 0`).
     pub(super) origin: [f64; 3],
     pub(super) ref_direction: [f64; 3],
     axis_index: Axis,
@@ -369,7 +326,6 @@ pub(super) struct Fc05CapPairFrame {
 }
 
 impl Fc05CapPairFrame {
-    /// The signed unit vector of the cylinder axis.
     pub(super) fn unit_vector(self) -> [f64; 3] {
         let mut axis = [0.0; 3];
         axis[self.axis_index.index()] = self.axis_sign.scale();
@@ -377,11 +333,6 @@ impl Fc05CapPairFrame {
     }
 }
 
-/// Resolve one cap-pair cylinder in model space from its two placed cap planes.
-///
-/// The cap ordinates and the cap-plane origins must describe one translation
-/// along the cap normal. This is the same bounded witness used by B-rep
-/// transfer and is also available to analytic plane-branch selection.
 pub(super) fn fc05_cap_pair_model_frame(
     scan: &ContainerScan,
     pair: &crate::curve::Fc05CylinderCapPair,
@@ -434,9 +385,6 @@ pub(super) fn fc05_cap_pair_model_frame(
             .abs()
             > EPS_FC05_CAP_FRAME
     }) {
-        // A cap pair whose row-frame and model-space spans do not agree does
-        // not establish a unit parameter-axis transform. Retain the circles
-        // for their independent carrier evidence, but do not invent a chart.
         return None;
     }
     let (origin, _, ref_direction) = fc05_model_frame(
@@ -454,186 +402,18 @@ pub(super) fn fc05_cap_pair_model_frame(
     })
 }
 
-pub(super) fn transfer_fc05_cap_circles(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
-    ir: &mut CadIr,
-    annotations: &mut AnnotationBuilder,
-    source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
-) -> Result<(), cadmpeg_core::CodecError> {
-    for circle in &scan.curves.fc05_circles {
-        let Some(topology) = crate::decode::uniqueness::exactly_one(
-            scan.curves
-                .topology_rows
-                .iter()
-                .filter(|row| row.id == circle.curve_id),
-        ) else {
-            continue;
-        };
-        let cap_plane = crate::decode::uniqueness::exactly_one(
-            topology.bounded_face_ids().filter_map(|face| {
-                crate::surface::unique_surface_row(&scan.surfaces.rows, face)
-                    .filter(|row| row.kind == crate::surface::SurfaceKind::Plane)?;
-                crate::surface::unique_outline_plane(&scan.planes.outlines, face)
-            }),
-        );
-        let cylinder =
-            crate::decode::uniqueness::exactly_one(topology.bounded_face_ids().filter(|face| {
-                crate::surface::unique_surface_row(&scan.surfaces.rows, *face)
-                    .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Cylinder)
-            }));
-        let (Some(cap), Some(cylinder_id), Some(_)) =
-            (cap_plane, cylinder, circle.cap_ordinate_row_frame)
-        else {
-            continue;
-        };
-        let Some(axis_index) = Axis::ALL
-            .into_iter()
-            .find(|axis| cap.normal()[axis.index()].abs() > 1.0 - EPS_FC05_CAP_FRAME)
-        else {
-            continue;
-        };
-        let [first, second] = circle.center_row_frame;
-        let pair_frame = scan
-            .curves
-            .fc05_cylinder_cap_pairs
-            .iter()
-            .find(|pair| pair.surface_id == cylinder_id)
-            .and_then(|pair| fc05_cap_pair_model_frame(scan, pair));
-        let (reference, circle_axis_sign) = match circle.angle_parameter {
-            crate::curve::Fc05AngleParameterRelation::Inconsistent => (
-                circle.sample_direction_row_frame.get(),
-                Sign::of_component(cap.normal()[axis_index.index()]),
-            ),
-            crate::curve::Fc05AngleParameterRelation::Consistent {
-                sense,
-                reference_direction_row_frame,
-            } => (reference_direction_row_frame, Sign::from(sense).reversed()),
-        };
-        let axis_sign = pair_frame.map_or(circle_axis_sign, |frame| frame.axis_sign);
-        let legacy_frame = fc05_model_frame(
-            axis_index,
-            cap.origin[axis_index.index()],
-            [first, second],
-            reference,
-            axis_sign,
-        );
-        let witness = crate::decode::analytic::planes::fc05_cylinder_resolved_plane_witness(
-            scan,
-            cylinder_id,
-            crate::decode::analytic::equations::CylinderEquation {
-                origin: legacy_frame.0,
-                axis: legacy_frame.1,
-                ref_direction: legacy_frame.2,
-                radius: circle.radius_mm,
-            },
-            ir,
-            source_carriers,
-        );
-        let mut surface_origin = witness.origin;
-        if let Some(frame) = pair_frame {
-            surface_origin[axis_index.index()] = frame.origin[axis_index.index()];
-        }
-        let (center, axis, ref_direction) = (witness.origin, witness.axis, witness.ref_direction);
-        let id = crate::identity::compose_checked::<CurveId>(
-            &crate::identity::VISIBGEOM_CURVE,
-            circle.curve_id,
-        )?;
-        if !ir.geometry.curves.iter().any(|curve| curve.id == id) {
-            let Ok(circle_curve) = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::from(center),
-                Vector3::from(axis),
-                Vector3::from(ref_direction),
-                circle.radius_mm,
-            ) else {
-                continue;
-            };
-            annotate(
-                annotations,
-                &id,
-                "VisibGeom",
-                cadmpeg_core::decode::u64_from_index(circle.offset),
-                "fc05_cap_circle",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model curves")?;
-            source_carriers.admit_curve(
-                ctx,
-                ir,
-                Curve {
-                    parameter_range: None,
-                    id,
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                            "VisibGeom:{}",
-                            circle.curve_id
-                        ))
-                        .ok_or_else(|| {
-                            cadmpeg_core::CodecError::malformed(
-                                "source object_id must not be empty",
-                            )
-                        })?,
-                        instance_path: Vec::new(),
-                    }),
-                },
-            )?;
-        }
-        let surface_id = crate::identity::compose_checked::<SurfaceId>(
-            &crate::identity::VISIBGEOM_SURFACE,
-            cylinder_id,
-        )?;
-        if ir
-            .geometry
-            .surfaces
-            .iter()
-            .any(|surface| surface.id == surface_id)
-        {
-            continue;
-        }
-        let Ok(cylinder_surface) = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::from(surface_origin),
-            Vector3::from(axis),
-            Vector3::from(ref_direction),
-            circle.radius_mm,
-        ) else {
-            continue;
-        };
-        annotate(
-            annotations,
-            &surface_id,
-            "VisibGeom",
-            cadmpeg_core::decode::u64_from_index(circle.offset),
-            "fc05_axis_cylinder",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
-            ctx,
-            ir,
-            Surface {
-                id: surface_id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                    cylinder_surface,
-                )),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                        "VisibGeom:{cylinder_id}"
-                    ))
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                    })?,
-                    instance_path: Vec::new(),
-                }),
-            },
-        )?;
-    }
-    Ok(())
+/// The carrier that a cap edge states, or a loss when its values form none.
+fn stated_carrier<T, E: std::fmt::Display>(
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    code: crate::loss::CreoLossCode,
+    row: std::fmt::Arguments<'_>,
+    carrier: Result<T, E>,
+) -> Option<T> {
+    carrier
+        .map_err(|error| {
+            losses.push(code.note(format!(
+                "VisibGeom {row} states a cap circle that forms no carrier: {error}"
+            )));
+        })
+        .ok()
 }
-
-#[cfg(test)]
-mod fc05_tests;

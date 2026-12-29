@@ -3,13 +3,13 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, LoopId, RegionId, ShellId, VertexId};
+use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, VertexId};
+use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::topology::ShellMember;
 
 use super::TopologyData;
 use crate::loss::StepLossCode;
@@ -18,13 +18,6 @@ use crate::reader::geometry::{
     is_representation_record, representation_context, ContextUncertainties,
 };
 
-/// Give each face, edge, and vertex the linear uncertainty of the
-/// representation contexts whose representations hold its body, and report
-/// the disagreeing context values that reach no topology.
-///
-/// An entity under several contexts takes the largest of their values. An
-/// entity keeps a larger tolerance it already carries. A value equal to
-/// `tolerances.linear` leaves the entity on the document tolerance.
 pub(in crate::reader) fn carry_context_uncertainties(
     exchange: &Exchange,
     ir: &mut CadIr,
@@ -55,8 +48,6 @@ pub(in crate::reader) fn carry_context_uncertainties(
             raise(&mut body_bounds, body.clone(), *largest);
         }
     }
-    // A value is carried only when some body keeps it: a body under several
-    // contexts keeps the largest, and the smaller values reach none of it.
     if !body_bounds.is_empty() {
         apply_body_bounds(ir, &body_bounds);
     }
@@ -66,8 +57,6 @@ pub(in crate::reader) fn carry_context_uncertainties(
     }
 }
 
-/// The largest bound reaching each entity. Keyed by identity only: no pass
-/// reads the entries in table order.
 type Bounds<K> = HashMap<K, PositiveLength, FastBuildHasher>;
 
 fn raise<K: std::hash::Hash + Eq>(bounds: &mut Bounds<K>, key: K, value: PositiveLength) {
@@ -77,63 +66,34 @@ fn raise<K: std::hash::Hash + Eq>(bounds: &mut Bounds<K>, key: K, value: Positiv
     }
 }
 
-/// Carry each body's bound down its regions, shells, faces, loops, edges,
-/// and vertices, then write the bounds that differ from the document
-/// tolerance.
 fn apply_body_bounds(ir: &mut CadIr, body_bounds: &Bounds<BodyId>) {
     let geometry = &ir.geometry;
-    let mut regions = Bounds::<&RegionId>::default();
-    for region in &geometry.regions {
-        if let Some(&bound) = body_bounds.get(&region.body) {
-            raise(&mut regions, &region.id, bound);
-        }
-    }
-    let mut shells = Bounds::<&ShellId>::default();
+    let index = BodyIndex::new(geometry);
+    let mut faces = Bounds::<&FaceId>::default();
     let mut edges = Bounds::<&EdgeId>::default();
     let mut vertices = Bounds::<&VertexId>::default();
-    for shell in &geometry.shells {
-        let Some(&bound) = regions.get(&shell.region) else {
-            continue;
-        };
-        raise(&mut shells, &shell.id, bound);
-        for member in &shell.members {
-            match member {
-                ShellMember::WireEdge { id } => raise(&mut edges, id, bound),
-                ShellMember::FreeVertex { id } => raise(&mut vertices, id, bound),
-                ShellMember::Subd { .. } => {}
+    for (body, &bound) in body_bounds {
+        index.walk(UsedRecord::Body(body), |record| match record {
+            UsedRecord::Face(id) => {
+                raise(&mut faces, id, bound);
+                true
             }
-        }
+            UsedRecord::Edge(id) => {
+                raise(&mut edges, id, bound);
+                true
+            }
+            UsedRecord::Vertex(id) => {
+                raise(&mut vertices, id, bound);
+                false
+            }
+            UsedRecord::Coedge(_)
+            | UsedRecord::Loop(_)
+            | UsedRecord::Shell(_)
+            | UsedRecord::Region(_)
+            | UsedRecord::Body(_) => true,
+            _ => false,
+        });
     }
-    let mut faces = Bounds::<&FaceId>::default();
-    for face in &geometry.faces {
-        if let Some(&bound) = shells.get(&face.shell) {
-            raise(&mut faces, &face.id, bound);
-        }
-    }
-    let mut loops = Bounds::<&LoopId>::default();
-    for loop_ in &geometry.loops {
-        let Some(&bound) = faces.get(&loop_.face) else {
-            continue;
-        };
-        raise(&mut loops, &loop_.id, bound);
-        for vertex in loop_.vertices() {
-            raise(&mut vertices, vertex, bound);
-        }
-    }
-    for coedge in &geometry.coedges {
-        if let Some(&bound) = loops.get(&coedge.owner_loop) {
-            raise(&mut edges, &coedge.edge, bound);
-        }
-    }
-    for edge in &geometry.edges {
-        let Some(&bound) = edges.get(&edge.id) else {
-            continue;
-        };
-        for vertex in edge.ends.iter().flat_map(|ends| [&ends.start, &ends.end]) {
-            raise(&mut vertices, vertex, bound);
-        }
-    }
-    // The bounds in arena order, so the mutable pass below reads no identity.
     let faces = geometry
         .faces
         .iter()
@@ -177,8 +137,6 @@ fn widen(
     *tolerance = Some(bound);
 }
 
-/// Report the disagreeing context values that no face, edge, or vertex
-/// carries, and the measures that did not resolve.
 fn report_disagreement(
     ir: &CadIr,
     values: &[PositiveLength],

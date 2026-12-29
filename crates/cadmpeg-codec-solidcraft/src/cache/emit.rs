@@ -13,9 +13,8 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, LoopId, PcurveId, PointId, RegionId,
@@ -23,19 +22,20 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
-    LoopRing, ParameterInterval, PcurveUse, Point, Region, Sense, Shell, ShellMember, Vertex,
+    LoopRing, PcurveUse, Point, Region, Sense, Shell, ShellMember, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::Exactness;
 
 use super::brep::{Brep, Loop as NativeLoop, Shell as NativeShell, Surface as NativeSurface};
 use super::carrier::{self, Transfer};
 use crate::loss::SolidcraftLossCode;
 
-/// Counts that become one loss note per code.
 #[derive(Debug, Default)]
 pub(super) struct Tally {
     counts: BTreeMap<SolidcraftLossCode, usize>,
@@ -48,14 +48,12 @@ impl Tally {
         }
     }
 
-    /// Adds the counts of `other`.
     pub(super) fn merge(&mut self, other: Self) {
         for (code, count) in other.counts {
             self.add(code, count);
         }
     }
 
-    /// The loss notes of the counts.
     pub(super) fn notes(self) -> Vec<LossNote> {
         self.counts
             .into_iter()
@@ -84,6 +82,14 @@ impl Tally {
                         "{count} cached sweep faces keep their net as their carrier; the sweep \
                          definitions stay in the retained cache"
                     ),
+                    SolidcraftLossCode::BallPatchReduced => format!(
+                        "{count} cached ball patch faces keep their net as their carrier; the \
+                         spheres stay in the retained cache"
+                    ),
+                    SolidcraftLossCode::RevolutionReduced => format!(
+                        "{count} cached placed revolution faces keep their net as their carrier; \
+                         the revolution definitions stay in the retained cache"
+                    ),
                     SolidcraftLossCode::FaceShared => format!(
                         "{count} cached faces are used by two shells and are written in the \
                          first one only"
@@ -95,17 +101,12 @@ impl Tally {
     }
 }
 
-/// Destination of the neutral records of one body.
 pub(super) struct Sink<'s> {
-    /// Neutral topology the records are appended to.
     pub(super) geometry: &'s mut Topology,
-    /// Exactness of the records.
     pub(super) annotations: &'s mut AnnotationBuilder,
-    /// Losses of the body.
     pub(super) tally: &'s mut Tally,
 }
 
-/// Identities of the records of one body, keyed under `scope`.
 struct Ids<'k> {
     scope: &'k IdentityKey,
 }
@@ -173,8 +174,6 @@ fn tolerance(value: f64) -> Option<PositiveLength> {
     PositiveLength::new(value)
 }
 
-/// Writes the neutral B-rep of `brep` and returns its body, or `None` for a
-/// body with no shell.
 pub(super) fn emit(
     ctx: &DecodeContext<'_>,
     brep: &Brep,
@@ -196,8 +195,6 @@ pub(super) fn emit(
         return Ok(None);
     }
 
-    // Shell ownership: the first bounded material region that lists a shell
-    // owns it, and the infinite region owns the rest.
     let mut owner: Vec<Option<usize>> = vec![None; brep.shells.len()];
     for (region, record) in brep.regions.iter().enumerate().skip(1) {
         if record.void {
@@ -213,7 +210,6 @@ pub(super) fn emit(
         .map(|region| region.unwrap_or(0))
         .collect();
 
-    // Face uses: the first shell that uses a face holds it.
     let mut face_use: Vec<Option<(usize, bool)>> = vec![None; brep.faces.len()];
     let mut shared = 0;
     for (shell, record) in brep.shells.iter().enumerate() {
@@ -229,7 +225,6 @@ pub(super) fn emit(
     }
     sink.tally.add(SolidcraftLossCode::FaceShared, shared);
 
-    // Radial order: each use's partner is the next use of its edge.
     let mut radial: HashMap<(usize, usize, usize), CoedgeId> = HashMap::new();
     for record in &brep.edges {
         let uses: Vec<(usize, usize, usize)> = record
@@ -251,7 +246,6 @@ pub(super) fn emit(
         }
     }
 
-    // Vertices.
     let mut positions = Vec::with_capacity(brep.vertices.len());
     for (vertex, record) in brep.vertices.iter().enumerate() {
         let position = FinitePoint3::new(Point3::new(
@@ -264,16 +258,15 @@ pub(super) fn emit(
             .points
             .push(Point::new(ids.point(vertex), position, None));
         sink.geometry.vertices.push(Vertex {
-            id: ids.vertex(vertex),
-            point: ids.point(vertex),
             tolerance: tolerance(record.tolerance),
+            ..Vertex::new(ids.vertex(vertex), ids.point(vertex))
         });
         positions.push(record.point);
     }
 
-    // Edges and their curves.
     let mut untyped_curves = 0;
     let mut approximated = 0;
+    let mut edge_carriers: Vec<Option<(usize, [f64; 2])>> = Vec::with_capacity(brep.edges.len());
     for (edge, record) in brep.edges.iter().enumerate() {
         let start = index(record.vertices[0], positions.len(), "vertex")?;
         let end = index(record.vertices[1], positions.len(), "vertex")?;
@@ -281,31 +274,36 @@ pub(super) fn emit(
             match carrier::edge_carrier(record, [positions[start], positions[end]], start == end) {
                 Ok(found) => {
                     let curve = ids.curve(edge);
-                    sink.geometry.curves.push(Curve {
-                        id: curve.clone(),
-                        geometry: CurveGeometry::Solved(found.geometry),
-                        parameter_range: None,
-                        source_object: None,
-                    });
+                    let curve_index = sink.geometry.curves.len();
+                    sink.geometry.curves.push(Curve::new(
+                        curve.clone(),
+                        CurveGeometry::Solved(found.geometry),
+                    ));
                     sink.annotations.exactness(&curve, Exactness::Derived);
                     if found.approximated {
                         approximated += 1;
                     }
                     match ParameterInterval::new(found.interval) {
-                        Ok(interval) => EdgeCarrier::Bounded(curve, interval),
-                        Err(_) => EdgeCarrier::Curve(curve),
+                        Ok(interval) => {
+                            edge_carriers.push(Some((curve_index, found.interval)));
+                            EdgeCarrier::Bounded(curve, interval)
+                        }
+                        Err(_) => {
+                            edge_carriers.push(None);
+                            EdgeCarrier::Curve(curve)
+                        }
                     }
                 }
                 Err(_) => {
                     untyped_curves += 1;
+                    edge_carriers.push(None);
                     EdgeCarrier::Free
                 }
             };
         sink.geometry.edges.push(Edge {
-            id: ids.edge(edge),
-            carrier,
             ends: Some(EdgeEnds::new(ids.vertex(start), ids.vertex(end))),
             tolerance: tolerance(record.tolerance),
+            ..Edge::new(ids.edge(edge), carrier)
         });
     }
     sink.tally
@@ -313,7 +311,6 @@ pub(super) fn emit(
     sink.tally
         .add(SolidcraftLossCode::CurveApproximated, approximated);
 
-    // Faces, their surfaces, loops, coedges, and pcurves.
     let mut untyped_surfaces = 0;
     let mut omitted = 0;
     for (face, record) in brep.faces.iter().enumerate() {
@@ -338,23 +335,12 @@ pub(super) fn emit(
                 )
             }
         };
-        let uses: usize = record
-            .loops
-            .iter()
-            .map(|lp| match lp {
-                NativeLoop::Edges { edges } => edges.len(),
-                NativeLoop::Vertex { .. } => 0,
-            })
-            .sum();
-        if matches!(transfer, Transfer::Omit) && record.nurbs.is_some() {
-            omitted += uses;
-        }
         let surface = ids.surface(face);
-        sink.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
+        let surface_index = sink.geometry.surfaces.len();
+        sink.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(geometry),
+        ));
         sink.annotations.exactness(&surface, Exactness::Derived);
         let face_id = ids.face(face);
         let reversed = !forward;
@@ -379,41 +365,80 @@ pub(super) fn emit(
                         let runs = oriented.forward != reversed;
                         let coedge = ids.coedge(face, loop_index, position);
                         let mut pcurves = Vec::new();
-                        if let Transfer::Map(map, offset) = transfer {
-                            match carrier::pcurve(&oriented.pcurve, map, offset) {
-                                Ok(pcurve_geometry) => {
-                                    let pcurve = ids.pcurve(face, loop_index, position);
-                                    sink.geometry.pcurves.push(Pcurve {
-                                        id: pcurve.clone(),
-                                        geometry: pcurve_geometry,
-                                        metadata: PcurveMetadata::general(None, None, None),
-                                    });
-                                    let [low, high] = brep.edges[edge].interval;
-                                    let range = if runs { [low, high] } else { [high, low] };
-                                    pcurves.push(PcurveUse {
-                                        pcurve,
-                                        isoparametric: None,
-                                        parameter_range: DirectedParameterRange::new(range).ok(),
-                                    });
+                        match transfer {
+                            Transfer::Map(map, offset) => {
+                                match carrier::pcurve(&oriented.pcurve, map, offset) {
+                                    Ok(pcurve_geometry) => {
+                                        let pcurve = ids.pcurve(face, loop_index, position);
+                                        sink.geometry.pcurves.push(Pcurve {
+                                            id: pcurve.clone(),
+                                            geometry: pcurve_geometry,
+                                            metadata: PcurveMetadata::general(None, None, None),
+                                        });
+                                        let [low, high] = brep.edges[edge].interval;
+                                        let range = if runs { [low, high] } else { [high, low] };
+                                        pcurves.push(PcurveUse {
+                                            parameter_range: DirectedParameterRange::new(range)
+                                                .ok(),
+                                            ..PcurveUse::new(pcurve)
+                                        });
+                                    }
+                                    Err(_) => omitted += 1,
                                 }
-                                Err(_) => omitted += 1,
                             }
+                            Transfer::Omit if record.nurbs.is_some() => {
+                                let derived =
+                                    edge_carriers[edge].and_then(|(curve_index, interval)| {
+                                        let face_surface = sink.geometry.surfaces[surface_index]
+                                            .geometry
+                                            .solved()?;
+                                        let edge_curve =
+                                            sink.geometry.curves[curve_index].geometry.solved()?;
+                                        carrier::analytic_pcurve(
+                                            face_surface,
+                                            edge_curve,
+                                            interval,
+                                            &brep.edges[edge].curve,
+                                        )
+                                        .map(|geometry| (geometry, interval))
+                                    });
+                                match derived {
+                                    Some((pcurve_geometry, [low, high])) => {
+                                        let pcurve = ids.pcurve(face, loop_index, position);
+                                        sink.geometry.pcurves.push(Pcurve {
+                                            id: pcurve.clone(),
+                                            geometry: pcurve_geometry,
+                                            metadata: PcurveMetadata::general(None, None, None),
+                                        });
+                                        sink.annotations.exactness(&pcurve, Exactness::Derived);
+                                        let range = if runs { [low, high] } else { [high, low] };
+                                        pcurves.push(PcurveUse {
+                                            parameter_range: DirectedParameterRange::new(range)
+                                                .ok(),
+                                            ..PcurveUse::new(pcurve)
+                                        });
+                                    }
+                                    None => omitted += 1,
+                                }
+                            }
+                            Transfer::Omit => {}
                         }
                         sink.geometry.coedges.push(Coedge {
-                            id: coedge.clone(),
-                            owner_loop: loop_id.clone(),
-                            edge: ids.edge(edge),
-                            radial_next: radial
-                                .get(&(face, loop_index, position))
-                                .cloned()
-                                .unwrap_or_else(|| coedge.clone()),
-                            sense: if runs {
-                                Sense::Forward
-                            } else {
-                                Sense::Reversed
-                            },
                             pcurves,
-                            use_curve: None,
+                            ..Coedge::new(
+                                coedge.clone(),
+                                loop_id.clone(),
+                                ids.edge(edge),
+                                radial
+                                    .get(&(face, loop_index, position))
+                                    .cloned()
+                                    .unwrap_or_else(|| coedge.clone()),
+                                if runs {
+                                    Sense::Forward
+                                } else {
+                                    Sense::Reversed
+                                },
+                            )
                         });
                         ring.push(coedge);
                     }
@@ -437,26 +462,22 @@ pub(super) fn emit(
         {
             sink.annotations.exactness(&face_id, Exactness::Derived);
         }
-        sink.geometry.faces.push(Face {
-            id: face_id,
-            shell: ids.shell(shell),
+        sink.geometry.faces.push(Face::new(
+            face_id,
+            ids.shell(shell),
             surface,
-            sense: if forward == agrees {
+            if forward == agrees {
                 Sense::Forward
             } else {
                 Sense::Reversed
             },
-            loops: FaceLoops::unspecified(loops),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            FaceLoops::unspecified(loops),
+        ));
     }
     sink.tally
         .add(SolidcraftLossCode::SurfaceUntyped, untyped_surfaces);
     sink.tally.add(SolidcraftLossCode::PcurveOmitted, omitted);
 
-    // Shells, regions, and the body.
     let body = ids.body();
     let mut region_shells: BTreeMap<usize, Vec<ShellId>> = BTreeMap::new();
     let mut solid = false;
@@ -500,7 +521,6 @@ pub(super) fn emit(
             .push(ids.shell(shell));
     }
     for (region, shells) in region_shells {
-        // A bounded region lists its outer shell first.
         let shells = match brep.regions.get(region) {
             Some(record) if region > 0 => record
                 .shells
@@ -520,18 +540,16 @@ pub(super) fn emit(
         .iter()
         .all(|shell| !matches!(shell, NativeShell::Faces { .. }));
     sink.geometry.bodies.push(Body {
-        id: body.clone(),
-        kind: match (solid, open) {
-            (true, false) => BodyKind::Solid,
-            (false, true) if only_wires => BodyKind::Wire,
-            (false, true) => BodyKind::Sheet,
-            _ => BodyKind::General,
-        },
-        transform: None,
         name,
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(
+            body.clone(),
+            match (solid, open) {
+                (true, false) => BodyKind::Solid,
+                (false, true) if only_wires => BodyKind::Wire,
+                (false, true) => BodyKind::Sheet,
+                _ => BodyKind::General,
+            },
+        )
     });
     Ok(Some(body))
 }

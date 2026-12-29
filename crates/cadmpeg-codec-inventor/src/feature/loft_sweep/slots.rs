@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record types selected by loft and sweep property slots.
 
-use crate::feature::{ClassId, PmDcFeature};
+use crate::feature::PmDcFeature;
+use crate::label::ClassId;
 use crate::pmdc::type_id_string;
 
 pub(crate) const SWEEP_CLASS: ClassId = ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([
@@ -25,6 +26,7 @@ const LOFT_SLOTS: &[SlotRule] = &[
     (2, &[super::super::BOOLEAN_TYPE]),
     (6, &[super::super::SURFACE_BODY_TYPE]),
     (7, &[super::SECTION_LIST_TYPE]),
+    (8, &[super::POINT_MAP_TYPE]),
     (9, &[super::super::BOOLEAN_TYPE]),
     (10, &[super::LOFT_MODE_TYPE]),
     (13, &[super::super::OBJECT_COLLECTION_TYPE]),
@@ -46,6 +48,13 @@ const SWEEP_SLOTS: &[SlotRule] = &[
     (8, &[super::SWEEP_MODE_TYPE]),
     (9, &[super::SWEEP_ORIENTATION_TYPE]),
     (10, &[super::SWEEP_SCALING_TYPE]),
+    (
+        11,
+        &[
+            super::super::PROFILE_SELECTION_TYPE,
+            super::super::PLATE_PROFILE_SELECTION_TYPE,
+        ],
+    ),
     (15, &[super::super::OBJECT_COLLECTION_TYPE]),
 ];
 
@@ -115,4 +124,17 @@ impl Family {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+    use crate::feature::tests::test_feature;
+    use crate::pmdc::type_id_string;
+
+    #[test]
+    fn loft_slot_8_and_sweep_slot_11_validate_record_types() {
+        let unrelated = type_id_string(super::super::super::BOOLEAN_TYPE);
+        let loft = test_feature(100, 14, &[(8, 5)]);
+        assert!(!Family::SolidLoft.valid_slots(&loft, |ord| (ord == 4).then_some(&unrelated)));
+        let sweep = test_feature(100, 16, &[(11, 5)]);
+        assert!(!Family::Sweep.valid_slots(&sweep, |ord| (ord == 4).then_some(&unrelated)));
+    }
+}

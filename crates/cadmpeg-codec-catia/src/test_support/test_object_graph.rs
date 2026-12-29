@@ -77,8 +77,6 @@ pub(crate) fn entity_table_record_with_definition_and_value(
     bytes
 }
 
-/// A definition prefix whose class is the catalog entry at the class number
-/// of the head of `record`.
 pub(crate) fn class_definition(record: &[u8]) -> Vec<u8> {
     let class = if record[6] & 0x06 == 0x04 { 8 } else { 7 };
     match record.get(class) {
@@ -128,19 +126,6 @@ pub(crate) fn object_graph_stream() -> Vec<u8> {
     object_graph_from_records(&records)
 }
 
-pub(crate) fn object_graph_vm_stream() -> Vec<u8> {
-    object_graph_from_records(&[
-        object_graph_record(
-            &[0x1c, 0x01, 0x83, 0x80, 0xff, 0xff, 0xff, 0xff, 0x84],
-            &[
-                0x3b, 0x84, 0x81, 0x86, 0x81, 0xd1, 0x09, 0x81, 0x80, 0x01, 0x14, 0x00, 0x00, 0x81,
-                0xfe,
-            ],
-        ),
-        object_graph_record(&[0x14, 0x01, 0x84, 0x83], &[0xfe]),
-    ])
-}
-
 pub(crate) fn catalog_stream(entries: &[&str]) -> Vec<u8> {
     let mut bytes = vec![0x7c, 0x02, 0, 0, 0, 0];
     bytes.push(0x80 + u8::try_from(entries.len() + 1).unwrap());
@@ -162,7 +147,6 @@ pub(crate) fn value_block_stream(payload: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The standard part with `stream` and then a catalog of `names` in its outer body.
 pub(crate) fn catpart_with_catalog(mut stream: Vec<u8>, names: &[&str]) -> Vec<u8> {
     let mut entries = vec!["CATCatalogManager", "catalogManager", "catalogLinks", ""];
     entries.extend_from_slice(names);
@@ -193,19 +177,6 @@ pub(crate) fn standard_catpart_with_nested_design_objects() -> Vec<u8> {
     ];
     let graph = entity_backed_object_graph(&records, &[1, 2, 3]);
     standard_catpart_with_outer_body(graph)
-}
-
-pub(crate) fn standard_catpart_with_catalog() -> Vec<u8> {
-    catpart_with_catalog(
-        Vec::new(),
-        &[
-            "Sketch",
-            "Pad",
-            "GSMLoft",
-            "GSMPointBetweenValues",
-            "GSMPlaneAngle",
-        ],
-    )
 }
 
 pub(crate) fn standard_catpart_with_value_block() -> Vec<u8> {
@@ -251,20 +222,6 @@ pub(crate) fn standard_catpart_with_numeric_entity_value_pair() -> Vec<u8> {
     standard_catpart_with_outer_body(stream)
 }
 
-pub(crate) fn standard_catpart_with_visualization_values_only() -> Vec<u8> {
-    let stream = value_block_stream(&[0x32, 5, 0, 0, 0, 0x83]);
-    catpart_with_catalog(stream, &["VPGlobal"])
-}
-
-pub(crate) fn standard_catpart_with_design_class(class: &str) -> Vec<u8> {
-    let mut stream = sequential_entity_backed_object_graph(&[
-        object_graph_record(&[0x12, 0x85, 0x83], &[0xfe]),
-        object_graph_record(&[0x12, 0x86, 0x83], &[0xfe]),
-    ]);
-    stream.extend(value_block_stream(&[0x81]));
-    catpart_with_catalog(stream, &["CurrentFeature", class])
-}
-
 pub(crate) fn design_object(
     id: &str,
     owner_design_object: Option<&str>,
@@ -286,7 +243,6 @@ pub(crate) fn design_object(
     }
 }
 
-/// A nested entity body that holds only `value_payload`.
 pub(crate) fn nested_value_body(value_payload: Vec<u8>) -> CatiaEntityRecordBody {
     CatiaEntityRecordBody::Nested {
         definition_prefix: Vec::new(),

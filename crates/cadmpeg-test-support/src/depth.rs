@@ -39,11 +39,11 @@
 use crate::decode::demanding;
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeResult};
 use cadmpeg_ir::pmi::PmiTarget;
-use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::{ArenaName, CadIr};
 use serde_json::Value;
 
@@ -264,13 +264,6 @@ fn compare(
     failures
 }
 
-/// Each class the geometry decode cut and left unmarked although it keeps the
-/// whole file's bytes.
-///
-/// A class is cut where the geometry document's scope lacks it and the full
-/// decode holds a record of it or marks it. Bytes a decode keeps but does not
-/// decode carry the `untyped` mark, so the source format's writer reports
-/// content the document does not hold when it carries those bytes.
 fn unmarked_cut_classes(bytes: &[u8], full: &DecodeResult, geometry: &DecodeResult) -> Vec<String> {
     let whole_file = cadmpeg_core::decode::u64_from_index(bytes.len());
     let keeps_whole_file = geometry
@@ -301,8 +294,6 @@ fn unmarked_cut_classes(bytes: &[u8], full: &DecodeResult, geometry: &DecodeResu
         .collect()
 }
 
-/// The document's members outside its scope, design arenas, and
-/// native namespaces, as JSON.
 fn outside_design(ir: &CadIr) -> Value {
     fn member<T: serde::Serialize>(value: &T) -> Value {
         cadmpeg_ir::hash::finite_json::to_json_value(value).expect("serialize decoded document")
@@ -324,10 +315,6 @@ fn outside_design(ir: &CadIr) -> Value {
     Value::Object(document)
 }
 
-/// Leaves out of both documents the entity of each `shows` entry that the
-/// full one states as a feature and the geometry one by the native name of
-/// that feature, the key of its `native_ref`. A geometry decode holds no
-/// feature.
 fn leave_out_shown_features(full: &CadIr, geometry: &CadIr, outside: &mut [Value; 2]) {
     let names = full
         .design
@@ -355,7 +342,6 @@ fn leave_out_shown_features(full: &CadIr, geometry: &CadIr, outside: &mut [Value
     }
 }
 
-/// Every neutral and codec-native finding over `ir`, as `check: message`.
 fn findings(
     codec: &dyn Codec,
     bytes: &[u8],
@@ -382,7 +368,6 @@ fn loss_codes(result: &DecodeResult) -> BTreeSet<String> {
         .collect()
 }
 
-/// The JSON pointer of the first place `left` and `right` differ.
 fn first_difference(left: &Value, right: &Value) -> Option<String> {
     match (left, right) {
         (Value::Object(left), Value::Object(right)) => {
@@ -416,15 +401,17 @@ mod tests {
     use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
     use cadmpeg_core::text::{CodecId, NonBlankString};
     use cadmpeg_core::CodecError;
-    use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded, FormatId};
+    use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded};
     use cadmpeg_ir::design::feature::{
         Feature, FeatureDefinition, FeatureOperation, OperationFamily,
     };
     use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
     use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
     use cadmpeg_ir::design::scope::DesignScope;
-    use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, View as DrawingView};
+    use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, View as DrawingView};
     use cadmpeg_ir::examples::{directed_subd_sum, unit_cube};
+    use cadmpeg_ir::ids::DrawingId;
+    use cadmpeg_ir::ids::FormatId;
     use cadmpeg_ir::pmi::PmiTarget;
     use cadmpeg_ir::references::InstanceTarget;
     use cadmpeg_ir::report::decode::DecodeTransfer;
@@ -435,7 +422,6 @@ mod tests {
         assert_geometry_agrees_with_full, assert_geometry_agrees_with_full_omitting, DepthSummary,
     };
 
-    /// A backend whose decode at each requested depth is scripted by the test.
     struct ScriptedCodec(fn(DecodeDepth) -> Decoded);
 
     impl CodecBackend for ScriptedCodec {
@@ -495,27 +481,16 @@ mod tests {
             unstated: None,
         });
         ir.design.parameters.push(DesignParameter {
-            id: ParameterId::mint("synthetic:test:parameter#depth").expect("valid parameter id"),
-            scope,
-            owner: None,
-            position: None,
             name: NonBlankString::new("D1"),
-            kind: None,
-            unit: None,
-            definition: ParameterDefinition::Unset,
-            value: None,
-            display: None,
-            tolerance: None,
-            decimals: None,
-            comment: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
+            ..DesignParameter::new(
+                ParameterId::mint("synthetic:test:parameter#depth").expect("valid parameter id"),
+                scope,
+                ParameterDefinition::Unset,
+            )
         });
         ir
     }
 
-    /// Full decodes carry a design parameter; geometry decodes cut it.
     fn sound_cut(depth: DecodeDepth) -> Decoded {
         if depth < DecodeDepth::Design {
             decoded(cube(), DecodeTransfer::at(DecodeDepth::Geometry, true))
@@ -543,7 +518,6 @@ mod tests {
         );
     }
 
-    /// A geometry decode that states no label for the root definition.
     fn drops_a_label(depth: DecodeDepth) -> Decoded {
         let mut decoded = sound_cut(depth);
         if depth < DecodeDepth::Design {
@@ -625,8 +599,6 @@ mod tests {
         assert_geometry_agrees_with_full(&ScriptedCodec(charges_no_design), &inputs());
     }
 
-    /// A full decode states that a view shows a feature; a geometry decode
-    /// names `named`.
     fn shows(depth: DecodeDepth, named: &str) -> Decoded {
         let mut decoded = sound_cut(depth);
         let feature = FeatureId::mint("synthetic:design:feature#Box").expect("valid feature id");
@@ -637,24 +609,15 @@ mod tests {
             )
         } else {
             decoded.ir.design.features.push(Feature {
-                id: feature.clone(),
-                name: None,
-                suppressed: None,
-                definition: FeatureDefinition {
-                    operation: FeatureOperation::unresolved(OperationFamily::Extrude),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
                 native_ref: Some(
                     "test:native:object#Box"
                         .try_into()
                         .expect("valid native record id"),
                 ),
+                ..Feature::new(
+                    feature.clone(),
+                    FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Extrude)),
+                )
             });
             PmiTarget::Feature { feature }
         };

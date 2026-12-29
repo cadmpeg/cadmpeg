@@ -4,7 +4,6 @@
 
 use super::{Attribute, Dim, Holder, Unit, Value};
 
-/// The carried schemas and the kind of prim that each applies to.
 pub(super) const HOLDERS: &[(&str, Holder)] = &[
     ("PhysicsJointStateAPI", Holder::Joint),
     ("PhysxArticulationAPI", Holder::Articulation),
@@ -38,8 +37,6 @@ pub(super) const HOLDERS: &[(&str, Holder)] = &[
     ),
 ];
 
-/// The attributes of the carried schemas. `{}` is the instance name of a
-/// schema that applies more than once.
 pub(super) const ATTRIBUTES: &[Attribute] = &[
     Attribute {
         schema: "PhysxSceneAPI",

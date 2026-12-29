@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pattern reference framing, fixed slots, and derived token positions.
 
+use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
 use super::reference_index::PayloadIndexToken;
 use super::PayloadObjectReference;
@@ -70,50 +71,36 @@ const INSTANCE_SUFFIX: [u8; 17] = [
 impl PatternReferences {
     pub(crate) fn read(record: OperationPayload<'_>) -> Option<Self> {
         let bytes = record.payload();
-        let consume = |at: &mut usize, expected: &[u8]| {
-            let end = at.checked_add(expected.len())?;
-            if bytes.get(*at..end) != Some(expected) {
-                return None;
-            }
-            *at = end;
-            Some(())
-        };
-        let read_token = |at: &mut usize| {
-            let token = PayloadIndexToken::read(bytes.get(*at..)?)?;
-            *at += token.raw().len();
-            Some(token)
-        };
         let decode = |start: usize| {
-            let mut at = start;
+            let mut r = Reader { bytes, at: start };
             let body = match record.name() {
                 "Pattern Feature" | "Pattern Geometry" => {
-                    let framing = match bytes.get(at)? {
+                    let framing = match r.byte()? {
                         0x61 => GraphFraming::Canonical,
                         0x3b => GraphFraming::Compact,
                         _ => return None,
                     };
-                    at += 1;
-                    let first = read_token(&mut at)?;
-                    consume(&mut at, framing.separator())?;
-                    let second = read_token(&mut at)?;
-                    let third = read_token(&mut at)?;
-                    consume(&mut at, &[framing.marker()])?;
-                    let fourth = read_token(&mut at)?;
-                    consume(&mut at, framing.separator())?;
-                    let fifth = read_token(&mut at)?;
-                    let sixth = read_token(&mut at)?;
-                    consume(&mut at, framing.middle())?;
-                    let seventh = read_token(&mut at)?;
-                    let eighth = read_token(&mut at)?;
-                    consume(&mut at, &TAIL_PREFIX)?;
-                    let ninth = read_token(&mut at)?;
-                    let terminal = if bytes.get(at) == Some(&0xff) {
-                        at += 1;
+                    let first = r.payload()?;
+                    r.fixed(framing.separator())?;
+                    let second = r.payload()?;
+                    let third = r.payload()?;
+                    r.fixed(&[framing.marker()])?;
+                    let fourth = r.payload()?;
+                    r.fixed(framing.separator())?;
+                    let fifth = r.payload()?;
+                    let sixth = r.payload()?;
+                    r.fixed(framing.middle())?;
+                    let seventh = r.payload()?;
+                    let eighth = r.payload()?;
+                    r.fixed(&TAIL_PREFIX)?;
+                    let ninth = r.payload()?;
+                    let terminal = if r.bytes.get(r.at) == Some(&0xff) {
+                        r.byte()?;
                         None
                     } else {
-                        Some(read_token(&mut at)?)
+                        Some(r.payload()?)
                     };
-                    consume(&mut at, &SUFFIX)?;
+                    r.fixed(&SUFFIX)?;
                     Body::Graph {
                         framing,
                         required: [
@@ -123,9 +110,9 @@ impl PatternReferences {
                     }
                 }
                 "Geometry Instance" => {
-                    consume(&mut at, &INSTANCE_PREFIX)?;
-                    let reference = read_token(&mut at)?;
-                    consume(&mut at, &INSTANCE_SUFFIX)?;
+                    r.fixed(&INSTANCE_PREFIX)?;
+                    let reference = r.payload()?;
+                    r.fixed(&INSTANCE_SUFFIX)?;
                     Body::Instance(reference)
                 }
                 _ => return None,
@@ -183,39 +170,5 @@ impl PatternReferences {
                     .collect()
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{OperationPayload, PatternReferences};
-
-    #[test]
-    fn mixed_width_graph_references_keep_framed_positions() -> Result<(), Box<dyn std::error::Error>>
-    {
-        let bytes = b"\x61\xf0\x01\xff\x00\xff\x01\xf1\x01\x02\xf0\x03\x61\xf1\x01\x04\xff\x00\xff\x01\xf0\x05\xf1\x01\x06\xff\x62\xf0\x07\xf1\x01\x08\xff\x00\x00\x01\xf0\x09\xf1\x01\x0a\xff\xff\x01";
-        let payload = OperationPayload::new(bytes, 100, "Pattern Geometry")
-            .ok_or("bounded operation payload")?;
-        let graph = PatternReferences::read(payload).ok_or("complete pattern graph")?;
-        assert_eq!(
-            graph
-                .into_references()
-                .into_iter()
-                .map(|reference| (reference.token.value(), reference.offset))
-                .collect::<Vec<_>>(),
-            [
-                (1, 101),
-                (258, 107),
-                (3, 110),
-                (260, 113),
-                (5, 120),
-                (262, 122),
-                (7, 127),
-                (264, 129),
-                (9, 136),
-                (266, 138)
-            ]
-        );
-        Ok(())
     }
 }

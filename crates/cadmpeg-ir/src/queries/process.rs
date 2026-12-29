@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Lookups over the process layer that the part 10 rules and resolved states
+//! share.
+//!
+//! Every lookup keeps the first record of an identity; a repeated identity is
+//! reported by the identity rules and does not stop the others.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use crate::design::ids::{ProcessGroupId, ProcessParameterId, SetupId};
+use crate::document::CadIr;
+use crate::process::feature::MachiningFeature;
+use crate::process::groups::{ProcessGroup, ProcessOwner, ProcessParameter};
+use crate::process::operation::{Operation, OperationKind, Tooling};
+use crate::process::setup::{Program, ProgramStep, Setup, Step};
+use crate::process::state::{ProcessState, ProcessStateOf};
+use crate::process::tool::{Machine, Preset, Tool};
+use crate::queries::design::{by_id, DesignRecords};
+
+pub struct ProcessRecords<'a> {
+    pub ir: &'a CadIr,
+    pub design: Arc<DesignRecords<'a>>,
+    pub setups: BTreeMap<&'a str, &'a Setup>,
+    pub operations: BTreeMap<&'a str, &'a Operation>,
+    pub features: BTreeMap<&'a str, &'a MachiningFeature>,
+    pub groups: BTreeMap<&'a str, &'a ProcessGroup>,
+    pub tools: BTreeMap<&'a str, &'a Tool>,
+    pub presets: BTreeMap<&'a str, &'a Preset>,
+    pub machines: BTreeMap<&'a str, &'a Machine>,
+    pub programs: BTreeMap<&'a str, &'a Program>,
+    pub parameters: BTreeMap<&'a str, &'a ProcessParameter>,
+    pub states: BTreeMap<&'a str, &'a ProcessState>,
+    pub listings: BTreeMap<&'a str, Vec<&'a str>>,
+    pub memberships: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    users: BTreeMap<OwnerKey<'a>, BTreeSet<&'a str>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OwnerKey<'a> {
+    Setup(&'a str),
+    Operation(&'a str),
+    Feature(&'a str),
+    Group(&'a str),
+    Tool(&'a str),
+    Preset(&'a str),
+    Machine(&'a str),
+    Program(&'a str),
+}
+
+impl<'a> OwnerKey<'a> {
+    pub fn of(owner: &'a ProcessOwner) -> Self {
+        match owner {
+            ProcessOwner::Setup(id) => Self::Setup(id.as_str()),
+            ProcessOwner::Operation(id) => Self::Operation(id.as_str()),
+            ProcessOwner::Feature(id) => Self::Feature(id.as_str()),
+            ProcessOwner::Group(id) => Self::Group(id.as_str()),
+            ProcessOwner::Tool(id) => Self::Tool(id.as_str()),
+            ProcessOwner::Preset(id) => Self::Preset(id.as_str()),
+            ProcessOwner::Machine(id) => Self::Machine(id.as_str()),
+            ProcessOwner::Program(id) => Self::Program(id.as_str()),
+        }
+    }
+
+    pub const fn id(self) -> &'a str {
+        match self {
+            Self::Setup(id)
+            | Self::Operation(id)
+            | Self::Feature(id)
+            | Self::Group(id)
+            | Self::Tool(id)
+            | Self::Preset(id)
+            | Self::Machine(id)
+            | Self::Program(id) => id,
+        }
+    }
+}
+
+pub(crate) fn step_operations(steps: &[Step]) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut pending: Vec<&Step> = steps.iter().rev().collect();
+    while let Some(step) = pending.pop() {
+        match step {
+            Step::Operation(operation) => found.push(operation.as_str()),
+            Step::Folder { steps, .. } => pending.extend(steps.iter().rev()),
+            Step::Function(_) => {}
+        }
+    }
+    found
+}
+
+pub fn program_targets(steps: &[ProgramStep]) -> Vec<ProgramTarget<'_>> {
+    let mut found = Vec::new();
+    let mut pending: Vec<&ProgramStep> = steps.iter().rev().collect();
+    while let Some(step) = pending.pop() {
+        match step {
+            ProgramStep::Setup(setup) => found.push(ProgramTarget::Setup(setup)),
+            ProgramStep::Operation(operation) => {
+                found.push(ProgramTarget::Operation(operation.as_str()));
+            }
+            ProgramStep::Group { steps, .. } => pending.extend(steps.iter().rev()),
+            ProgramStep::Function(_) => {}
+        }
+    }
+    found
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum ProgramTarget<'a> {
+    Setup(&'a SetupId),
+    Operation(&'a str),
+}
+
+pub fn setup_of_state<'a>(records: &ProcessRecords<'a>, state: &ProcessState) -> Option<&'a str> {
+    match &state.of {
+        ProcessStateOf::Stock(setup) => records
+            .setups
+            .get_key_value(setup.as_str())
+            .map(|(id, _)| *id),
+        ProcessStateOf::After(operation) | ProcessStateOf::Removal(operation) => {
+            records.setup_of(operation.as_str())
+        }
+    }
+}
+
+impl<'a> ProcessRecords<'a> {
+    pub fn new(design: Arc<DesignRecords<'a>>) -> Self {
+        let ir = design.ir;
+        let process = &ir.process;
+        let mut records = Self {
+            ir,
+            design,
+            setups: by_id(&process.setups, |setup| setup.id.as_str()),
+            operations: by_id(&process.operations, |operation| operation.id.as_str()),
+            features: by_id(&process.features, |feature| feature.id.as_str()),
+            groups: by_id(&process.groups, |group| group.id.as_str()),
+            tools: by_id(&process.tools, |tool| tool.id.as_str()),
+            presets: by_id(&process.presets, |preset| preset.id.as_str()),
+            machines: by_id(&process.machines, |machine| machine.id.as_str()),
+            programs: by_id(&process.programs, |program| program.id.as_str()),
+            parameters: by_id(&process.parameters, |parameter| parameter.id.as_str()),
+            states: by_id(&process.states, |state| state.id.as_str()),
+            listings: BTreeMap::new(),
+            memberships: BTreeMap::new(),
+            users: BTreeMap::new(),
+        };
+        records.index_memberships();
+        records.index_users();
+        records
+    }
+
+    fn index_memberships(&mut self) {
+        for setup in &self.ir.process.setups {
+            for operation in step_operations(&setup.steps) {
+                self.listings
+                    .entry(operation)
+                    .or_default()
+                    .push(setup.id.as_str());
+                self.memberships
+                    .entry(operation)
+                    .or_default()
+                    .insert(setup.id.as_str());
+            }
+        }
+        let mut pending: Vec<&str> = self.memberships.keys().copied().collect();
+        while let Some(modifier) = pending.pop() {
+            let Some(Operation {
+                kind: OperationKind::Modifier { inputs, .. },
+                ..
+            }) = self.operations.get(modifier).copied()
+            else {
+                continue;
+            };
+            let setups = self.memberships.get(modifier).cloned().unwrap_or_default();
+            for input in inputs {
+                let held = self.memberships.entry(input.as_str()).or_default();
+                let before = held.len();
+                held.extend(setups.iter().copied());
+                if held.len() > before {
+                    pending.push(input.as_str());
+                }
+            }
+        }
+    }
+
+    pub fn setup_of(&self, operation: &str) -> Option<&'a str> {
+        let setups = self.memberships.get(operation)?;
+        match setups.len() {
+            1 => setups.first().copied(),
+            _ => None,
+        }
+    }
+
+    fn index_users(&mut self) {
+        let mut users: BTreeMap<OwnerKey<'a>, BTreeSet<&'a str>> = BTreeMap::new();
+        for operation in &self.ir.process.operations {
+            let Some(setup) = self.setup_of(operation.id.as_str()) else {
+                continue;
+            };
+            for feature in &operation.features {
+                users
+                    .entry(OwnerKey::Feature(feature.as_str()))
+                    .or_default()
+                    .insert(setup);
+            }
+            for group in &operation.groups {
+                for ancestor in self.group_chain(group.as_str()) {
+                    users
+                        .entry(OwnerKey::Group(ancestor))
+                        .or_default()
+                        .insert(setup);
+                }
+            }
+            match &operation.tooling {
+                Some(Tooling::Tool(tool)) => {
+                    users
+                        .entry(OwnerKey::Tool(tool.as_str()))
+                        .or_default()
+                        .insert(setup);
+                }
+                Some(Tooling::Preset(preset)) => {
+                    users
+                        .entry(OwnerKey::Preset(preset.as_str()))
+                        .or_default()
+                        .insert(setup);
+                    let preset = self.presets.get(preset.as_str());
+                    if let Some(tool) = preset.and_then(|preset| preset.tool.as_ref()) {
+                        users
+                            .entry(OwnerKey::Tool(tool.as_str()))
+                            .or_default()
+                            .insert(setup);
+                    }
+                }
+                None => {}
+            }
+        }
+        for setup in &self.ir.process.setups {
+            if let Some(machine) = &setup.machine {
+                users
+                    .entry(OwnerKey::Machine(machine.as_str()))
+                    .or_default()
+                    .insert(setup.id.as_str());
+            }
+        }
+        for program in &self.ir.process.programs {
+            for target in program_targets(&program.steps) {
+                let setup = match target {
+                    ProgramTarget::Setup(setup) => {
+                        self.setups.get_key_value(setup.as_str()).map(|(id, _)| *id)
+                    }
+                    ProgramTarget::Operation(operation) => self.setup_of(operation),
+                };
+                if let Some(setup) = setup {
+                    users
+                        .entry(OwnerKey::Program(program.id.as_str()))
+                        .or_default()
+                        .insert(setup);
+                }
+            }
+        }
+        self.users = users;
+    }
+
+    pub(crate) fn group_chain(&self, group: &'a str) -> Vec<&'a str> {
+        let mut chain = Vec::new();
+        let mut next = Some(group);
+        while let Some(id) = next {
+            if chain.contains(&id) {
+                break;
+            }
+            chain.push(id);
+            next = self
+                .groups
+                .get(id)
+                .and_then(|group| group.parent.as_ref())
+                .map(ProcessGroupId::as_str);
+        }
+        chain
+    }
+
+    pub fn setups_of(&self, owner: OwnerKey<'_>) -> BTreeSet<&'a str> {
+        match owner {
+            OwnerKey::Setup(id) => self
+                .setups
+                .get_key_value(id)
+                .map(|(id, _)| *id)
+                .into_iter()
+                .collect(),
+            OwnerKey::Operation(id) => self.setup_of(id).into_iter().collect(),
+            _ => self.users.get(&owner).cloned().unwrap_or_default(),
+        }
+    }
+
+    pub fn scope_of_setup(&self, setup: &str) -> Option<&'a str> {
+        self.setups.get(setup).map(|setup| setup.scope.as_str())
+    }
+
+    pub fn scope_of(&self, owner: OwnerKey<'_>) -> Option<&'a str> {
+        let scopes: BTreeSet<&str> = self
+            .setups_of(owner)
+            .into_iter()
+            .filter_map(|setup| self.scope_of_setup(setup))
+            .collect();
+        match scopes.len() {
+            1 => scopes.first().copied(),
+            _ => None,
+        }
+    }
+
+    pub fn has_parameter(&self, id: &ProcessParameterId) -> bool {
+        self.parameters.contains_key(id.as_str())
+    }
+}

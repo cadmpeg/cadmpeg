@@ -10,20 +10,18 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use crate::records::{FeatureHistory, FeatureInputLane, SketchInputEntity};
 
 use super::compact_reference_planes::CompactReferencePlaneIndex;
-use super::holes::feature_object_byte_ranges;
+use super::holes::profile_objects;
 use super::profiles::{markers_by_owner, TerminalRelationCarriers};
 use super::reference_geometry::explicit_reference_plane_frame;
 use super::relation_geometry::LaneIds;
 use super::relation_table::{handle_declarations, lane_tables, SketchTable};
-use super::scalars::FeatureObjectNames;
+use super::scalars::FeatureObjects;
 use super::sketch_lists::{
     entity_markers, unchecked_record_conflict, ChordConflict, SketchRecordLists,
 };
 
 type PlaneFrame = (Point3, Vector3, Vector3);
 
-/// Cached immutable scans derived from a single [`FeatureInputLane`] and
-/// document [`FeatureHistory`] slice.
 pub(crate) struct CachedLane<'a> {
     lane: &'a FeatureInputLane,
     histories: &'a [FeatureHistory],
@@ -32,8 +30,7 @@ pub(crate) struct CachedLane<'a> {
     relation_tables: OnceCell<Vec<SketchTable>>,
     handle_declarations: OnceCell<Vec<(usize, String)>>,
     record_markers: OnceCell<HashSet<&'a str>>,
-    feature_ranges: OnceCell<HashMap<&'a str, (usize, usize, usize)>>,
-    names: OnceCell<FeatureObjectNames<'a>>,
+    profile_objects: OnceCell<FeatureObjects<'a, 'a>>,
     markers_by_feature: OnceCell<HashMap<&'a str, Vec<&'a SketchInputEntity>>>,
     terminal_carriers: OnceCell<TerminalRelationCarriers<'a>>,
     lane_ids: OnceCell<LaneIds<'a>>,
@@ -50,8 +47,7 @@ impl<'a> CachedLane<'a> {
             relation_tables: OnceCell::new(),
             handle_declarations: OnceCell::new(),
             record_markers: OnceCell::new(),
-            feature_ranges: OnceCell::new(),
-            names: OnceCell::new(),
+            profile_objects: OnceCell::new(),
             markers_by_feature: OnceCell::new(),
             terminal_carriers: OnceCell::new(),
             lane_ids: OnceCell::new(),
@@ -79,21 +75,14 @@ impl<'a> CachedLane<'a> {
             .get_or_init(|| handle_declarations(&self.lane.native_payload))
     }
 
-    /// The markers whose record is a curve or point record of a sketch
-    /// ([`super::sketch_lists::record_markers`]).
     pub(crate) fn record_markers(&self) -> &HashSet<&'a str> {
         self.record_markers
             .get_or_init(|| entity_markers(self.lane, self.record_lists()))
     }
 
-    pub(crate) fn feature_ranges(&self) -> &HashMap<&'a str, (usize, usize, usize)> {
-        self.feature_ranges
-            .get_or_init(|| feature_object_byte_ranges(self.histories, self.lane))
-    }
-
-    pub(crate) fn names(&self) -> &FeatureObjectNames<'a> {
-        self.names
-            .get_or_init(|| FeatureObjectNames::new(&self.lane.names))
+    pub(crate) fn profile_objects(&self) -> &FeatureObjects<'a, 'a> {
+        self.profile_objects
+            .get_or_init(|| profile_objects(self.histories, self.lane))
     }
 
     pub(crate) fn markers_by_feature(&self) -> &HashMap<&'a str, Vec<&'a SketchInputEntity>> {
@@ -143,7 +132,6 @@ impl<'a> CachedLane<'a> {
     }
 }
 
-/// Per-pass cache of lane scans keyed by lane pointer identity within `lanes`.
 pub(crate) struct LaneScanCache<'a> {
     entries: Vec<CachedLane<'a>>,
     by_ptr: HashMap<usize, usize>,
@@ -167,21 +155,15 @@ impl<'a> LaneScanCache<'a> {
     }
 }
 
-/// Optional per-pass lane scan cache and precomputed datum plane frames.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct CachedLaneContext<'cache, 'frames> {
     pub(crate) cache: Option<&'cache LaneScanCache<'cache>>,
     pub(crate) plane_frames:
         Option<&'frames HashMap<usize, HashMap<u32, super::curves::SketchPlaneFrame>>>,
-    /// The archive walk readings of each lane, with its `sgSketch` plane
-    /// pointers.
     pub(crate) exact: Option<&'frames super::profiles::ExactProfiles>,
 }
 
 impl CachedLaneContext<'_, '_> {
-    /// The `sgSketch` plane pointers and the map-index classes that the
-    /// archive walk of `lane` read, and where it stopped. A lane that no walk
-    /// read stops at its start.
     pub(crate) fn walk(&self, lane: &FeatureInputLane) -> super::holes::LaneWalk<'_> {
         let tags = self.exact.and_then(|exact| exact.known_tags(&lane.id));
         let stop = if tags.is_some() {
@@ -196,7 +178,6 @@ impl CachedLaneContext<'_, '_> {
     }
 }
 
-/// Feature input lanes paired with optional cached scans and plane frames.
 #[derive(Clone, Copy)]
 pub(crate) struct CachedLanes<'lanes, 'cache, 'frames> {
     pub(crate) lanes: &'lanes [FeatureInputLane],

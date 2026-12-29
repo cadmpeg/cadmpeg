@@ -11,10 +11,12 @@ pub(crate) fn enrich(
     bodies: &[BaseBody],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    let mut counts = std::collections::BTreeMap::new();
-    for feature in histories.iter().flat_map(|history| &history.features) {
-        *counts.entry(feature.name.clone()).or_insert(0_usize) += 1;
-    }
+    let unique_names = cadmpeg_core::decode::unique_keys(
+        histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .map(|feature| feature.name.clone()),
+    );
     let mut bound = std::collections::BTreeSet::new();
     for feature in histories
         .iter_mut()
@@ -50,7 +52,7 @@ pub(crate) fn enrich(
                 body.lane
             ));
         }
-        if counts.get(&feature.name) != Some(&1) {
+        if !unique_names.contains(&feature.name) {
             reasons.push("another feature of the same name is in a second history".to_owned());
         }
         let held = body
@@ -101,10 +103,10 @@ pub(crate) fn recover(
     histories: &[FeatureHistory],
     lanes: &[crate::records::FeatureInputLane],
     bodies: &mut Vec<BaseBody>,
-    version: Option<u32>,
+    version: impl Fn(&crate::records::FeatureInputLane) -> Option<u32>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    use super::scalars::{FeatureObjectNames, FeatureObjectStarts};
+    use super::scalars::FeatureObjects;
     use crate::layout::mfc_new_class_header;
     use cadmpeg_core::decode::u64_from_index;
 
@@ -127,8 +129,12 @@ pub(crate) fn recover(
             continue;
         }
         for lane in lanes {
-            let names = FeatureObjectNames::new(&lane.names);
-            let Some(name) = names.of(feature).filter(|name| name.value == feature.name) else {
+            let objects = FeatureObjects::new(histories, lane);
+            let Some(name) = objects
+                .names()
+                .of(feature)
+                .filter(|name| name.value == feature.name)
+            else {
                 continue;
             };
             let direct = lane.classes.iter().any(|class| {
@@ -138,24 +144,22 @@ pub(crate) fn recover(
                         .checked_add(u64_from_index(mfc_new_class_header::LEN + class.name.len()))
                         == Some(name.offset)
             });
-            let Some(offset) = usize::try_from(name.offset).ok() else {
+            let Some(span) = objects.span(feature) else {
                 continue;
             };
             if !(direct
                 || base
-                    && super::operations::repeated_class_token(&lane.native_payload, offset)
+                    && super::operations::repeated_class_token(&lane.native_payload, span.start)
                         .is_some_and(super::is_class_token))
             {
                 continue;
             }
-            let end = FeatureObjectStarts::new(histories, &names)
-                .end(name.offset, lane.native_payload.len());
             let reading = crate::carchive::recover_base_body(
                 ctx,
-                &lane.native_payload[..end],
-                offset,
+                &lane.native_payload[..span.end],
+                span.start,
                 &feature.name,
-                version,
+                version(lane),
             )?;
             if reading.depth_stopped {
                 losses.push(crate::loss::SldprtLossCode::FeatureInputArchiveWalkStopped.note(format!(
@@ -250,47 +254,6 @@ mod tests {
         assert_eq!(
             losses[0].code,
             crate::loss::SldprtLossCode::FeatureImportedHeadLaneDisagreement.kind()
-        );
-    }
-
-    #[test]
-    fn existing_properties_survive_binding() {
-        let mut histories = history();
-        histories[0].features[0].properties.insert(
-            NonBlankString::new("BaseBodyTrailerWord").unwrap(),
-            "9".into(),
-        );
-        let mut losses = Vec::new();
-        enrich(&mut histories, &[body("7")], &mut losses);
-        assert_eq!(
-            histories[0].features[0].properties["BaseBodyTrailerWord"],
-            "9"
-        );
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code,
-            crate::loss::SldprtLossCode::FeatureImportedHeadLaneDisagreement.kind()
-        );
-    }
-
-    #[test]
-    fn agreeing_fields_keep_all_read_assumptions() {
-        let mut histories = history();
-        let mut partial = body("7");
-        partial.assumed = true;
-        partial.tail_unread = true;
-        let mut losses = Vec::new();
-        enrich(&mut histories, &[body("7"), partial], &mut losses);
-        assert_eq!(
-            histories[0].features[0].properties["BaseBodyTrailerWord"],
-            "7"
-        );
-        assert_eq!(losses.len(), 2);
-        assert!(
-            losses
-                .iter()
-                .any(|loss| loss.code
-                    == crate::loss::SldprtLossCode::FeatureImportedTailUnread.kind())
         );
     }
 

@@ -33,17 +33,17 @@ use crate::design::ids::{
 use crate::design::names::{InstanceIndex, NativeName};
 use crate::design::options::{NativeOptions, ProjectionDirection};
 use crate::design::selection::{BoundaryUse, OrderedSelection, PrincipalEntity, SetSelection};
+use crate::geometry::analytic::LineCurve;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::geometry::InlineCurve;
 use crate::ids::Identity;
+use crate::scalar::IncreasingParameterInterval;
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
-use crate::topology::IncreasingParameterInterval;
+use crate::scalar::{FinitePoint2, FinitePoint3, FiniteVector3, UnitVector2, UnitVector3};
 use crate::transform::Transform2;
-use crate::units::FinitePoint3;
-use crate::units::{FinitePoint2, UnitVector2, UnitVector3};
 
 /// A planar sketch: entities in sketch coordinates on a placed plane.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -91,6 +91,8 @@ pub struct Sketch {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(Sketch, DesignSketch, id);
+
 /// One profile loop of a sketch's loop inventory.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -137,9 +139,20 @@ pub enum SketchPlane {
     Block,
 }
 
+impl SketchPlane {
+    /// The normal of the solved plane frame.
+    #[must_use]
+    pub fn normal(&self) -> Option<UnitVector3> {
+        match self {
+            Self::Placed(construction) => construction.resolved.as_ref().map(|frame| frame.z_axis),
+            Self::Block => None,
+        }
+    }
+}
+
 /// A spatial sketch: entities in the coordinates of its definition. It has
 /// no placement.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -172,9 +185,11 @@ pub struct SpatialSketch {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(SpatialSketch, DesignSpatialSketch, id);
+
 /// How far a sketch's constraints determine its geometry, and the status of
 /// its solved values.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -283,7 +298,7 @@ impl SketchSpace for Spatial {
 
 /// An entity of a sketch: geometry with its defining form, its roles, and
 /// its flags.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{S}SketchEntity"))]
 #[cfg_attr(
@@ -343,6 +358,10 @@ pub struct SketchEntity<S: SketchSpace> {
     )]
     pub native_ref: Option<Identity>,
 }
+
+arena_record!(SketchEntity<Planar>, DesignSketchEntity, id);
+
+arena_record!(SketchEntity<Spatial>, DesignSpatialSketchEntity, id);
 
 /// An entity's curve: free geometry that the constraints position, or a
 /// defining form with its solved curve.
@@ -618,7 +637,7 @@ pub enum PlanarCurve {
 /// The axes of an ellipse. Its point at the parameter `t` is the center plus
 /// `radii[0]` times `cos t` along the direction at `angle`, plus `radii[1]`
 /// times `sin t` along that direction turned a quarter counterclockwise.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, cadmpeg_derive::New)]
 pub struct EllipseAxes {
     /// The angle of the first axis.
     pub angle: f64,
@@ -647,6 +666,17 @@ impl EllipseAxes {
             range: self.range.map(|range| range.map(|end| end - quarter)),
         }
     }
+
+    /// The direction of the larger radius when `first` is the direction of
+    /// the first axis.
+    #[must_use]
+    pub fn major_direction(self, first: UnitVector2) -> UnitVector2 {
+        if self.is_minor_first() {
+            first.quarter_turn()
+        } else {
+            first
+        }
+    }
 }
 
 /// A carrier in the coordinates of a spatial sketch's definition.
@@ -668,7 +698,7 @@ pub enum SpatialCurve {
 }
 
 /// A curve carrier and the interval of its own parameter that a piece uses.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -686,9 +716,23 @@ pub struct BoundedCurve {
     pub range: Option<IncreasingParameterInterval>,
 }
 
+impl BoundedCurve {
+    /// The line from `start` to `end`, with the length from `start` as its
+    /// parameter. `None` where the two points have no distance.
+    #[must_use]
+    pub fn segment(start: FinitePoint3, end: FinitePoint3) -> Option<Self> {
+        let along = end.get().vector_from(start.get());
+        let direction = UnitVector3::normalized_nonzero(FiniteVector3::new(along)?)?;
+        Some(Self {
+            carrier: InlineCurve::Line(LineCurve::new(start, direction)),
+            range: Some(IncreasingParameterInterval::new([0.0, along.norm()])?),
+        })
+    }
+}
+
 /// A spline through its fit points, the point entities with `Fit(0)` to
 /// `Fit(n−1)` roles.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{S}InterpolatedSpline"))]
 #[cfg_attr(
@@ -723,7 +767,7 @@ pub struct InterpolatedSpline<S: SketchSpace> {
 }
 
 /// The tangent and curvature conditions at one fit point of a spline.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{S}SplineHandle"))]
 #[cfg_attr(
@@ -759,7 +803,7 @@ pub struct SplineHandle<S: SketchSpace> {
 }
 
 /// An entity computed from model geometry.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -833,7 +877,7 @@ pub enum DerivationMode {
 }
 
 /// Text in a sketch, with its layout.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{S}SketchText"))]
 #[cfg_attr(
@@ -857,7 +901,7 @@ pub struct SketchText<S: SketchSpace> {
 }
 
 /// The content of a text, with its font and alignment.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1031,7 +1075,7 @@ pub enum TextLayout<S: SketchSpace> {
 }
 
 /// A block definition placed in host-sketch coordinates.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1062,7 +1106,7 @@ pub struct BlockInstance {
 }
 
 /// A constraint of a sketch: a relation or a dimension.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{S}SketchConstraint"))]
 #[cfg_attr(
@@ -1110,6 +1154,10 @@ pub struct SketchConstraint<S: SketchSpace> {
     )]
     pub native_ref: Option<Identity>,
 }
+
+arena_record!(SketchConstraint<Planar>, DesignSketchConstraint, id);
+
+arena_record!(SketchConstraint<Spatial>, DesignSpatialSketchConstraint, id);
 
 /// An operand of a sketch relation.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -1505,7 +1553,7 @@ pub enum RadialMeasure {
 }
 
 /// Sketch entities offset from other sketch entities.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{S}SketchOffset"))]
 #[cfg_attr(
@@ -1524,7 +1572,7 @@ pub struct SketchOffset<S: SketchSpace> {
 }
 
 /// A polygon: lines held by one relation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{S}SketchPolygon"))]
 #[cfg_attr(
@@ -1559,7 +1607,7 @@ pub struct SketchPolygon<S: SketchSpace> {
 }
 
 /// A slot: lines and arcs held by one relation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{S}SketchSlot"))]
 #[cfg_attr(
@@ -1606,7 +1654,7 @@ pub enum SlotKind {
 }
 
 /// A sketch pattern: constrained copies of seed entities.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{S}SketchPattern"))]
 #[cfg_attr(
@@ -1667,7 +1715,7 @@ pub enum SketchPatternLayout<S: SketchSpace> {
 }
 
 /// One direction of a linear sketch pattern.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{S}SketchPatternAxis"))]
 #[cfg_attr(
@@ -1731,7 +1779,7 @@ pub enum SketchPatternDirection<S: SketchSpace> {
 }
 
 /// One instance of a sketch pattern.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{S}SketchPatternInstance"))]
 #[cfg_attr(
@@ -1797,3 +1845,6 @@ cadmpeg_core::named_optional_field!(deserialize_tracking<T>, T, "tracking");
 cadmpeg_core::named_optional_field!(deserialize_vertical<T>, T, "vertical");
 cadmpeg_core::named_optional_field!(deserialize_vertical_box<T>, T, "vertical_box");
 cadmpeg_core::named_optional_field!(deserialize_width_factor<T>, T, "width_factor");
+
+#[cfg(test)]
+mod tests;

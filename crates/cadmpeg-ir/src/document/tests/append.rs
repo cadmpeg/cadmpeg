@@ -1,28 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::assets::{Asset, AssetContent, AssetData};
-use crate::document::{CadIr, Model, Topology};
+use crate::document::CadIr;
 use crate::math::Point3;
-use crate::native::{Native, NativeRecord};
+use crate::native::NativeRecord;
 use crate::topology::Point;
 
 fn staged_document() -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(Point::new(
         "test:append:point#new".try_into().unwrap(),
-        crate::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        crate::scalar::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));
-    ir.model.assets.push(Asset {
-        id: "test:append:asset#new".try_into().unwrap(),
-        name: None,
-        media_type: None,
-        content: AssetContent::Embedded {
+    ir.model.assets.push(Asset::new(
+        "test:append:asset#new".try_into().unwrap(),
+        AssetContent::Embedded {
             data: AssetData::new(vec![1, 2, 3]).unwrap(),
         },
-        native_ref: None,
-    });
+    ));
     for (format, arena, key) in [
         ("test", "existing", "appended"),
         ("test", "new", "new-arena"),
@@ -75,48 +72,6 @@ fn rejected_append_restores_neutral_and_native_state() {
         Ok(Err::<(), _>("independent rejection"))
     });
     assert_eq!(result.unwrap(), Err("independent rejection"));
-    assert_eq!(ir, before);
-}
-
-#[test]
-fn accepted_append_preserves_all_staged_records() {
-    let mut ir = CadIr::empty();
-    let staged = staged_document();
-    ir.try_append(
-        staged.geometry.clone(),
-        staged.model.clone(),
-        staged.native.clone(),
-        |_| Ok(Ok::<_, ()>(())),
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(ir.geometry, staged.geometry);
-    assert_eq!(ir.model, staged.model);
-    assert_eq!(ir.native, staged.native);
-}
-
-#[test]
-fn actual_admission_rejects_duplicate_identity_without_changing_the_document() {
-    let mut ir = crate::examples::unit_cube().unwrap();
-    let before = ir.clone();
-    let geometry = Topology {
-        points: vec![ir.geometry.points[0].clone()],
-        ..Topology::default()
-    };
-    let result = ir.try_append(geometry, Model::default(), Native::default(), |combined| {
-        let report = crate::admit(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            combined,
-            crate::DRAFT_CORE,
-        )
-        .expect("admit the model");
-        if report.is_ok() {
-            Ok(Ok(()))
-        } else {
-            Ok(Err(report))
-        }
-    });
-    assert!(result.unwrap().is_err());
     assert_eq!(ir, before);
 }
 

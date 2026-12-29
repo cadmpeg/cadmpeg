@@ -16,6 +16,8 @@ mod format;
 mod identify;
 mod registry;
 mod scan;
+#[cfg(feature = "step")]
+mod step_shells;
 #[doc(hidden)]
 pub use scan::{scan_design, scan_design_as};
 mod views;
@@ -24,10 +26,10 @@ mod views;
 mod integration_tests;
 
 pub use catalog::{
-    AmbiguousDetection, DetectionOutcome, ForcedInput, InputCatalog, InputDescriptor,
-    ResolveSourceError, ResolvedSource, Selection,
+    AmbiguousDetection, DetectionOutcome, InputCatalog, InputDescriptor, ResolveSourceError,
+    ResolvedSource, Selection,
 };
-pub use descriptors::{forced_input, input_names, NativeDescriptor};
+pub use descriptors::{forced_input, input_names, ForcedInput, NativeDescriptor};
 pub use disposition::{
     Disposition, LadderLevel, ReadDisposition, UnknownDisposition, WriteDisposition,
 };
@@ -42,6 +44,5 @@ pub use views::{
 
 /// Library entry points for reproducible fragments.
 pub mod repro;
-/// Composed document validation.
 mod validation;
 pub use validation::{check_with_context, validate_native, GeometryFindings};

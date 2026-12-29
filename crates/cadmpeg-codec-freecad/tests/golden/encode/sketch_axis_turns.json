@@ -1,0 +1,266 @@
+{
+  "entries": [
+    {
+      "name": "Document.xml",
+      "payload_len": 126811,
+      "payload_sha256": "263b6dd28bee3e69e91d244a64194666ed6523cb80123986b8d929e8079356fc"
+    },
+    {
+      "name": "StringHasher.Table.txt",
+      "payload_len": 454,
+      "payload_sha256": "412bc2b07513c731f036d72d8276fb1a24886daa1845cb936ccfe569aef3c016"
+    },
+    {
+      "name": "Revolution1Body.Shape.brp",
+      "payload_len": 9935,
+      "payload_sha256": "a7d86c4d3c5d4bb4badad419b9dd628e605862e8f5dd0f91614c55f7fe0b0e06"
+    },
+    {
+      "name": "Revolution1Body.Shape.Map.txt",
+      "payload_len": 841,
+      "payload_sha256": "1a1cd96353c7458aeef1cecacd117fc324df42e4ea1a158a8b13cf4000396a6c"
+    },
+    {
+      "name": "Revolution1Sketch.InternalShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "Revolution1Sketch.Shape.brp",
+      "payload_len": 4550,
+      "payload_sha256": "ad4bc4787abef8b10184390b2dc0810dc06be6408e94adaab149ae4d8bfc5202"
+    },
+    {
+      "name": "Revolution1Sketch.Shape.Map.txt",
+      "payload_len": 270,
+      "payload_sha256": "8b1f7bd2c895a498c2eade2fa9a17cd847951498e2d4ee63c6478e29c09d8629"
+    },
+    {
+      "name": "Revolution1.AddSubShape.brp",
+      "payload_len": 7812,
+      "payload_sha256": "9e8864e175c37b2e36c3b1cdd28ccd2ed26c29ce5cc8f522f32681e42f538df2"
+    },
+    {
+      "name": "Revolution1.AddSubShape.Map.txt",
+      "payload_len": 817,
+      "payload_sha256": "babcdbd7f89afd922b4af0f80d7cdb6d3f999a24c823823cfe800bb599677254"
+    },
+    {
+      "name": "Revolution1.Shape.brp",
+      "payload_len": 8034,
+      "payload_sha256": "4b716e15acbb2bccc46437ae053cc1c9e40e1f75d571edc7cd09c7064644f252"
+    },
+    {
+      "name": "Revolution1.Shape.Map.txt",
+      "payload_len": 817,
+      "payload_sha256": "42cee979a3e16cecb8087bfd0c123054d8fe15cbbc15fdcb8847e98b61365765"
+    },
+    {
+      "name": "Revolution1.SuppressedShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "Groove2Body.Shape.brp",
+      "payload_len": 15906,
+      "payload_sha256": "aa10cf9182406b2980019ac4ba74d2126d9f917ec6b96796ac2c16525e8d0d29"
+    },
+    {
+      "name": "Groove2Body.Shape.Map.txt",
+      "payload_len": 898,
+      "payload_sha256": "88e3f1ab9b127301ce1c11d6584bd37a17476fc291ddc02af95f83326786fd1a"
+    },
+    {
+      "name": "Groove2Stock.AddSubShape.brp",
+      "payload_len": 8792,
+      "payload_sha256": "59b375cf96f2a5485f3f7c88d531ee8e4f43f73c9935e48c1314976f34606388"
+    },
+    {
+      "name": "Groove2Stock.Shape.brp",
+      "payload_len": 9022,
+      "payload_sha256": "a8db2307f7e682c8a81f4bf88df2ee7f22ed6734b9657ae351129013c5662a93"
+    },
+    {
+      "name": "Groove2Stock.SuppressedShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "Groove2Sketch.InternalShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "Groove2Sketch.Shape.brp",
+      "payload_len": 4577,
+      "payload_sha256": "b92586c224e5996e2e096c099637636293965513c9ca74dfeef83fdc5cffdd1a"
+    },
+    {
+      "name": "Groove2Sketch.Shape.Map.txt",
+      "payload_len": 270,
+      "payload_sha256": "1dc87a913bc74db02c80a2e8aa77776432d4c0e9889adc17710b12a1bd52733c"
+    },
+    {
+      "name": "Groove2.AddSubShape.brp",
+      "payload_len": 7854,
+      "payload_sha256": "bfab3ac9a99cf20768cd7e7932377e520aa8c22bc38589be7186faa84155a8ff"
+    },
+    {
+      "name": "Groove2.AddSubShape.Map.txt",
+      "payload_len": 619,
+      "payload_sha256": "ecb73aace8f0ffe94ea7c9a28469b61f99e105bf7a36785d14f3de4d544dddf2"
+    },
+    {
+      "name": "Groove2.Shape.brp",
+      "payload_len": 17008,
+      "payload_sha256": "4f57683da6f9284d1351662ae4df4d0c2a485522ef56fa34b42ec60e8346753a"
+    },
+    {
+      "name": "Groove2.Shape.Map.txt",
+      "payload_len": 711,
+      "payload_sha256": "add56e46ec40c20cf88257f0dd469b8361c839eb29dbbc22cfaf4c9006953a4d"
+    },
+    {
+      "name": "Groove2.SuppressedShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "HelixBody.Shape.brp",
+      "payload_len": 17030,
+      "payload_sha256": "88950099c5f5afc21b6ad9d62fe77ed98b9242843aeca2fe05f86d022a6d4be7"
+    },
+    {
+      "name": "HelixBody.Shape.Map.txt",
+      "payload_len": 252,
+      "payload_sha256": "10d49632eefad67e0fff19cc3155230d3154e89a728b3c8253050e9219c02fe6"
+    },
+    {
+      "name": "HelixSketch.InternalShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "HelixSketch.Shape.brp",
+      "payload_len": 1659,
+      "payload_sha256": "603db9b252a4a55dfe4eb0158f18fa0d1e3a410bc09d5ec2ad4c2fcf0fd918e1"
+    },
+    {
+      "name": "HelixSketch.Shape.Map.txt",
+      "payload_len": 272,
+      "payload_sha256": "826b067ff9e25ad4a48694cba26917230a9872fff5bb7d53e1a6bd679079b376"
+    },
+    {
+      "name": "Helix.AddSubShape.brp",
+      "payload_len": 16746,
+      "payload_sha256": "c525b3902e803fb1810d858d145a8c4d042bb2ba01eddeabf3c141110dd38bef"
+    },
+    {
+      "name": "Helix.Shape.brp",
+      "payload_len": 16967,
+      "payload_sha256": "3279f9644b9d0b973a9b3fa43e6a6bd5212861b5648ac45943d2ce6f1f10f7c8"
+    },
+    {
+      "name": "Helix.SuppressedShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "report": {
+    "census": {
+      "basis": "ir_arenas",
+      "counts": {
+        "appearance_bindings": 0,
+        "appearances": 0,
+        "articulations": 0,
+        "assets": 0,
+        "attributes": 0,
+        "bodies": 3,
+        "coedges": 96,
+        "colliders": 0,
+        "curves": 60,
+        "declared_measures": 0,
+        "design.arrangements": 0,
+        "design.configurations": 0,
+        "design.containers": 3,
+        "design.evaluations": 2,
+        "design.features": 7,
+        "design.parameters": 10,
+        "design.programs": 0,
+        "design.publications": 0,
+        "design.scopes": 1,
+        "design.sheet_metal_rules": 0,
+        "design.sketch_constraints": 0,
+        "design.sketch_entities": 30,
+        "design.sketches": 3,
+        "design.spatial_sketch_constraints": 0,
+        "design.spatial_sketch_entities": 0,
+        "design.spatial_sketches": 0,
+        "design.spreadsheets": 0,
+        "drawings": 0,
+        "edges": 48,
+        "faces": 24,
+        "loops": 24,
+        "mass_properties": 0,
+        "native.fcstd.applications": 35,
+        "native.fcstd.attachments": 34,
+        "native.fcstd.byte_coverage": 1,
+        "native.fcstd.document": 1,
+        "native.fcstd.element_maps": 10,
+        "native.fcstd.entries": 33,
+        "native.fcstd.extensions": 18,
+        "native.fcstd.logical_ledger": 918,
+        "native.fcstd.objects": 35,
+        "native.fcstd.physical_ledger": 232,
+        "native.fcstd.properties": 446,
+        "native.fcstd.string_tables": 1,
+        "occurrences": 3,
+        "pcurves": 48,
+        "physical_materials": 0,
+        "physics_scenes": 0,
+        "pmi": 0,
+        "point_clouds": 0,
+        "points": 32,
+        "presentation_layers": 0,
+        "procedural_curves": 0,
+        "procedural_surfaces": 0,
+        "process.features": 0,
+        "process.groups": 0,
+        "process.machines": 0,
+        "process.operations": 0,
+        "process.parameters": 0,
+        "process.presets": 0,
+        "process.programs": 0,
+        "process.setups": 0,
+        "process.states": 0,
+        "process.toolpaths": 0,
+        "process.tools": 0,
+        "product_definitions": 4,
+        "regions": 3,
+        "rigid_bodies": 0,
+        "shells": 4,
+        "solver_settings": 0,
+        "subds": 0,
+        "surfaces": 27,
+        "surfaces_unknown_geometry": 0,
+        "tessellations": 0,
+        "vertices": 32
+      }
+    },
+    "identity": {
+      "kind": "native",
+      "target": "fcstd:schema-4"
+    },
+    "losses": [],
+    "notes": [
+      "semantic FCStd archive written for fcstd:schema-4 (SchemaVersion=4 FileVersion=1)",
+      "unsupported retained entries and unedited XML records were preserved"
+    ],
+    "write_path": {
+      "fidelity": {
+        "kind": "not_consumed"
+      },
+      "kind": "patched"
+    }
+  }
+}

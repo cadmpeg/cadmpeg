@@ -8,12 +8,11 @@ use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
 use super::super::operation::{Operation, SplitFaceTool};
 use crate::{
     feature::{
-        motion::BODY_SELECTION_TYPE, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-        PmDcFeatureReferenceFamily, ProjectionIndex, BOOLEAN_TYPE, BOUNDARY_PATCH_TYPE,
-        FACE_COLLECTION_TYPE, FACE_ITEM_TYPE, FEATURE_TYPE, SURFACE_BODY_TYPE,
+        PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
+        ProjectionIndex, BOOLEAN_TYPE, BOUNDARY_PATCH_TYPE, FACE_COLLECTION_TYPE, FACE_ITEM_TYPE,
+        SURFACE_BODY_TYPE,
     },
     pmdc::PmDcReference,
-    record_identity::RecordTypeId,
 };
 
 pub(super) fn definition<'a>(
@@ -22,29 +21,16 @@ pub(super) fn definition<'a>(
     plane: impl Fn(u32) -> Option<FeatureId>,
     sketch: impl Fn(&[PmDcReference]) -> Option<Vec<SketchEntityId>>,
 ) -> Option<Operation> {
-    if source.properties.marker() != 2
-        || source.identity.type_id != RecordTypeId::from_bytes(FEATURE_TYPE)
-    {
-        return None;
-    }
+    let slots = super::slots(source)?;
     let [mode, control, faces, tool_kind, patches, work_plane, side_control, inputs, surface, results] =
-        source.properties.references()
-    else {
-        return None;
-    };
-    if source
-        .properties
-        .references()
-        .iter()
-        .enumerate()
-        .any(|(slot, reference)| {
-            if slot == 5 {
-                false
-            } else {
-                reference.qualified() != matches!(slot, 0..=4 | 6 | 7)
-            }
-        })
-        || surface.index() != 0
+        slots;
+    if slots.iter().enumerate().any(|(slot, reference)| {
+        if slot == 5 {
+            false
+        } else {
+            reference.qualified() != matches!(slot, 0..=4 | 6 | 7)
+        }
+    }) || surface.index() != 0
         || results.index() != 0
     {
         return None;
@@ -58,16 +44,9 @@ pub(super) fn definition<'a>(
     {
         return None;
     }
-    let [target] = records.references(
-        *inputs,
-        BODY_SELECTION_TYPE,
-        PmDcFeatureReferenceFamily::BodySelection,
-    )?
-    else {
-        return None;
-    };
+    let target = records.target(*inputs)?;
     if !matches!(
-        records.record(*target, SURFACE_BODY_TYPE)?.kind,
+        records.record(target, SURFACE_BODY_TYPE)?.kind,
         PmDcFeaturePropertyKind::SurfaceBody { .. }
     ) {
         return None;
@@ -128,7 +107,6 @@ pub(super) fn definition<'a>(
     })
 }
 
-/// Whether the face collection lists more than one item.
 pub(super) fn count_assumed(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> bool {
     crate::feature::references(source, 2, PmDcFeatureReferenceFamily::FaceCollection, index)
         .is_some_and(|items| items.references().len() > 1)

@@ -8,12 +8,9 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, Parame
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
-/// A stored value in the kind its parameter states.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
-    /// Length in millimetres.
     Length(Length),
-    /// Angle in radians.
     Angle(Angle),
     Real(FiniteReal),
     Integer(i64),
@@ -21,7 +18,6 @@ pub(crate) enum Value {
     String(String),
 }
 
-/// The parameter's name.
 pub(crate) fn name(parameter: &DesignParameter) -> &str {
     parameter
         .name
@@ -29,7 +25,6 @@ pub(crate) fn name(parameter: &DesignParameter) -> &str {
         .map_or("", cadmpeg_core::text::NonBlankString::as_str)
 }
 
-/// The stored value in the kind the parameter states.
 pub(crate) fn stored(parameter: &DesignParameter) -> Option<Value> {
     let kind = parameter.kind.as_ref();
     Some(match parameter.value.as_ref()? {
@@ -49,12 +44,10 @@ pub(crate) fn stored(parameter: &DesignParameter) -> Option<Value> {
     })
 }
 
-/// The expression's text, with `$n` for its nth input.
 pub(crate) fn text(parameter: &DesignParameter) -> String {
     read(parameter).0
 }
 
-/// The parameters the expression holds, in order of first use.
 pub(crate) fn inputs(parameter: &DesignParameter) -> Vec<ParameterId> {
     read(parameter).1
 }

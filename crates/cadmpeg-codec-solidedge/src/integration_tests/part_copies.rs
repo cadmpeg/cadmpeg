@@ -53,7 +53,7 @@ fn part_copy_linked_stored_and_wrong_class() {
         assert!(feature.unstated.is_some());
         let mut ir = result.ir().clone();
         ir.source = None;
-        let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+        let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
         assert!(
             report
                 .findings
@@ -79,7 +79,6 @@ fn part_copy_result_body_needs_one_design_body_and_no_other_body_feature() {
     let change = || test_support::Feature::Part("JMProtrusionFunction");
     let design = "SE 7.0.0.1 Type86";
     let suppressed_change = || test_support::Feature::PartState("JMProtrusionFunction", 0x10);
-    // The features, the last built feature, the body roles and the result.
     for (features, last, roles, resolved) in [
         (vec![copy()], None, vec![design], true),
         (vec![copy()], None, vec![design, design], false),
@@ -180,41 +179,492 @@ fn part_copy_document_reads_under_both_class_names_and_needs_a_whole_link() {
 }
 
 #[test]
-fn part_copy_result_body_reads_the_design_role_of_an_older_entry() {
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    for (kind, resolved) in [(1, true), (2, false)] {
-        let bytes = test_support::feature_document_streams(
-            &[test_support::Feature::PartCopy {
-                plane: false,
-                valid_source: true,
-                linked: false,
-                suppressed: false,
-                older_classes: true,
-            }],
-            None,
-            &[],
-            &[
-                (
-                    "PARASOLID/STREAM0.P_B",
-                    test_support::role_partition_with_identifier(
-                        "MONIKER/BODY_ID_ATTRIB",
-                        "SE 7.0.0.1",
-                        Some(7.0),
-                    ),
-                ),
-                (
-                    "PartsLiteData",
-                    test_support::older_body_entry(0x0800, kind, 7),
-                ),
-            ],
-        );
-        let result = test_support::decode(bytes);
-        let ir = result.ir();
-        let FeatureOperation::Stored { bodies, .. } = &ir.design.features[0].definition.operation
-        else {
-            panic!("expected linked stored body")
+fn part_copy_placement_follows_the_mirror_slot() {
+    use crate::loss::SolidEdgeLossCode;
+    use crate::test_support::body_records::{copy_document, CopySpec};
+    use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
+
+    let identity = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ];
+    let reflected = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ];
+    let offset = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0, 50.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ];
+    let tilted = [
+        [0.28, 0.0, -0.96, 60.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [-0.96, 0.0, -0.28, 80.0],
+    ];
+    let y = [0.0, 1.0, 0.0];
+    for (mirror, plane, scales, expected) in [
+        (0, None, [1.0; 3], Some(identity)),
+        (0, None, [2.0; 3], Some(identity)),
+        (1200, Some(([0.0; 3], y)), [1.0; 3], Some(reflected)),
+        (1200, Some(([0.0; 3], y)), [2.0; 3], Some(reflected)),
+        (1200, Some(([0.01, 0.025, 0.0], y)), [1.0; 3], Some(offset)),
+        (
+            1200,
+            Some(([0.03, 0.0, 0.04], [0.6, 0.0, 0.8])),
+            [1.0; 3],
+            Some(tilted),
+        ),
+        (1200, Some(([0.0, 0.025, 0.0], y)), [2.0; 3], None),
+        (0, None, [-1.0; 3], None),
+        (0, None, [1.0, 2.0, 1.0], None),
+        (1200, Some(([0.0; 3], [0.0, 2.0, 0.0])), [1.0; 3], None),
+        (1, None, [1.0; 3], None),
+        (1100, None, [1.0; 3], None),
+        (999, None, [1.0; 3], None),
+    ] {
+        let result = test_support::decode(copy_document(&CopySpec {
+            scales,
+            mirror,
+            plane,
+            ..CopySpec::default()
+        }));
+        let operation = &result.ir().design.features[0].definition.operation;
+        let native_options = match (operation, expected) {
+            (
+                FeatureOperation::Stored {
+                    origin: StoredOrigin::Linked(link),
+                    native_options,
+                    ..
+                },
+                None,
+            ) => {
+                assert!(link.document.is_some());
+                assert!(link.transform.is_none());
+                assert!(
+                    crate::test_support::messages(&result, "feature.part-copy-unread")
+                        .iter()
+                        .any(|message| message.contains("placement"))
+                );
+                native_options
+            }
+            (
+                FeatureOperation::Stored {
+                    origin: StoredOrigin::Linked(link),
+                    native_options,
+                    ..
+                },
+                Some(expected),
+            ) => {
+                let actual = link.transform.unwrap();
+                for (actual, expected) in actual
+                    .affine_rows()
+                    .iter()
+                    .flatten()
+                    .zip(expected.iter().flatten())
+                {
+                    assert!((actual - expected).abs() < 1e-12);
+                }
+                assert!(link.associative.is_none());
+                assert!(link.state.is_none());
+                native_options
+            }
+            _ => panic!("expected a linked stored body"),
         };
-        let expected = resolved.then(|| vec![ir.geometry.bodies[0].id.clone()]);
-        assert_eq!(*bodies, expected, "{kind}");
+        assert_eq!(native_options.len(), 4);
+        for code in [
+            SolidEdgeLossCode::FeaturePartCopyAssumed,
+            SolidEdgeLossCode::FeaturePartCopyUnread,
+        ] {
+            assert!(result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == code.note("").code));
+        }
+    }
+}
+
+#[test]
+fn a_part_copy_keeps_readable_numeric_slots_when_placement_does_not_read() {
+    use crate::loss::SolidEdgeLossCode;
+    use crate::test_support::body_records::{copy_document, CopySpec};
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::options::NativeOption;
+
+    let result = test_support::decode(copy_document(&CopySpec {
+        scales: [f64::NAN, 2.0, 3.0],
+        ..CopySpec::default()
+    }));
+    let FeatureOperation::Stored { native_options, .. } =
+        &result.ir().design.features[0].definition.operation
+    else {
+        panic!("expected stored part copy");
+    };
+    assert_eq!(native_options.len(), 3);
+    for (name, expected) in [
+        ("copy_scale_y", 2.0),
+        ("copy_scale_z", 3.0),
+        ("copy_double_4", 1.0),
+    ] {
+        let key =
+            cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name)
+                .unwrap();
+        let Some(NativeOption::Real(Dimension::Literal(value))) = native_options.get(&key) else {
+            panic!("expected native real");
+        };
+        assert_eq!(value.get(), expected);
+    }
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == SolidEdgeLossCode::FeaturePartCopyUnread.note("").code));
+}
+
+const RESULT_BODY: &str = "result_body";
+use crate::feature_list::feature_id;
+use crate::loss::SolidEdgeLossCode;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::{CodecName, NativeNameValue};
+use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::refs::EntityRef;
+use cadmpeg_ir::design::selection::{Anchor, Picks};
+const FUNCTION: &str = "JMPartCopyFunction";
+use crate::test_support::body_records::{copy_document, part_copy_body_record, CopySpec};
+use crate::test_support::{body_record, decode};
+
+fn result_option(
+    result: &cadmpeg_ir::codec::DecodeResult,
+) -> Option<&cadmpeg_ir::design::selection::SetSelection> {
+    let FeatureOperation::Stored { native_options, .. } =
+        &result.ir().design.features[0].definition.operation
+    else {
+        panic!("expected stored part copy");
+    };
+    match native_options
+        .get(&CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), RESULT_BODY).unwrap())
+    {
+        Some(NativeOption::Selection(selection)) => Some(selection),
+        None => None,
+        _ => panic!("expected result-body selection"),
+    }
+}
+
+fn assert_result(result: &cadmpeg_ir::codec::DecodeResult, stated: bool) {
+    let ir = result.ir();
+    let FeatureOperation::Stored { bodies, .. } = &ir.design.features[0].definition.operation
+    else {
+        panic!("expected stored part copy");
+    };
+    let expected = stated.then(|| vec![ir.geometry.bodies[0].id.clone()]);
+    assert_eq!(*bodies, expected);
+    assert!(ir.design.features[0].unstated.is_some());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| { loss.code == SolidEdgeLossCode::FeaturePartCopyUnread.note("").code }));
+    let mut ir = ir.clone();
+    ir.source = None;
+    let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
+    assert!(
+        report
+            .findings
+            .iter()
+            .all(|finding| { finding.severity < cadmpeg_ir::report::Severity::Error }),
+        "{:?}",
+        report.findings
+    );
+}
+
+#[test]
+fn part_copy_text_creator_states_its_unchanged_saved_body() {
+    let result = decode(copy_document(&CopySpec {
+        records: &[part_copy_body_record(1, "10+1", &[10])],
+        ..CopySpec::default()
+    }));
+    assert_result(&result, true);
+    assert!(result_option(&result).is_none());
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == SolidEdgeLossCode::FeaturePartCopyAssumed.note("").code
+            && loss.entity.as_deref() == Some(feature_id(10).as_str())
+    }));
+}
+
+#[test]
+fn part_copy_before_a_hole_names_the_final_body_and_keeps_the_proved_target() {
+    use cadmpeg_ir::design::options::Targets;
+    for features in [&[10, 11][..], &[10][..]] {
+        let result = decode(copy_document(&CopySpec {
+            functions: &[(FUNCTION, false), ("JMHoleFunction", false)],
+            records: &[part_copy_body_record(1, "10+1", features)],
+            ..CopySpec::default()
+        }));
+        assert_result(&result, false);
+        let selection = result_option(&result).unwrap();
+        assert_eq!(selection.at, Anchor::Current);
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("expected named result body");
+        };
+        let [pick] = picks.as_slice() else {
+            panic!("expected one saved body");
+        };
+        assert_eq!(
+            pick.native.as_ref().unwrap().value,
+            NativeNameValue::Integers(vec![1])
+        );
+        assert_eq!(
+            pick.resolved,
+            Some(vec![EntityRef::Body(
+                result.ir().geometry.bodies[0].id.clone()
+            )])
+        );
+        let FeatureOperation::Hole(hole) = &result.ir().design.features[1].definition.operation
+        else {
+            panic!("expected hole");
+        };
+        assert_eq!(hole.targets, Some(Targets::All));
+    }
+}
+
+#[test]
+fn a_sole_part_copy_makes_the_sole_design_body_when_its_creator_text_does_not_read() {
+    for (text, features) in [("12+1", vec![10]), ("10+1", vec![11]), ("10", vec![10])] {
+        let result = decode(copy_document(&CopySpec {
+            records: &[part_copy_body_record(1, text, &features)],
+            ..CopySpec::default()
+        }));
+        assert_result(&result, true);
+        assert!(result_option(&result).is_none());
+    }
+}
+
+#[test]
+fn part_copy_saved_body_needs_an_active_copy_and_the_end_state() {
+    for spec in [
+        CopySpec {
+            functions: &[(FUNCTION, true)],
+            ..CopySpec::default()
+        },
+        CopySpec {
+            functions: &[(FUNCTION, false), ("JMHoleFunction", false)],
+            last: Some(10),
+            ..CopySpec::default()
+        },
+    ] {
+        let result = decode(copy_document(&CopySpec {
+            records: &[part_copy_body_record(1, "10+1", &[10])],
+            ..spec
+        }));
+        assert_result(&result, false);
+        assert!(result_option(&result).is_none());
+    }
+}
+
+#[test]
+fn part_copy_missing_saved_body_keeps_its_native_identifier() {
+    let sole = decode(copy_document(&CopySpec {
+        records: &[part_copy_body_record(9, "10+1", &[10])],
+        ..CopySpec::default()
+    }));
+    assert_result(&sole, true);
+    assert!(result_option(&sole).is_none());
+    for (saved, body_ids) in [(true, &[1, 2][..]), (false, &[1][..])] {
+        let result = decode(copy_document(&CopySpec {
+            records: &[part_copy_body_record(9, "10+1", &[10])],
+            saved,
+            body_ids,
+            ..CopySpec::default()
+        }));
+        assert_result(&result, false);
+        let selection = result_option(&result).unwrap();
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("expected named result body");
+        };
+        assert_eq!(selection.at, Anchor::Current);
+        assert_eq!(
+            picks.as_slice()[0].native.as_ref().unwrap().value,
+            NativeNameValue::Integers(vec![9])
+        );
+        assert!(picks.as_slice()[0].resolved.is_none());
+    }
+}
+
+#[test]
+fn part_copy_unchanged_body_requires_each_later_effect_to_be_accounted_for() {
+    for (function, suppressed, other_record, stated) in [
+        ("JMHoleFunction", true, false, true),
+        ("JMHoleFunction", false, false, false),
+        ("JMHoleFunction", false, true, true),
+        ("JMThinwallAssocFunctionNew", false, true, false),
+        ("UnreadFunction", false, true, false),
+        (FUNCTION, false, true, true),
+        (FUNCTION, false, false, false),
+    ] {
+        let mut records = vec![part_copy_body_record(1, "10+1", &[10])];
+        if other_record {
+            let mut record = body_record(1, 0x0c, 11, &[11], "");
+            let at = 8 + crate::layout::part_owner_body_tail::BODY_ID;
+            record[at..at + 4].copy_from_slice(&2_u32.to_le_bytes());
+            records.push(record);
+        }
+        let result = decode(copy_document(&CopySpec {
+            functions: &[(FUNCTION, false), (function, suppressed)],
+            records: &records,
+            ..CopySpec::default()
+        }));
+        assert_result(&result, stated);
+        assert_eq!(result_option(&result).is_some(), !stated);
+    }
+}
+
+#[test]
+fn part_copy_record_ignores_only_listed_suppressed_features() {
+    for (other, suppressed, stated) in [(11, true, true), (11, false, false), (99, true, true)] {
+        let result = decode(copy_document(&CopySpec {
+            functions: &[(FUNCTION, false), ("JMHoleFunction", suppressed)],
+            records: &[part_copy_body_record(1, "10+1", &[10, other])],
+            ..CopySpec::default()
+        }));
+        assert_result(&result, stated);
+        assert_eq!(result_option(&result).is_some(), !stated);
+    }
+}
+
+#[test]
+fn part_copy_other_body_proof_needs_a_different_body_identifier() {
+    for other_body in [1, 2] {
+        let result = decode(copy_document(&CopySpec {
+            functions: &[(FUNCTION, false), ("JMHoleFunction", false)],
+            records: &[
+                part_copy_body_record(1, "10+1", &[10]),
+                part_copy_body_record(other_body, "99+1", &[11]),
+            ],
+            ..CopySpec::default()
+        }));
+        assert_result(&result, other_body == 2);
+        assert_eq!(result_option(&result).is_some(), other_body == 1);
+    }
+}
+
+fn assert_copy_target(targets: Option<&cadmpeg_ir::design::options::Targets>, body: u32) {
+    let Some(cadmpeg_ir::design::options::Targets::Selected(selection)) = targets else {
+        panic!("expected one input body target");
+    };
+    assert_eq!(selection.at, Anchor::Input);
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("expected named body");
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("expected one body");
+    };
+    assert_eq!(
+        pick.native.as_ref().unwrap().value,
+        NativeNameValue::Integers(vec![i64::from(body)])
+    );
+    assert!(pick.resolved.is_none());
+}
+
+#[test]
+fn a_placed_copy_names_only_its_body_as_a_later_hole_target() {
+    let result = decode(copy_document(&CopySpec {
+        functions: &[(FUNCTION, false), ("JMHoleFunction", false)],
+        records: &[part_copy_body_record(1, "10+1", &[10, 11]), {
+            let mut record = body_record(1, 0x0c, 99, &[99], "");
+            let at = crate::layout::part_owner_body_record::LEN
+                + crate::layout::part_owner_body_tail::BODY_ID;
+            record[at..at + 4].copy_from_slice(&2_u32.to_le_bytes());
+            record
+        }],
+        mirror: 1200,
+        plane: Some(([0.0, 0.025, 0.0], [0.0, 1.0, 0.0])),
+        body_ids: &[1, 2],
+        ..CopySpec::default()
+    }));
+    let ir = result.ir();
+    let FeatureOperation::Stored {
+        origin: cadmpeg_ir::design::feature::StoredOrigin::Linked(link),
+        ..
+    } = &ir.design.features[0].definition.operation
+    else {
+        panic!("expected stored copy");
+    };
+    assert!((link.transform.unwrap().affine_rows()[1][3] - 50.0).abs() < 1e-12);
+    let FeatureOperation::Hole(hole) = &ir.design.features[1].definition.operation else {
+        panic!("expected hole");
+    };
+    assert_copy_target(hole.targets.as_ref(), 1);
+    assert_eq!(ir.geometry.bodies.len(), 2);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == SolidEdgeLossCode::FeatureBooleanTargetAssumed.note("").code));
+}
+
+#[test]
+fn a_part_without_a_copy_keeps_feature_and_body_order() {
+    let result = decode(copy_document(&CopySpec {
+        functions: &[("JMProtrusionFunction", false), ("JMHoleFunction", false)],
+        records: &[],
+        body_ids: &[1, 2],
+        ..CopySpec::default()
+    }));
+    let ir = result.ir();
+    assert_eq!(
+        ir.design
+            .features
+            .iter()
+            .map(|feature| &feature.id)
+            .collect::<Vec<_>>(),
+        [&feature_id(10), &feature_id(11)]
+    );
+    let root = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .unwrap();
+    assert_eq!(ir.geometry.bodies.len(), 2);
+    assert!(ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| &body.id)
+        .eq(&root.bodies));
+    assert!(result.report().losses.iter().all(|loss| loss.code
+        != SolidEdgeLossCode::FeaturePartCopyAssumed.note("").code
+        && loss.code != SolidEdgeLossCode::FeaturePartCopyUnread.note("").code));
+}
+
+#[test]
+fn a_copy_target_requires_one_record_and_an_earlier_active_creator() {
+    for (creator, suppressed, second) in [
+        ("10+1", false, true),
+        ("10+1", true, false),
+        ("12+1", false, false),
+    ] {
+        let mut records = vec![part_copy_body_record(1, creator, &[10, 11])];
+        if second {
+            records.push(part_copy_body_record(2, "10+1", &[10, 11]));
+        }
+        let result = decode(copy_document(&CopySpec {
+            functions: &[(FUNCTION, suppressed), ("JMHoleFunction", false)],
+            records: &records,
+            body_ids: &[1, 2],
+            ..CopySpec::default()
+        }));
+        let FeatureOperation::Hole(hole) = &result.ir().design.features[1].definition.operation
+        else {
+            panic!("expected hole");
+        };
+        let Some(cadmpeg_ir::design::options::Targets::Selected(selection)) = &hole.targets else {
+            panic!("expected unread target");
+        };
+        assert!(matches!(selection.picks, Picks::Unread));
     }
 }

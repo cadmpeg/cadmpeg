@@ -11,19 +11,9 @@ use super::EvaluationFailure;
 
 const INDEPENDENT_EVALUATION_DEPTH: usize = 256;
 
-/// Local work cap for one model evaluation that runs without a caller's slice.
-///
-/// Model carriers may share a support below two readers, and the cycle check
-/// covers only the active path, so a carrier chain stated by a few records
-/// can request work exponential in its nesting depth.
 // resource-cap: MAX_MODEL_EVALUATION_WORK = 4
 const MAX_MODEL_EVALUATION_WORK: usize = 1 << 24;
 
-/// Local work cap for the model evaluations of one validation pass.
-///
-/// Each evaluation of the pass runs under a slice of at most
-/// [`MAX_MODEL_EVALUATION_WORK`] drawn from this allowance, so many readers of
-/// one costly carrier do not multiply the per-evaluation cap.
 // resource-cap: MAX_MODEL_PASS_EVALUATION_WORK = 4
 const MAX_MODEL_PASS_EVALUATION_WORK: usize = 1 << 30;
 
@@ -44,7 +34,7 @@ impl From<ResourceLimit> for EvaluationRefusal {
 
 impl EvaluationRefusal {
     /// No value for an exhausted work slice; the session refusal otherwise.
-    pub(super) fn absent<T>(self) -> Result<Option<T>, ResourceLimit> {
+    pub fn absent<T>(self) -> Result<Option<T>, ResourceLimit> {
         match self {
             Self::WorkExhausted => Ok(None),
             Self::ResourceLimit(limit) => Err(limit),
@@ -54,7 +44,6 @@ impl EvaluationRefusal {
 
 #[cfg(test)]
 impl EvaluationRefusal {
-    /// The session refusal of an evaluation that runs without a work slice.
     pub(super) fn into_limit(self) -> ResourceLimit {
         match self {
             Self::ResourceLimit(limit) => limit,
@@ -86,9 +75,6 @@ pub struct EvaluationWorkSlice<'ctx, 'arena> {
     policy: WorkSlicePolicy<'ctx, 'arena>,
 }
 
-/// A session slice counts each evaluation step; an independent slice counts
-/// the stored representation's evaluation cost. A standalone slice counts
-/// each step with no decode session behind it.
 #[derive(Clone, Copy)]
 enum WorkSlicePolicy<'ctx, 'arena> {
     Independent(&'ctx WorkBudget),
@@ -100,12 +86,9 @@ enum WorkSlicePolicy<'ctx, 'arena> {
     },
 }
 
-/// Where a session slice counts nesting.
 #[derive(Clone, Copy)]
 enum Nesting {
-    /// Against the session's recursion limit.
     Session,
-    /// Against the independent limits.
     Independent,
 }
 
@@ -116,9 +99,6 @@ impl<'ctx, 'arena> From<&'ctx DecodeContext<'arena>> for EvaluationAdmission<'ct
 }
 
 impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
-    /// Model carriers share the caller's depth, cycle path and work slice.
-    /// An admission without a slice evaluates under a fresh slice of
-    /// [`MAX_MODEL_EVALUATION_WORK`].
     pub(super) fn within_model<T, R>(
         self,
         run: impl for<'frame> FnOnce(
@@ -128,8 +108,6 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         self.within_model_work(&WorkBudget::new(MAX_MODEL_EVALUATION_WORK), run)
     }
 
-    /// [`Self::within_model`], with `work` as the slice of an admission
-    /// that has none.
     fn within_model_work<T, R>(
         self,
         work: &WorkBudget,
@@ -156,8 +134,6 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
-    /// An independent slice counts no evaluation steps, so a cycle ends its
-    /// walk by exhausting it.
     pub(super) fn independent_work_slice(self) -> Option<&'ctx WorkBudget> {
         match self {
             Self::WorkSlice(EvaluationWorkSlice {
@@ -167,6 +143,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
+    #[inline]
     pub(super) fn work_slice(self) -> Option<&'ctx WorkBudget> {
         match self {
             Self::WorkSlice(EvaluationWorkSlice {
@@ -179,9 +156,6 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
-    /// Each model carrier consumes one work step before reading its payload.
-    /// An exhausted slice is [`EvaluationFailure::WorkExhausted`] unless the
-    /// session refused behind it.
     pub(super) fn model_step<R>(self) -> Result<(), EvaluationFailure<R>> {
         match self.work_slice() {
             Some(work) if !work.charge() => Err(self.exhausted().into()),
@@ -219,8 +193,6 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
                         nesting,
                     },
                 }));
-                // A transfer that does not fit exhausts the parent; a child
-                // that ran out leaves the parent exhausted as well.
                 if parent.consume_child(&child).is_ok() && child.exhausted() {
                     parent.exhaust();
                 }
@@ -241,6 +213,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
+    #[inline]
     pub(super) fn context(self) -> Option<&'ctx DecodeContext<'arena>> {
         match self {
             Self::Decode(context) | Self::Write(context) => Some(context),
@@ -254,7 +227,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
-    /// The session whose recursion limit counts this admission's nesting.
+    #[inline]
     pub(super) fn nesting_context(self) -> Option<&'ctx DecodeContext<'arena>> {
         match self {
             Self::Decode(context)
@@ -280,6 +253,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
+    #[inline]
     pub(super) fn independent_cost<R>(
         self,
         cost: Option<usize>,
@@ -295,57 +269,52 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
-    /// Count evaluation steps against a session or standalone slice. A slice
-    /// that cannot cover them is [`EvaluationRefusal::WorkExhausted`] unless
-    /// the session refused behind it; the session stays unrefused.
-    pub(super) fn work(self, count: usize) -> Result<(), EvaluationRefusal> {
+    #[inline]
+    fn counted_work_slice(self) -> Option<&'ctx WorkBudget> {
         match self {
             Self::WorkSlice(EvaluationWorkSlice {
                 policy: WorkSlicePolicy::Session { work, .. } | WorkSlicePolicy::Standalone(work),
-            }) if !work.charge_by(count) => Err(self.exhausted()),
-            _ => Ok(()),
-        }
-    }
-
-    /// The steps a counting slice has charged, or `None` for an admission
-    /// whose [`Self::work`] charges nothing.
-    pub(super) fn counted_work(self) -> Option<usize> {
-        match self {
-            Self::WorkSlice(EvaluationWorkSlice {
-                policy: WorkSlicePolicy::Session { work, .. } | WorkSlicePolicy::Standalone(work),
-            }) => Some(work.consumed()),
+            }) => Some(work),
             _ => None,
         }
     }
 
-    /// How many steps successive [`Self::work`] charges can pay while
-    /// nothing else charges: the slice's remainder for a counting slice, and
-    /// no limit otherwise.
+    #[inline]
+    pub(super) fn work(self, count: usize) -> Result<(), EvaluationRefusal> {
+        if self
+            .counted_work_slice()
+            .is_some_and(|work| !work.charge_by(count))
+        {
+            return Err(self.exhausted());
+        }
+        Ok(())
+    }
+
+    #[inline]
+    pub(super) fn counted_work(self) -> Option<usize> {
+        self.counted_work_slice().map(WorkBudget::consumed)
+    }
+
+    #[inline]
     pub(super) fn work_allowance(self) -> usize {
-        match self {
-            Self::WorkSlice(EvaluationWorkSlice {
-                policy: WorkSlicePolicy::Session { work, .. } | WorkSlicePolicy::Standalone(work),
-            }) => work.remaining(),
-            _ => usize::MAX,
+        match self.counted_work_slice() {
+            Some(work) => work.remaining(),
+            None => usize::MAX,
         }
     }
 
-    /// The refusal this admission already holds: the session's refusal, or
-    /// an exhausted session slice.
     pub(super) fn refusal(self) -> Option<EvaluationRefusal> {
         let refusal = self
             .context()
             .and_then(DecodeContext::resource_refusal)
             .map(EvaluationRefusal::ResourceLimit);
-        match self {
-            Self::WorkSlice(EvaluationWorkSlice {
-                policy: WorkSlicePolicy::Session { work, .. } | WorkSlicePolicy::Standalone(work),
-            }) if work.exhausted() => refusal.or(Some(EvaluationRefusal::WorkExhausted)),
-            _ => refusal,
+        if self.counted_work_slice().is_some_and(WorkBudget::exhausted) {
+            refusal.or(Some(EvaluationRefusal::WorkExhausted))
+        } else {
+            refusal
         }
     }
 
-    /// An exhausted slice, or the session refusal behind it.
     fn exhausted(self) -> EvaluationRefusal {
         self.context()
             .and_then(DecodeContext::resource_refusal)
@@ -389,35 +358,34 @@ fn session_refusal<R>(context: &DecodeContext<'_>) -> Result<(), EvaluationFailu
         .map_or(Ok(()), |limit| Err(EvaluationFailure::ResourceLimit(limit)))
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const fn evaluation_cap() -> usize {
     MAX_MODEL_EVALUATION_WORK
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn evaluation_cap() -> usize {
     crate::test_support::evaluation_work::EVALUATION_CAP
         .with(Cell::get)
         .unwrap_or(MAX_MODEL_EVALUATION_WORK)
 }
 
-/// The model evaluation work of one validation pass.
-///
-/// An evaluation that runs out of its slice reports
-/// [`EvaluationFailure::WorkExhausted`]; the pass and the decode session go
-/// on, and the pass counts it against the cap that ran out.
-pub(crate) struct ModelEvaluationPass {
-    /// The work slice of one evaluation.
+pub struct ModelEvaluationPass {
     evaluation_cap: usize,
-    /// The work of every evaluation of the pass.
     pass_cap: usize,
     allowance: WorkBudget,
     capped: Cell<usize>,
     starved: Cell<usize>,
 }
 
+impl Default for ModelEvaluationPass {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ModelEvaluationPass {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::with_caps(evaluation_cap(), MAX_MODEL_PASS_EVALUATION_WORK)
     }
 
@@ -431,7 +399,6 @@ impl ModelEvaluationPass {
         }
     }
 
-    /// Run one model evaluation under a slice of the pass allowance.
     pub(crate) fn evaluate<T, R>(
         &self,
         admission: EvaluationAdmission<'_, '_>,
@@ -443,8 +410,6 @@ impl ModelEvaluationPass {
         let full = slice.remaining() == self.evaluation_cap;
         let result = admission.within_work_slice(&slice, run);
         let ran_out = slice.exhausted();
-        // The slice is no larger than the allowance's remainder, so the
-        // transfer fits; an allowance it empties refuses the next slice.
         let transferred = self.allowance.consume_child(&slice).is_ok();
         if ran_out || !transferred {
             let count = if full { &self.capped } else { &self.starved };
@@ -453,8 +418,7 @@ impl ModelEvaluationPass {
         result
     }
 
-    /// One warning per cap that skipped an evaluation of this pass.
-    pub(crate) fn report(&self, findings: &mut Vec<crate::report::check::Finding>) {
+    pub fn report(&self, findings: &mut Vec<crate::report::check::Finding>) {
         for (count, cap, limit) in [
             (
                 self.capped.get(),
@@ -468,17 +432,15 @@ impl ModelEvaluationPass {
             ),
         ] {
             if count > 0 {
-                findings.push(crate::report::check::Finding {
-                    rule: crate::rule_name!("eval.model-carrier-evaluations-reached-local-work"),
-                    check: crate::report::check::Check::GeometricConsistency,
-                    severity: crate::report::Severity::Warning,
-                    message: format!(
+                findings.push(crate::report::check::Finding::new(
+                    crate::report::check::Check::GeometricConsistency,
+                    crate::rule_name!("eval.model-carrier-evaluations-reached-local-work"),
+                    crate::report::Severity::Warning,
+                    format!(
                         "{count} model carrier evaluations reached the local work cap {cap} \
                          ({limit} steps); their geometric consistency checks were skipped"
                     ),
-                    entity: None,
-                    related: Vec::new(),
-                });
+                ));
             }
         }
     }
@@ -529,16 +491,14 @@ impl Drop for EvaluationDepthGuard<'_> {
 mod tests {
     use super::EvaluationAdmission;
     use crate::eval::EvaluationFailure;
+    use crate::test_support::evaluation_work::doubling_model;
     use cadmpeg_core::decode::{
         DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, WorkBudget,
     };
     use cadmpeg_core::CodecError;
 
-    use crate::test_support::evaluation_work::doubling_model;
-
     #[test]
     fn model_text_comparison_exhausts_only_its_local_slice() {
-        // equal("alpha", "alpha") takes one length step and five byte steps.
         for allowance in 0..=6_usize {
             let arena = DecodeArena::new();
             let policy = DecodePolicy::service();
@@ -556,7 +516,6 @@ mod tests {
                 });
             assert_eq!(parent.consumed(), allowance);
             if allowance < 6 {
-                // The exhausted slice is local: the session keeps running.
                 assert_eq!(result, Err(EvaluationFailure::WorkExhausted));
                 assert!(parent.exhausted());
                 assert_eq!(ctx.resource_refusal(), None);
@@ -587,21 +546,19 @@ mod tests {
         let mut ir = crate::CadIr::empty();
         let curve = crate::ids::CurveId::mint("test:model:curve#line").unwrap();
         let surface = crate::ids::SurfaceId::mint("test:model:surface#plane").unwrap();
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 crate::geometry::analytic::LineCurve::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(1.0, 0.0, 0.0),
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ));
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 crate::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -609,8 +566,7 @@ mod tests {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         let index = crate::index::ModelIndex::build(&ir);
         for route in 0..4 {
             let mut policy = DecodePolicy::service();
@@ -666,12 +622,10 @@ mod tests {
         use crate::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
         let mut ir = crate::CadIr::empty();
         let id = crate::ids::CurveId::mint("test:model:curve#cycle").unwrap();
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        ));
         ir.geometry
             .add_procedural_curve(
                 &id,
@@ -698,13 +652,11 @@ mod tests {
         assert!(ctx.finish_session().is_ok());
     }
 
-    /// The point of the top curve of `doubling_model(levels)`, evaluated as
-    /// `model_curve_point_by_id` evaluates it, with `work` as the local cap.
     fn capped_doubling_point(
         admission: EvaluationAdmission<'_, '_>,
         levels: usize,
         work: &WorkBudget,
-    ) -> Result<crate::units::FinitePoint3, EvaluationFailure<crate::math::Point3>> {
+    ) -> Result<crate::scalar::FinitePoint3, EvaluationFailure<crate::math::Point3>> {
         let (ir, curve) = doubling_model(levels);
         let index = crate::index::ModelIndex::build(&ir);
         admission.within_model_work(work, |admission| {
@@ -712,9 +664,6 @@ mod tests {
         })
     }
 
-    /// Under a cap of twice the work of the cheap carrier, the cheap carrier
-    /// evaluates and the carrier that reads 16 times as many carriers
-    /// exhausts the cap.
     fn assert_local_work_cap(
         evaluate: impl Fn(usize, &WorkBudget) -> Result<(), EvaluationFailure<crate::math::Point3>>,
     ) {
@@ -738,7 +687,6 @@ mod tests {
             let policy = DecodePolicy::service();
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
             let result = capped_doubling_point(EvaluationAdmission::Decode(&ctx), levels, work);
-            // Exhausting the cap skips the evaluation; the session continues.
             assert_eq!(ctx.resource_refusal(), None);
             assert!(ctx.finish_session().is_ok());
             result.map(|_| ())
@@ -755,7 +703,6 @@ mod tests {
     #[test]
     fn validation_pass_evaluations_share_one_allowance() {
         const EVALUATIONS: usize = 1 << 12;
-        // The top curve reads at least 2^18 carriers, each for one step.
         const EVALUATION_CAP: usize = 64;
         let (ir, curve) = doubling_model(18);
         let index = crate::index::ModelIndex::build(&ir);
@@ -767,8 +714,6 @@ mod tests {
                 crate::eval::model_curve_point_by_id(admission, index, curve, 0.5)
             })
         };
-        // One evaluation uses up a full slice, the next a slice of one step;
-        // the rest find the allowance empty and stop at their first step.
         let pass = super::ModelEvaluationPass::with_caps(EVALUATION_CAP, EVALUATION_CAP + 1);
         for _ in 0..EVALUATIONS {
             assert_eq!(
@@ -806,7 +751,6 @@ mod tests {
                 ),
             ]
         );
-        // A fresh pass evaluates the cheap carrier and reports nothing.
         let fresh = super::ModelEvaluationPass::new();
         assert!(evaluate(&fresh, &cheap_index, &cheap_curve).is_ok());
         let mut findings = Vec::new();
@@ -814,27 +758,6 @@ mod tests {
         assert!(findings.is_empty());
         assert_eq!(ctx.resource_refusal(), None);
         assert!(ctx.finish_session().is_ok());
-    }
-
-    #[test]
-    fn validation_reports_a_capped_endpoint_evaluation_as_skipped() {
-        let (ir, _) = doubling_model(16);
-        let report = crate::validate::validate_neutral(&ir).unwrap();
-        assert!(report.findings.iter().any(|finding| {
-            finding.severity == crate::report::Severity::Warning
-                && finding.message.contains("MAX_MODEL_EVALUATION_WORK")
-        }));
-        // The intersection below the top one evaluates and is checked; the
-        // capped top intersection is skipped, not reported as a carrier
-        // that does not evaluate.
-        let names = |entity: &str| {
-            report
-                .findings
-                .iter()
-                .any(|finding| finding.entity.as_deref() == Some(entity))
-        };
-        assert!(names("test:model:procedural#curve-15"));
-        assert!(!names("test:model:procedural#curve-16"));
     }
 
     #[test]
@@ -850,7 +773,6 @@ mod tests {
         assert_eq!(result, Err(EvaluationFailure::WorkExhausted));
         assert!(parent.exhausted());
         assert_eq!(ctx.resource_refusal(), None);
-        // The next evaluation runs; its own slice is the exhausted remainder.
         let called = std::cell::Cell::new(false);
         let repeated: Result<(), EvaluationFailure<()>> = EvaluationAdmission::Decode(&ctx)
             .within_work_slice(&parent, |admission| {

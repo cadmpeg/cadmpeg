@@ -2,12 +2,12 @@
 //! Validation of fillet radius groups, fillet sets, and fillet operand groups.
 
 use super::{design_stream, push_constant_finding, Ctx};
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::{design, records};
+use crate::design;
+use cadmpeg_f3d_native::records;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::HashSet;
 
-/// Validate Fillet radius-law parameter assignments; returns the assigned groups.
 pub(super) fn validate_fillet_radius_groups<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -112,7 +112,7 @@ pub(super) fn validate_fillet_radius_groups<'a>(
                     let explicit_pair_order = scope
                         .and_then(|scope| scope.fillet_sets())
                         .is_some_and(|list| {
-                            list.sets.iter().any(|set| {
+                            list.treating_sets().iter().any(|set| {
                                 set.group_record_index == assignment.group_record_index
                                     && matches!(
                                         set.law,
@@ -165,7 +165,7 @@ pub(super) fn validate_fillet_radius_groups<'a>(
             && scope
                 .and_then(|scope| scope.fillet_sets())
                 .is_none_or(|list| {
-                    list.sets
+                    list.treating_sets()
                         .iter()
                         .filter(|set| set.group_record_index == assignment.group_record_index)
                         .all(|set| {
@@ -198,7 +198,6 @@ pub(super) fn validate_fillet_radius_groups<'a>(
     fillet_radius_group_records
 }
 
-/// Validate set links and return groups with an explicit radius law.
 pub(super) fn validate_fillet_sets<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -222,38 +221,23 @@ pub(super) fn validate_fillet_sets<'a>(
                 })
                 .is_some_and(|parameter| parameter.source_kind() == kind)
         };
-        let compact_frame = |set: &records::feature::fillet_set::DesignFilletSet| {
-            usize::try_from(set.frame_length) == Ok(crate::layout::fillet_set_compact_constant::LEN)
-        };
-        let flags_admitted = (list.form
-            != records::feature::fillet_set::DesignFilletSetListForm::Compact
-            || list.rolling_ball_corner)
-            && list.sets.iter().all(|set| {
-                set.curvature_continuity.is_some()
-                    == (set.tangent_chain.is_some() && !compact_frame(set))
-            });
-        let valid = flags_admitted
-            && list.sets.iter().all(|set| {
-                let options_valid = set.options_match_law()
-                    && set.frame_length_matches_law()
-                    && (!set.has_implicit_ordinal() || list.sets.len() == 1);
-                let mut owners = HashSet::new();
-                options_valid
-                    && set
-                        .law
-                        .owner_roles()
-                        .chain(
-                            set.tangency_weight_owner_record_index
-                                .map(|owner| (owner, "TangencyWeight")),
-                        )
-                        .all(|(owner, kind)| owners.insert(owner) && owned_kind(owner, kind))
-                    && scope
-                        .reference_members()
-                        .values()
-                        .any(|member| *member == set.group_record_index)
-            })
-            && design::design_feature_family(&scope.kind())
-                == Some(design::DesignFeatureFamily::Fillet);
+        let valid = list.sets.iter().all(|set| {
+            let options_valid = set.options_match_law()
+                && set.frame_length_matches_law()
+                && (!set.has_implicit_ordinal() || list.sets.len() == 1);
+            let mut owners = HashSet::new();
+            options_valid
+                && set
+                    .law
+                    .owner_roles()
+                    .chain(
+                        set.tangency_weight_owner_record_index
+                            .map(|owner| (owner, "TangencyWeight")),
+                    )
+                    .all(|(owner, kind)| owners.insert(owner) && owned_kind(owner, kind))
+                && scope.names_record(set.group_record_index)
+        }) && design::design_feature_family(&scope.kind())
+            == Some(design::DesignFeatureFamily::Fillet);
         if !valid {
             push_constant_finding(
                 findings,
@@ -263,7 +247,7 @@ pub(super) fn validate_fillet_sets<'a>(
             );
         } else if list.supports_set_law_projection() {
             assigned_groups.extend(
-                list.sets
+                list.treating_sets()
                     .iter()
                     .map(|set| (native_stream, set.group_record_index)),
             );
@@ -284,9 +268,6 @@ pub(super) fn mirror_group_role_admitted(role: DesignOperandRole) -> bool {
     )
 }
 
-/// Whether a Mirror face operand uses an admitted recipe kind for its group
-/// role: a whole-face recipe in a body run, or a face or bounded-face recipe
-/// in the mirror-plane run.
 pub(super) fn mirror_operand_recipe_admitted(
     role: DesignOperandRole,
     kind: records::recipes::ConstructionRecipeKind,
@@ -302,11 +283,6 @@ pub(super) fn mirror_operand_recipe_admitted(
     }
 }
 
-/// Whether a Revolve axis operand uses an admitted face-recipe spelling. The
-/// axis face is selected either by its whole-face recipe or by a bounded-face
-/// recipe.
-/// Whether a `Revolve` group with this role holds face operands: the axis
-/// group and a to-object target group.
 pub(super) fn revolve_face_group_role_admitted(role: DesignOperandRole) -> bool {
     matches!(
         role,
@@ -314,8 +290,6 @@ pub(super) fn revolve_face_group_role_admitted(role: DesignOperandRole) -> bool 
     )
 }
 
-/// Whether a Revolve profile group holds a face operand of this recipe kind:
-/// the profile is a bounded face of the preceding state.
 pub(super) fn revolve_profile_face_admitted(
     role: DesignOperandRole,
     kind: records::recipes::ConstructionRecipeKind,
@@ -334,10 +308,6 @@ pub(super) fn revolve_axis_recipe_kind_admitted(
     )
 }
 
-/// Whether a full-round face operand selects a face. The selection is
-/// resolved to face slots when the input state names a unique face; otherwise
-/// the operand keeps the faces its recipe is bound against, which are the
-/// preceding-state or changed faces it was read with.
 pub(super) fn full_round_face_is_selected(
     operand: &records::topology::face::DesignFaceOperand,
 ) -> bool {
@@ -346,7 +316,6 @@ pub(super) fn full_round_face_is_selected(
         || !operand.changed_candidate_faces.is_empty()
 }
 
-/// Report Fillet operand groups that carry no radius assignment.
 pub(super) fn validate_fillet_operand_groups<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -354,17 +323,9 @@ pub(super) fn validate_fillet_operand_groups<'a>(
 ) {
     let native = ctx.native;
     let scopes_by_index = &ctx.scopes_by_index;
-    let edges = native
-        .design_edge_operands
-        .iter()
-        .map(|op| {
-            (
-                design_stream(&op.id),
-                op.scope_record_index,
-                op.record_index(),
-            )
-        })
-        .collect::<HashSet<_>>();
+    let edges = design::decode::operands::fillets::edge_operand_keys(&native.design_edge_operands);
+    let groups_of_scope =
+        design::scope_members::ScopeGroups::of(&native.design_construction_operand_groups);
     let owners = native
         .design_parameter_owners
         .iter()
@@ -378,10 +339,13 @@ pub(super) fn validate_fillet_operand_groups<'a>(
         let count = counts.entry(key).or_insert((0usize, 0usize));
         count.0 += 1;
         if !candidate.members().is_empty()
-            && candidate
-                .members()
-                .iter()
-                .all(|member| edges.contains(&(stream, key.1, member.value)))
+            && candidate.members().iter().all(|member| {
+                edges.contains(&(
+                    cadmpeg_f3d_native::ids::native_stream(&candidate.id),
+                    key.1,
+                    member.value,
+                ))
+            })
         {
             count.1 += 1;
             fixed.insert((key, candidate.record_index));
@@ -395,6 +359,25 @@ pub(super) fn validate_fillet_operand_groups<'a>(
                 == Some(design::DesignFeatureFamily::Fillet)
         });
         if !is_fillet {
+            continue;
+        }
+        if let Some(list) = scope.and_then(|scope| scope.full_rounds()) {
+            let valid = list.round(group.record_index).is_none_or(|round| {
+                group.role() == DesignOperandRole::BODIES_A
+                    && group
+                        .members()
+                        .iter()
+                        .map(|member| member.value)
+                        .eq([round.selection.record_index])
+            });
+            if !valid {
+                push_constant_finding(
+                    findings,
+                    Check::NativeLinks,
+                    "Fusion Design Fillet full round does not match its operand group",
+                    Some(group.id.clone()),
+                );
+            }
             continue;
         }
         let key = (native_stream, group.scope_record_index);
@@ -514,34 +497,35 @@ pub(super) fn validate_fillet_operand_groups<'a>(
         let has_fixed_assignment = scope
             .and_then(|scope| scope.fixed_fillet_parameters().map(|fixed| (scope, fixed)))
             .is_some_and(|(scope, fixed)| {
-                native.design_parameter_owners.iter().all(|owner| {
-                    design_stream(owner.id()) != native_stream
-                        || owner.scope_record_index() != scope.record_index
-                }) && fixed
-                    .groups
-                    .iter()
-                    .flat_map(|group| {
-                        group
-                            .tangency_weight()
-                            .into_iter()
-                            .map(|tangency| tangency.record_index)
-                            .chain(group.law().radii().map(|scalar| scalar.record_index))
-                            .chain(
-                                group
-                                    .law()
-                                    .intermediate()
-                                    .iter()
-                                    .map(|row| row.parameter.record_index),
-                            )
-                    })
-                    .all(|record_index| {
-                        scope
-                            .reference_members()
-                            .values()
-                            .filter(|member| **member == record_index)
-                            .count()
-                            == 1
-                    })
+                scope
+                    .owners_among(&native.design_parameter_owners)
+                    .next()
+                    .is_none()
+                    && fixed
+                        .groups
+                        .iter()
+                        .flat_map(|group| {
+                            group
+                                .tangency_weight()
+                                .into_iter()
+                                .map(|tangency| tangency.record_index)
+                                .chain(group.law().radii().map(|scalar| scalar.record_index))
+                                .chain(
+                                    group
+                                        .law()
+                                        .intermediate()
+                                        .iter()
+                                        .map(|row| row.parameter.record_index),
+                                )
+                        })
+                        .all(|record_index| {
+                            scope
+                                .reference_members()
+                                .values()
+                                .filter(|member| **member == record_index)
+                                .count()
+                                == 1
+                        })
                     && ((fixed_edge_group_count == fixed.groups.len() && is_fixed_edge_group)
                         || (fixed.groups.len() == 1
                             && (sole_compact_group_shape || in_selection_pair)))
@@ -550,13 +534,14 @@ pub(super) fn validate_fillet_operand_groups<'a>(
             && scope.is_some_and(|scope| {
                 design::decode::operands::fillets::fixed_fillet_assignment_is_unresolved(
                     scope,
-                    &native.design_construction_operand_groups,
+                    &groups_of_scope,
+                    &edges,
                 )
             });
         let retained_set_list = scope.is_some_and(|scope| {
             design::decode::operands::fillets::fillet_set_list_is_unadmitted(
                 scope,
-                &native.design_construction_operand_groups,
+                &groups_of_scope,
                 &native.design_fillet_radius_groups,
                 &native.design_parameter_owners,
             )

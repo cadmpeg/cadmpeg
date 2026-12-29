@@ -10,8 +10,6 @@ use cadmpeg_ir::document::CadIr;
 
 use crate::RhinoArchiveVersion;
 
-/// The object records and losses `ir` is written with when each face of
-/// each region is its own Brep, or the error that stops the write.
 fn plan(ir: &CadIr, schedule: Schedule) -> Result<(Vec<u8>, Vec<String>), String> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
@@ -34,8 +32,6 @@ fn plan(ir: &CadIr, schedule: Schedule) -> Result<(Vec<u8>, Vec<String>), String
         .map_err(|error| error.to_string())
 }
 
-/// Brep scopes built and written on worker threads give the object records
-/// and losses of the calling thread.
 #[test]
 fn worker_threads_write_the_serial_plan() {
     let serial = Schedule {

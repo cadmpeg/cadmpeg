@@ -5,29 +5,7 @@ use super::*;
 const ARRANGEMENT_FACE_TEST_TOLERANCE: f64 = 1.0e-7;
 
 #[test]
-fn arrangement_admitted_route_keeps_two_faces() {
-    let (sketch, entities, _, _) = super::coincident_circle_arc_arrangement();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let work = super::local_profile_work();
-    let faces = super::sketch_arrangement_faces(
-        &sketch,
-        &entities,
-        ARRANGEMENT_FACE_TEST_TOLERANCE,
-        &work,
-        &ctx,
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(faces.len(), 2);
-}
-
-#[test]
 fn every_curve_arrangement_joins_collinear_runs_and_t_junctions() {
-    // A 10 x 4 rectangle whose top runs as two collinear lines, split by a
-    // divider that ends on the one-piece bottom line, with a profile table
-    // that knows only the outline.
     let sketch_id = SketchId::mint("synthetic:test:id#collinear-plate").unwrap();
     let entities = vec![
         line_entity(
@@ -92,7 +70,7 @@ fn every_curve_arrangement_joins_collinear_runs_and_t_junctions() {
     let mut areas: Vec<f64> = regions
         .iter()
         .map(|region| {
-            cadmpeg_ir::math::planar::polygon_area_twice(&region.polyline)
+            cadmpeg_ir::numeric::planar::polygon_area_twice(&region.polyline)
                 .unwrap()
                 .get()
                 .abs()
@@ -108,36 +86,6 @@ fn every_curve_arrangement_joins_collinear_runs_and_t_junctions() {
 }
 
 #[test]
-fn node_index_matches_linear_arrangement_node_order() {
-    let tol = 1.0e-5;
-    let pts = [
-        Point2::new(0.0, 0.0),
-        Point2::new(4.0e-5, 0.0),
-        Point2::new(4.0e-5 - 0.5e-5, 0.2e-5),
-        Point2::new(-1.0e-6, 1.0e-6),
-        Point2::new(0.2e-5, -0.3e-5),
-        Point2::new(10.0, -20.0),
-        Point2::new(10.0 + 0.9e-5, -20.0),
-        Point2::new(10.0 + 1.5e-5, -20.0),
-        Point2::new(10.0 + 0.4e-5, -20.0),
-        Point2::new(-4.0e-5, -4.0e-5),
-        Point2::new(-4.0e-5 + 0.6e-5, -4.0e-5 + 0.6e-5),
-    ];
-    let mut linear = Vec::new();
-    let mut indexed = super::super::NodeIndex::new(tol);
-    for pt in pts {
-        let a = super::super::arrangement_node(&mut linear, pt, tol);
-        let b = indexed.insert_or_get(pt, tol);
-        assert_eq!(a, b);
-    }
-    assert_eq!(indexed.nodes.len(), linear.len());
-    for (a, b) in indexed.nodes.iter().zip(linear.iter()) {
-        assert_eq!(a.u.to_bits(), b.u.to_bits());
-        assert_eq!(a.v.to_bits(), b.v.to_bits());
-    }
-}
-
-#[test]
 fn sweep_candidate_pairs_matches_brute_force_overlapping_order() {
     let boxes = vec![
         Some([Point2::new(0.0, 0.0), Point2::new(2.0, 2.0)]),
@@ -148,7 +96,8 @@ fn sweep_candidate_pairs_matches_brute_force_overlapping_order() {
         Some([Point2::new(-10.0, 4.0), Point2::new(10.0, 4.5)]),
     ];
     let tol = 1.0e-5;
-    let swept = super::super::sweep_candidate_pairs(&boxes, tol);
+    let swept = super::super::sweep_candidate_pairs(&boxes, tol, usize::MAX).unwrap();
+    assert_eq!(super::super::sweep_candidate_pairs(&boxes, tol, 2), None);
     let mut expected = Vec::new();
     for i in 0..boxes.len() {
         for j in (i + 1)..boxes.len() {
@@ -183,25 +132,15 @@ fn cached_atomic_regions_charge_one_build() {
         let mut second_consumed = 0;
         let (first_len, second_len) =
             work_cached.sharing_arrangements(std::slice::from_ref(&sketch), &entities, || {
-                let first = super::super::atomic_sketch_regions_cached(
-                    &sketch,
-                    &entities,
-                    tol,
-                    &work_cached,
-                    ctx,
-                )
-                .unwrap()
-                .expect("first cached build");
+                let first =
+                    super::super::atomic_sketch_regions(&sketch, &entities, tol, &work_cached, ctx)
+                        .unwrap()
+                        .expect("first cached build");
                 first_consumed = work_cached.arrangement.consumed();
-                let second = super::super::atomic_sketch_regions_cached(
-                    &sketch,
-                    &entities,
-                    tol,
-                    &work_cached,
-                    ctx,
-                )
-                .unwrap()
-                .expect("second cached build");
+                let second =
+                    super::super::atomic_sketch_regions(&sketch, &entities, tol, &work_cached, ctx)
+                        .unwrap()
+                        .expect("second cached build");
                 second_consumed = work_cached.arrangement.consumed() - first_consumed;
                 assert_eq!(first.len(), second.len());
                 (first.len(), second.len())

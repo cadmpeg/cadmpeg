@@ -82,7 +82,7 @@ fn split_polygon_in_place(
         for index in 0..length {
             let mut point = [0.0; 4];
             for ((value, start), end) in point.iter_mut().zip(work[index]).zip(work[index + 1]) {
-                *value = cadmpeg_ir::math::interpolate(start, end, fraction)
+                *value = cadmpeg_ir::scalar::interpolate(start, end, fraction)
                     .ok_or_else(no_bound)?
                     .get();
             }
@@ -104,7 +104,7 @@ impl Patch {
     }
 
     fn split_at(mut self, parameter: f64, scratch: &mut SplitScratch) -> Measure<(Self, Self)> {
-        let fraction = cadmpeg_ir::math::parameter_fraction(
+        let fraction = cadmpeg_ir::scalar::parameter_fraction(
             parameter,
             self.domain[self.axis][0],
             self.domain[self.axis][1],
@@ -432,8 +432,6 @@ fn refine(
             indicator == 1.0
         })
     };
-    // Whether the region holds the middle of `domain`, or `None` when the
-    // region does not reach into it.
     let reach = |domain: [[f64; 2]; 2]| -> Measure<Option<bool>> {
         if member(domain.map(|range| range[0].midpoint(range[1])))? {
             return Ok(Some(true));
@@ -475,7 +473,6 @@ fn refine(
         }
         whole = clipped;
     }
-    // Each patch that the region reaches into, with whether it holds the middle.
     let mut pending = Vec::new();
     for patch in whole {
         if let Some(middle_inside) = reach(patch.domain)? {

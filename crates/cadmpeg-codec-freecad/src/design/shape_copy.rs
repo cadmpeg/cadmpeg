@@ -4,24 +4,20 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{NonZeroLength, NonZeroReal};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::dressup::{ReadOffsetJoin, ReadOffsetMode};
 use super::operand::{Links, ReadSelection};
 use super::PropertyRecord;
 
-/// A `Part::Mirroring`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadMirror {
     pub(super) source: ReadSelection,
-    /// The bodies of the current model the source holds. Distinct, and empty
-    /// where they are not read.
     pub(super) resolved: Vec<BodyId>,
     pub(super) origin: FinitePoint3,
     pub(super) normal: UnitVector3,
-    /// The `MirrorPlane` selection, where it links an object.
     pub(super) plane: Option<ReadSelection>,
 }
 
@@ -30,14 +26,14 @@ pub(super) fn read_mirror(
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadMirror>, CodecError> {
-    let source = required!(super::property(properties, "Source"));
+    let source = required!(crate::native::property(properties, "Source"));
     if source.links().len() != 1 {
         return Ok(None);
     }
     let origin = required!(super::vector_property(ctx, properties, "Base")?);
     let normal = required!(super::vector_property(ctx, properties, "Normal")?
         .and_then(|normal| UnitVector3::normalized(normal.get())));
-    let plane = super::property(properties, "MirrorPlane")
+    let plane = crate::native::property(properties, "MirrorPlane")
         .filter(|property| {
             property
                 .links()
@@ -60,7 +56,6 @@ pub(super) enum ReadFactors {
     PerAxis([NonZeroReal; 3]),
 }
 
-/// A `Part::Scale`, about the model origin.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadScale {
     pub(super) base: ReadSelection,
@@ -92,16 +87,12 @@ pub(super) fn read_scale(
     }))
 }
 
-/// What an offset moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadOffsetExtent {
-    /// The faces of a shape.
     Spatial,
-    /// The edges of a planar shape, in its plane.
     Planar,
 }
 
-/// A `Part::Offset` or a `Part::Offset2D`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadOffset {
     pub(super) source: ReadSelection,
@@ -110,7 +101,6 @@ pub(crate) struct ReadOffset {
     pub(super) join: ReadOffsetJoin,
     pub(super) intersection: Option<bool>,
     pub(super) self_intersection: Option<bool>,
-    /// The gap between the source and its offset is filled.
     pub(super) fill: Option<bool>,
     pub(super) extent: ReadOffsetExtent,
 }
@@ -125,13 +115,11 @@ pub(super) fn read_offset(
     let distance =
         required!(super::scalar_named(ctx, properties, "Value")?
             .and_then(NonZeroLength::from_assigned_real));
-    let mode = match super::property(properties, "Mode") {
-        Some(_) => Some(required!(super::dressup::offset_mode(
-            ctx, kind, properties
-        )?)),
+    let mode = match crate::native::property(properties, "Mode") {
+        Some(_) => Some(required!(super::dressup::offset_mode(kind, properties))),
         None => None,
     };
-    let join = required!(super::dressup::offset_join(ctx, kind, properties)?);
+    let join = required!(super::dressup::offset_join(kind, properties));
     let flag = |name: &str| super::bool_property(ctx, properties, name);
     Ok(Some(ReadOffset {
         source: links.selection(source),

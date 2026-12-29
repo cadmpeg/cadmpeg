@@ -3,13 +3,14 @@ use super::{
     planar_point_marker, project_relation_bindings, sketch_entity,
 };
 use crate::design_read::relations::{
-    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchLocus, SketchSameCoordinate,
+    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchSameCoordinate,
 };
 use crate::design_read::sketches::SketchGeometryDefinition;
 use crate::records::{SketchInputKind, SketchRelationKind};
 use crate::test_support::sketch_records::marker_links;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 fn project_nested_axis_markers_with_policy(policy: &DecodePolicy) -> Result<(), CodecError> {
     let (sketch, feature, mut lane) = planar_fixture();

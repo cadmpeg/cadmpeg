@@ -51,8 +51,6 @@ fn compose_feature_id(feature_id: u32) -> Result<IrFeatureId, cadmpeg_core::Code
     IrFeatureId::mint(text).map_err(cadmpeg_core::CodecError::malformed)
 }
 
-/// Restates the output bodies of every admitted feature from `output_index`,
-/// which indexes the current IR.
 pub(in crate::decode) fn refresh_feature_outputs(
     output_index: &FeatureOutputIndex<'_, '_>,
     source_carriers: &mut SourceUnitCarriers,
@@ -74,17 +72,12 @@ fn refresh_outputs_from(
     Ok(())
 }
 
-/// A record that lists a feature of the model.
 #[derive(Debug, Clone, Copy)]
 enum Listing<'a> {
     Operation(&'a FeatureOperation),
     Row(&'a FeatureRow),
 }
 
-/// The records that list the model's features, one for each feature, in the
-/// order the file regenerates them: the stored operations in their order, and
-/// each feature that has rows alone directly after the last operation whose
-/// row precedes its own.
 fn listings(features: &FeatureScan) -> Vec<Listing<'_>> {
     let mut places = BTreeMap::new();
     let mut operations = Vec::new();
@@ -123,8 +116,6 @@ pub(super) fn emit_model_features(
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let schema_classes = FeatureSchemaClasses::new(scan);
-    // The IR does not change while features are admitted, so one index serves
-    // every refresh below.
     let output_index = FeatureOutputIndex::new(scan, ir);
     let listings = listings(&scan.features);
     let listed_ids = listings
@@ -154,7 +145,7 @@ pub(super) fn emit_model_features(
             Exactness::Derived,
         )?;
         ctx.charge_entities(1, "admit Creo model features")?;
-        source_carriers.admit_feature(FeatureRecord::new(id, datum_operation(scan, datum)))?;
+        source_carriers.admit_feature(FeatureRecord::new(id, datum_operation(scan, datum)));
     }
     let mut geometry_generator_feature_count = 0;
     let mut pending_outputs = false;
@@ -179,7 +170,6 @@ pub(super) fn emit_model_features(
             .iter()
             .any(|round| round.feature_id == feature_id)
         {
-            // Only round inference reads earlier outputs during generator admission.
             if pending_outputs {
                 refresh_feature_outputs(&output_index, source_carriers)?;
             }
@@ -195,7 +185,7 @@ pub(super) fn emit_model_features(
         } else {
             Operation::StoredGeometry
         };
-        source_carriers.admit_feature(FeatureRecord::new(id, operation))?;
+        source_carriers.admit_feature(FeatureRecord::new(id, operation));
         pending_outputs = true;
         geometry_generator_feature_count += 1;
     }
@@ -230,8 +220,6 @@ pub(super) fn emit_model_features(
             )?,
             Listing::Row(_) => {}
         }
-        // Duplicate IDs can invalidate earlier producer links, so rebuild then,
-        // and always resolve the complete history for downstream consumers.
         if FeatureOutputIndex::index_features(&mut positions, source_carriers.features(), before)
             || position + 1 == listing_count
         {
@@ -243,10 +231,9 @@ pub(super) fn emit_model_features(
     Ok(geometry_generator_feature_count)
 }
 
-/// The operation of a datum plane record.
 fn datum_operation(scan: &ContainerScan, datum: &crate::datum::DatumPlaneRecord) -> Operation {
     if unique_feature_datum_plane(&scan.planes.datums, datum.feature_id).is_some() {
-        datum_plane_operation(&datum.plane())
+        datum_plane_operation(datum)
     } else {
         Operation::DatumPlane(None)
     }
@@ -320,7 +307,8 @@ fn emit_operation_feature(
         parameters: feature_parameters(scan, feature_id),
         native_ref: owning_feature_definition_ref(scan, feature_id),
         ..FeatureRecord::new(id, read)
-    })
+    });
+    Ok(())
 }
 
 fn emit_row_feature(
@@ -376,10 +364,10 @@ fn emit_row_feature(
         parameters: feature_parameters(scan, feature_id),
         native_ref: owning_feature_definition_ref(scan, feature_id),
         ..FeatureRecord::new(id, read)
-    })
+    });
+    Ok(())
 }
 
-/// The operation of a feature with a stored operation state.
 fn stated_operation(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -424,7 +412,6 @@ fn stated_operation(
     )
 }
 
-/// The operation of a feature with a row and no stored operation state.
 fn row_operation(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,

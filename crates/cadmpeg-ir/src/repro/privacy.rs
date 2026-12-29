@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Privacy projection of fragment records.
 use super::{record, rows};
+use crate::native::privacy::{code_units, payload_bytes, NativeFields, RecordFields};
+use crate::string_values::string_values;
+use cadmpeg_core::decode::utf16le_units;
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::CodecError;
 use serde_json::Value;
@@ -10,14 +13,19 @@ use std::collections::{BTreeMap, BTreeSet};
 struct Tokens {
     strings: BTreeSet<String>,
     fields: BTreeSet<String>,
-    /// Paths of `codec:name` strings, whose codec id survives redaction.
     codec_names: BTreeSet<String>,
+}
+
+#[derive(Clone, Copy)]
+enum SanitizeTarget<'a> {
+    Neutral(&'a Tokens),
+    Native(&'a RecordFields),
 }
 
 pub(super) fn strip(
     mut value: Value,
     roots: Vec<String>,
-    native_enum_fields: &crate::native::privacy::EnumFields,
+    native_fields: &NativeFields,
     lexical: &BTreeMap<String, String>,
     source_codec: Option<&str>,
 ) -> Result<(Value, Vec<String>), CodecError> {
@@ -29,17 +37,13 @@ pub(super) fn strip(
         .filter_map(|row| record(&value, row)["id"].as_str().map(str::to_owned))
         .chain(roots.iter().cloned())
         .collect();
-    let mut pending = vec![&value];
-    while let Some(value) = pending.pop() {
-        match value {
-            Value::String(text) if crate::ids::is_valid_identity(text) => {
-                row_ids.push(text.clone());
-            }
-            Value::Array(values) => pending.extend(values),
-            Value::Object(fields) => pending.extend(fields.values()),
-            _ => {}
+    let mut named = Vec::new();
+    string_values(&value, &mut |text| {
+        if crate::ids::is_valid_identity(text) {
+            named.push(text.to_owned());
         }
-    }
+    })?;
+    row_ids.extend(named.into_iter().rev());
     for (index, id) in row_ids.iter().enumerate() {
         {
             let parts: Vec<&str> = id.splitn(3, ':').collect();
@@ -88,14 +92,21 @@ pub(super) fn strip(
     if let (Some(source), Some(codec)) = (value.get_mut("source"), source_codec) {
         *source = cadmpeg_core::json!({"identity": {"kind": "unclassified", "format": codec}, "attributes": {}});
     }
-    let empty = BTreeSet::new();
+    let empty = RecordFields::default();
     if let Some(native) = value.get_mut("native").and_then(Value::as_object_mut) {
         for namespace in native.values_mut().filter_map(Value::as_object_mut) {
             for records in namespace.values_mut().filter_map(Value::as_array_mut) {
                 for record in records {
                     let original = record["id"].as_str().unwrap_or_default();
-                    let fields = native_enum_fields.get(original).unwrap_or(&empty);
-                    sanitize_native(record, "", "", false, fields, &mut replacements);
+                    let fields = native_fields.get(original).unwrap_or(&empty);
+                    sanitize(
+                        record,
+                        "",
+                        "",
+                        false,
+                        SanitizeTarget::Native(fields),
+                        &mut replacements,
+                    );
                 }
             }
         }
@@ -103,7 +114,14 @@ pub(super) fn strip(
     let native = value
         .as_object_mut()
         .and_then(|object| object.remove("native"));
-    sanitize(&mut value, "", "", false, &tokens, &mut replacements);
+    sanitize(
+        &mut value,
+        "",
+        "",
+        false,
+        SanitizeTarget::Neutral(&tokens),
+        &mut replacements,
+    );
     if let (Some(native), Some(object)) = (native, value.as_object_mut()) {
         object.insert("native".into(), native);
     }
@@ -247,29 +265,66 @@ fn sanitize(
     path: &str,
     key: &str,
     private: bool,
-    tokens: &Tokens,
+    target: SanitizeTarget<'_>,
     replacements: &mut BTreeMap<String, String>,
 ) {
     let private = private || private_field(key);
     match value {
         Value::String(text) => {
-            if text.is_empty()
-                || tokens.strings.contains(path)
-                || (key == "ir_version" && text == crate::document::IR_VERSION)
-                || (key == "format" && crate::design::names::CodecId::new(text.as_str()).is_some())
-            {
+            if let SanitizeTarget::Native(fields) = target {
+                if fields.payloads.contains(path) {
+                    if private || holds_text(payload_bytes(text)) {
+                        *text = "0".repeat(text.len());
+                    }
+                    return;
+                }
+                if crate::ids::is_valid_identity(text)
+                    || matches!(
+                        key,
+                        "stream" | "source_namespace" | "blob_name" | "source_brep"
+                    )
+                {
+                    if let Some(replacement) = replacements.get(text) {
+                        *text = replacement.clone();
+                        return;
+                    }
+                }
+            }
+            if text.is_empty() {
                 return;
             }
-            let codec = tokens
-                .codec_names
-                .contains(path)
-                .then(|| text.split_once(':').map(|(codec, _)| codec.to_owned()))
-                .flatten();
-            let ordinal = replacements.len();
-            let replacement = replacements
-                .entry(text.clone())
-                .or_insert_with(|| format!("redacted{ordinal}"))
-                .clone();
+            let keep = match target {
+                SanitizeTarget::Neutral(tokens) => {
+                    tokens.strings.contains(path)
+                        || (key == "ir_version" && text == crate::document::IR_VERSION)
+                        || (key == "format"
+                            && crate::design::names::CodecId::new(text.as_str()).is_some())
+                }
+                SanitizeTarget::Native(fields) => !private && fields.tokens.contains(path),
+            };
+            if keep {
+                return;
+            }
+            if !crate::native::privacy::has_path_shape(text)
+                && crate::native::privacy::has_guid_shape(text)
+            {
+                let ordinal = replacements.len() + 1;
+                *text = replacements
+                    .entry(text.clone())
+                    .or_insert_with(|| {
+                        let stand_in = format!("00000000-0000-4000-8000-{ordinal:012x}");
+                        crate::native::privacy::replace_guid(text, &stand_in).unwrap_or(stand_in)
+                    })
+                    .clone();
+                return;
+            }
+            let codec = match target {
+                SanitizeTarget::Neutral(tokens) if tokens.codec_names.contains(path) => {
+                    text.split_once(':').map(|(codec, _)| codec.to_owned())
+                }
+                _ => None,
+            };
+            let replacement = stand_in(text, "redacted", replacements);
             *text = match codec {
                 Some(codec) if !replacement.starts_with(&format!("{codec}:")) => {
                     format!("{codec}:{replacement}")
@@ -278,45 +333,73 @@ fn sanitize(
             };
         }
         Value::Array(values) => {
+            if let SanitizeTarget::Native(fields) = target {
+                if fields.payloads.contains(path) {
+                    if private {
+                        values.fill(0.into());
+                    } else {
+                        clear_spelled_text(values);
+                    }
+                    return;
+                }
+            }
+            if private {
+                clear_spelled_text(values);
+            }
             for (index, value) in values.iter_mut().enumerate() {
                 sanitize(
                     value,
                     &format!("{path}/{index}"),
                     key,
                     private,
-                    tokens,
+                    target,
                     replacements,
                 );
             }
         }
         Value::Object(values) => {
-            if private {
+            let rename_keys = match target {
+                SanitizeTarget::Neutral(_) => private,
+                SanitizeTarget::Native(_) => {
+                    matches!(key, "metadata" | "attributes" | "properties")
+                        || key.ends_with("_properties")
+                }
+            };
+            if rename_keys {
                 let old = std::mem::take(values);
-                for (ordinal, (field, mut value)) in old.into_iter().enumerate() {
+                for (field, mut value) in old {
                     let pointer = field.replace('~', "~0").replace('/', "~1");
                     let field_path = format!("{path}/{pointer}");
-                    sanitize(&mut value, &field_path, &field, true, tokens, replacements);
-                    let replacement = if tokens.fields.contains(&field_path) {
+                    sanitize(&mut value, &field_path, &field, true, target, replacements);
+                    let keep_key = matches!(
+                        target,
+                        SanitizeTarget::Neutral(tokens) if tokens.fields.contains(&field_path)
+                    );
+                    let replacement = if keep_key {
                         field
                     } else {
-                        replacements
-                            .entry(field)
-                            .or_insert_with(|| format!("key{ordinal}"))
-                            .clone()
+                        stand_in(&field, "key", replacements)
                     };
                     values.insert(replacement, value);
                 }
             } else {
+                let spelled = matches!(target, SanitizeTarget::Native(_))
+                    .then(|| spelled_members(values))
+                    .unwrap_or_default();
                 for (field, value) in values.iter_mut() {
                     let pointer = field.replace('~', "~0").replace('/', "~1");
                     sanitize(
                         value,
                         &format!("{path}/{pointer}"),
                         field,
-                        false,
-                        tokens,
+                        private,
+                        target,
                         replacements,
                     );
+                }
+                for (lane, text) in spelled {
+                    let units = values[&text].as_str().unwrap_or_default().encode_utf16();
+                    values[&lane] = units.map(Value::from).collect();
                 }
             }
         }
@@ -324,93 +407,109 @@ fn sanitize(
     }
 }
 
-fn sanitize_native(
-    value: &mut Value,
-    path: &str,
-    key: &str,
-    private: bool,
-    enum_fields: &BTreeSet<String>,
-    replacements: &mut BTreeMap<String, String>,
-) {
-    let private = private || private_field(key);
-    match value {
-        Value::String(text) => {
-            if crate::ids::is_valid_identity(text)
-                || matches!(
-                    key,
-                    "stream" | "source_namespace" | "blob_name" | "source_brep"
-                )
-            {
-                if let Some(replacement) = replacements.get(text) {
-                    *text = replacement.clone();
-                    return;
-                }
-            }
-            if text.is_empty()
-                || (!private
-                    && (enum_fields.contains(path)
-                        || text.bytes().all(|byte| byte.is_ascii_digit())
-                        || is_guid_hyphenated(text)))
-            {
-                return;
-            }
-            if let Some(replacement) = replacements.get(text) {
-                *text = replacement.clone();
-                return;
-            }
-            let ordinal = replacements.len();
-            let replacement = if is_guid_hyphenated(text) {
-                format!("00000000-0000-0000-0000-{ordinal:012x}")
-            } else {
-                format!("redacted{ordinal}")
+/// The replacement of the private `text`, one per text and different for each.
+fn stand_in(text: &str, prefix: &str, replacements: &mut BTreeMap<String, String>) -> String {
+    let ordinal = replacements.len();
+    replacements
+        .entry(text.to_owned())
+        .or_insert_with(|| format!("{prefix}{ordinal}"))
+        .clone()
+}
+
+/// The members of a record that are the code units of another member, with the
+/// name of that member.
+fn spelled_members(record: &serde_json::Map<String, Value>) -> Vec<(String, String)> {
+    record
+        .iter()
+        .filter_map(|(lane, value)| {
+            let spelled = String::from_utf16(&code_units(value.as_array()?)?).ok()?;
+            let (text, _) = record
+                .iter()
+                .find(|(_, value)| value.as_str() == Some(&spelled))?;
+            Some((lane.clone(), text.clone()))
+        })
+        .collect()
+}
+
+/// Sets the numbers of `values` to zero when they spell text as bytes or as
+/// UTF-16 code units.
+fn clear_spelled_text(values: &mut [Value]) {
+    let units: Vec<u16> = values
+        .iter_mut()
+        .map(|value| {
+            integer(value)
+                .and_then(|unit| u16::try_from(unit.as_u64()?).ok())
+                .unwrap_or_default()
+        })
+        .collect();
+    let narrow: Option<Vec<u8>> = units.iter().map(|&unit| u8::try_from(unit).ok()).collect();
+    let text = narrow.unwrap_or_else(|| units.iter().flat_map(|unit| unit.to_le_bytes()).collect());
+    if holds_text(text) {
+        for number in values.iter_mut().filter_map(integer) {
+            *number = 0.into();
+        }
+    }
+}
+
+/// The number of an array element, stored plainly or as an integer attribute.
+fn integer(value: &mut Value) -> Option<&mut Value> {
+    if value["kind"] == "integer" {
+        value.get_mut("value")
+    } else {
+        Some(value).filter(|value| value.is_number())
+    }
+}
+
+/// Whether `bytes` can hold text other than GUIDs: three adjacent letters or
+/// digits, one of them a letter, in ASCII, UTF-8, an old code page or UTF-16LE.
+fn holds_text(mut bytes: Vec<u8>) -> bool {
+    clear_guids(&mut bytes);
+    let (mut run, mut letter, mut lead) = (0, false, false);
+    for &byte in &bytes {
+        let high = !byte.is_ascii();
+        if high || byte.is_ascii_alphanumeric() || (lead && matches!(byte, 0x40..=0x7e)) {
+            run += 1;
+            letter |= !byte.is_ascii_digit();
+        } else {
+            (run, letter) = (0, false);
+        }
+        if run >= 3 && letter {
+            return true;
+        }
+        lead = high;
+    }
+    [0, 1].into_iter().any(|from| {
+        char::decode_utf16(utf16le_units(bytes.get(from..).unwrap_or_default()))
+            .map(|unit| unit.unwrap_or('\0'))
+            .collect::<String>()
+            .split(|unit: char| !unit.is_alphanumeric())
+            .any(|word| word.chars().nth(2).is_some() && word.chars().any(char::is_alphabetic))
+    })
+}
+
+/// Clears each hyphenated GUID that `bytes` holds as ASCII or as UTF-16LE.
+fn clear_guids(bytes: &mut [u8]) {
+    const LENGTH: usize = 36;
+    for width in [1, 2] {
+        let mut at = 0;
+        while let Some(window) = bytes.get_mut(at..at + width * LENGTH) {
+            let guid = window[8 * width] == b'-' && {
+                let text: String = window
+                    .chunks_exact(width)
+                    .map(|unit| match unit {
+                        [byte] | [byte, 0] => char::from(*byte),
+                        _ => '\0',
+                    })
+                    .collect();
+                is_guid_hyphenated(&text)
             };
-            replacements.insert(text.clone(), replacement.clone());
-            *text = replacement;
-        }
-        Value::Array(values) => {
-            for (index, value) in values.iter_mut().enumerate() {
-                sanitize_native(
-                    value,
-                    &format!("{path}/{index}"),
-                    key,
-                    private,
-                    enum_fields,
-                    replacements,
-                );
+            if guid {
+                window.fill(0);
+                at += width * LENGTH;
+            } else {
+                at += 1;
             }
         }
-        Value::Object(values) => {
-            if matches!(key, "metadata" | "attributes" | "properties")
-                || key.ends_with("_properties")
-            {
-                let old = std::mem::take(values);
-                for (ordinal, (field, mut value)) in old.into_iter().enumerate() {
-                    let pointer = field.replace('~', "~0").replace('/', "~1");
-                    sanitize_native(
-                        &mut value,
-                        &format!("{path}/{pointer}"),
-                        &field,
-                        true,
-                        enum_fields,
-                        replacements,
-                    );
-                    values.insert(format!("key{ordinal}"), value);
-                }
-                return;
-            }
-            for (field, value) in values.iter_mut() {
-                let pointer = field.replace('~', "~0").replace('/', "~1");
-                sanitize_native(
-                    value,
-                    &format!("{path}/{pointer}"),
-                    field,
-                    private,
-                    enum_fields,
-                    replacements,
-                );
-            }
-        }
-        _ => {}
     }
 }
 

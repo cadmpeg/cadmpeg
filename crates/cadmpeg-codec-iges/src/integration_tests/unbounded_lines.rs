@@ -10,41 +10,32 @@ use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::CadIr;
 
 use crate::loss::IgesLossCode;
-use crate::test_support::plan_at;
 use crate::test_support::test_curves_and_surfaces::line_file;
+use crate::test_support::write_at;
 use crate::{IgesCodec, IgesVersion};
 
-/// Bound on the error of a coordinate or direction component that crosses
-/// an IGES real and back, per unit of the larger of its magnitude and 1.
 const ROUND_TRIP: f64 = 1.0e-12;
 
-/// A document whose one record is the free line through `origin` along
-/// `direction`, with no parameter range.
 fn free_line_at(origin: Point3, direction: Vector3) -> CadIr {
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        id: CurveId::try_from("test:model:curve#line").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
+    ir.geometry.curves.push(Curve::new(
+        CurveId::try_from("test:model:curve#line").expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
             FinitePoint3::new(origin).expect("a finite origin"),
             UnitVector3::normalized(direction).expect("a direction"),
         ))),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     ir
 }
 
-/// The free line through `(10, -20, 30)` along `(1, 2, 2) / 3`.
 fn free_line() -> CadIr {
     free_line_at(Point3::new(10.0, -20.0, 30.0), Vector3::new(1.0, 2.0, 2.0))
 }
 
-/// The one line that `output` decodes to, with no parameter range and no
-/// edge.
 fn read_line(output: Vec<u8>) -> (Point3, Vector3, CadIr) {
     let decoded = IgesCodec
         .decode(&mut Cursor::new(output), &DecodeOptions::default())
@@ -61,7 +52,6 @@ fn read_line(output: Vec<u8>) -> (Point3, Vector3, CadIr) {
     (line.origin().get(), *line.direction().as_raw(), ir)
 }
 
-/// The form of the one Type 110 entity that `ir` read.
 fn line_form(ir: &CadIr) -> i64 {
     let records = &ir
         .native
@@ -78,9 +68,7 @@ fn line_form(ir: &CadIr) -> i64 {
 }
 
 fn write(ir: &CadIr, version: IgesVersion) -> (Vec<u8>, Vec<LossNote>) {
-    let plan = plan_at(version, ir, None).expect("plan the line");
-    let mut output = Vec::new();
-    let report = plan.write_to(&mut output).expect("write the line");
+    let (report, output) = write_at(ir, version);
     (output, report.losses)
 }
 
@@ -88,8 +76,6 @@ fn close(left: f64, right: f64) -> bool {
     (left - right).abs() <= ROUND_TRIP * left.abs().max(right.abs()).max(1.0)
 }
 
-/// IGES 5.1 to 5.3 write the line as the unbounded Type 110 Form 2, which
-/// reads back as the same line.
 #[test]
 fn a_free_line_without_a_range_reads_back_unbounded() {
     for version in [IgesVersion::V5_1, IgesVersion::V5_2, IgesVersion::V5_3] {
@@ -112,8 +98,6 @@ fn a_free_line_without_a_range_reads_back_unbounded() {
     }
 }
 
-/// A line far from the origin keeps its direction: the second point lies a
-/// step at least as long as the origin's coordinates away.
 #[test]
 fn a_free_line_far_from_the_origin_keeps_its_direction() {
     let (output, _) = write(
@@ -128,8 +112,6 @@ fn a_free_line_far_from_the_origin_keeps_its_direction() {
     );
 }
 
-/// A semi-bounded (Form 1) or unbounded (Form 2) IGES line is written back in
-/// its own form.
 #[test]
 fn an_iges_line_without_a_range_keeps_its_form() {
     for form in [1, 2] {
@@ -142,8 +124,6 @@ fn an_iges_line_without_a_range_keeps_its_form() {
     }
 }
 
-/// A line whose step overflows has no second point that states its
-/// direction, so it stays out and is named.
 #[test]
 fn a_line_whose_points_do_not_state_its_direction_stays_out() {
     let (_, losses) = write(
@@ -160,8 +140,6 @@ fn a_line_whose_points_do_not_state_its_direction_stays_out() {
     );
 }
 
-/// The line of a Type 110 Form 0 segment, left without its wire edge, is not
-/// written as an unbounded line.
 #[test]
 fn the_line_of_a_segment_is_not_written_unbounded() {
     let mut source = IgesCodec
@@ -192,8 +170,6 @@ fn the_line_of_a_segment_is_not_written_unbounded() {
     assert!(forms.iter().all(|form| *form == 0), "{forms:?}");
 }
 
-/// IGES 4.0 and 5.0 define Type 110 Form 0 only, so the line stays out and
-/// is named.
 #[test]
 fn iges_4_0_and_5_0_keep_a_free_line_without_a_range_out() {
     for version in [IgesVersion::V4_0, IgesVersion::V5_0] {

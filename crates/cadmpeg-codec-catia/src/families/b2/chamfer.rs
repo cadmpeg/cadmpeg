@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compact class-`3b` chamfer records and contextual contact bounds.
 
-use super::records::{b2_parameter_points_from_records, B2ParameterPoint};
+use super::records::b2_parameter_points_from_records;
 use crate::families::chamfer::{ChamferContactOrder, ChamferParameters, ChamferResultKind};
+use crate::families::chart_curve::LineRecord;
 use crate::wire::bytes::read_f64_array;
 use crate::wire::compact_unsigned::CompactUnsigned;
 use crate::wire::records::{records_are_contiguous, ConsolidatedFamily, ConsolidatedRecord};
@@ -82,64 +83,12 @@ pub(crate) fn records(bytes: &[u8]) -> Vec<B2Chamfer> {
     records
 }
 
-fn direct_line(point: &B2ParameterPoint) -> Option<(u8, [f64; 3])> {
-    let control = point.control;
-    if control >= 0x20 || !matches!(control & 3, 1 | 2) {
-        return None;
-    }
-    let (values, count) = point.payload.scalars();
-    let mut at = 0;
-    let tuple = [0x10, 0x04, 0x08].map(|mask| {
-        if control & mask != 0 {
-            0.0
-        } else {
-            let value = values[at];
-            at += 1;
-            value
-        }
-    });
-    (at == count).then_some((control & 3, tuple))
-}
-
-fn endpoints(point: &B2ParameterPoint) -> Option<[[f64; 2]; 2]> {
-    let (values, _) = point.payload.scalars();
-    let ends = match point.control {
-        0x08 => [-1.0, 1.0].map(|sign| {
-            [
-                (sign * values[0]).mul_add(values[3], values[1]),
-                (sign * values[0]).mul_add(values[4], values[2]),
-            ]
-        }),
-        0x48 => [
-            [values[1], values[2] + values[0]],
-            [values[1], values[2] - values[0]],
-        ],
-        0x88 => [
-            [values[1] + values[0], values[2]],
-            [values[1] - values[0], values[2]],
-        ],
-        _ => {
-            let (axis, [a, b, c]) = direct_line(point)?;
-            if axis == 1 {
-                [[a, b], [a, c]]
-            } else {
-                [[b, a], [c, a]]
-            }
-        }
-    };
-    ends.iter()
-        .flatten()
-        .all(|value| value.is_finite())
-        .then_some(ends)
-}
-
 fn close(left: [f64; 2], right: [f64; 2]) -> bool {
     left.into_iter()
         .zip(right)
         .all(|(a, b)| (a - b).abs() <= EPS_CHAMFER_CONTACT_BOUNDS * a.abs().max(b.abs()).max(1.0))
 }
 
-/// The first two contacts, plus only independently closed connector sides.
 pub(crate) fn parameter_positions(
     bytes: &[u8],
     inventory: &[ConsolidatedRecord],
@@ -181,10 +130,17 @@ pub(crate) fn parameter_positions(
     if [first.operand.value(), second.operand.value()] != [1, 2] {
         return output;
     }
-    let (Some((axis, a)), Some((other_axis, b))) = (direct_line(&first), direct_line(&second))
+    let (
+        Some(LineRecord::Constant { axis, fields: a }),
+        Some(LineRecord::Constant {
+            axis: other_axis,
+            fields: b,
+        }),
+    ) = (first.line(), second.line())
     else {
         return output;
     };
+    let [a, b] = [a, b].map(|fields| fields.map(|field| field.unwrap_or(0.0)));
     if axis != other_axis
         || a[1..] != b[1..]
         || a[1] >= a[2]
@@ -223,10 +179,14 @@ pub(crate) fn parameter_positions(
     let lo = a[0].min(b[0]);
     let hi = a[0].max(b[0]);
     for (point, bound) in [&third, &fourth].into_iter().zip([a[1], a[2]]) {
-        let Some(actual) = endpoints(point) else {
+        let Some(actual) = point
+            .line()
+            .map(|line| line.ends())
+            .filter(|ends| ends.iter().flatten().all(|value| value.is_finite()))
+        else {
             return output;
         };
-        let expected = if axis == 1 {
+        let expected = if axis == 0 {
             [[lo, bound], [hi, bound]]
         } else {
             [[bound, lo], [bound, hi]]

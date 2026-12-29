@@ -12,21 +12,20 @@ use cadmpeg_ir::geometry::sampled::PolygonalSurface;
 use cadmpeg_ir::topology::{Coedge, Face};
 
 use super::{
-    box_value, not_computed, Boundary, FaceFlux, FaceInput, FaceReadings, FaceResult, Readings,
-    Trim, Verdict,
+    not_computed, Boundary, FaceFlux, FaceInput, FaceReadings, FaceResult, Readings, Trim, Verdict,
 };
+use crate::boundary::declared_normal;
 use crate::canonical::Carrier;
 use crate::context::{Eval, Work};
+use crate::edges::box_value;
 use crate::failure::{settle, Missing, Outcome};
 use crate::mesh::{mesh_facts, MeshFacts};
-use crate::orientation::{declared_normal, face_orientation};
+use crate::orientation::face_orientation;
 use crate::reason::UnavailableReason;
 use crate::report::{CarrierMeasures, FaceMeasures, FaceQuantities, RegionRule, RowPlacement};
 use crate::tolerance::model_tolerance;
 use crate::value::{measured, BoxKind, Errors, Method, Scalar, Unit};
 
-/// What the measurement of a face on a polygonal carrier reads beyond the
-/// face input.
 pub(super) struct MeshFace<'a, 'ir> {
     pub(super) face: &'ir Face,
     pub(super) carrier: &'a Carrier<'ir>,
@@ -38,7 +37,6 @@ pub(super) struct MeshFace<'a, 'ir> {
 }
 
 impl<'ir> FaceInput<'_, 'ir> {
-    /// Measure one face on a polygonal carrier.
     pub(super) fn measure_mesh(
         &self,
         eval: &Eval<'_, '_>,
@@ -138,32 +136,7 @@ impl<'ir> FaceInput<'_, 'ir> {
         let natural = facts.as_ref().is_ok_and(|facts| !facts.closed);
 
         let lengths = self.lengths(face, coedges);
-        let boundary_length = match &lengths.failure {
-            None => measured(
-                Scalar::new(lengths.boundary),
-                Unit::Millimeter,
-                lengths.method,
-                Errors::new(
-                    lengths.boundary_error,
-                    lengths.boundary_model + placement_term(1, lengths.boundary),
-                ),
-                id,
-            ),
-            Some(missing) => missing.quantity(),
-        };
-        let seam_length = match &lengths.failure {
-            None => measured(
-                Scalar::new(lengths.seam),
-                Unit::Millimeter,
-                lengths.seam_method,
-                Errors::new(
-                    lengths.seam_error,
-                    lengths.seam_model + placement_term(1, lengths.seam),
-                ),
-                id,
-            ),
-            Some(missing) => missing.quantity(),
-        };
+        let (boundary_length, seam_length) = lengths.quantities(id, placement_term);
         let mut caveats = Vec::new();
         let no_boundary: Outcome<Boundary<'ir>> = Err(Missing {
             reason: UnavailableReason::RegionPolygonalLoops,
@@ -216,6 +189,7 @@ impl<'ir> FaceInput<'_, 'ir> {
             aabbs: [aabb, None],
             readings: Box::new(readings),
             chart: None,
+            span_bases: None,
             alpha,
             tau,
             radius: None,

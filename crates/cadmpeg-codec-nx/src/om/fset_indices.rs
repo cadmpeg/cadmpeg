@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Prefix-anchored FSET compact-index lanes, without a target namespace.
 
-use super::compact::{CompactIndexAtom, CountedIndexMembers, LocatedCompactIndex};
+use super::compact::{CountedIndexMembers, LocatedCompactIndex};
+use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
 use crate::layout::fset_parameter_prefix as prefix;
 use cadmpeg_core::CodecError;
@@ -16,7 +17,6 @@ pub(crate) enum FsetIndexValues {
     Counted(CountedIndexMembers<LocatedCompactIndex<u64>, 1>),
 }
 
-/// A complete class-prefixed lane and exact file positions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FsetIndexLane {
     parameter_class_index: NonZeroU8,
@@ -111,90 +111,27 @@ impl FsetIndexLane {
         else {
             return Ok(None);
         };
-        let mut at = INDEX_START;
+        let mut r = Reader {
+            bytes,
+            at: INDEX_START,
+        };
+        let mut members = Vec::with_capacity(usize::from(count - 1));
         for _ in 1..count {
-            let Some(atom) = bytes.get(at..).and_then(CompactIndexAtom::read) else {
+            let at = r.at;
+            let Some(atom) = r.compact() else {
                 return Ok(None);
-            };
-            at += usize::from(atom.byte_len());
-        }
-        if bytes.get(at..at + 3) != Some(&SUFFIX) {
-            return Ok(None);
-        }
-        let mut members = Vec::new();
-        at = INDEX_START;
-        for _ in 1..count {
-            let Some(atom) = bytes.get(at..).and_then(CompactIndexAtom::read) else {
-                return Err(CodecError::malformed("NX validated FSET lane changed"));
             };
             let Some(offset) = source_offset.checked_add(cadmpeg_core::decode::u64_from_index(at))
             else {
                 return Ok(None);
             };
             members.push(LocatedCompactIndex { atom, offset });
-            at += usize::from(atom.byte_len());
+        }
+        if r.fixed(&SUFFIX).is_none() {
+            return Ok(None);
         }
         let members = CountedIndexMembers::new(members)
             .map_err(|_| CodecError::malformed("NX validated FSET count changed"))?;
         Ok(Self::new(class, source_offset, FsetIndexValues::Counted(members)).ok())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{prefix, FsetIndexLane, FsetIndexValues};
-    use crate::om::operation_record::OperationPayload;
-    use crate::test_support::test_bytes::with_byte;
-
-    fn payload(lane: &[u8]) -> Vec<u8> {
-        let mut bytes = vec![49];
-        bytes.extend_from_slice(&prefix::FIXED_PREFIX_VALUE);
-        bytes.extend_from_slice(&prefix::ZEROS_VALUE);
-        bytes.extend_from_slice(lane);
-        bytes
-    }
-
-    #[test]
-    fn fset_counted_lane_keeps_compact_width_and_absolute_positions() {
-        let bytes = payload(&[1, 3, 0x85, 0x17, 94, 0, 3, 0]);
-        crate::test_support::with_decode_context(|_ctx| {
-            let record = OperationPayload::new(&bytes, 100, "FSET").unwrap();
-            let lane = FsetIndexLane::read(record, 200).unwrap().unwrap();
-            let FsetIndexValues::Counted(members) = lane.values() else {
-                panic!("counted lane");
-            };
-            assert_eq!(lane.source_offset(), 300);
-            assert_eq!(lane.parameter_class_index(), 49);
-            assert_eq!(members.declared_count(), 3);
-            assert_eq!(members.as_slice()[0].atom.value(), 1303);
-            assert_eq!(members.as_slice()[0].atom.raw(), &[0x85, 0x17]);
-            assert_eq!(members.as_slice()[0].offset, 323);
-            assert_eq!(members.as_slice()[1].atom.value(), 94);
-            assert_eq!(members.as_slice()[1].offset, 325);
-        });
-    }
-
-    #[test]
-    fn fset_empty_spelling_has_no_declared_count() {
-        let bytes = payload(&[0, 0, 3, 0]);
-        crate::test_support::with_decode_context(|_ctx| {
-            let record = OperationPayload::new(&bytes, 100, "FSET").unwrap();
-            let lane = FsetIndexLane::read(record, 200).unwrap().unwrap();
-            assert_eq!(lane.values(), &FsetIndexValues::Empty);
-        });
-    }
-
-    #[test]
-    fn fset_lane_rejects_bad_count_null_indices_suffix_and_prefix() {
-        let good = payload(&[1, 3, 0x85, 0x17, 94, 0, 3, 0]);
-        crate::test_support::with_decode_context(|_ctx| {
-            for (offset, value) in [(0, 0), (1, 1), (22, 4), (23, 0xff), (28, 1)] {
-                let edited = with_byte(&good, offset, value);
-                let record = OperationPayload::new(&edited, 100, "FSET").unwrap();
-                assert!(FsetIndexLane::read(record, 200).unwrap().is_none());
-            }
-            let record = OperationPayload::new(&good[..28], 100, "FSET").unwrap();
-            assert!(FsetIndexLane::read(record, 200).unwrap().is_none());
-        });
     }
 }

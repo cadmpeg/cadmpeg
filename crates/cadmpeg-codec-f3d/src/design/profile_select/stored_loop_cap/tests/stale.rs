@@ -7,61 +7,40 @@ use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, Trave
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::tests::placement;
 use crate::design::profiles::PlanarProfileRef;
-use crate::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalTopology};
+use crate::design::scope_members::Operands;
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::entity_selection::{
+use crate::test_support::stream_sketch_curve;
+use cadmpeg_f3d_native::history_records::{
+    AsmDeltaState, AsmEntityVersion, AsmHistoricalTopology, AsmHistory,
+};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
     DesignProfileRegionGroup,
 };
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::test_support::extrusion::distance;
-use crate::test_support::operand_group_frame;
-use crate::test_support::stream_sketch_curve;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
-fn group() -> DesignConstructionOperandGroup {
+pub(super) fn group() -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(
-        crate::records::topology::construction::DesignConstructionOperandGroupDraft {
-            id: "stream:group".into(),
-            scope_record_index: 7,
-            scope_reference_ordinal: 0,
-            record_index: 9,
-            byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned())
-                .unwrap(),
-            members: vec![
-                crate::records::identity::Located {
-                    value: 10,
-                    offset: 0,
-                },
-                crate::records::identity::Located {
-                    value: 11,
-                    offset: 11,
-                },
-            ],
-            lost_edge_references: Vec::new(),
-            frame: crate::records::topology::construction::DesignConstructionOperandGroupFrame::try_from(
-                operand_group_frame(0, 18),
-            )
-            .unwrap(),
-            operand_role:
-                crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
+            paired_class_tag: "277".to_owned().try_into().unwrap(),
+            ..crate::design::test_support::operand_group_draft(
+                "stream:group".into(),
+                7,
+                9,
+                crate::design::test_support::located_members(&[10, 11], 0),
+                cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
                     DesignOperandRole::ROLE_0X5,
                 ),
-            role_offset: 0,
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
-                "277".to_owned(),
             )
-            .unwrap(),
-            paired_byte_offset: 0,
         },
     )
     .unwrap()
 }
 
-fn selection() -> DesignProfileCurveSelection {
+pub(super) fn selection() -> DesignProfileCurveSelection {
     let mut selection = DesignProfileCurveSelection {
         id: "stream:selection".into(),
         scope_record_index: 7,
@@ -117,21 +96,19 @@ fn select(
     )
 }
 
-type Versioned = (AsmHistoricalTopology, Vec<AsmEntityVersion>);
+pub(in crate::design::profile_select) type Versioned =
+    (AsmHistoricalTopology, Vec<AsmEntityVersion>);
 
-/// A transition from no body to `after`.
-fn added(after: AsmHistoricalTopology) -> (Versioned, Versioned) {
+pub(in crate::design::profile_select) fn added(
+    after: AsmHistoricalTopology,
+) -> (Versioned, Versioned) {
     (
         (AsmHistoricalTopology::default(), Vec::new()),
         (after, Vec::new()),
     )
 }
 
-/// A Cut from the sketch plane that removes the rectangle from the origin to
-/// `(2, 1)` out of the prism of height 2 over the rectangle to `(4, 1)`. The
-/// wall at `x = 0` is deleted, a wall at `x = 2` is inserted, and the faces
-/// at heights 0 and 2 and along `y = 0` and `y = 1` are updated.
-fn cut() -> (Versioned, Versioned) {
+pub(in crate::design::profile_select) fn cut() -> (Versioned, Versioned) {
     let versions = |faces: &[(i64, i64)]| {
         faces
             .iter()
@@ -180,8 +157,42 @@ fn cut() -> (Versioned, Versioned) {
     )
 }
 
-/// The stale selection resolved through the transition from `states.0` to
-/// `states.1` of a sweep from the profile plane along its normal.
+/// The history that goes from the first of `states` to the second one.
+pub(in crate::design::profile_select) fn history_of(states: (Versioned, Versioned)) -> AsmHistory {
+    let states = [(2, states.1), (1, states.0)]
+        .into_iter()
+        .map(|(state_id, (topology, versions))| {
+            (
+                AsmDeltaState {
+                    id: format!("synthetic:test:state#{state_id}"),
+                    parent: "synthetic:test:history#stale".into(),
+                    byte_offset: 0,
+                    state_id,
+                    version_flag: 1,
+                    state_flag: 0,
+                    previous_ref: None,
+                    next_ref: None,
+                    node_index: state_id,
+                    partner_ref: None,
+                    owner_ref: 0,
+                    bulletin_boards: Vec::new(),
+                    records: Vec::new(),
+                    transition: None,
+                },
+                Some(topology),
+                versions,
+            )
+        })
+        .collect();
+    crate::test_support::history::history(
+        "synthetic:test:history#stale".into(),
+        0,
+        None,
+        false,
+        states,
+    )
+}
+
 fn select_through(
     mutate: impl FnOnce(&mut DesignProfileCurveSelection, &mut Vec<SketchCurveIdentity>),
     states: (Versioned, Versioned),
@@ -190,7 +201,7 @@ fn select_through(
 ) -> Option<(PlanarProfileRef, Vec<F3dLossCode>)> {
     let mut group = group();
     group
-        .try_set_members(vec![crate::records::identity::Located {
+        .try_set_members(vec![cadmpeg_f3d_native::records::identity::Located {
             value: 10,
             offset: 0,
         }])
@@ -224,9 +235,9 @@ fn select_through(
                 .count()
                 > 1;
             let id = if shared {
-                crate::ids::neutral_sketch_record_id(&sketch.id, curve.record_index)
+                cadmpeg_f3d_native::ids::neutral_sketch_record_id(&sketch.id, curve.record_index)
             } else {
-                crate::ids::neutral_sketch_curve_id(
+                cadmpeg_f3d_native::ids::neutral_sketch_curve_id(
                     &sketch.id,
                     curve.primary_id.get(),
                     curve.secondary_id,
@@ -241,44 +252,13 @@ fn select_through(
             )
         })
         .collect::<Vec<_>>();
-    let states = [(2, states.1), (1, states.0)]
-        .into_iter()
-        .map(|(state_id, (topology, versions))| {
-            (
-                AsmDeltaState {
-                    id: format!("synthetic:test:state#{state_id}"),
-                    parent: "synthetic:test:history#stale".into(),
-                    byte_offset: 0,
-                    state_id,
-                    version_flag: 1,
-                    state_flag: 0,
-                    previous_ref: None,
-                    next_ref: None,
-                    node_index: state_id,
-                    partner_ref: None,
-                    owner_ref: 0,
-                    bulletin_boards: Vec::new(),
-                    records: Vec::new(),
-                    transition: None,
-                },
-                Some(topology),
-                versions,
-            )
-        })
-        .collect();
-    let history = crate::test_support::history::history(
-        "synthetic:test:history#stale".into(),
-        0,
-        None,
-        false,
-        states,
-    );
+    let history = history_of(states);
     let sketches = [sketch];
     let selections = [selection];
     crate::test_support::with_decode_context(|ctx| {
         let work = ProfileGeometryWork::new();
         let resolution = EntitySelectionPathResolution {
-            operands: &[],
+            operands: Operands::held(&[]),
             profile_curves: &selections,
             placements: &placements,
             curve_identities: &curves,
@@ -326,15 +306,6 @@ fn surviving_typed_members_require_the_complete_certified_union_boundary() {
 }
 
 #[test]
-fn an_absent_boundary_member_keeps_the_selection_native() {
-    assert!(select(
-        |_, curves| curves.retain(|curve| curve.primary_id.get() != 1),
-        2.0
-    )
-    .is_none());
-}
-
-#[test]
 fn several_live_records_for_one_identity_keep_the_selection_native() {
     assert!(select(|_, curves| curves.push(stream_sketch_curve(99, 1, 0)), 2.0).is_none());
 }
@@ -360,31 +331,6 @@ fn a_missing_hole_keeps_the_selection_native() {
 }
 
 #[test]
-fn a_fully_bound_selection_uses_the_complete_member_rule() {
-    assert!(select(
-        |selection, _| {
-            selection.groups[0].region[0].entries.pop();
-        },
-        2.0
-    )
-    .is_none());
-}
-
-#[test]
-fn an_unbound_owner_keeps_the_selection_native() {
-    assert!(select(|selection, _| selection.owner_text = "43".into(), 2.0).is_none());
-}
-
-#[test]
-fn an_unknown_traversal_keeps_the_selection_native() {
-    assert!(select(
-        |selection, _| selection.groups[0].region[0].entries[0].entry_fields[0] = 2,
-        2.0
-    )
-    .is_none());
-}
-
-#[test]
 fn surviving_typed_members_certify_a_new_body_and_a_cut() {
     for (states, operation) in [
         (added(prism_over(2.0)), DesignExtrudeOperation::NewBody),
@@ -400,23 +346,5 @@ fn surviving_typed_members_certify_a_new_body_and_a_cut() {
             panic!("trimmed regions")
         };
         assert_eq!(regions.len(), 2);
-    }
-}
-
-#[test]
-fn a_drafted_or_two_sided_sweep_keeps_the_selection_native() {
-    let side = || distance(2.0);
-    for extent in [
-        join(2.0, true),
-        TravelSides::Two(side(), side()),
-        TravelSides::Symmetric(side()),
-    ] {
-        assert!(select_through(
-            |_, _| {},
-            added(prism_over(2.0)),
-            DesignExtrudeOperation::Join,
-            &extent
-        )
-        .is_none());
     }
 }

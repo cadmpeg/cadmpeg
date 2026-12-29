@@ -2,19 +2,24 @@
 //! `[f64; 3]` storage facade over [`cadmpeg_ir::math::Vector3`].
 
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::transform::Transform;
 
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 
-/// The four row-major vectors of a twelve-slot `[4][3]` local system: the two
-/// stored directions, the stored axis, and the origin.
 pub(crate) fn local_system_lanes(slots: [f64; 12]) -> [[f64; 3]; 4] {
     let [ax, ay, az, bx, by, bz, cx, cy, cz, ox, oy, oz] = slots;
     [[ax, ay, az], [bx, by, bz], [cx, cy, cz], [ox, oy, oz]]
 }
 
-/// Componentwise agreement within `tolerance`, relative to the largest
-/// magnitude of the two points.
+/// The map of a `local_sys` whose slots hold a row-major matrix and then the
+/// origin.
+pub(crate) fn local_system_transform(slots: [f64; 12]) -> Option<Transform> {
+    let [x, y, z, [ox, oy, oz]] = local_system_lanes(slots);
+    let row = |[a, b, c]: [f64; 3], origin| [a, b, c, origin];
+    Transform::affine([row(x, ox), row(y, oy), row(z, oz)])
+}
+
 pub(crate) fn points_agree_within<const N: usize>(
     first: [f64; N],
     second: [f64; N],
@@ -51,15 +56,16 @@ pub(crate) fn scale(vector: [f64; 3], factor: f64) -> [f64; 3] {
     <[f64; 3]>::from(Vector3::from(vector).scale(factor))
 }
 
-/// The components of an admitted direction divided by its length. This is the
-/// arithmetic of [`normalize`]; an admitted direction's length is within `1e-9`
-/// of one, so there is no degenerate length to refuse.
 pub(crate) fn unit_length(direction: UnitVector3) -> [f64; 3] {
     <[f64; 3]>::from(*direction.to_unit_length().as_raw())
 }
 
 pub(crate) fn normalize(vector: [f64; 3]) -> Option<[f64; 3]> {
-    normalize_with_length(vector).map(|(unit, _)| (*unit.as_raw()).into())
+    unit_direction(vector).map(|unit| (*unit.as_raw()).into())
+}
+
+pub(crate) fn unit_direction(vector: [f64; 3]) -> Option<UnitVector3> {
+    normalize_with_length(vector).map(|(unit, _)| unit)
 }
 
 pub(crate) fn normalize_with_length(vector: [f64; 3]) -> Option<(UnitVector3, f64)> {

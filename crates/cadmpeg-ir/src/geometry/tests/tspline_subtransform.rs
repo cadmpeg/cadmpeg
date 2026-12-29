@@ -48,9 +48,9 @@ fn surface_admission_requires_ordered_ranges_and_resolved_subtransform() {
     let inline = TSplineSubtransform::Inline(
         InlineTSplineSubtransform::try_new("program", None, "values").unwrap(),
     );
-    let admit = |ranges, subtransform| {
+    let admit = |ranges: [[f64; 2]; 2], subtransform| {
         TSplineSurfaceConstruction::try_new(
-            ranges,
+            ranges.map(Some),
             0,
             subtransform,
             0,
@@ -63,8 +63,8 @@ fn surface_admission_requires_ordered_ranges_and_resolved_subtransform() {
     assert_eq!(
         valid
             .parameter_ranges()
-            .map(crate::topology::ParameterInterval::endpoints),
-        [[0.0, 1.0], [2.0, 2.0]]
+            .map(|range| range.map(crate::scalar::ParameterInterval::endpoints)),
+        [Some([0.0, 1.0]), Some([2.0, 2.0])]
     );
     for ranges in [
         [[1.0, 0.0], [0.0, 1.0]],
@@ -79,6 +79,10 @@ fn surface_admission_requires_ordered_ranges_and_resolved_subtransform() {
         json::from_value::<TSplineSurfaceConstruction>(wire.clone()).unwrap(),
         valid
     );
+    let mut unrecorded = wire.clone();
+    unrecorded["parameter_ranges"] = json!([null, [0.0, 1.0]]);
+    let unrecorded = json::from_value::<TSplineSurfaceConstruction>(unrecorded).unwrap();
+    assert_eq!(unrecorded.parameter_ranges()[0], None);
     let mut reversed = wire.clone();
     reversed["parameter_ranges"] = json!([[1.0, 0.0], [0.0, 1.0]]);
     assert!(json::from_value::<TSplineSurfaceConstruction>(reversed).is_err());
@@ -110,7 +114,7 @@ fn surface_admission_checks_its_revision_cache_form() {
     };
     let admit = |form| {
         TSplineSurfaceConstruction::try_new(
-            [[0.0, 1.0], [0.0, 1.0]],
+            [Some([0.0, 1.0]); 2],
             0,
             inline.clone(),
             0,
@@ -143,7 +147,6 @@ fn subtransform_wire_rejects_missing_resolved_payload() {
     }
 }
 
-/// The wire carries source programs and rejects additional graph fields.
 #[test]
 fn a_tspline_construction_states_no_program_graph_on_its_wire() {
     use super::super::tsplines::TSplineSurfaceConstruction;
@@ -152,7 +155,7 @@ fn a_tspline_construction_states_no_program_graph_on_its_wire() {
         InlineTSplineSubtransform::try_new("v 1 2", None, "e 3").unwrap(),
     );
     let construction = TSplineSurfaceConstruction::try_new(
-        [[0.0, 1.0], [0.0, 1.0]],
+        [Some([0.0, 1.0]); 2],
         7,
         inline,
         4,
@@ -190,7 +193,7 @@ fn a_tspline_construction_holds_its_admitted_discontinuities() {
     );
     let lanes = [vec![0.25], vec![], vec![0.5, 0.75], vec![], vec![], vec![]];
     let construction = TSplineSurfaceConstruction::try_new(
-        [[0.0, 1.0], [0.0, 1.0]],
+        [Some([0.0, 1.0]); 2],
         7,
         inline.clone(),
         4,
@@ -207,7 +210,7 @@ fn a_tspline_construction_holds_its_admitted_discontinuities() {
     let mut refused = lanes;
     refused[3].push(f64::NAN);
     assert!(TSplineSurfaceConstruction::try_new(
-        [[0.0, 1.0], [0.0, 1.0]],
+        [Some([0.0, 1.0]); 2],
         7,
         inline,
         4,

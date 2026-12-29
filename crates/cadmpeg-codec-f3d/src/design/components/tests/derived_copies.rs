@@ -10,13 +10,15 @@ fn derived_scope(
     record: u32,
     construction: DesignDerivedInstanceConstruction,
 ) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
-        crate::records::feature::scope::DesignFeatureKind::DerivedInstance,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DerivedInstance,
         record,
-    );
-    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-        scope.payload_mut()
+    )
+    .unwrap();
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::DerivedInstance(
+        slot,
+    ) = scope.payload_mut()
     {
         *slot = Some(construction);
     }
@@ -28,9 +30,9 @@ fn an_empty_source_placement_run_suppresses_the_nested_copy() {
     const UNPLACED: crate::loss::F3dLossCode =
         crate::loss::F3dLossCode::FeatureDerivedInstanceUnplacedSuppressed;
     let (carriers, components) = nested_fixture();
-    let mut empty = derived_construction(&carriers[2], 601, 600, super::super::IDENTITY);
+    let mut empty = derived_construction(&carriers[2], 601, 600, crate::xref::IDENTITY_ROWS);
     empty.placements.clear();
-    let filled = derived_construction(&carriers[2], 611, 610, super::super::IDENTITY);
+    let filled = derived_construction(&carriers[2], 611, 610, crate::xref::IDENTITY_ROWS);
     let own = crate::record_ids::neutral_component_occurrence_id(&carriers[2].occurrence_guid);
     let bodies = BTreeSet::new();
     for (scopes, suppressed) in [

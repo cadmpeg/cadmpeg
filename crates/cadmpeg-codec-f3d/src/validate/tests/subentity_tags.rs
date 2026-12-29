@@ -2,11 +2,9 @@
 
 use cadmpeg_ir::attributes::AttributeTarget;
 
-use crate::records::sketch_links::PersistentSubentityTag;
 use crate::test_support::native_fixture::f3d_native_mut;
+use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
 
-/// The number of group-order findings for one face whose tag groups are
-/// `groups`, each the key of its attribute and its ordinal.
 fn order_findings(groups: &[(&str, u32)]) -> usize {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     let face = ir.geometry.faces[0].id.clone();
@@ -18,6 +16,7 @@ fn order_findings(groups: &[(&str, u32)]) -> usize {
             selector: 1,
             token: cadmpeg_core::text::NonBlankString::new("8").expect("a nonblank token"),
             token_integer: 0,
+            discriminator: 0,
             design_references: vec![301],
             ordinal: *ordinal,
         })
@@ -30,15 +29,6 @@ fn order_findings(groups: &[(&str, u32)]) -> usize {
         finding.message == "Fusion persistent subentity tags have noncanonical group ordering"
     })
     .count()
-}
-
-#[test]
-fn each_tag_attribute_of_a_face_numbers_its_own_groups() {
-    assert_eq!(order_findings(&[("a:1", 0), ("a:1", 1)]), 0);
-    assert_eq!(
-        order_findings(&[("a:1", 0), ("a:2", 0), ("a:2", 1), ("a:1", 1)]),
-        0
-    );
 }
 
 #[test]

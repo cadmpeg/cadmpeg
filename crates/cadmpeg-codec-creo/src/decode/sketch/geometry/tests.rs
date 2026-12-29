@@ -7,11 +7,10 @@ use crate::test_support::blank_definition;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-
-mod missing_line;
+use cadmpeg_test_support::ids::mint;
 
 fn saved_profile_fixture() -> (SketchId, Vec<(u32, SectionGeometry)>) {
-    let sketch = SketchId::mint("creo:model:sketch#917").expect("sketch identity");
+    let sketch = mint::<SketchId>("creo:model:sketch#917");
     let mut geometries = Vec::new();
     geometries.push((
         30,
@@ -44,10 +43,7 @@ fn saved_profile_fixture() -> (SketchId, Vec<(u32, SectionGeometry)>) {
 #[test]
 fn saved_profile_collections_preserve_circle_and_line_order() {
     let (sketch, geometries) = saved_profile_fixture();
-    let profiles = crate::decode::with_service_context(|ctx| {
-        super::saved_profile_chains(ctx, &sketch, &geometries)
-    })
-    .expect("admitted profiles");
+    let profiles = super::saved_profile_chains(&sketch, &geometries);
     assert_eq!(profiles.len(), 2);
     assert_eq!(
         profiles[0][0].entity.as_str(),
@@ -131,6 +127,32 @@ const UNIT_ENDPOINTS: [[Option<f64>; 3]; 2] = [
     [Some(0.0), Some(1.0), Some(0.0)],
 ];
 
+#[test]
+fn a_saved_arc_entity_takes_a_missing_radius_or_center_coordinate_from_its_ends() {
+    use crate::feature::definitions::{FeatureSavedArc, FeatureSavedEntity};
+    let geometry = |center, radius| {
+        super::saved_section_entity_geometry(&FeatureSavedEntity::Arc(FeatureSavedArc {
+            entity_id: 30,
+            center,
+            radius,
+            endpoints: UNIT_ENDPOINTS,
+            parameters: [None; 2],
+            body: Vec::new(),
+            offset: 0,
+        }))
+    };
+    let complete = geometry([Some(0.0); 3], Some(1.0));
+    assert!(complete.is_some());
+    for (center, radius) in [
+        ([Some(0.0); 3], None),
+        ([None, Some(0.0), None], None),
+        ([Some(0.0), None, None], Some(1.0)),
+    ] {
+        assert_eq!(geometry(center, radius), complete);
+    }
+    assert_eq!(geometry([None; 3], Some(1.0)), None);
+}
+
 fn saved_arc_carrier_definition(
     center: [Option<f64>; 3],
     radius: Option<f64>,
@@ -213,4 +235,17 @@ fn saved_arc_overflowing_endpoint_radius_is_not_geometry() {
     arc.endpoints[0] = [Some(f64::MAX), Some(f64::MAX), Some(0.0)];
     arc.endpoints[1] = [Some(0.0), Some(2.0), Some(0.0)];
     assert!(saved_section_arc(&definition, &segment).is_none());
+}
+
+#[test]
+fn two_full_turns_of_one_circle_agree() {
+    for (saved_radius, agree) in [(2.0, true), (3.0, false)] {
+        let start = [Some(saved_radius), Some(0.0), Some(0.0)];
+        let (definition, segment) =
+            saved_arc_carrier_definition([Some(0.0); 3], Some(saved_radius), [start; 2]);
+        let points = BTreeMap::from([(1, [2.0, 0.0]), (2, [2.0, 0.0]), (3, [0.0, 0.0])]);
+        let geometry = super::resolved_section_segment_geometry(&definition, &points, &segment);
+        assert_eq!(geometry.is_some(), agree);
+        assert!(geometry.is_none_or(|geometry| super::is_full_circle_geometry(&geometry)));
+    }
 }

@@ -22,7 +22,6 @@ fn authored_drawing_keeps_page_view_dimension_and_note() {
             .find(|d| d.id.as_str().ends_with(&format!("#{name}:entity")))
             .unwrap()
     };
-    // The dimension, note, and symbol are semantic annotations.
     assert_eq!(model.drawings.len(), 3);
     let DrawingDefinition::Sheet(page) = &drawing("Page").definition else {
         panic!("sheet")
@@ -129,7 +128,7 @@ fn authored_drawing_keeps_page_view_dimension_and_note() {
         shown.placement,
         Some(Placement::Drawing {
             on: view_id,
-            at: cadmpeg_ir::units::FiniteVector::new([80.0, 125.0]),
+            at: cadmpeg_ir::scalar::FiniteVector::new([80.0, 125.0]),
             rotation: None,
         })
     );
@@ -144,7 +143,7 @@ fn authored_drawing_keeps_page_view_dimension_and_note() {
         note.placement,
         Some(Placement::Drawing {
             on: drawing("Page").id.clone(),
-            at: cadmpeg_ir::units::FiniteVector::new([105.0, 148.5]),
+            at: cadmpeg_ir::scalar::FiniteVector::new([105.0, 148.5]),
             rotation: cadmpeg_ir::scalar::Angle::new(0.0),
         })
     );

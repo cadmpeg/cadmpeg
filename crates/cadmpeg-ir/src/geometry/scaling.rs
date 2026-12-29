@@ -15,11 +15,12 @@ use super::analytic::{
 use super::nurbs::{NurbsError, NurbsSurface};
 use super::sampled::GeometryLayoutError;
 use super::{
-    InlineCurve, InlineSurface, PlacedCurve, PlacedSurface, SolvedCurveGeometry,
-    SolvedSurfaceGeometry,
+    CurveLeafMut, InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    SurfaceLeafMut,
 };
-use crate::scalar::{NonZeroLength, PositiveLength, PositiveReal};
-use crate::units::FinitePoint3;
+use crate::scalar::FinitePoint3;
+use crate::scalar::{NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
+use crate::transform::Transform;
 
 /// A unit scaling that a solved carrier refuses.
 #[derive(Debug, Clone, PartialEq)]
@@ -50,7 +51,6 @@ impl From<cadmpeg_core::CodecError> for ScalingError {
         Self::Resource(error)
     }
 }
-/// The scaled carrier, or the refusal that stopped its scaling.
 fn settled<T>(
     scaled: T,
     outcome: Result<(), ScalingError>,
@@ -62,7 +62,6 @@ fn settled<T>(
     }
 }
 
-/// `point` times `scale`, refused with `field` when a coordinate overflows.
 fn scaled_point(
     point: FinitePoint3,
     scale: PositiveReal,
@@ -71,24 +70,325 @@ fn scaled_point(
     point.scaled(scale).ok_or(ScaleRefusal::Field(field))
 }
 
-/// `length` times `scale`, refused with `field` when the product overflows or
-/// rounds to zero.
-fn scaled_positive(
-    length: PositiveLength,
+pub(crate) fn scale_finite_points<'a, E>(
+    points: impl Iterator<Item = &'a mut FinitePoint3>,
     scale: PositiveReal,
-    field: &'static str,
-) -> Result<PositiveLength, ScaleRefusal> {
-    PositiveLength::new(length.get() * scale.get()).ok_or(ScaleRefusal::Field(field))
+    mut on_non_finite: impl FnMut() -> E,
+) -> Result<(), E> {
+    for point in points {
+        *point = point.scaled(scale).ok_or_else(&mut on_non_finite)?;
+    }
+    Ok(())
 }
 
-/// `length` times `scale`, refused with `field` when the product overflows or
-/// rounds to zero.
-fn scaled_nonzero(
-    length: NonZeroLength,
+trait ScalableLength: Copy {
+    fn scale_checked(self, scale: PositiveReal) -> Option<Self>;
+}
+impl ScalableLength for PositiveLength {
+    fn scale_checked(self, scale: PositiveReal) -> Option<Self> {
+        Self::new(self.get() * scale.get())
+    }
+}
+impl ScalableLength for NonZeroLength {
+    fn scale_checked(self, scale: PositiveReal) -> Option<Self> {
+        Self::new(self.get() * scale.get())
+    }
+}
+impl ScalableLength for NonNegativeLength {
+    fn scale_checked(self, scale: PositiveReal) -> Option<Self> {
+        self.scaled(scale)
+    }
+}
+
+fn scaled_length<L: ScalableLength>(
+    length: L,
     scale: PositiveReal,
     field: &'static str,
-) -> Result<NonZeroLength, ScaleRefusal> {
-    NonZeroLength::new(length.get() * scale.get()).ok_or(ScaleRefusal::Field(field))
+) -> Result<L, ScaleRefusal> {
+    length
+        .scale_checked(scale)
+        .ok_or(ScaleRefusal::Field(field))
+}
+
+fn scale_framed_one<L: ScalableLength, T>(
+    origin: FinitePoint3,
+    frame: crate::scalar::OrthonormalFrame3,
+    length: L,
+    scale: PositiveReal,
+    errs: [&'static str; 2],
+    build: impl FnOnce(FinitePoint3, crate::scalar::OrthonormalFrame3, L) -> T,
+) -> Result<T, ScaleRefusal> {
+    Ok(build(
+        scaled_point(origin, scale, errs[0])?,
+        frame,
+        scaled_length(length, scale, errs[1])?,
+    ))
+}
+
+fn scale_framed_two<L1: ScalableLength, L2: ScalableLength, T>(
+    origin: FinitePoint3,
+    frame: crate::scalar::OrthonormalFrame3,
+    major: L1,
+    minor: L2,
+    scale: PositiveReal,
+    errs: [&'static str; 3],
+    build: impl FnOnce(FinitePoint3, crate::scalar::OrthonormalFrame3, L1, L2) -> T,
+) -> Result<T, ScaleRefusal> {
+    Ok(build(
+        scaled_point(origin, scale, errs[0])?,
+        frame,
+        scaled_length(major, scale, errs[1])?,
+        scaled_length(minor, scale, errs[2])?,
+    ))
+}
+
+trait ScalableCarrier: Sized {
+    fn split_placed_mut(&mut self) -> Option<(&mut Self, &mut Transform)>;
+    fn scale_leaf(&mut self, scale: PositiveReal) -> Result<(), ScaleRefusal>;
+}
+
+fn scale_carrier_owned<T: ScalableCarrier>(
+    mut carrier: T,
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scale: PositiveReal,
+) -> Result<Result<T, ScaleRefusal>, cadmpeg_core::CodecError> {
+    let outcome = scale_carrier_in_place(&mut carrier, ctx, scale);
+    settled(carrier, outcome)
+}
+
+fn scale_carrier<T: ScalableCarrier + Clone>(
+    carrier: &T,
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scale: PositiveReal,
+) -> Result<Result<T, ScaleRefusal>, cadmpeg_core::CodecError> {
+    scale_carrier_owned(carrier.clone(), ctx, scale)
+}
+
+fn scale_carrier_in_place<T: ScalableCarrier>(
+    carrier: &mut T,
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scale: PositiveReal,
+) -> Result<(), ScalingError> {
+    let Some((basis, transform)) = carrier.split_placed_mut() else {
+        return carrier.scale_leaf(scale).map_err(ScalingError::from);
+    };
+    let _depth = ctx.enter_nested("IR geometry unit scaling nesting")?;
+    scale_carrier_in_place(basis, ctx, scale)?;
+    *transform = transform
+        .scaled_translation(scale)
+        .ok_or(ScaleRefusal::Translation)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn scale_curve_leaf(leaf: CurveLeafMut<'_>, scale: PositiveReal) -> Result<(), ScaleRefusal> {
+    match leaf {
+        CurveLeafMut::Line(line) => {
+            *line = LineCurve::new(
+                scaled_point(
+                    line.origin(),
+                    scale,
+                    "scaled LineCurve.origin must be finite",
+                )?,
+                line.direction(),
+            );
+        }
+        CurveLeafMut::Circle(circle) => {
+            *circle = scale_framed_one(
+                circle.center(),
+                *circle.frame(),
+                circle.radius(),
+                scale,
+                [
+                    "CircleCurve.center must be finite",
+                    "CircleCurve.radius must be positive and finite",
+                ],
+                CircleCurve::new,
+            )?;
+        }
+        CurveLeafMut::Ellipse(ellipse) => {
+            *ellipse = ellipse.scaled(scale).map_err(ScaleRefusal::Field)?;
+        }
+        CurveLeafMut::Parabola(parabola) => {
+            *parabola = scale_framed_one(
+                parabola.vertex(),
+                *parabola.frame(),
+                parabola.focal_distance(),
+                scale,
+                [
+                    "ParabolaCurve.vertex must be finite",
+                    "ParabolaCurve.focal_distance must be positive and finite",
+                ],
+                ParabolaCurve::new,
+            )?;
+        }
+        CurveLeafMut::Hyperbola(hyperbola) => {
+            *hyperbola = scale_framed_two(
+                hyperbola.center(),
+                *hyperbola.frame(),
+                hyperbola.major_radius(),
+                hyperbola.minor_radius(),
+                scale,
+                [
+                    "HyperbolaCurve.center must be finite",
+                    "HyperbolaCurve.major_radius must be positive and finite",
+                    "HyperbolaCurve.minor_radius must be positive and finite",
+                ],
+                HyperbolaCurve::new,
+            )?;
+        }
+        CurveLeafMut::Nurbs(value) => value
+            .scale_points(scale)
+            .map_err(ScaleRefusal::ControlPoints)?,
+        CurveLeafMut::Polyline(value) => {
+            value.scale_points(scale).map_err(ScaleRefusal::Samples)?;
+        }
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn scale_surface_leaf(leaf: SurfaceLeafMut<'_>, scale: PositiveReal) -> Result<(), ScaleRefusal> {
+    match leaf {
+        SurfaceLeafMut::Plane(plane) => {
+            *plane = PlaneSurface::new(
+                scaled_point(plane.origin(), scale, "PlaneSurface.origin must be finite")?,
+                *plane.frame(),
+            );
+        }
+        SurfaceLeafMut::Cylinder(cylinder) => {
+            *cylinder = scale_framed_one(
+                cylinder.origin(),
+                *cylinder.frame(),
+                cylinder.radius(),
+                scale,
+                [
+                    "CylinderSurface.origin must be finite",
+                    "CylinderSurface.radius must be positive and finite",
+                ],
+                CylinderSurface::new,
+            )?;
+        }
+        SurfaceLeafMut::Cone(cone) => {
+            let (ratio, half_angle) = (cone.ratio(), cone.half_angle());
+            *cone = scale_framed_one(
+                cone.origin(),
+                *cone.frame(),
+                cone.radius(),
+                scale,
+                [
+                    "ConeSurface.origin must be finite",
+                    "ConeSurface.radius must be nonnegative and finite",
+                ],
+                |origin, frame, radius| ConeSurface::new(origin, frame, radius, ratio, half_angle),
+            )?;
+        }
+        SurfaceLeafMut::Sphere(sphere) => {
+            *sphere = scale_framed_one(
+                sphere.center(),
+                *sphere.frame(),
+                sphere.radius(),
+                scale,
+                [
+                    "SphereSurface.center must be finite",
+                    "SphereSurface.radius must be finite and nonzero",
+                ],
+                SphereSurface::new,
+            )?;
+        }
+        SurfaceLeafMut::Torus(torus) => {
+            let reversed = torus.parameter_frame_reversed();
+            *torus = scale_framed_two(
+                torus.center(),
+                *torus.frame(),
+                torus.major_radius(),
+                torus.minor_radius(),
+                scale,
+                [
+                    "TorusSurface.center must be finite",
+                    "TorusSurface.major_radius must be positive and finite",
+                    "TorusSurface.minor_radius must be finite and nonzero",
+                ],
+                |center, frame, major, minor| {
+                    TorusSurface::with_parameter_frame_reversed(
+                        center, frame, major, minor, reversed,
+                    )
+                },
+            )?;
+        }
+        SurfaceLeafMut::Nurbs(value) => scale_nurbs_surface(value, scale)?,
+        SurfaceLeafMut::Polygonal(value) => {
+            value.scale_points(scale).map_err(ScaleRefusal::Samples)?;
+        }
+    }
+    Ok(())
+}
+
+macro_rules! impl_scalable_carrier {
+    ($ty:ty, |$s:ident, $scale:ident| $leaf:expr) => {
+        impl ScalableCarrier for $ty {
+            fn split_placed_mut(&mut self) -> Option<(&mut Self, &mut Transform)> {
+                match self {
+                    Self::Transformed(placed) => Some((placed.basis.as_mut(), &mut placed.transform)),
+                    _ => None,
+                }
+            }
+            fn scale_leaf(&mut $s, $scale: PositiveReal) -> Result<(), ScaleRefusal> {
+                $leaf
+            }
+        }
+    };
+}
+
+impl_scalable_carrier!(SolvedCurveGeometry, |self, scale| {
+    if let Some(leaf) = self.leaf_mut() {
+        return scale_curve_leaf(leaf, scale);
+    }
+    if let Self::Degenerate(degenerate) = self {
+        *degenerate = DegenerateCurve::new(scaled_point(
+            degenerate.point(),
+            scale,
+            "DegenerateCurve.point must be finite",
+        )?);
+    }
+    Ok(())
+});
+
+impl_scalable_carrier!(SolvedSurfaceGeometry, |self, scale| {
+    if let Some(leaf) = self.leaf_mut() {
+        scale_surface_leaf(leaf, scale)?;
+    }
+    Ok(())
+});
+
+impl ScalableCarrier for InlineCurve {
+    fn split_placed_mut(&mut self) -> Option<(&mut Self, &mut Transform)> {
+        match self {
+            Self::Transformed { basis, transform } => Some((basis.as_mut(), transform)),
+            _ => None,
+        }
+    }
+    fn scale_leaf(&mut self, scale: PositiveReal) -> Result<(), ScaleRefusal> {
+        if let Some(leaf) = self.leaf_mut() {
+            scale_curve_leaf(leaf, scale)?;
+        }
+        Ok(())
+    }
+}
+
+impl ScalableCarrier for InlineSurface {
+    fn split_placed_mut(&mut self) -> Option<(&mut Self, &mut Transform)> {
+        match self {
+            Self::Transformed { basis, transform } => Some((basis.as_mut(), transform)),
+            _ => None,
+        }
+    }
+    fn scale_leaf(&mut self, scale: PositiveReal) -> Result<(), ScaleRefusal> {
+        if let Some(leaf) = self.leaf_mut() {
+            scale_surface_leaf(leaf, scale)?;
+        }
+        Ok(())
+    }
 }
 
 impl SolvedSurfaceGeometry {
@@ -103,7 +403,17 @@ impl SolvedSurfaceGeometry {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         scale: PositiveReal,
     ) -> Result<Result<Self, ScaleRefusal>, cadmpeg_core::CodecError> {
-        self.clone().scaled_owned(ctx, scale)
+        scale_carrier(self, ctx, scale)
+    }
+
+    /// Scale an owned carrier without copying its retained text, rows or placement boxes.
+    /// Resource refusal is separate from the geometric refusal. Refused candidates are consumed.
+    pub fn scaled_owned(
+        self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        scale: PositiveReal,
+    ) -> Result<Result<Self, ScaleRefusal>, cadmpeg_core::CodecError> {
+        scale_carrier_owned(self, ctx, scale)
     }
 }
 
@@ -120,50 +430,17 @@ impl SolvedCurveGeometry {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         scale: PositiveReal,
     ) -> Result<Result<Self, ScaleRefusal>, cadmpeg_core::CodecError> {
-        self.clone().scaled_owned(ctx, scale)
+        scale_carrier(self, ctx, scale)
     }
-}
 
-impl SolvedCurveGeometry {
     /// Scale an owned carrier without copying its retained text, rows or placement boxes.
     /// Resource refusal is separate from the geometric refusal. Refused candidates are consumed.
     pub fn scaled_owned(
-        mut self,
+        self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         scale: PositiveReal,
     ) -> Result<Result<Self, ScaleRefusal>, cadmpeg_core::CodecError> {
-        let outcome = self.scale_in_place(ctx, scale);
-        settled(self, outcome)
-    }
-
-    fn scale_in_place(
-        &mut self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        scale: PositiveReal,
-    ) -> Result<(), ScalingError> {
-        match self {
-            Self::Line(line) => *line = scaled_line(line, scale)?,
-            Self::Circle(circle) => *circle = scaled_circle(circle, scale)?,
-            Self::Ellipse(ellipse) => {
-                *ellipse = ellipse.scaled(scale).map_err(ScaleRefusal::Field)?;
-            }
-            Self::Parabola(parabola) => *parabola = scaled_parabola(parabola, scale)?,
-            Self::Hyperbola(hyperbola) => *hyperbola = scaled_hyperbola(hyperbola, scale)?,
-            Self::Degenerate(degenerate) => {
-                *degenerate = DegenerateCurve::new(scaled_point(
-                    degenerate.point(),
-                    scale,
-                    "DegenerateCurve.point must be finite",
-                )?);
-            }
-            Self::Nurbs(value) => value
-                .scale_points(scale)
-                .map_err(ScaleRefusal::ControlPoints)?,
-            Self::Polyline(value) => value.scale_points(scale).map_err(ScaleRefusal::Samples)?,
-            Self::Transformed(placed) => placed.scale_in_place(ctx, scale)?,
-            Self::Composite { .. } | Self::Unknown { .. } => {}
-        }
-        Ok(())
+        scale_carrier_owned(self, ctx, scale)
     }
 }
 
@@ -175,144 +452,7 @@ impl InlineCurve {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         scale: PositiveReal,
     ) -> Result<Result<Self, ScaleRefusal>, cadmpeg_core::CodecError> {
-        let mut scaled = self.clone();
-        let outcome = scaled.scale_in_place(ctx, scale);
-        settled(scaled, outcome)
-    }
-
-    fn scale_in_place(
-        &mut self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        scale: PositiveReal,
-    ) -> Result<(), ScalingError> {
-        let Self::Transformed { basis, transform } = self else {
-            return self.scale_leaf(scale).map_err(ScalingError::from);
-        };
-        let _depth = ctx.enter_nested("IR geometry unit scaling nesting")?;
-        basis.scale_in_place(ctx, scale)?;
-        *transform = transform
-            .scaled_translation(scale)
-            .ok_or(ScaleRefusal::Translation)?;
-        Ok(())
-    }
-
-    fn scale_leaf(&mut self, scale: PositiveReal) -> Result<(), ScaleRefusal> {
-        match self {
-            Self::Line(line) => *line = scaled_line(line, scale)?,
-            Self::Circle(circle) => *circle = scaled_circle(circle, scale)?,
-            Self::Ellipse(ellipse) => {
-                *ellipse = ellipse.scaled(scale).map_err(ScaleRefusal::Field)?;
-            }
-            Self::Parabola(parabola) => *parabola = scaled_parabola(parabola, scale)?,
-            Self::Hyperbola(hyperbola) => *hyperbola = scaled_hyperbola(hyperbola, scale)?,
-            Self::Nurbs(value) => value
-                .scale_points(scale)
-                .map_err(ScaleRefusal::ControlPoints)?,
-            Self::Polyline(value) => value.scale_points(scale).map_err(ScaleRefusal::Samples)?,
-            Self::Transformed { .. } => {}
-        }
-        Ok(())
-    }
-}
-
-fn scaled_line(line: &LineCurve, scale: PositiveReal) -> Result<LineCurve, ScaleRefusal> {
-    Ok(LineCurve::new(
-        scaled_point(
-            line.origin(),
-            scale,
-            "scaled LineCurve.origin must be finite",
-        )?,
-        line.direction(),
-    ))
-}
-
-fn scaled_circle(circle: &CircleCurve, scale: PositiveReal) -> Result<CircleCurve, ScaleRefusal> {
-    let center = scaled_point(circle.center(), scale, "CircleCurve.center must be finite")?;
-    let radius = scaled_positive(
-        circle.radius(),
-        scale,
-        "CircleCurve.radius must be positive and finite",
-    )?;
-    Ok(CircleCurve::new(center, *circle.frame(), radius))
-}
-
-fn scaled_parabola(
-    parabola: &ParabolaCurve,
-    scale: PositiveReal,
-) -> Result<ParabolaCurve, ScaleRefusal> {
-    let vertex = scaled_point(
-        parabola.vertex(),
-        scale,
-        "ParabolaCurve.vertex must be finite",
-    )?;
-    let focal_distance = scaled_positive(
-        parabola.focal_distance(),
-        scale,
-        "ParabolaCurve.focal_distance must be positive and finite",
-    )?;
-    Ok(ParabolaCurve::new(
-        vertex,
-        *parabola.frame(),
-        focal_distance,
-    ))
-}
-
-fn scaled_hyperbola(
-    hyperbola: &HyperbolaCurve,
-    scale: PositiveReal,
-) -> Result<HyperbolaCurve, ScaleRefusal> {
-    let center = scaled_point(
-        hyperbola.center(),
-        scale,
-        "HyperbolaCurve.center must be finite",
-    )?;
-    let major_radius = scaled_positive(
-        hyperbola.major_radius(),
-        scale,
-        "HyperbolaCurve.major_radius must be positive and finite",
-    )?;
-    let minor_radius = scaled_positive(
-        hyperbola.minor_radius(),
-        scale,
-        "HyperbolaCurve.minor_radius must be positive and finite",
-    )?;
-    Ok(HyperbolaCurve::new(
-        center,
-        *hyperbola.frame(),
-        major_radius,
-        minor_radius,
-    ))
-}
-
-impl SolvedSurfaceGeometry {
-    /// Scale an owned carrier without copying its retained text, rows or placement boxes.
-    /// Resource refusal is separate from the geometric refusal. Refused candidates are consumed.
-    pub fn scaled_owned(
-        mut self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        scale: PositiveReal,
-    ) -> Result<Result<Self, ScaleRefusal>, cadmpeg_core::CodecError> {
-        let outcome = self.scale_in_place(ctx, scale);
-        settled(self, outcome)
-    }
-
-    fn scale_in_place(
-        &mut self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        scale: PositiveReal,
-    ) -> Result<(), ScalingError> {
-        match self {
-            Self::Plane(plane) => *plane = scaled_plane(plane, scale)?,
-            Self::Cylinder(cylinder) => *cylinder = scaled_cylinder(cylinder, scale)?,
-            Self::Cone(cone) => *cone = scaled_cone(cone, scale)?,
-            Self::Sphere(sphere) => *sphere = scaled_sphere(sphere, scale)?,
-            Self::Torus(torus) => *torus = scaled_torus(torus, scale)?,
-            Self::Nurbs(value) => scale_nurbs_surface(value, scale)?,
-            Self::Polygonal(value) => value.scale_points(scale).map_err(ScaleRefusal::Samples)?,
-            Self::Transformed(placed) => placed.scale_in_place(ctx, scale)?,
-            Self::Unknown { .. } => {}
-        }
-        Ok(())
+        scale_carrier(self, ctx, scale)
     }
 }
 
@@ -324,115 +464,8 @@ impl InlineSurface {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         scale: PositiveReal,
     ) -> Result<Result<Self, ScaleRefusal>, cadmpeg_core::CodecError> {
-        let mut scaled = self.clone();
-        let outcome = scaled.scale_in_place(ctx, scale);
-        settled(scaled, outcome)
+        scale_carrier(self, ctx, scale)
     }
-
-    fn scale_in_place(
-        &mut self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        scale: PositiveReal,
-    ) -> Result<(), ScalingError> {
-        let Self::Transformed { basis, transform } = self else {
-            return self.scale_leaf(scale).map_err(ScalingError::from);
-        };
-        let _depth = ctx.enter_nested("IR geometry unit scaling nesting")?;
-        basis.scale_in_place(ctx, scale)?;
-        *transform = transform
-            .scaled_translation(scale)
-            .ok_or(ScaleRefusal::Translation)?;
-        Ok(())
-    }
-
-    fn scale_leaf(&mut self, scale: PositiveReal) -> Result<(), ScaleRefusal> {
-        match self {
-            Self::Plane(plane) => *plane = scaled_plane(plane, scale)?,
-            Self::Cylinder(cylinder) => *cylinder = scaled_cylinder(cylinder, scale)?,
-            Self::Cone(cone) => *cone = scaled_cone(cone, scale)?,
-            Self::Sphere(sphere) => *sphere = scaled_sphere(sphere, scale)?,
-            Self::Torus(torus) => *torus = scaled_torus(torus, scale)?,
-            Self::Nurbs(value) => scale_nurbs_surface(value, scale)?,
-            Self::Polygonal(value) => value.scale_points(scale).map_err(ScaleRefusal::Samples)?,
-            Self::Transformed { .. } => {}
-        }
-        Ok(())
-    }
-}
-
-fn scaled_plane(plane: &PlaneSurface, scale: PositiveReal) -> Result<PlaneSurface, ScaleRefusal> {
-    Ok(PlaneSurface::new(
-        scaled_point(plane.origin(), scale, "PlaneSurface.origin must be finite")?,
-        *plane.frame(),
-    ))
-}
-
-fn scaled_cylinder(
-    cylinder: &CylinderSurface,
-    scale: PositiveReal,
-) -> Result<CylinderSurface, ScaleRefusal> {
-    let origin = scaled_point(
-        cylinder.origin(),
-        scale,
-        "CylinderSurface.origin must be finite",
-    )?;
-    let radius = scaled_positive(
-        cylinder.radius(),
-        scale,
-        "CylinderSurface.radius must be positive and finite",
-    )?;
-    Ok(CylinderSurface::new(origin, *cylinder.frame(), radius))
-}
-
-fn scaled_cone(cone: &ConeSurface, scale: PositiveReal) -> Result<ConeSurface, ScaleRefusal> {
-    let origin = scaled_point(cone.origin(), scale, "ConeSurface.origin must be finite")?;
-    let radius = cone.radius().scaled(scale).ok_or(ScaleRefusal::Field(
-        "ConeSurface.radius must be nonnegative and finite",
-    ))?;
-    Ok(ConeSurface::new(
-        origin,
-        *cone.frame(),
-        radius,
-        cone.ratio(),
-        cone.half_angle(),
-    ))
-}
-
-fn scaled_sphere(
-    sphere: &SphereSurface,
-    scale: PositiveReal,
-) -> Result<SphereSurface, ScaleRefusal> {
-    let center = scaled_point(
-        sphere.center(),
-        scale,
-        "SphereSurface.center must be finite",
-    )?;
-    let radius = scaled_nonzero(
-        sphere.radius(),
-        scale,
-        "SphereSurface.radius must be finite and nonzero",
-    )?;
-    Ok(SphereSurface::new(center, *sphere.frame(), radius))
-}
-
-fn scaled_torus(torus: &TorusSurface, scale: PositiveReal) -> Result<TorusSurface, ScaleRefusal> {
-    let center = scaled_point(torus.center(), scale, "TorusSurface.center must be finite")?;
-    let major_radius = scaled_positive(
-        torus.major_radius(),
-        scale,
-        "TorusSurface.major_radius must be positive and finite",
-    )?;
-    let minor_radius = scaled_nonzero(
-        torus.minor_radius(),
-        scale,
-        "TorusSurface.minor_radius must be finite and nonzero",
-    )?;
-    Ok(TorusSurface::new(
-        center,
-        *torus.frame(),
-        major_radius,
-        minor_radius,
-    ))
 }
 
 fn scale_nurbs_surface(value: &mut NurbsSurface, scale: PositiveReal) -> Result<(), ScaleRefusal> {
@@ -448,48 +481,6 @@ fn scale_nurbs_surface(value: &mut NurbsSurface, scale: PositiveReal) -> Result<
         .map_err(ScaleRefusal::ControlPoints)?;
     value.set_cache_fit_tolerance(fit);
     Ok(())
-}
-
-// Keep the recursive placement walk separate from the carrier match. Its
-// analytic construction temporaries otherwise occupy every recursive frame.
-impl PlacedCurve {
-    fn scale_in_place(
-        &mut self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        scale: PositiveReal,
-    ) -> Result<(), ScalingError> {
-        let _depth = ctx.enter_nested("IR geometry unit scaling nesting")?;
-        if let SolvedCurveGeometry::Transformed(placed) = self.basis.as_mut() {
-            placed.scale_in_place(ctx, scale)?;
-        } else {
-            self.basis.scale_in_place(ctx, scale)?;
-        }
-        self.transform = self
-            .transform
-            .scaled_translation(scale)
-            .ok_or(ScaleRefusal::Translation)?;
-        Ok(())
-    }
-}
-
-impl PlacedSurface {
-    fn scale_in_place(
-        &mut self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        scale: PositiveReal,
-    ) -> Result<(), ScalingError> {
-        let _depth = ctx.enter_nested("IR geometry unit scaling nesting")?;
-        if let SolvedSurfaceGeometry::Transformed(placed) = self.basis.as_mut() {
-            placed.scale_in_place(ctx, scale)?;
-        } else {
-            self.basis.scale_in_place(ctx, scale)?;
-        }
-        self.transform = self
-            .transform
-            .scaled_translation(scale)
-            .ok_or(ScaleRefusal::Translation)?;
-        Ok(())
-    }
 }
 
 #[cfg(test)]

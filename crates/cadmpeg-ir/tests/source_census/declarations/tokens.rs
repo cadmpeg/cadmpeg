@@ -11,13 +11,11 @@
 use crate::flatten_tokens;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
-/// Keywords that can stand before a `!` that negates a parenthesized operand.
 const NEGATING_KEYWORDS: &[&str] = &[
     "if", "while", "match", "return", "in", "else", "let", "mut", "ref", "move", "as", "break",
     "yield", "where", "for", "loop", "unsafe",
 ];
 
-/// Standard macros that expand to an expression and declare no item.
 const EXPRESSION_MACROS: &[&str] = &[
     "assert",
     "assert_eq",
@@ -52,38 +50,25 @@ const EXPRESSION_MACROS: &[&str] = &[
     "writeln",
 ];
 
-/// What reads a token tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TreeKind {
-    /// A `macro_rules!` body.
     Definition,
-    /// The input of a macro call.
     Call,
-    /// An attribute, which a derive or attribute macro reads.
     Attribute,
 }
 
-/// One token tree a macro reads.
 pub(super) struct MacroTree {
     pub(super) kind: TreeKind,
-    /// The defined or called macro; a call through a metavariable keeps its
-    /// `$`.
     pub(super) name: String,
     pub(super) line: usize,
-    /// Module scope from the crate root where this tree appears.
     pub(super) scope: Vec<String>,
-    /// Every token of the tree, groups flattened.
     pub(super) tokens: Vec<String>,
-    /// The tree itself, delimiters kept.
     pub(super) stream: TokenStream,
-    /// Whether the tree sits in a function body.
     pub(super) in_function: bool,
-    /// The macros called inside the tree.
     pub(super) calls: Vec<String>,
 }
 
 impl MacroTree {
-    /// Where the tree is, for an offender line.
     pub(super) fn describe(&self, relative: &str) -> String {
         match self.kind {
             TreeKind::Definition => {
@@ -94,9 +79,16 @@ impl MacroTree {
         }
     }
 
-    /// Whether the tree's own tokens spell a keyword that binds a name a type
-    /// argument can spell: `struct`, `enum`, `union`, `type`, `use`, `mod`,
-    /// `extern` or `trait` that is no metavariable.
+    pub(super) fn states_its_traits(&self) -> bool {
+        !self.spells_any(&["#", "macro_rules"]) && states_traits(self.stream.clone())
+    }
+
+    pub(super) fn spells_any(&self, tokens: &[&str]) -> bool {
+        self.tokens
+            .iter()
+            .any(|token| tokens.contains(&token.as_str()))
+    }
+
     pub(super) fn spells_binding(&self) -> bool {
         self.tokens.iter().enumerate().any(|(index, token)| {
             matches!(
@@ -107,38 +99,26 @@ impl MacroTree {
     }
 }
 
-/// A position in a source, as (line, column).
 pub(super) type Position = (usize, usize);
 
-/// Where a token starts.
 pub(super) fn position(span: proc_macro2::Span) -> Position {
     let start = span.start();
     (start.line, start.column)
 }
 
-/// One trait impl header outside a token tree: an `impl` whose tokens up to
-/// its body spell `for`.
 pub(super) struct ImplHeader {
-    /// Tokens of the trait path between `impl[<...>]` and `for`.
     pub(super) trait_stream: TokenStream,
-    /// Module scope from the crate root where this impl header appears.
     pub(super) scope: Vec<String>,
-    /// Where its `impl` keyword starts.
     pub(super) at: Position,
 }
 
-/// What one source states in tokens.
 #[derive(Default)]
 pub(super) struct FileTokens {
     pub(super) trees: Vec<MacroTree>,
     pub(super) impl_headers: Vec<ImplHeader>,
-    /// Each `original as alias` a `use` declaration states.
     pub(super) renames: Vec<(String, String)>,
 }
 
-/// Reads `text` as tokens, skipping every token that starts in one of
-/// `excluded`, the half-open spans of its test modules. `None` when it does
-/// not lex.
 pub(super) fn scan(
     text: &str,
     base_scope: &[String],
@@ -150,8 +130,6 @@ pub(super) fn scan(
     Some(found)
 }
 
-/// The macro tree that starts at `trees[index]`, as its kind, its name, its
-/// tokens and how many trees it spans.
 fn tree_at(trees: &[TokenTree], index: usize) -> Option<(TreeKind, String, TokenStream, usize)> {
     let group = |offset: usize| match trees.get(index + offset) {
         Some(TokenTree::Group(group)) => Some(group.stream()),
@@ -197,7 +175,6 @@ fn tree_at(trees: &[TokenTree], index: usize) -> Option<(TreeKind, String, Token
     }
 }
 
-/// Appends the name of every macro called in `stream`, at any depth.
 fn called_macros(stream: TokenStream, calls: &mut Vec<String>) {
     let trees: Vec<TokenTree> = stream.into_iter().collect();
     for (index, tree) in trees.iter().enumerate() {
@@ -219,7 +196,6 @@ fn walk(
 ) {
     let trees: Vec<TokenTree> = stream.into_iter().collect();
     let mut index = 0;
-    // Whether a `fn` keyword opened a signature whose body is the next brace.
     let mut signature = false;
     while index < trees.len() {
         let at = position(trees[index].span());
@@ -290,7 +266,6 @@ fn walk(
     }
 }
 
-/// Records each `original as alias` of the `use` tree that `after` starts.
 fn renames(after: &[TokenTree], found: &mut Vec<(String, String)>) {
     let mut tokens = Vec::new();
     for tree in after {
@@ -306,25 +281,19 @@ fn renames(after: &[TokenTree], found: &mut Vec<(String, String)>) {
     }
 }
 
-/// The trait tokens between `impl[<...>]` and `for`, when the tokens after an
-/// `impl` keyword up to its body spell `for`, as every trait impl header does;
-/// `None` otherwise.
-///
-/// The body is the first brace group; a `;` or the end of the enclosing
-/// group ends a header that has none. No other shape is required, so a
-/// header no parser reads is still a header.
+fn header_trees(after: &[TokenTree]) -> impl Iterator<Item = &TokenTree> {
+    after.iter().take_while(|tree| match tree {
+        TokenTree::Group(group) => group.delimiter() != Delimiter::Brace,
+        TokenTree::Punct(punct) => punct.as_char() != ';',
+        _ => true,
+    })
+}
+
 fn impl_header_trait(after: &[TokenTree]) -> Option<TokenStream> {
-    let mut header_trees = Vec::new();
-    let mut spells_for = false;
-    for tree in after {
-        match tree {
-            TokenTree::Group(group) if group.delimiter() == Delimiter::Brace => break,
-            TokenTree::Punct(punct) if punct.as_char() == ';' => break,
-            TokenTree::Ident(ident) if ident == "for" => spells_for = true,
-            _ => {}
-        }
-        header_trees.push(tree.clone());
-    }
+    let header_trees: Vec<TokenTree> = header_trees(after).cloned().collect();
+    let spells_for = header_trees
+        .iter()
+        .any(|tree| matches!(tree, TokenTree::Ident(ident) if ident == "for"));
     if !spells_for {
         return None;
     }
@@ -354,17 +323,42 @@ fn impl_header_trait(after: &[TokenTree]) -> Option<TokenStream> {
     Some(header_trees[cursor..trait_end].iter().cloned().collect())
 }
 
+fn states_traits(stream: TokenStream) -> bool {
+    let trees: Vec<TokenTree> = stream.into_iter().collect();
+    trees.iter().enumerate().all(|(index, tree)| match tree {
+        TokenTree::Group(group) => states_traits(group.stream()),
+        TokenTree::Ident(keyword) if keyword == "impl" => {
+            let after = &trees[index + 1..];
+            let stated = impl_header_trait(after).map_or_else(
+                || header_trees(after).cloned().collect(),
+                |stated| stated.into_iter().collect::<Vec<_>>(),
+            );
+            !has_metavariable(&stated)
+        }
+        _ => true,
+    })
+}
+
+fn has_metavariable(trees: &[TokenTree]) -> bool {
+    trees.iter().enumerate().any(|(index, tree)| match tree {
+        TokenTree::Group(group) => {
+            has_metavariable(&group.stream().into_iter().collect::<Vec<_>>())
+        }
+        TokenTree::Punct(punct) if punct.as_char() == '$' => {
+            !matches!(trees.get(index + 1), Some(TokenTree::Ident(next)) if next == "crate")
+        }
+        _ => false,
+    })
+}
+
 fn is_punct(tree: Option<&TokenTree>, wanted: char) -> bool {
     matches!(tree, Some(TokenTree::Punct(punct)) if punct.as_char() == wanted)
 }
 
-/// Whether a call to the macro `name` can bind a name a type argument can
-/// spell.
-///
-/// `definitions` holds every wire-crate `macro_rules!` tree. A macro with no
-/// definition there, other than a standard expression macro, can write
-/// anything; one whose body spells a binding keyword, or calls a macro that
-/// can bind, binds. A call through a metavariable can reach any macro.
+pub(super) fn expands_to_expression(name: &str) -> bool {
+    EXPRESSION_MACROS.contains(&name)
+}
+
 pub(super) fn binding_macro(
     name: &str,
     definitions: &[&MacroTree],
@@ -378,7 +372,7 @@ pub(super) fn binding_macro(
         .filter(|tree| tree.name == name)
         .collect();
     if defined.is_empty() {
-        return !EXPRESSION_MACROS.contains(&name);
+        return !expands_to_expression(name);
     }
     seen.push(name.to_owned());
     defined.iter().any(|tree| {
@@ -390,9 +384,6 @@ pub(super) fn binding_macro(
     })
 }
 
-/// Each `[path::]Name<..>` with `Name` one of `names` that `stream` spells, at
-/// any depth, as the type the path and its arguments parse as, or `Err` with
-/// the name when the arguments do not parse as a type.
 pub(super) fn spelled_uses(
     stream: &TokenStream,
     names: &[String],

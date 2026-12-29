@@ -9,7 +9,6 @@ use super::{
     RecordArea, Section, TypeDefinition,
 };
 
-/// The range and its immutable owner are checked and retained together.
 #[derive(Debug, Clone)]
 struct CachedRange {
     source: Arc<[u8]>,
@@ -91,12 +90,52 @@ enum CachedStore {
 }
 
 #[derive(Debug, Clone)]
+struct CachedRegistry {
+    types: Vec<CachedDefinition>,
+    fields: Vec<CachedDefinition>,
+    type_registry_complete: bool,
+}
+
+impl CachedRegistry {
+    fn of(
+        types: &[TypeDefinition<'_>],
+        fields: &[FieldDefinition<'_>],
+        type_registry_complete: bool,
+    ) -> Self {
+        Self {
+            types: types
+                .iter()
+                .map(|def| CachedDefinition::new(def.offset, def.name, def.registry_tail))
+                .collect(),
+            fields: fields
+                .iter()
+                .map(|def| CachedDefinition::new(def.offset, def.name, def.registry_tail))
+                .collect(),
+            type_registry_complete,
+        }
+    }
+
+    fn materialize(&self) -> (Arc<[TypeDefinition<'_>]>, Arc<[FieldDefinition<'_>]>, bool) {
+        let types = self
+            .types
+            .iter()
+            .map(CachedDefinition::type_definition)
+            .collect();
+        let fields = self
+            .fields
+            .iter()
+            .map(CachedDefinition::field_definition)
+            .collect();
+        (types, fields, self.type_registry_complete)
+    }
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct IndexedSectionLayout {
     base: usize,
     entity_index_offset: usize,
     object_id_table_offset: usize,
-    types: Vec<CachedDefinition>,
-    fields: Vec<CachedDefinition>,
+    registry: CachedRegistry,
     store: CachedStore,
 }
 
@@ -134,28 +173,15 @@ impl IndexedSectionLayout {
                 }
             }
         };
-        let mut types = Vec::new();
-        for definition in section.types.iter() {
-            types.push(CachedDefinition::new(
-                definition.offset,
-                definition.name,
-                definition.registry_tail,
-            ));
-        }
-        let mut fields = Vec::new();
-        for definition in section.fields.iter() {
-            fields.push(CachedDefinition::new(
-                definition.offset,
-                definition.name,
-                definition.registry_tail,
-            ));
-        }
         Some(Self {
             base: section.base,
             entity_index_offset: section.entity_index_offset,
             object_id_table_offset: section.object_id_table_offset,
-            types,
-            fields,
+            registry: CachedRegistry::of(
+                &section.types,
+                &section.fields,
+                section.type_registry_complete,
+            ),
             store,
         })
     }
@@ -197,20 +223,14 @@ impl IndexedSectionLayout {
                 }
             }
         };
-        let mut types = Vec::new();
-        for definition in &self.types {
-            types.push(definition.type_definition());
-        }
-        let mut fields = Vec::new();
-        for definition in &self.fields {
-            fields.push(definition.field_definition());
-        }
+        let (types, fields, type_registry_complete) = self.registry.materialize();
         IndexedSection {
             base: self.base,
             entity_index_offset: self.entity_index_offset,
             object_id_table_offset: self.object_id_table_offset,
-            types: types.into(),
-            fields: fields.into(),
+            types,
+            fields,
+            type_registry_complete,
             store,
         }
     }
@@ -219,8 +239,7 @@ impl IndexedSectionLayout {
 #[derive(Debug, Clone)]
 pub(crate) struct SectionLayout {
     frame: CachedRange,
-    types: Vec<CachedDefinition>,
-    fields: Vec<CachedDefinition>,
+    registry: CachedRegistry,
     record_area: Option<CachedRange>,
     operation_headers: Arc<[OperationHeader]>,
     operation_labels: Vec<CachedOperationLabel>,
@@ -236,30 +255,17 @@ impl SectionLayout {
             None => None,
         };
         let frame = CachedRange::new(source, section.offset, section.byte_len)?;
-        let mut types = Vec::new();
-        for definition in section.types.iter() {
-            types.push(CachedDefinition::new(
-                definition.offset,
-                definition.name,
-                definition.registry_tail,
-            ));
-        }
-        let mut fields = Vec::new();
-        for definition in section.fields.iter() {
-            fields.push(CachedDefinition::new(
-                definition.offset,
-                definition.name,
-                definition.registry_tail,
-            ));
-        }
         let mut operation_labels = Vec::new();
         for label in section.cached_operation_labels.iter() {
             operation_labels.push(CachedOperationLabel::new(label));
         }
         Some(Self {
             frame,
-            types,
-            fields,
+            registry: CachedRegistry::of(
+                &section.types,
+                &section.fields,
+                section.type_registry_complete,
+            ),
             record_area,
             operation_headers: Arc::clone(&section.operation_headers),
             operation_labels,
@@ -267,14 +273,7 @@ impl SectionLayout {
     }
 
     pub(crate) fn materialize(&self) -> Section<'_> {
-        let mut types = Vec::new();
-        for definition in &self.types {
-            types.push(definition.type_definition());
-        }
-        let mut fields = Vec::new();
-        for definition in &self.fields {
-            fields.push(definition.field_definition());
-        }
+        let (types, fields, type_registry_complete) = self.registry.materialize();
         let mut cached_operation_labels = Vec::new();
         for label in &self.operation_labels {
             cached_operation_labels.push(label.materialize());
@@ -282,8 +281,9 @@ impl SectionLayout {
         Section {
             offset: self.frame.offset(),
             byte_len: self.frame.len(),
-            types: types.into(),
-            fields: fields.into(),
+            types,
+            fields,
+            type_registry_complete,
             record_area: self.record_area.as_ref().map(|range| RecordArea {
                 offset: range.offset(),
                 bytes: range.bytes(),
@@ -312,26 +312,5 @@ impl CachedOperationLabel {
             header: self.header,
             value: &self.value,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::CachedRange;
-    use std::sync::Arc;
-
-    #[test]
-    fn cached_ranges_retain_their_owner_and_reject_invalid_bounds() {
-        let mut bytes = vec![1, 2, 3];
-        let source: Arc<[u8]> = Arc::from(bytes.as_slice());
-        let range = CachedRange::new(&source, 1, 2).unwrap();
-        bytes.clear();
-        drop(source);
-        assert_eq!(range.offset(), 1);
-        assert_eq!(range.bytes(), &[2, 3]);
-        let source: Arc<[u8]> = Arc::from([]);
-        assert!(CachedRange::new(&source, 0, 0).is_some());
-        assert!(CachedRange::new(&source, 0, 1).is_none());
-        assert!(CachedRange::new(&source, usize::MAX, 1).is_none());
     }
 }

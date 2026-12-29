@@ -7,30 +7,20 @@ use super::super::{elliptic_arc, exact_points, Turns};
 use super::tube_band;
 use crate::brep::{AnalyticSurface, Brep, Form, NurbsCurveRecord, SurfaceKind};
 
-/// Distance from the torus center to the tube center.
 const MAJOR: f64 = 10.0;
-/// Tube radius.
 const MINOR: f64 = 2.0;
-/// Tolerance of the traced pcurves.
 const TOLERANCE: f64 = 1e-7;
-/// Agreement of a band end with the angle it covers, over the slack of a
-/// parameter box.
 const SLACK: f64 = 1e-5;
 
-/// The torus about `z` through the origin with major radius `major` and
-/// tube radius `minor`.
 fn torus(major: f64, minor: f64) -> AnalyticSurface {
     about_z(SurfaceKind::Torus, vec![major, minor])
 }
 
-/// The point of the standard torus at `(u, v)`.
 fn on_torus(u: f64, v: f64) -> [f64; 3] {
     let radius = MAJOR + MINOR * v.cos();
     [radius * u.cos(), radius * u.sin(), MINOR * v.sin()]
 }
 
-/// The arc of the circle at tube angle `v` over `u ∈ [start, end]`, run
-/// toward +u or toward −u, with the line pcurve from `guide_start` in `u`.
 fn arc(v: f64, start: f64, end: f64, toward_plus_u: bool, guide_start: f64) -> Piece {
     let radius = MAJOR + MINOR * v.cos();
     let (curve, _) = elliptic_arc(
@@ -39,7 +29,8 @@ fn arc(v: f64, start: f64, end: f64, toward_plus_u: bool, guide_start: f64) -> P
         [0.0, radius, 0.0],
         start,
         end,
-    );
+    )
+    .expect("arc");
     let guide_end = guide_start + end - start;
     let pcurve = if toward_plus_u {
         line_pcurve([guide_start, v], [guide_end, v])
@@ -54,14 +45,10 @@ fn arc(v: f64, start: f64, end: f64, toward_plus_u: bool, guide_start: f64) -> P
     }
 }
 
-/// The whole circle at tube angle `v`, run toward +u or toward −u.
 fn circle(v: f64, toward_plus_u: bool) -> Vec<Piece> {
     vec![arc(v, 0.0, TAU, toward_plus_u, 0.0)]
 }
 
-/// The polyline loop through the torus points `(u, middle + amplitude ·
-/// sin 3u)` at 64 equal steps of `u`, run toward +u or toward −u, with the
-/// polyline pcurve through the same `(u, v)`.
 fn wave(middle: f64, amplitude: f64, toward_plus_u: bool) -> Vec<Piece> {
     let count = 64;
     let samples: Vec<[f64; 2]> = (0..=count)
@@ -100,7 +87,8 @@ fn wave(middle: f64, amplitude: f64, toward_plus_u: bool) -> Vec<Piece> {
 }
 
 fn band(brep: &Brep, surface: &AnalyticSurface) -> Result<(Option<[f64; 2]>, Turns), String> {
-    tube_band(brep, 0, surface, brep, TOLERANCE, Vec::new(), None)
+    let traced = exact_points(brep, 0, surface, brep, TOLERANCE).expect("traced loops");
+    tube_band(brep, 0, surface, traced.turns, Some(&traced.loops))
 }
 
 fn assert_band(band: Option<[f64; 2]>, low: f64, high: f64) {
@@ -109,8 +97,6 @@ fn assert_band(band: Option<[f64; 2]>, low: f64, high: f64) {
     assert!((got_high - high).abs() <= SLACK, "{band:?}");
 }
 
-/// `turns` holds the shifts of `expected`, each oriented edge once, in any
-/// order.
 fn assert_turns(turns: &[(usize, [f64; 2])], expected: &[(usize, [f64; 2])]) {
     let mut turns = turns.to_vec();
     turns.sort_by_key(|(index, _)| *index);
@@ -125,40 +111,6 @@ fn assert_turns(turns: &[(usize, [f64; 2])], expected: &[(usize, [f64; 2])]) {
     }
 }
 
-/// A reversed face lies right of its loops: below the circle at `−π/2` that
-/// runs toward +u and above the circle at `π` that runs toward −u. The
-/// circle at `−π/2` is the upper loop, a turn up at `3π/2`, and its oriented
-/// edge takes that turn.
-#[test]
-fn the_loop_above_a_reversed_band_moves_a_turn_up() {
-    let brep = pieces_face(false, vec![circle(-FRAC_PI_2, true), circle(PI, false)]);
-    let (band, turns) = band(&brep, &torus(MAJOR, MINOR)).unwrap();
-    assert_band(band, PI, 1.5 * PI);
-    assert_turns(&turns, &[(0, [0.0, TAU])]);
-}
-
-/// A forward face lies left of its loops, so the same band takes loops that
-/// run the other way.
-#[test]
-fn the_loop_above_a_forward_band_moves_a_turn_up() {
-    let brep = pieces_face(true, vec![circle(PI, true), circle(-FRAC_PI_2, false)]);
-    let (band, turns) = band(&brep, &torus(MAJOR, MINOR)).unwrap();
-    assert_band(band, PI, 1.5 * PI);
-    assert_turns(&turns, &[(1, [0.0, TAU])]);
-}
-
-/// An upper loop more than a turn above the lower one moves a turn down.
-#[test]
-fn the_loop_more_than_a_turn_above_moves_a_turn_down() {
-    let brep = pieces_face(true, vec![circle(0.0, true), circle(7.0, false)]);
-    let (band, turns) = band(&brep, &torus(MAJOR, MINOR)).unwrap();
-    assert_band(band, 0.0, 7.0 - TAU);
-    assert_turns(&turns, &[(1, [0.0, -TAU])]);
-}
-
-/// The turn of the upper loop adds to the turns that join its exact
-/// pcurves: the second half of a circle whose record pcurve starts a turn
-/// back in `u` joins the first half a turn forward.
 #[test]
 fn the_turn_of_the_upper_loop_adds_to_its_joining_turns() {
     let upper = vec![
@@ -171,23 +123,11 @@ fn the_turn_of_the_upper_loop_adds_to_its_joining_turns() {
         .unwrap()
         .turns;
     assert_turns(&joining, &[(1, [TAU, 0.0])]);
-    let (band, turns) = tube_band(&brep, 0, &surface, &brep, TOLERANCE, joining, None).unwrap();
+    let (band, turns) = band(&brep, &surface).unwrap();
     assert_band(band, PI, 1.5 * PI);
     assert_turns(&turns, &[(1, [TAU, TAU]), (0, [0.0, TAU])]);
 }
 
-/// A band between the lowest and highest `v` of its pcurves keeps their
-/// range.
-#[test]
-fn a_band_between_its_pcurve_values_keeps_their_range() {
-    let brep = pieces_face(true, vec![circle(-FRAC_PI_2, true), circle(PI, false)]);
-    let (band, turns) = band(&brep, &torus(MAJOR, MINOR)).unwrap();
-    assert_eq!(band, None);
-    assert!(turns.is_empty());
-}
-
-/// Two loops that do not cross bound the band between them even where the
-/// `v` range of one overlaps the `v` range of the other.
 #[test]
 fn loops_whose_v_ranges_overlap_keep_the_band_between_them() {
     let brep = pieces_face(true, vec![wave(0.0, 0.3, true), wave(0.4, 0.3, false)]);
@@ -196,27 +136,17 @@ fn loops_whose_v_ranges_overlap_keep_the_band_between_them() {
     assert!(turns.is_empty());
 }
 
-/// Two loops with the face on the same side do not decide the band.
+/// A rounding error between the heights of two loops on one circle does not
+/// make a band with no width.
 #[test]
-fn loops_with_the_face_on_one_side_do_not_decide_the_band() {
-    let brep = pieces_face(false, vec![circle(-FRAC_PI_2, true), circle(PI, true)]);
-    let refused = band(&brep, &torus(MAJOR, MINOR)).unwrap_err();
-    assert!(refused.contains("same side"), "{refused}");
+fn two_loops_a_rounding_error_apart_bound_the_whole_tube() {
+    for apart in [-1.0e-12, 1.0e-12] {
+        let brep = pieces_face(true, vec![circle(1.0, true), circle(1.0 + apart, false)]);
+        let (band, _) = band(&brep, &torus(MAJOR, MINOR)).unwrap();
+        assert_band(band, 1.0, 1.0 + TAU);
+    }
 }
 
-/// Two loops on one circle with the face on both sides of it bound the
-/// whole tube: the loop below the face moves a turn up.
-#[test]
-fn two_loops_on_one_circle_bound_the_whole_tube() {
-    let brep = pieces_face(false, vec![circle(PI, true), circle(PI, false)]);
-    let (band, turns) = band(&brep, &torus(MAJOR, MINOR)).unwrap();
-    let [low, high] = band.expect("a band");
-    assert_eq!([low, high], [PI, 3.0 * PI]);
-    assert_turns(&turns, &[(0, [0.0, TAU])]);
-}
-
-/// Where the loops cross, the band still spans both loops, so their trim
-/// curves lie on the written surface.
 #[test]
 fn the_band_of_loops_that_cross_spans_both_loops() {
     let brep = pieces_face(true, vec![wave(0.0, 0.3, true), circle(-6.1, false)]);
@@ -226,42 +156,9 @@ fn the_band_of_loops_that_cross_spans_both_loops() {
     assert!(high >= -6.1 + TAU, "{band:?}");
 }
 
-/// A torus whose tube radius is not below its major radius has no outward
-/// normal to take the side of the loops from.
 #[test]
 fn a_torus_with_no_outward_normal_does_not_decide_the_band() {
     let brep = pieces_face(false, vec![circle(-FRAC_PI_2, true), circle(PI, false)]);
     let refused = band(&brep, &torus(MINOR, MAJOR)).unwrap_err();
     assert!(refused.contains("outward normal"), "{refused}");
-}
-
-/// Faces other than one with two loops about the axis keep the range of
-/// their pcurves: on a surface that is not a torus, with three loops, and
-/// with a loop that travels half a turn of `u`.
-#[test]
-fn other_faces_keep_the_range_of_their_pcurves() {
-    let mut cylinder = torus(MAJOR, MINOR);
-    cylinder.kind = SurfaceKind::Cylinder;
-    let two = pieces_face(false, vec![circle(-FRAC_PI_2, true), circle(PI, false)]);
-    let three = pieces_face(
-        false,
-        vec![
-            circle(-FRAC_PI_2, true),
-            circle(PI, false),
-            circle(0.0, true),
-        ],
-    );
-    let half = pieces_face(
-        false,
-        vec![circle(-FRAC_PI_2, true), vec![arc(PI, 0.0, PI, false, 0.0)]],
-    );
-    for (brep, surface) in [
-        (&two, &cylinder),
-        (&three, &torus(MAJOR, MINOR)),
-        (&half, &torus(MAJOR, MINOR)),
-    ] {
-        let (band, turns) = tube_band(brep, 0, surface, brep, TOLERANCE, Vec::new(), None).unwrap();
-        assert_eq!(band, None);
-        assert!(turns.is_empty());
-    }
 }

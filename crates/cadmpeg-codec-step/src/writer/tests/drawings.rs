@@ -7,21 +7,25 @@ use std::f64::consts::FRAC_PI_2;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingCurveGeometry, DrawingDefinition, DrawingId, Placed, Sheet, View,
-    ViewDerivation,
+    Drawing, DrawingCurveGeometry, DrawingDefinition, Placed, Sheet, View, ViewDerivation,
 };
 use cadmpeg_ir::examples::unit_cube;
-use cadmpeg_ir::geometry::analytic::SphereSurface;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::analytic::{HyperbolaCurve, SphereSurface};
+use cadmpeg_ir::geometry::{
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::pmi::{Placement, PmiDefinition, Presentation};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::topology::FaceLoops;
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::{EdgeCarrier, FaceLoops};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 use serde_json::Value;
 
 use crate::export::write_step;
@@ -30,6 +34,8 @@ use crate::test_support::assert_valid;
 use crate::test_support::exchange::decode_source;
 use crate::test_support::two_cubes::append_second_cube;
 use crate::{StepSchema, StepWriteOptions};
+
+mod saved;
 
 const TOLERANCE: f64 = 1.0e-9;
 
@@ -49,8 +55,6 @@ fn drawing(name: &str, definition: &Value) -> Drawing {
     .unwrap_or_else(|error| panic!("{name}: {error}"))
 }
 
-/// The cube of 10 mm with a set of one sheet, which lists a view, and a group
-/// turned a quarter turn with a view turned by another quarter.
 fn document() -> CadIr {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let body = ir.geometry.bodies[0].id.clone();
@@ -219,7 +223,6 @@ fn sheets_and_views_read_back() {
             cadmpeg_core::json!({"number": "D-1", "revision": "A", "intended_scale": "1:2",
                 "sheets": [{"sheet": named(&back, "Sheet").id.as_str(), "number": "7"}]})
         );
-        // The group turns the place of its view, and its view with it.
         for (name, position, turn) in [
             ("Front", [50.0, 60.0], FRAC_PI_2),
             ("Top", [100.0, 30.0], 2.0 * FRAC_PI_2),
@@ -256,15 +259,12 @@ fn sheets_and_views_read_back() {
                 .map(|curve| &curve.geometry)
                 .collect::<Vec<_>>()
         );
-        // The view of a group takes the scale and the shape of the group. The
-        // point under its origin is made up, and so is not read.
         let top = view(&back, "Top");
         near(&[top.scale.unwrap().get()], &[0.5]);
         assert_eq!(top.shows, front.shows);
         assert!(text.contains("CAMERA_MODEL_D3('origin assumed',"));
         assert!(text.contains("CARTESIAN_POINT('',(5.,5.,5.))"));
         assert_eq!(top.origin, None);
-        // The arc keeps its way around.
         let [arc] = top.curves.as_slice() else {
             panic!("{:#?}", top.curves);
         };
@@ -278,7 +278,6 @@ fn sheets_and_views_read_back() {
         near(middle.as_raw(), &[1.0, -5.0]);
         near(end.as_raw(), &[-4.0, 0.0]);
         assert!(view(&back, "Loose").direction.is_none());
-        // The curves of a view are no presentations.
         assert!(back.model.pmi.is_empty(), "{:#?}", back.model.pmi);
     }
 }
@@ -405,7 +404,6 @@ fn is_charged(report: &ExportReport, what: &str) -> bool {
     messages.any(|message| message.contains(what))
 }
 
-/// Writes a document whose geometry is not of one piece.
 fn write_loose(ir: &CadIr) -> (String, ExportReport) {
     let mut output = Vec::new();
     let options = StepWriteOptions::default();
@@ -414,7 +412,6 @@ fn write_loose(ir: &CadIr) -> (String, ExportReport) {
     (String::from_utf8(output).expect("STEP text"), report)
 }
 
-/// The document with a second body of 3 mm at x = 20, which no view shows.
 fn two_bodies() -> CadIr {
     let mut ir = document();
     let first = ir.geometry.bodies.len();
@@ -428,7 +425,6 @@ fn two_bodies() -> CadIr {
     ir
 }
 
-/// The parameters of the one `entity` record of the file.
 fn record<'t>(text: &'t str, entity: &str) -> &'t str {
     let opening = format!(" = {entity}(");
     let mut records = text.lines().filter_map(|line| line.split_once(&opening));
@@ -441,7 +437,6 @@ fn record<'t>(text: &'t str, entity: &str) -> &'t str {
 fn a_camera_shows_the_shown_bodies_alone() {
     let (text, report) = write_loose(&two_bodies());
     assert!(is_charged(&report, "the product of what it shows"));
-    // The two views show the one body, in one representation with one item.
     let (_, items) = record(&text, "SHAPE_REPRESENTATION")
         .split_once(",(")
         .expect("items");
@@ -467,8 +462,6 @@ fn a_camera_of_all_the_bodies_shows_the_product() {
     assert!(!text.contains(" = SHAPE_REPRESENTATION("));
 }
 
-/// An assembly of `levels` definitions, each of which lists the next twice, with
-/// views that show `shows`.
 fn assembly(levels: usize, shows: &Value) -> CadIr {
     let mut ir = document();
     let definition_id = |level: usize| {
@@ -522,7 +515,6 @@ fn the_extent_of_a_shared_subassembly_is_taken_once() {
     let shows = cadmpeg_core::json!([{"entity": {"kind": "product",
         "product": "test:model:product-definition#000"}}]);
     let (text, _) = write_loose(&assembly(40, &shows));
-    // Forty steps of 20 mm, and the cube of 10 mm.
     let centre = "CARTESIAN_POINT('',(405.,5.,5.))";
     assert!(text.contains(centre), "{text}");
 }
@@ -559,7 +551,6 @@ fn a_section_with_no_plane_has_no_camera() {
     assert!(view(&back, "Top").direction.is_some());
 }
 
-/// The document with its top face on a sphere of 1000 mm.
 fn domed() -> CadIr {
     let mut ir = document();
     let sphere = SphereSurface::try_new(
@@ -585,7 +576,6 @@ fn domed() -> CadIr {
 fn the_assumed_origin_is_the_centre_of_what_lies_on_the_part() {
     let (text, _) = write_loose(&domed());
     assert!(text.contains("CARTESIAN_POINT('',(5.,5.,5.))"), "{text}");
-    // A face that covers the sphere reaches all of it.
     let mut ir = domed();
     for face in &mut ir.geometry.faces {
         if face.name.as_deref() == Some("top face") {
@@ -647,9 +637,7 @@ fn notes_on_a_drawing_read_back_in_the_frame_of_the_sheet() {
     };
     for (name, area, at, rotation) in [
         ("on-sheet", "Sheet", [10.0, 20.0], 0.0),
-        // A view's sheet frame has the axes of the sheet.
         ("on-front", "Front", [3.0, 4.0], 0.25),
-        // A quarter turn of the group about its origin.
         ("on-group", "Sheet", [100.0, 25.0], FRAC_PI_2),
         ("offset", "Front", [4.0, 5.0], 0.0),
     ] {
@@ -671,4 +659,105 @@ fn notes_on_a_drawing_read_back_in_the_frame_of_the_sheet() {
             &[rotation],
         );
     }
+}
+
+fn edit_views(ir: &mut CadIr, edit: impl Fn(&mut View)) {
+    for drawing in &mut ir.model.drawings {
+        if let DrawingDefinition::View(view) = &mut drawing.definition {
+            edit(view);
+        }
+    }
+}
+
+#[test]
+fn a_view_of_another_state_has_no_camera() {
+    let mut ir = document();
+    let body = ir.geometry.bodies[0].id.clone();
+    let shows = cadmpeg_core::json!([{
+        "entity": {"kind": "body", "body": body.as_str()},
+        "state": {"of": {"kind": "tool", "value": "test:model:feature#tool"}},
+    }]);
+    edit_views(&mut ir, |view| {
+        view.shows = json::from_value(shows.clone()).expect("shows");
+    });
+    let (text, report) = write_loose(&ir);
+    assert!(is_charged(&report, "has no items of its own"));
+    assert!(!text.contains("CAMERA_MODEL"), "{text}");
+}
+
+#[test]
+fn the_planes_of_a_detail_are_measured_from_its_own_origin() {
+    let mut ir = document();
+    let detail = drawing(
+        "Loose",
+        &cadmpeg_core::json!({"kind": "view", "shows": [], "scale": 1.0,
+            "direction": [0.0, 0.0, 1.0], "x_direction": [1.0, 0.0, 0.0],
+            "origin": {"x": 5.0, "y": 5.0, "z": 100.0},
+            "derivation": {"kind": "detail", "of": id("Top"), "center": [0.0, 0.0], "radius": 2.0},
+            "edge_classes": {}, "curves": []}),
+    );
+    let mut drawings = ir.model.drawings.iter_mut();
+    let id = detail.id.clone();
+    *drawings.find(|row| row.id == id).expect("a view") = detail;
+    let (text, _) = write_loose(&ir);
+    let mut volumes = text.lines().filter(|line| line.contains("= VIEW_VOLUME("));
+    assert!(
+        volumes.any(|line| line.contains(",0.,-86.,.T.,-104.,.F.,")),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_view_of_an_assembly_measures_what_its_nested_overrides_leave() {
+    let shows = cadmpeg_core::json!([{"entity": {"kind": "product",
+        "product": "test:model:product-definition#000"}}]);
+    let mut ir = assembly(2, &shows);
+    let (text, _) = write_loose(&ir);
+    assert!(text.contains("CARTESIAN_POINT('',(25.,5.,5.))"), "{text}");
+    let suppressed = json::from_value(cadmpeg_core::json!({
+        "path": [{"occurrence": {"kind": "occurrence", "value": "test:model:occurrence#001-1"}}],
+        "suppressed": true,
+    }))
+    .expect("nested override");
+    let mut occurrences = ir.model.occurrences.iter_mut();
+    let second = occurrences.find(|row| row.id.as_str() == "test:model:occurrence#000-1");
+    second.expect("occurrence").overrides.push(suppressed);
+    let (text, _) = write_loose(&ir);
+    assert!(text.contains("CARTESIAN_POINT('',(15.,5.,5.))"), "{text}");
+}
+
+#[test]
+fn a_body_with_a_hyperbolic_edge_has_a_camera() {
+    let mut ir = document();
+    let edge = &mut ir.geometry.edges[0];
+    let curve = edge.curve().expect("a curve").clone();
+    let range = ParameterInterval::new([0.0, 1.0]).expect("range");
+    edge.carrier = EdgeCarrier::Bounded(curve.clone(), range);
+    let mut curves = ir.geometry.curves.iter_mut();
+    let curve = curves.find(|row| row.id == curve).expect("the curve");
+    curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(
+        HyperbolaCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+            1.0,
+        )
+        .expect("hyperbola"),
+    ));
+    let (text, report) = write_loose(&ir);
+    assert!(!is_charged(&report, "the extent of what it shows"));
+    assert_eq!(text.matches("CAMERA_IMAGE_3D_WITH_SCALE()").count(), 2);
+}
+
+#[test]
+fn a_camera_image_that_overflows_after_scaling_is_charged() {
+    let mut ir = document();
+    edit_views(&mut ir, |view| {
+        view.scale = cadmpeg_ir::scalar::PositiveReal::new(1.0e308);
+        view.curves.clear();
+    });
+    let (text, report) = write_loose(&ir);
+    assert!(!text.contains("CAMERA_IMAGE_3D_WITH_SCALE"));
+    assert!(!charged(&report, StepLossCode::DrawingReduced).is_empty());
 }

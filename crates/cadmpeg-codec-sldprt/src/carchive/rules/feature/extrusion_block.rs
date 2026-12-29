@@ -12,18 +12,14 @@ use crate::layout::extrusion_drafted_second_slot_tail as second_slot_tail;
 use crate::layout::extrusion_drafted_short_tail as drafted_tail;
 use crate::layout::extrusion_start_block as extrusion_block_layout;
 
-/// Length of the short extrusion block of older files.
 const SHORT_BLOCK: usize = 72;
 
 /// Bytes that a drafted extrusion's block leads with before the reader's position, in files that
 /// write two zero bytes more than the favourite handle's tail accounts for.
 const DRAFTED_BLOCK_LEAD: usize = 2;
 
-/// Bytes that a short extrusion block leads with before the reader's position.
 const SHORT_BLOCK_LEAD: usize = 4;
 
-/// The distances from the reader back to the start of a short extrusion block: the lead of the
-/// older files, then none.
 const SHORT_BLOCK_LEADS: [usize; 2] = [SHORT_BLOCK_LEAD, 0];
 
 /// The first `swVersion` whose drafted block can end with the compact tail.
@@ -172,7 +168,7 @@ pub(super) fn block_after_zero_word(reader: &Reader<'_>) -> bool {
 /// A 74-byte extrusion block at the reader that ends at an object: the 76-byte block without its
 /// first two zero bytes. Moves the reader behind it and returns whether it was there.
 pub(super) fn block74_at(reader: &mut Reader<'_>) -> bool {
-    if crate::resolved_features::extrusion_start::block74_at(reader.slice(reader.p, BLOCK74), 0)
+    if crate::carchive::start_blocks::block74_at(reader.slice(reader.p, BLOCK74), 0)
         && objat(reader, reader.p + BLOCK74)
     {
         reader.p += BLOCK74;
@@ -189,7 +185,7 @@ pub(super) fn block74_at(reader: &mut Reader<'_>) -> bool {
 pub(super) fn vertex_block_at(reader: &mut Reader<'_>) -> bool {
     let at = reader.p;
     let Some((_, end)) =
-        crate::resolved_features::extrusion_start::vertex_block(reader.slice(at, usize::MAX), 0)
+        crate::carchive::start_blocks::vertex_block(reader.slice(at, usize::MAX), 0)
     else {
         return false;
     };
@@ -216,7 +212,6 @@ pub(super) fn short_block_behind(reader: &mut Reader<'_>) -> bool {
     false
 }
 
-/// Whether a 72-byte extrusion block that ends at an object starts at `start`.
 fn short_block_at(reader: &Reader<'_>, start: usize) -> bool {
     reader.eq(start, &[0, 0, 1, 0])
         && reader.eq(start + 4, &[0, 1, 0, 0])
@@ -225,6 +220,3 @@ fn short_block_at(reader: &Reader<'_>, start: usize) -> bool {
         && reader.zeros(start + 68, 4)
         && objat(reader, start + SHORT_BLOCK)
 }
-
-#[cfg(test)]
-mod tests;

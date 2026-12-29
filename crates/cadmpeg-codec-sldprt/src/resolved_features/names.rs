@@ -1,8 +1,12 @@
 //! Object name and class declaration records.
 
-use super::{is_class_token, CLASS_MARKER, NAME_MARKER};
+use super::{is_class_token, NAME_MARKER};
+use crate::declaration::{schema_one_declarations, Declaration};
+use crate::framed_string::text_range;
 use crate::records::ObjectId;
 use crate::records::{FeatureInputClass, FeatureInputName, FeatureInputOperandKind};
+use std::ops::Range;
+
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 
@@ -25,19 +29,14 @@ pub(super) fn operand_kind_name(kind: FeatureInputOperandKind) -> NonBlankString
 }
 
 pub(crate) fn object_names(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     payload: &[u8],
     parent: &str,
 ) -> Result<Vec<FeatureInputName>, cadmpeg_core::CodecError> {
     let lane_key = parent.rsplit_once('#').map_or(parent, |(_, key)| key);
     let mut names = Vec::new();
     for (offset, object_id, units) in payload_name_candidates(payload) {
-        let decoded = match ctx.utf16le_text(
-            units,
-            units.len() / 2,
-            false,
-            "decode SLDPRT feature input name",
-        ) {
+        let decoded = match cadmpeg_core::decode::utf16le_text(units, units.len() / 2, false) {
             Ok(text) => text,
             Err(cadmpeg_core::CodecError::Malformed(_)) => continue,
             Err(error) => return Err(error),
@@ -74,10 +73,6 @@ fn native_id_matches(id: &str, family: &str, lane_key: &str, offset: usize) -> b
         .is_some_and(|tail| decimal_matches(tail, offset))
 }
 
-pub(crate) fn utf16_units(units: &[u8]) -> impl Iterator<Item = u16> + '_ {
-    (0..units.len() / 2).filter_map(|index| View::u16_le_at(units, index * 2))
-}
-
 /// The marker that opens every object-name record of a lane: the lane's
 /// name class token, then the UTF-16 name prefix.
 pub(crate) fn name_marker(payload: &[u8]) -> [u8; 5] {
@@ -87,6 +82,20 @@ pub(crate) fn name_marker(payload: &[u8]) -> [u8; 5] {
         name_marker[..2].copy_from_slice(&token.to_le_bytes());
     }
     name_marker
+}
+
+/// The most UTF-16 code units of an object's name.
+const NAME_UNITS_MAX: usize = 128;
+
+/// The code units of the name behind the two bytes of the class token at `token_at`.
+pub(super) fn object_name(payload: &[u8], token_at: usize) -> Option<Range<usize>> {
+    text_range(payload, token_at.checked_add(size_of::<u16>())?)
+        .filter(|text| (1..=NAME_UNITS_MAX).contains(&(text.len() / 2)))
+}
+
+/// Where the name behind the class token at `token_at` ends.
+pub(super) fn name_end(payload: &[u8], token_at: usize) -> Option<usize> {
+    text_range(payload, token_at.checked_add(size_of::<u16>())?).map(|text| text.end)
 }
 
 fn payload_name_candidates(
@@ -101,14 +110,10 @@ fn payload_name_candidates(
         Some(offset)
     })
     .filter_map(move |offset| {
-        let length = usize::from(*payload.get(offset + NAME_MARKER.len())?);
-        if !(1..=128).contains(&length) {
-            return None;
-        }
-        let start = offset + NAME_MARKER.len() + 1;
-        let end = start.checked_add(length.checked_mul(2)?)?;
-        let units = payload.get(start..end)?;
-        let object_id = end
+        let text = object_name(payload, offset)?;
+        let units = payload.get(text.clone())?;
+        let object_id = text
+            .end
             .checked_add(8)
             .and_then(|position| View::u32_le_at(payload, position))
             .and_then(|value| ObjectId::try_from(value).ok());
@@ -118,25 +123,8 @@ fn payload_name_candidates(
 
 fn payload_names(payload: &[u8]) -> impl Iterator<Item = (usize, Option<ObjectId>, &[u8])> {
     payload_name_candidates(payload).filter(|(_, _, units)| {
-        std::char::decode_utf16(utf16_units(units))
+        std::char::decode_utf16(cadmpeg_core::decode::utf16le_units(units))
             .all(|character| character.is_ok_and(|character| !character.is_control()))
-    })
-}
-
-pub(crate) fn payload_classes(payload: &[u8]) -> impl Iterator<Item = (usize, &str)> {
-    memchr::memmem::find_iter(payload, &CLASS_MARKER).filter_map(|offset| {
-        let length = usize::from(View::u16_le_at(payload, offset + 4)?);
-        if !(1..=128).contains(&length) {
-            return None;
-        }
-        let bytes = payload.get(offset + 6..offset + 6 + length)?;
-        if !bytes
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-        {
-            return None;
-        }
-        Some((offset, std::str::from_utf8(bytes).ok()?))
     })
 }
 
@@ -146,16 +134,17 @@ pub(crate) fn class_declarations_match(
     classes: &[FeatureInputClass],
 ) -> bool {
     let lane_key = parent.rsplit_once('#').map_or(parent, |(_, key)| key);
-    let mut expected = payload_classes(payload).enumerate();
+    let mut expected = schema_one_declarations(payload);
     let matches = classes.iter().enumerate().all(|(ordinal, actual)| {
-        expected.next().is_some_and(|(index, (offset, name))| {
-            index == ordinal
-                && native_id_matches(&actual.id, "sldprt:feature-input:class#", lane_key, offset)
-                && actual.parent == parent
-                && u32::try_from(ordinal) == Ok(actual.ordinal)
-                && u64::try_from(offset) == Ok(actual.offset)
-                && actual.name == name
-        })
+        expected
+            .next()
+            .is_some_and(|Declaration { offset, name, .. }| {
+                native_id_matches(&actual.id, "sldprt:feature-input:class#", lane_key, offset)
+                    && actual.parent == parent
+                    && u32::try_from(ordinal) == Ok(actual.ordinal)
+                    && u64::try_from(offset) == Ok(actual.offset)
+                    && actual.name == name
+            })
     });
     matches && expected.next().is_none()
 }
@@ -191,7 +180,7 @@ pub(crate) fn first_object_name_value_mismatch<'a>(
         .zip(payload_names(payload))
         .enumerate()
         .find_map(|(index, (actual, (_, _, units)))| {
-            let expected = std::char::decode_utf16(utf16_units(units));
+            let expected = std::char::decode_utf16(cadmpeg_core::decode::utf16le_units(units));
             if actual.value.chars().eq(expected.filter_map(Result::ok)) {
                 None
             } else {
@@ -206,25 +195,13 @@ pub(crate) fn first_object_name_value_mismatch<'a>(
 /// class declaration directly followed by a repeated-class token and the
 /// UTF-16 name prefix `ff fe ff`.
 fn name_class_token(payload: &[u8]) -> Option<u16> {
-    memchr::memmem::find_iter(payload, &CLASS_MARKER).find_map(|offset| {
-        let length = usize::from(View::u16_le_at(payload, offset + 4)?);
-        if !(1..=128).contains(&length) {
-            return None;
-        }
-        let name = payload.get(offset + 6..offset + 6 + length)?;
-        if !name.iter().all(u8::is_ascii_graphic) {
-            return None;
-        }
-        let token_offset = offset + 6 + length;
+    schema_one_declarations(payload).find_map(|declaration| {
+        let token_offset = declaration.body();
         let token = View::u16_le_at(payload, token_offset)?;
         if !is_class_token(token) {
             return None;
         }
-        if payload.get(token_offset + 2..token_offset + 5) != Some(&[0xff, 0xfe, 0xff]) {
-            return None;
-        }
-        let units = usize::from(*payload.get(token_offset + 5)?);
-        (1..=128).contains(&units).then_some(token)
+        object_name(payload, token_offset).map(|_| token)
     })
 }
 
@@ -234,16 +211,16 @@ pub(crate) fn class_declarations(
 ) -> Result<Vec<FeatureInputClass>, cadmpeg_core::CodecError> {
     let lane_key = parent.rsplit_once('#').map_or(parent, |(_, key)| key);
     let mut classes = Vec::new();
-    for (ordinal, (offset, name)) in payload_classes(payload).enumerate() {
+    for (ordinal, declaration) in schema_one_declarations(payload).enumerate() {
         let ordinal = u32::try_from(ordinal).map_err(|_| {
             cadmpeg_core::CodecError::malformed("SLDPRT feature input class ordinal overflows u32")
         })?;
         classes.push(FeatureInputClass {
-            id: record_id("class", lane_key, offset),
+            id: record_id("class", lane_key, declaration.offset),
             parent: parent.to_owned(),
             ordinal,
-            offset: u64_from_index(offset),
-            name: name.to_owned(),
+            offset: u64_from_index(declaration.offset),
+            name: declaration.name.to_owned(),
         });
     }
     Ok(classes)
@@ -253,8 +230,6 @@ pub(super) fn configuration(section: &str) -> Option<String> {
     configuration_span(section).map(|span| section[span].to_owned())
 }
 
-/// `section` with the configuration index it names replaced by
-/// `configuration`; `None` when it names none.
 pub(crate) fn renumbered_section(section: &str, configuration: &str) -> Option<String> {
     let span = configuration_span(section)?;
     Some(format!(
@@ -264,7 +239,6 @@ pub(crate) fn renumbered_section(section: &str, configuration: &str) -> Option<S
     ))
 }
 
-/// The byte range of the configuration index in a `Config-N` section name.
 fn configuration_span(section: &str) -> Option<std::ops::Range<usize>> {
     let start = section.find("Config-")? + "Config-".len();
     let tail = &section[start..];
@@ -274,6 +248,3 @@ fn configuration_span(section: &str) -> Option<std::ops::Range<usize>> {
         .unwrap_or(tail.len());
     (end > 0).then_some(start..start + end)
 }
-
-#[cfg(test)]
-mod names_tests;

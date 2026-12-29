@@ -5,19 +5,17 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{DecodeContext, ParseError, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::products::ExternalDocument;
+use cadmpeg_ir::ExternalDocument;
 
 use super::{message_name, PropertyJson, ReferenceFieldsJson, StringProperty, XrefTable};
-use crate::bytes::utf16::Utf16View;
 use crate::container::ContainerScan;
 use crate::layout::manifest_reference_extension_prefix as prefix;
 use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::bytes::utf16::Utf16View;
 
-/// First u32 of a reference's property prefix: a reference that names its
-/// target's root asset.
 const FORM_DIRECT: u32 = 2;
-/// First u32 of a reference's property prefix: an indirect link.
 const FORM_INDIRECT: u32 = 1;
+const FORM_DERIVED: u32 = 4;
 
 const MIN_REFERENCE_BYTES: usize = 76 + 12 + 16 + 4 + 48;
 
@@ -102,6 +100,8 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
     let mut documents = BTreeMap::<String, ExternalDocument>::new();
     let mut identity_losses = Vec::new();
     let mut source_path = None;
+    let mut derived_references = Vec::new();
+    let mut derived_assets = BTreeMap::new();
     for (ordinal, slot) in references.iter_mut().enumerate() {
         let role = text(&mut view)?;
         require(
@@ -116,7 +116,7 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
         let _cache_path = text(&mut view)?;
         let form = view.req_u32_le()?;
         require(
-            matches!(form, FORM_DIRECT | FORM_INDIRECT),
+            matches!(form, FORM_DIRECT | FORM_INDIRECT | FORM_DERIVED),
             "invalid reference property prefix",
         )?;
         for expected in [4, 1, 0] {
@@ -140,7 +140,7 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
                 "LineageId" | "LineageUrn" | "URL" | "toDocDisplayName" | "linkClassification"
             ) && !matches!(
                 (form, key.as_str()),
-                (FORM_DIRECT, "linkedAssetGUID")
+                (FORM_DIRECT | FORM_DERIVED, "linkedAssetGUID")
                     | (
                         FORM_INDIRECT,
                         "Internal_IndirectLinkType" | "CreateCloudLink"
@@ -165,15 +165,14 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
         };
         let lineage = field("LineageUrn")?;
         let lineage_id = field("LineageId")?;
-        // The reference ordinal in each message tells equal file names apart.
-        let name = message_name(&path, std::iter::empty()).into_owned();
+        let name = message_name(&path, std::iter::empty());
         if lineage_id != lineage {
             identity_losses.push(F3dLossCode::XrefLineageDisagrees.note(format!(
                 "reference {ordinal} ({name}): LineageId {lineage_id:?} disagrees with LineageUrn {lineage:?}; LineageUrn supplies the document identity"
             )));
         }
         let version = field("URL")?;
-        if form == FORM_DIRECT {
+        if matches!(form, FORM_DIRECT | FORM_DERIVED) {
             let asset = field("linkedAssetGUID")?;
             require(
                 cadmpeg_core::text::is_guid_hyphenated(asset),
@@ -221,23 +220,29 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
                 *stored = incoming;
             }
         }
-        *slot = Some(
-            ReferenceFieldsJson {
-                from,
-                relative_path: path,
-                properties: vec![
-                    PropertyJson::Role(StringProperty::String { value: role }),
-                    PropertyJson::Data(StringProperty::String {
-                        value: String::new(),
-                    }),
-                ],
-            }
-            .into_record(ordinal)?,
-        );
+        let fields = ReferenceFieldsJson {
+            from,
+            relative_path: path,
+            properties: vec![
+                PropertyJson::Role(StringProperty::String { value: role }),
+                PropertyJson::Data(StringProperty::String {
+                    value: String::new(),
+                }),
+            ],
+        };
+        if form == FORM_DERIVED {
+            let reference = fields.into_derived(ordinal)?;
+            derived_assets.insert(reference.ordinal, field("linkedAssetGUID")?.clone());
+            derived_references.push(reference);
+        } else {
+            *slot = Some(fields.into_record(ordinal)?);
+        }
     }
     require(view.is_empty(), "bytes follow the reference run")?;
     Ok(XrefTable {
         references: references.into_iter().flatten().collect(),
+        derived_references,
+        derived_assets,
         documents,
         identity_losses,
         ..XrefTable::default()

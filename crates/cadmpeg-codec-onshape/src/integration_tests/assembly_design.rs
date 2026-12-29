@@ -131,3 +131,101 @@ fn a_cadir_write_carries_the_mates() {
         "{losses:#?}"
     );
 }
+
+fn with_second_z(kind: &str, z: [f64; 3]) -> serde_json::Value {
+    let mut root = definition();
+    let mut joint = mate("joint", kind);
+    let [x, y] = if z[2] == 0.0 {
+        [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    } else {
+        [[1.0, 0.0, 0.0], [0.0, z[2], 0.0]]
+    };
+    let frame = &mut joint["featureData"]["matedEntities"][1]["matedCS"];
+    frame["xAxis"] = json!(x);
+    frame["yAxis"] = json!(y);
+    frame["zAxis"] = json!(z);
+    root["rootAssembly"]["features"] = json!([joint]);
+    root
+}
+
+fn unresolved_frames(result: &cadmpeg_ir::codec::DecodeResult) -> usize {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| crate::loss::OnshapeLossCode::MateFrameUnresolved.matches(loss))
+        .count()
+}
+
+#[test]
+fn a_ball_mate_states_no_axis_sense_in_any_pose() {
+    for z in [[0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]] {
+        let result = decode(with_second_z("BALL", z));
+        let ball = joint(&result, "[]:joint");
+        let operation = &ball["definition"]["operation"]["value"];
+        assert_eq!(operation["kind"]["value"]["motion"]["kind"], "ball");
+        assert!(operation["alignment"].is_null(), "{z:?}: {operation}");
+        assert_eq!(unresolved_frames(&result), 0, "{z:?}");
+        validate(result);
+    }
+    let square = decode(with_second_z("REVOLUTE", [1.0, 0.0, 0.0]));
+    assert_eq!(unresolved_frames(&square), 1);
+}
+
+#[test]
+fn reversed_mate_bounds_give_up_only_their_axis() {
+    let mut root = definition();
+    let mut slot = mate("slot", "PIN_SLOT");
+    slot["parameters"] = json!([
+        {"parameterId":"limitsEnabled","value":true},
+        {"parameterId":"limitXMin","expression":"20 mm"},
+        {"parameterId":"limitXMax","expression":"10 mm"},
+        {"parameterId":"limitAxialZMin","expression":"-10 deg"},
+        {"parameterId":"limitAxialZMax","expression":"10 deg"}
+    ]);
+    root["rootAssembly"]["features"] = json!([slot]);
+    let result = decode(root);
+    let slot = joint(&result, "[]:slot");
+    let limits = &slot["definition"]["operation"]["value"]["kind"]["value"]["limits"];
+    assert_eq!(limits.as_array().unwrap().len(), 1, "{limits}");
+    assert_eq!(limits[0]["kind"], "rotation");
+    let unread: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| crate::loss::OnshapeLossCode::MateLimitsUnresolved.matches(loss))
+        .collect();
+    assert_eq!(unread.len(), 1);
+    for name in ["limitXMin", "limitXMax"] {
+        assert!(unread[0].message.contains(name), "{}", unread[0].message);
+    }
+    assert_eq!(result.ir().design.parameters.len(), 2);
+    validate(result);
+}
+
+#[test]
+fn skewed_mate_at_89_degrees_leaves_alignment_unstated() {
+    let angle = 89.0_f64.to_radians();
+    let z = [angle.sin(), 0.0, angle.cos()];
+    let x = [angle.cos(), 0.0, -angle.sin()];
+    for kind in ["PLANAR", "REVOLUTE", "BALL"] {
+        let mut root = with_second_z(kind, z);
+        let frame =
+            &mut root["rootAssembly"]["features"][0]["featureData"]["matedEntities"][1]["matedCS"];
+        frame["xAxis"] = json!(x);
+        frame["yAxis"] = json!([0.0, 1.0, 0.0]);
+        let result = decode(root);
+        if kind == "PLANAR" {
+            assert!(
+                result.ir().design.features.is_empty(),
+                "skewed PLANAR mate must not project with an assumed axis sense"
+            );
+            assert_eq!(unresolved_frames(&result), 1);
+        } else {
+            let entry = joint(&result, "[]:joint");
+            let operation = &entry["definition"]["operation"]["value"];
+            assert!(operation["alignment"].is_null(), "{kind}: {operation}");
+            assert_eq!(unresolved_frames(&result), usize::from(kind != "BALL"));
+        }
+    }
+}

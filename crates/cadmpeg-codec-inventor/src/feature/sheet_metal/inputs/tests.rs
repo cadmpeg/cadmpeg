@@ -8,6 +8,7 @@ use crate::feature::operation::{
 };
 use crate::feature::{PmDcFeaturePropertyKind as Kind, PmDcFeatureReferenceFamily as Family};
 use crate::test_support::sheet_metal::{list, property, reference, Fixture};
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn paired_inputs_select_their_own_complete_independent_rows() {
@@ -55,14 +56,13 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
         |r| fixture.property(r),
         Fixture::length,
         Fixture::direction,
-        cadmpeg_ir::units::UnitVector3::Z_AXIS,
-        cadmpeg_ir::units::UnitVector3::X_AXIS,
+        cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+        cadmpeg_ir::scalar::UnitVector3::X_AXIS,
     )
     .expect("operands");
     let selection = EdgeRead::Generated {
         edges: vec![GeneratedEdge {
-            feature: cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#base")
-                .expect("producer"),
+            feature: mint::<cadmpeg_ir::design::ids::FeatureId>("test:design:feature#base"),
             local_id: cadmpeg_core::text::NonBlankString::new("cap").expect("name"),
         }],
         native: fixture.property(reference(11)).expect("selection").id(),
@@ -91,15 +91,15 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
         ),
     ]);
     let sample = crate::feature::edge_selection::geometry::EdgeGeometry {
-        start: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+        start: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
             .expect("start"),
-        end: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(8.0, 0.0, 0.0))
+        end: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(8.0, 0.0, 0.0))
             .expect("end"),
-        interior: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        interior: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             4.0, 0.0, 0.0,
         ))
         .expect("middle"),
-        tangent: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        tangent: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
     };
     let inventory = FeatureInventory {
         features: vec![fixture.plate, fixture.bend],
@@ -107,20 +107,21 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
         edge_inputs: crate::feature::edge_selection::EdgeInventory {
             generated_sources: None,
             generated_sources_complete: false,
-            names: std::collections::HashMap::default(),
-            historical: std::collections::HashMap::default(),
-            historical_generators: std::collections::HashMap::default(),
-            input_state: std::cell::RefCell::default(),
-            selectors: Vec::new(),
             state_join: None,
             unavailable: None,
-            faces: std::collections::HashMap::default(),
             match_qualifier_assumed: 0,
             sweep_tail_assumed: 0,
             geometry: std::collections::HashMap::from([(
-                ("fixture".to_owned(), 61),
+                (
+                    "fixture".to_owned(),
+                    crate::feature::edge_selection::historical::EdgeKey {
+                        item: 52,
+                        source: 61,
+                    },
+                ),
                 sample.clone(),
             )]),
+            ..crate::feature::edge_selection::EdgeInventory::default()
         },
         ..Default::default()
     };

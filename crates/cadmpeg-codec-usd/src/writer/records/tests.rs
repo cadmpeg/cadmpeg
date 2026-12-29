@@ -1,27 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod apex_loops;
+mod arc_edges;
 mod extrusions;
+mod pcurve_ranges;
 mod placed_pcurves;
 mod point_edges;
 mod reversed_torus;
+mod wire_edges;
 
-use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, EllipseCurve, HyperbolaCurve, LineCurve, ParabolaCurve,
-};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, HyperbolaCurve, ParabolaCurve};
 use cadmpeg_ir::geometry::{PlacedCurve, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 
-use super::{wire_nurbs, WireEnds};
+use super::wire_nurbs;
 use crate::brep::convert::evaluate;
 use crate::brep::NurbsCurveRecord;
 
-/// Distance within which an exact rational form reproduces its conic.
 const EXACT: f64 = 1e-12;
-
-/// The linear tolerance that vertex positions must meet.
-const TOLERANCE: f64 = 1e-9;
 
 const QUARTER: f64 = std::f64::consts::FRAC_PI_2;
 
@@ -41,7 +38,6 @@ fn unit_circle() -> SolvedCurveGeometry {
     SolvedCurveGeometry::Circle(CircleCurve::try_new(origin(), z(), x(), 1.0).unwrap())
 }
 
-/// Points of `curve` at seventeen even steps of `range`, ends included.
 fn samples(curve: &NurbsCurveRecord<3>, range: [f64; 2]) -> Vec<[f64; 3]> {
     (0..=16)
         .map(|step| {
@@ -62,55 +58,15 @@ fn on_unit_circle(points: &[[f64; 3]]) -> bool {
 }
 
 #[test]
-fn a_whole_circle_is_one_full_turn_from_angle_zero() {
-    let (curve, range) = wire_nurbs(&unit_circle(), None, WireEnds::Whole, TOLERANCE).unwrap();
-    let points = samples(&curve, range);
-    assert!(near(points[0], [1.0, 0.0, 0.0]) && near(points[16], [1.0, 0.0, 0.0]));
-    assert!(near(points[8], [-1.0, 0.0, 0.0]));
-    assert!(on_unit_circle(&points));
-}
-
-#[test]
 fn a_circle_arc_keeps_its_stated_range() {
-    let (curve, range) = wire_nurbs(
-        &unit_circle(),
-        Some([0.0, QUARTER]),
-        WireEnds::Unbounded,
-        TOLERANCE,
-    )
-    .unwrap();
+    let (curve, range) = wire_nurbs(&unit_circle(), [0.0, QUARTER]).unwrap();
     let points = samples(&curve, range);
     assert!(near(points[0], [1.0, 0.0, 0.0]) && near(points[16], [0.0, 1.0, 0.0]));
     assert!(on_unit_circle(&points));
 }
 
-#[test]
-fn a_circle_edge_with_no_range_runs_between_its_vertices() {
-    let ends = WireEnds::Vertices([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], false);
-    let (curve, range) = wire_nurbs(&unit_circle(), None, ends, TOLERANCE).unwrap();
-    let points = samples(&curve, range);
-    assert!(near(points[0], [0.0, 1.0, 0.0]) && near(points[16], [1.0, 0.0, 0.0]));
-    assert!(on_unit_circle(&points));
-    // Counterclockwise from (0, 1) to (1, 0), the arc stays out of the first
-    // quadrant.
-    assert!(points[1..16]
-        .iter()
-        .all(|point| point[0] <= EXACT || point[1] <= EXACT));
-}
-
-#[test]
-fn a_circle_edge_on_one_vertex_is_a_full_turn_from_that_vertex() {
-    let ends = WireEnds::Vertices([0.0, 1.0, 0.0], [0.0, 1.0, 0.0], true);
-    let (curve, range) = wire_nurbs(&unit_circle(), None, ends, TOLERANCE).unwrap();
-    let points = samples(&curve, range);
-    assert!(near(points[0], [0.0, 1.0, 0.0]) && near(points[16], [0.0, 1.0, 0.0]));
-    assert!(near(points[8], [0.0, -1.0, 0.0]));
-    assert!(on_unit_circle(&points));
-}
-
-/// The samples of the unbounded-end NURBS of `geometry` over `range`.
 fn arc_samples(geometry: &SolvedCurveGeometry, range: [f64; 2]) -> Vec<[f64; 3]> {
-    let (curve, range) = wire_nurbs(geometry, Some(range), WireEnds::Unbounded, TOLERANCE).unwrap();
+    let (curve, range) = wire_nurbs(geometry, range).unwrap();
     samples(&curve, range)
 }
 
@@ -159,9 +115,7 @@ fn a_placed_circle_is_written_at_its_placement() {
     let placed = PlacedCurve::try_new(Box::new(unit_circle()), lift).unwrap();
     let (curve, range) = wire_nurbs(
         &SolvedCurveGeometry::Transformed(placed),
-        None,
-        WireEnds::Whole,
-        TOLERANCE,
+        [0.0, 4.0 * QUARTER],
     )
     .unwrap();
     for point in samples(&curve, range) {
@@ -170,92 +124,22 @@ fn a_placed_circle_is_written_at_its_placement() {
 }
 
 #[test]
-fn a_curve_that_cannot_be_bounded_or_reached_is_not_written() {
-    let parabola =
-        SolvedCurveGeometry::Parabola(ParabolaCurve::try_new(origin(), z(), x(), 0.5).unwrap());
-    let cases = [
-        (
-            "an unresolved vertex",
-            wire_nurbs(&unit_circle(), None, WireEnds::Unbounded, TOLERANCE),
-        ),
-        (
-            "a whole parabola",
-            wire_nurbs(&parabola, None, WireEnds::Whole, TOLERANCE),
-        ),
-        (
-            "a parabola on one vertex",
-            wire_nurbs(
-                &parabola,
-                None,
-                WireEnds::Vertices([0.0; 3], [0.0; 3], true),
-                TOLERANCE,
-            ),
-        ),
-        (
-            "a vertex off the circle",
-            wire_nurbs(
-                &unit_circle(),
-                None,
-                WireEnds::Vertices([0.0, 1.0, 0.0], [2.0, 0.0, 0.0], false),
-                TOLERANCE,
-            ),
-        ),
-        (
-            "more than one turn",
-            wire_nurbs(
-                &unit_circle(),
-                Some([0.0, 7.0]),
-                WireEnds::Unbounded,
-                TOLERANCE,
-            ),
-        ),
-        (
-            "an empty range",
-            wire_nurbs(
-                &unit_circle(),
-                Some([1.0, 1.0]),
-                WireEnds::Unbounded,
-                TOLERANCE,
-            ),
-        ),
-    ];
-    for (name, written) in cases {
-        assert!(written.is_none(), "{name}");
-    }
+fn a_full_turn_past_one_turn_by_rounding_is_written() {
+    let range = [1.0, 1.0 + 4.0 * QUARTER + 1e-12];
+    let (curve, range) = wire_nurbs(&unit_circle(), range).unwrap();
+    assert!(on_unit_circle(&samples(&curve, range)));
+}
+
+#[test]
+fn a_circle_on_an_empty_range_or_past_one_turn_is_not_written() {
+    assert!(wire_nurbs(&unit_circle(), [0.0, 7.0]).is_none());
+    assert!(wire_nurbs(&unit_circle(), [1.0, 1.0]).is_none());
 }
 
 #[test]
 fn a_hyperbola_past_the_binary64_range_is_not_written() {
     let hyperbola = HyperbolaCurve::try_new(origin(), z(), x(), 1e-3, 1e-3).unwrap();
-    assert!(wire_nurbs(
-        &SolvedCurveGeometry::Hyperbola(hyperbola),
-        Some([0.0, 712.0]),
-        WireEnds::Unbounded,
-        TOLERANCE,
-    )
-    .is_none());
-}
-
-#[test]
-fn a_placed_line_runs_between_its_vertices() {
-    let lift = Transform::affine([
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 5.0],
-    ])
-    .unwrap();
-    let line = SolvedCurveGeometry::Line(LineCurve::try_new(origin(), x()).unwrap());
-    let placed = PlacedCurve::try_new(Box::new(line), lift).unwrap();
-    let ends = WireEnds::Vertices([1.0, 0.0, 5.0], [3.0, 0.0, 5.0], false);
-    let (curve, range) = wire_nurbs(
-        &SolvedCurveGeometry::Transformed(placed),
-        None,
-        ends,
-        TOLERANCE,
-    )
-    .unwrap();
-    let points = samples(&curve, range);
-    assert!(near(points[0], [1.0, 0.0, 5.0]) && near(points[16], [3.0, 0.0, 5.0]));
+    assert!(wire_nurbs(&SolvedCurveGeometry::Hyperbola(hyperbola), [0.0, 712.0],).is_none());
 }
 
 #[test]

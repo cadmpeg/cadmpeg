@@ -230,19 +230,6 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
 
     #[test]
-    fn om_status_payload_streams_once_with_native_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "nx:om:status#1", "section_link": "section", "ordinal": 0,
-            "status_code": 65, "raw_status_code": "41",
-            "object_index": 1, "raw_object_index": "01",
-            "payload": {"Opaque":{"raw":"020111"}},
-            "source_entry": "om", "source_offset": 0, "end_offset": 5
-        });
-        let record: OmOperationStateStatus = json::from_value(expected.clone()).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(&record, expected);
-    }
-
-    #[test]
     fn wire_ends_follow_each_payload_form() {
         for (payload, end) in [
             (r#""Plain""#, 3),

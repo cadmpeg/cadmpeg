@@ -54,31 +54,15 @@ pub(super) fn read(bytes: &[u8]) -> Option<[u8; 4]> {
     for _ in 0..3 {
         r.payload()?;
     }
-    r.fixed(b"\x01\x01\0\x01\x05\0\xff\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0\x01\x02")?;
-    r.byte()?;
-    r.body()?;
-    r.fixed(b"\x97\x75\x01\x02")?;
-    let endpoint = selector(&mut r)?;
-    r.body()?;
+    r.fixed(b"\x01\x01\0\x01\x05\0\xff\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0")?;
+    let endpoint = r.body_write_frame()?;
     r.fixed(b"\xff\0\0\0\x0b\0\xf0\x01\x02\x01")?;
     r.feature()?;
-    r.fixed(b"\x01\0\0\0\0\0\0\x0d\x01\x02\x01\0\0\0")?;
-    r.feature()?;
-    r.fixed(b"\x01\x01\x01\x01\x02")?;
-    let triplet = r.take(3)?;
-    r.fixed(triplet)?;
-    r.fixed(b"\x01\0\0\xff\0\xff")?;
-    r.byte()?;
-    r.fixed(b"\xc0\x1f\xff\xff\x01\0\0")?;
-    r.feature()?;
-    r.feature()?;
-    r.fixed(b"\x01\x03\x02")?;
+    r.fixed(b"\x01\0\0\0\0\0\0")?;
+    r.inherited_tail([0, 0])?;
     r.take(9)?;
-    let ordinal = r.feature()?;
-    (r.feature()?.raw() == ordinal.raw()).then_some(())?;
-    r.feature()?;
-    r.fixed(b"\0")?;
-    (r.at == bytes.len()).then_some([owner, refit, profile?, endpoint])
+    r.record_end()?;
+    Some([owner, refit, profile?, endpoint])
 }
 
 #[cfg(test)]

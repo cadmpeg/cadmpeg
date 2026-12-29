@@ -95,7 +95,6 @@ impl TryFrom<SchemaWire> for ParasolidDeltasSchema {
     }
 }
 
-/// One field of an instance event, read from the retained stream at extraction.
 struct OwnedField {
     inflated_offset: u64,
     byte_len: u64,
@@ -136,8 +135,6 @@ impl ParasolidDeltasSchema {
 }
 
 impl ParasolidDeltasInstance {
-    /// Locates `event` and projects its GROUP or REGION record family. The
-    /// typed field values are read and checked against `source` here.
     pub(super) fn from_owned(
         source: &[u8],
         ordinal: u32,
@@ -228,7 +225,6 @@ impl ParasolidDeltasInstance {
         Ok(())
     }
 
-    /// The offset after the identity, where the first field starts.
     fn fields_start(&self) -> Option<u64> {
         let identity_width = if u32::from(self.xmt) <= 32_767 { 2 } else { 4 };
         self.identity_offset.checked_add(identity_width)
@@ -283,9 +279,6 @@ impl ParasolidDeltasInstance {
         Ok(())
     }
 
-    // The schema is shared directly with the owner at extraction. Reopened source
-    // validation must re-read and compare every schema, including prefix declarations;
-    // a matching declaration hash alone does not authenticate a serialized plan.
     fn validate_source(
         &self,
         schema: &ParasolidDeltasSchema,
@@ -347,8 +340,6 @@ impl ParasolidDeltasInstance {
     }
 }
 
-/// The source projections with downstream readers use declared field names.
-/// BODY has no role projection: its values remain in the retained stream.
 fn project_record(schema: &ParasolidDeltasSchema, fields: &[OwnedField]) -> Option<RecordFamily> {
     let plan = &schema.definition;
     let region = plan.kind == 19
@@ -415,10 +406,19 @@ pub(in crate::native) fn admit(
 ) -> Result<(), NativeConvertError> {
     let mut declarations =
         namespace.arena_as_for_decode::<ParasolidDeltasSchema>(ctx, "parasolid_deltas_schemas")?;
-    declarations.sort_unstable_by_key(|schema| (schema.stream_ordinal, schema.inflated_offset));
+    super::check_non_overlapping_ranges(
+        &mut declarations,
+        |schema| {
+            (
+                schema.stream_ordinal,
+                schema.inflated_offset,
+                schema.byte_len,
+            )
+        },
+        "duplicate Deltas kind or overlapping declaration",
+    )?;
     let mut schemas = BTreeMap::new();
     let mut kinds = std::collections::BTreeSet::new();
-    let mut declaration_ends = BTreeMap::<u32, u64>::new();
     for schema in declarations {
         if schemas.contains_key(&schema.id) {
             return Err(NativeConvertError::InvalidCollection(
@@ -426,27 +426,27 @@ pub(in crate::native) fn admit(
             ));
         }
         let kind = (schema.stream_ordinal, schema.definition.kind);
-        if kinds.contains(&kind)
-            || declaration_ends
-                .get(&schema.stream_ordinal)
-                .is_some_and(|end| *end > schema.inflated_offset)
-        {
+        if !kinds.insert(kind) {
             return Err(NativeConvertError::InvalidCollection(
                 "duplicate Deltas kind or overlapping declaration".into(),
             ));
         }
-        kinds.insert(kind);
-        declaration_ends.insert(
-            schema.stream_ordinal,
-            schema.inflated_offset + schema.byte_len,
-        );
         schemas.insert(schema.id.clone(), schema);
     }
-    let mut previous = BTreeMap::<u32, u64>::new();
     let mut first_uses = std::collections::BTreeSet::new();
     let mut instances = namespace
         .arena_as_for_decode::<ParasolidDeltasInstance>(ctx, "parasolid_deltas_instances")?;
-    instances.sort_unstable_by_key(|instance| (instance.stream_ordinal, instance.inflated_offset));
+    super::check_non_overlapping_ranges(
+        &mut instances,
+        |instance| {
+            (
+                instance.stream_ordinal,
+                instance.inflated_offset,
+                instance.byte_len,
+            )
+        },
+        "overlapping Deltas instances",
+    )?;
     for instance in instances {
         let schema = schemas
             .get(&instance.schema)
@@ -457,18 +457,6 @@ pub(in crate::native) fn admit(
         instance
             .validate(schema)
             .map_err(|message| NativeConvertError::InvalidCollection(message.into()))?;
-        if previous
-            .get(&instance.stream_ordinal)
-            .is_some_and(|end| *end > instance.inflated_offset)
-        {
-            return Err(NativeConvertError::InvalidCollection(
-                "overlapping Deltas instances".into(),
-            ));
-        }
-        previous.insert(
-            instance.stream_ordinal,
-            instance.inflated_offset + instance.byte_len,
-        );
     }
     if schemas.values().any(|schema| {
         (schema.definition.kind == 2 || schema.definition.kind > 4)

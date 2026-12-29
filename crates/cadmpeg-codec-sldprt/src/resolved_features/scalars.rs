@@ -1,27 +1,48 @@
 //! Named scalar records, operands and feature object names.
 
+use super::names::name_end;
 use super::parameter_classes::{ambiguous_count_cell, count_cell, count_trailer};
 use super::relation_records::{
     compact_scalar_layout, legacy_scalar_layout, scalar_role, shifted_value_only_scalar_trailer,
 };
 use super::{
-    is_class_token, CLASS_MARKER, COMPACT_SCALAR_HEADER, NAME_MARKER, SCALAR_HEADER,
-    VALUE_ONLY_SCALAR_HEADER,
+    is_class_token, scalar_header_end, CLASS_MARKER, COMPACT_SCALAR_HEADER, NAME_MARKER,
+    SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER,
 };
+use crate::declaration::schema_one_declarations;
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::records::{
-    FeatureInputLane, FeatureInputName, FeatureInputOperand, FeatureInputOperandKind,
-    FeatureInputScalar,
+    Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureInputOperand,
+    FeatureInputOperandKind, FeatureInputScalar, FeatureInputScalarRole,
 };
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use crate::layout::feature_input_class_reference_trailer as class_reference;
 use crate::layout::feature_input_operand_cell12 as operand_cell;
 use crate::layout::feature_input_padded_scalar_cell as padded;
 use crate::layout::feature_input_padded_sketch_trailer as padded_sketch;
 use crate::records::ObjectId;
+use crate::sole::unanimous;
+
+/// The scalars that state a dimension, of those that hold its name: the driving
+/// ones, or the native ones where none drives.
+pub(crate) fn stating<T>(
+    mut scalars: Vec<T>,
+    role: impl Fn(&T) -> FeatureInputScalarRole,
+) -> Vec<T> {
+    let drives = |scalar: &T| role(scalar) == FeatureInputScalarRole::Driving;
+    let stating = if scalars.iter().any(drives) {
+        FeatureInputScalarRole::Driving
+    } else {
+        FeatureInputScalarRole::Native
+    };
+    scalars.retain(|scalar| role(scalar) == stating);
+    scalars
+}
 
 pub(crate) fn named_scalars(
     payload: &[u8],
@@ -39,6 +60,13 @@ pub(crate) fn named_scalars(
         let Some(value_offset) = scalar_value_offset(payload, name_offset, padded) else {
             continue;
         };
+        // The value of a string parameter is a string, which no dimension holds.
+        if payload
+            .get(value_offset..)
+            .is_some_and(|value| value.starts_with(&STRING_MARKER))
+        {
+            continue;
+        }
         let count = count_cell(payload, value_offset).filter(|&cell| {
             !(dimension_class_token(payload, name)
                 .is_some_and(|token| short_classes.contains(&token))
@@ -95,7 +123,6 @@ pub(crate) fn named_scalars(
     Ok(scalars)
 }
 
-/// The repeated class token of a numbered dimension name.
 pub(super) fn dimension_class_token(payload: &[u8], name: &FeatureInputName) -> Option<u16> {
     let digits = name.value.strip_prefix('D')?;
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -119,17 +146,7 @@ pub(super) fn short_header_witnesses(
         let Some(name_offset) = usize::try_from(name.offset).ok() else {
             continue;
         };
-        let Some(units) = name_offset
-            .checked_add(NAME_MARKER.len())
-            .and_then(|at| payload.get(at))
-            .copied()
-        else {
-            continue;
-        };
-        let Some(header) = name_offset
-            .checked_add(NAME_MARKER.len() + 1)
-            .and_then(|at| at.checked_add(usize::from(units).checked_mul(2)?))
-        else {
+        let Some(header) = name_end(payload, name_offset) else {
             continue;
         };
         let Some(value) = scalar_value_offset(payload, name_offset, padded) else {
@@ -161,18 +178,13 @@ pub(super) fn short_header_witnesses(
             }
         }
     }
-    for (offset, class) in super::names::payload_classes(payload) {
-        if super::parameter_classes::relation_kind(class)
+    for declaration in schema_one_declarations(payload) {
+        if super::parameter_classes::relation_kind(declaration.name)
             != Some(crate::records::ArchiveParameterClass::Integer)
         {
             continue;
         }
-        let Some(end) = offset
-            .checked_add(6)
-            .and_then(|at| at.checked_add(class.len()))
-        else {
-            continue;
-        };
+        let end = declaration.body();
         let Some(token_at) = end.checked_add(4) else {
             continue;
         };
@@ -185,23 +197,37 @@ pub(super) fn short_header_witnesses(
     short
 }
 
-/// The scalar payload offset that follows the serialized object name at
-/// `name_offset`, in a lane that writes the zero-padded 22-byte header where
-/// `padded` is set (see [`padded_header`]).
-///
-/// The name length comes from the payload's own length byte, so the offset is a
-/// function of the retained bytes alone and never of a stored name value.
+/// Whether the parameter `name` of a `Contents/Config-N` stream stands outside
+/// a feature object: a zero byte and the next named object follow its value,
+/// and no trailer.
+pub(super) fn is_loose(payload: &[u8], name: &FeatureInputName) -> bool {
+    let read = || {
+        let at = usize::try_from(name.offset).ok()?;
+        let header = name_end(payload, at)?;
+        let after = payload.get(header..)?.strip_prefix(SCALAR_HEADER)?;
+        let trailer = after.get(size_of::<f64>()..)?;
+        let next = trailer.get(class_reference::CLASS_REFERENCE..)?;
+        let head = if let Some(declared) = next.strip_prefix(CLASS_MARKER) {
+            let length = usize::from(View::u16_le_at(declared, 0)?);
+            declared.get(2 + length..)?
+        } else {
+            is_class_token(View::u16_le_at(next, 0)?).then_some(next.get(2..)?)?
+        };
+        // The token of the name object differs between streams.
+        let named = is_class_token(View::u16_le_at(head, 0)?)
+            && head.get(2..)?.starts_with(&NAME_MARKER[2..]);
+        Some(trailer[class_reference::ZERO] == 0 && named)
+    };
+    read().unwrap_or(false)
+}
+
 pub(super) fn scalar_value_offset(
     payload: &[u8],
     name_offset: usize,
     padded: bool,
 ) -> Option<usize> {
-    let units = usize::from(*payload.get(name_offset.checked_add(NAME_MARKER.len())?)?);
-    let header_offset = name_offset
-        .checked_add(NAME_MARKER.len() + 1)?
-        .checked_add(units.checked_mul(2)?)?;
-    let value_offset = header_offset.checked_add(SCALAR_HEADER.len())?;
-    if payload.get(header_offset..value_offset) == Some(SCALAR_HEADER) {
+    let header_offset = name_end(payload, name_offset)?;
+    if let Some(value_offset) = scalar_header_end(payload, header_offset) {
         return Some(value_offset);
     }
     let compact_value_offset = header_offset.checked_add(COMPACT_SCALAR_HEADER.len())?;
@@ -254,13 +280,8 @@ pub(super) fn padded_header(payload: &[u8], names: &[FeatureInputName]) -> bool 
     witness
 }
 
-/// The end of the 14-byte value-only header after the object name at
-/// `name_offset`, where that header follows the name.
 fn value_only_header_end(payload: &[u8], name_offset: usize) -> Option<usize> {
-    let units = usize::from(*payload.get(name_offset.checked_add(NAME_MARKER.len())?)?);
-    let header_offset = name_offset
-        .checked_add(NAME_MARKER.len() + 1)?
-        .checked_add(units.checked_mul(2)?)?;
+    let header_offset = name_end(payload, name_offset)?;
     let header_end = header_offset.checked_add(VALUE_ONLY_SCALAR_HEADER.len())?;
     (payload.get(header_offset..header_end) == Some(VALUE_ONLY_SCALAR_HEADER)).then_some(header_end)
 }
@@ -278,10 +299,6 @@ fn padded_value(payload: &[u8], header_end: usize) -> Option<usize> {
     .then_some(value)
 }
 
-/// Whether the zero-padded 22-byte header ends at `header_end` + 8 with no
-/// other reading of its bytes: neither the f64 nor either four-byte cell
-/// after the 14-byte header opens a framed trailer, as a zero-valued short
-/// cell's would.
 fn unambiguous_padded_value(payload: &[u8], header_end: usize) -> bool {
     padded_value(payload, header_end).is_some_and(|value| {
         let short_count = header_end.checked_add(size_of::<i32>());
@@ -500,35 +517,18 @@ pub(super) fn operand_kind(tag: [u8; 2]) -> Option<FeatureInputOperandKind> {
     }
 }
 
-/// Unique source and display-name lookups for repeated feature ownership queries.
 pub(crate) struct FeatureObjectNames<'a> {
     by_source: HashMap<u32, Option<&'a FeatureInputName>>,
+    /// The names of the numbers that several objects have, by number and name.
+    by_both: HashMap<(u32, &'a str), Option<&'a FeatureInputName>>,
     by_value: HashMap<&'a str, Option<&'a FeatureInputName>>,
-    /// The last name of each source identifier that several names of one
-    /// value share.
     last_repeat: HashMap<u32, &'a FeatureInputName>,
 }
 
 impl<'a> FeatureObjectNames<'a> {
-    /// The name offset of each feature of `histories` that has a name here,
-    /// with its history and feature indexes, in history order.
-    pub(crate) fn feature_offsets(
-        &self,
-        histories: &[crate::records::FeatureHistory],
-    ) -> Vec<(u64, usize, usize)> {
-        let mut offsets = Vec::new();
-        for (history_index, history) in histories.iter().enumerate() {
-            for (feature_index, feature) in history.features.iter().enumerate() {
-                if let Some(name) = self.of(feature) {
-                    offsets.push((name.offset, history_index, feature_index));
-                }
-            }
-        }
-        offsets
-    }
-
     pub(crate) fn new(names: &'a [FeatureInputName]) -> Self {
         let mut by_source = HashMap::new();
+        let mut by_both = HashMap::new();
         let mut by_value = HashMap::<&str, Option<&FeatureInputName>>::new();
         let mut repeats = HashMap::<u32, Option<&FeatureInputName>>::new();
         for name in names {
@@ -547,15 +547,14 @@ impl<'a> FeatureObjectNames<'a> {
                             });
                     })
                     .or_insert(Some(name));
-                by_source
-                    .entry(source)
-                    .and_modify(|value| *value = None)
-                    .or_insert(Some(name));
+                cadmpeg_core::decode::insert_unique(&mut by_source, source, name);
+                cadmpeg_core::decode::insert_unique(
+                    &mut by_both,
+                    (source, name.value.as_str()),
+                    name,
+                );
             }
-            by_value
-                .entry(name.value.as_str())
-                .and_modify(|value| *value = None)
-                .or_insert(Some(name));
+            cadmpeg_core::decode::insert_unique(&mut by_value, name.value.as_str(), name);
         }
         let last_repeat = repeats
             .into_iter()
@@ -564,20 +563,15 @@ impl<'a> FeatureObjectNames<'a> {
             .collect();
         Self {
             by_source,
+            by_both,
             by_value,
             last_repeat,
         }
     }
 
-    /// The last name of the source identifier of `feature` when several names
-    /// of the same value state it, which [`Self::of`] leaves unresolved. The
-    /// source writes a flat pattern's sketches again with each later state of
-    /// the pattern, so the last name belongs to the latest state.
-    /// [`Self::of`], else, for a flat-pattern sketch feature of `flat`,
-    /// [`Self::last_repeat`].
     pub(crate) fn of_flat_sketch(
         &self,
-        feature: &crate::records::Feature,
+        feature: &Feature,
         flat: &std::collections::HashSet<&str>,
     ) -> Option<&'a FeatureInputName> {
         self.of(feature).or_else(|| {
@@ -587,7 +581,7 @@ impl<'a> FeatureObjectNames<'a> {
         })
     }
 
-    fn last_repeat(&self, feature: &crate::records::Feature) -> Option<&'a FeatureInputName> {
+    fn last_repeat(&self, feature: &Feature) -> Option<&'a FeatureInputName> {
         let found = self.last_repeat.get(&feature.source_value()?)?;
         (found.value == feature.name).then_some(*found)
     }
@@ -595,78 +589,169 @@ impl<'a> FeatureObjectNames<'a> {
     pub(super) fn get(&self, source: Option<u32>, name: &str) -> Option<&'a FeatureInputName> {
         if let Some(source) = source {
             if let Some(found) = self.by_source.get(&source) {
-                return *found;
+                return found.or_else(|| self.by_both.get(&(source, name)).copied().flatten());
             }
         }
         self.by_value.get(name).copied().flatten()
     }
 
-    /// Whether source-priority or display-name lookup has an owner candidate.
-    pub(super) fn has_candidate(&self, feature: &crate::records::Feature) -> bool {
+    pub(super) fn has_candidate(&self, feature: &Feature) -> bool {
         feature
             .source_value()
             .is_some_and(|source| self.by_source.contains_key(&source))
             || self.by_value.contains_key(feature.name.as_str())
     }
 
-    /// The name [`feature_object_name`] finds for `feature` in this lane.
-    pub(crate) fn of(&self, feature: &crate::records::Feature) -> Option<&'a FeatureInputName> {
+    pub(crate) fn of(&self, feature: &Feature) -> Option<&'a FeatureInputName> {
         self.get(feature.source_value(), &feature.name)
     }
+
+    pub(crate) fn start(&self, feature: &Feature) -> Option<usize> {
+        usize::try_from(self.of(feature)?.offset).ok()
+    }
 }
 
-/// Object-name offsets of every history feature in one lane, in ascending order.
-pub(crate) struct FeatureObjectStarts(Vec<u64>);
+pub(crate) struct FeatureObjects<'l, 'f> {
+    names: FeatureObjectNames<'l>,
+    objects: Vec<(usize, &'f Feature)>,
+    payload_len: usize,
+}
 
-impl FeatureObjectStarts {
-    pub(crate) fn new(
-        histories: &[crate::records::FeatureHistory],
-        names: &FeatureObjectNames<'_>,
+impl<'l, 'f> FeatureObjects<'l, 'f> {
+    pub(crate) fn new(histories: &'f [FeatureHistory], lane: &'l FeatureInputLane) -> Self {
+        Self::among(histories.iter().flat_map(|history| &history.features), lane)
+    }
+
+    pub(crate) fn among(
+        features: impl IntoIterator<Item = &'f Feature>,
+        lane: &'l FeatureInputLane,
     ) -> Self {
-        let mut starts = histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .filter_map(|feature| names.of(feature))
-            .map(|name| name.offset)
+        let names = FeatureObjectNames::new(&lane.names);
+        let mut objects = features
+            .into_iter()
+            .filter_map(|feature| Some((names.start(feature)?, feature)))
             .collect::<Vec<_>>();
-        starts.sort_unstable();
-        Self(starts)
-    }
-
-    /// End of the feature object named at `start`: the next feature object
-    /// start after it, else `payload_len`.
-    pub(crate) fn end(&self, start: u64, payload_len: usize) -> usize {
-        self.next(start).unwrap_or(payload_len)
-    }
-
-    /// The next feature object start after `start`.
-    pub(crate) fn next(&self, start: u64) -> Option<usize> {
-        self.0
-            .get(self.0.partition_point(|offset| *offset <= start))
-            .and_then(|offset| usize::try_from(*offset).ok())
-    }
-}
-
-pub(crate) fn feature_object_name<'a>(
-    feature: &crate::records::Feature,
-    lane: &'a FeatureInputLane,
-) -> Option<&'a FeatureInputName> {
-    if let Some(source_id) = feature.source_value() {
-        let mut matches = lane
-            .names
-            .iter()
-            .filter(|name| name.object_id.and_then(ObjectId::value) == Some(source_id));
-        if let Some(first) = matches.next() {
-            if matches.next().is_none() {
-                return Some(first);
-            }
-            return None;
+        objects.sort_by_key(|(offset, _)| *offset);
+        Self {
+            names,
+            objects,
+            payload_len: lane.native_payload.len(),
         }
     }
-    let mut matches = lane.names.iter().filter(|name| name.value == feature.name);
-    let first = matches.next()?;
-    matches.next().is_none().then_some(first)
+
+    pub(crate) fn names(&self) -> &FeatureObjectNames<'l> {
+        &self.names
+    }
+
+    pub(crate) fn in_order(&self) -> &[(usize, &'f Feature)] {
+        &self.objects
+    }
+
+    pub(crate) fn before(&self, offset: usize) -> &[(usize, &'f Feature)] {
+        &self.objects[..self.objects.partition_point(|(start, _)| *start < offset)]
+    }
+
+    pub(crate) fn after(&self, offset: usize) -> &[(usize, &'f Feature)] {
+        &self.objects[self.objects.partition_point(|(start, _)| *start <= offset)..]
+    }
+
+    pub(crate) fn next_start(&self, offset: usize) -> Option<usize> {
+        self.after(offset).first().map(|(start, _)| *start)
+    }
+
+    pub(crate) fn interval(&self, feature: &Feature) -> Option<(usize, Option<usize>)> {
+        let start = self.names.start(feature)?;
+        let to = self.objects.partition_point(|(other, _)| *other <= start);
+        let is_owner = self.objects[..to]
+            .last()
+            .is_none_or(|(other, owner)| *other < start || owner.id == feature.id);
+        let end = if is_owner {
+            self.next_start(start)
+        } else {
+            Some(start)
+        };
+        Some((start, end))
+    }
+
+    pub(crate) fn span(&self, feature: &Feature) -> Option<Range<usize>> {
+        let start = self.names.start(feature)?;
+        self.range(start, self.next_start(start))
+    }
+
+    pub(crate) fn intervals(
+        &self,
+    ) -> impl Iterator<Item = (usize, Option<usize>, &'f Feature)> + '_ {
+        self.objects
+            .chunk_by(|(left, _), (right, _)| left == right)
+            .filter_map(|same| same.last())
+            .map(|&(start, feature)| (start, self.next_start(start), feature))
+    }
+
+    pub(crate) fn spans(&self) -> impl Iterator<Item = (&'f Feature, Range<usize>)> + '_ {
+        self.intervals()
+            .filter_map(|(start, end, feature)| Some((feature, self.range(start, end)?)))
+    }
+
+    pub(crate) fn span_until(
+        &self,
+        feature: &Feature,
+        mut ends: impl FnMut(&Feature) -> bool,
+    ) -> Option<Range<usize>> {
+        let start = self.names.start(feature)?;
+        let end = self.after(start).iter().find(|(_, next)| ends(next));
+        self.range(start, end.map(|(offset, _)| *offset))
+    }
+
+    fn range(&self, start: usize, end: Option<usize>) -> Option<Range<usize>> {
+        let end = end.unwrap_or(self.payload_len);
+        (start <= end && end <= self.payload_len).then_some(start..end)
+    }
 }
 
+pub(crate) struct LaneObjects<'a>(Vec<(&'a FeatureInputLane, FeatureObjects<'a, 'a>)>);
+
+impl<'a> LaneObjects<'a> {
+    pub(crate) fn new(histories: &'a [FeatureHistory], lanes: &'a [FeatureInputLane]) -> Self {
+        let objects = lanes
+            .iter()
+            .map(|lane| (lane, FeatureObjects::new(histories, lane)));
+        Self(objects.collect())
+    }
+
+    pub(crate) fn iter(
+        &self,
+    ) -> impl Iterator<Item = (&'a FeatureInputLane, &FeatureObjects<'a, 'a>)> {
+        self.0.iter().map(|(lane, objects)| (*lane, objects))
+    }
+
+    pub(crate) fn agreed<T: PartialEq>(
+        &self,
+        feature: &Feature,
+        read: impl Fn(&FeatureInputLane, Range<usize>) -> Option<T>,
+    ) -> Option<T> {
+        let readings = self
+            .iter()
+            .filter_map(|(lane, objects)| Some(read(lane, objects.span(feature)?)));
+        unanimous(readings).flatten()
+    }
+}
+
+/// A stream's name records by their identity.
+pub(crate) fn name_values(lane: &FeatureInputLane) -> HashMap<&str, &str> {
+    lane.names
+        .iter()
+        .map(|name| (name.id.as_str(), name.value.as_str()))
+        .collect()
+}
+
+/// A stream with the index of its object names.
+pub(crate) type NamedLane<'a> = (&'a FeatureInputLane, FeatureObjectNames<'a>);
+
+pub(crate) fn named_lanes(lanes: &[FeatureInputLane]) -> Vec<NamedLane<'_>> {
+    lanes
+        .iter()
+        .map(|lane| (lane, FeatureObjectNames::new(&lane.names)))
+        .collect()
+}
 #[cfg(test)]
 mod scalars_tests;

@@ -17,9 +17,6 @@ use crate::{Options, Tessellator};
 const LUNE_RADIUS: f64 = 2.0;
 const LUNE_GAP: f64 = 0.05;
 
-/// The sphere of radius `LUNE_RADIUS` about the origin less the thin lune
-/// between the meridians at `u = -LUNE_GAP` and `u = 0`: its one loop runs
-/// up the first meridian and down the second, with both junctions on poles.
 pub(super) fn sphere_less_a_lune() -> (CadIr, FaceId) {
     use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -35,9 +32,6 @@ pub(super) fn sphere_less_a_lune() -> (CadIr, FaceId) {
     push_surface(&mut ir, "sphere", SolvedSurfaceGeometry::Sphere(sphere));
     let poles = [Point3::new(0.0, 0.0, -r), Point3::new(0.0, 0.0, r)];
     push_corners(&mut ir, &poles);
-    // A meridian at longitude `u` is the circle in the plane through `z`
-    // at that longitude, whose parameter runs from the south pole at
-    // `3π/2` to the north pole at `5π/2`.
     let meridian = |u: f64| {
         SolvedCurveGeometry::Circle(
             CircleCurve::try_new(
@@ -72,9 +66,6 @@ pub(super) fn sphere_less_a_lune() -> (CadIr, FaceId) {
     (ir, face)
 }
 
-/// Going up the meridian at `-LUNE_GAP` and down the one at zero keeps
-/// the wide side on the left: the face is the lune of angle
-/// `2π - LUNE_GAP`, of area `2 r² (2π - LUNE_GAP)`.
 #[test]
 fn a_loop_between_two_meridians_bounds_the_side_its_direction_selects() {
     let (ir, face) = sphere_less_a_lune();
@@ -88,11 +79,8 @@ fn a_loop_between_two_meridians_bounds_the_side_its_direction_selects() {
     );
 }
 
-/// Work units that trace the lune's loop and run out during refinement.
 const SHORT_WORK: usize = 10_000;
 
-/// A face whose work runs out keeps the mesh refinement reached while that
-/// mesh stays on its surface: every triangle of the sphere faces outward.
 #[test]
 fn a_face_whose_work_runs_out_keeps_an_unfolded_mesh() {
     let (ir, face) = sphere_less_a_lune();
@@ -105,10 +93,6 @@ fn a_face_whose_work_runs_out_keeps_an_unfolded_mesh() {
     }
 }
 
-/// Under limits so loose that the face takes no interior grid, each first
-/// triangle between the two meridians has corners within the chord limit
-/// of one another while it spans the far side of the sphere. Refinement
-/// still covers the face.
 #[test]
 fn a_triangle_whose_corners_meet_across_a_thin_gap_still_refines() {
     let (ir, face) = sphere_less_a_lune();

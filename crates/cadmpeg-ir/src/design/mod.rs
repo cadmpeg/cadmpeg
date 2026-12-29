@@ -12,31 +12,36 @@
 //! design value with [`read::from_str`]; read a whole CADIR document with
 //! [`crate::CadIr::read`].
 
+pub mod anchored;
 pub mod configuration;
 pub mod construction;
 pub mod container;
+pub mod curve_points;
 pub mod dimension;
-pub mod edit;
 pub mod evaluation;
 pub mod expr;
+pub mod expr_eval;
 pub mod feature;
 mod identity_rewrite;
 pub mod ids;
 pub mod names;
-pub(crate) mod normalize;
+pub mod nested_override;
 pub mod ops;
 pub mod options;
 pub mod parameter;
 pub mod program;
-#[doc(hidden)]
-pub mod projection;
 pub mod read;
 pub mod refs;
 pub mod regions;
 pub mod scope;
 pub mod selection;
+pub mod sketch_measure;
 pub mod spreadsheet;
+#[doc(hidden)]
+pub mod state_chain;
+pub mod stated_relation;
 pub mod units;
+pub mod walk;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

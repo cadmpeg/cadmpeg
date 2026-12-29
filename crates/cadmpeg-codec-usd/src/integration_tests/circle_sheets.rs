@@ -19,8 +19,6 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::CadIr;
 
-/// One loop of a face: one coedge on a whole circle, with the line pcurve
-/// `pcurve_origin + t * pcurve_direction` of the circle's parameter `t`.
 #[derive(Clone, Copy)]
 pub(super) struct CircleLoop {
     pub(super) key: &'static str,
@@ -33,9 +31,6 @@ pub(super) struct CircleLoop {
     pub(super) sense: Sense,
 }
 
-/// The sheet body `name` with one face of sense `sense` on `surface`, bounded
-/// by `circles`, each over the edge range `t ∈ [0, 2π]`. Its records are
-/// identified as `test:model:SCOPE#KEY`.
 pub(super) fn circle_sheet(
     scope: &str,
     name: &str,
@@ -52,11 +47,10 @@ pub(super) fn circle_sheet(
     }
 
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: id(SurfaceId::mint, scope, "surface"),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(surface),
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        id(SurfaceId::mint, scope, "surface"),
+        SurfaceGeometry::Solved(surface),
+    ));
     for circle in circles {
         let key = circle.key;
         let start = Point3::new(
@@ -66,32 +60,29 @@ pub(super) fn circle_sheet(
         );
         ir.geometry.points.push(Point::new(
             id(PointId::mint, scope, key),
-            cadmpeg_ir::units::FinitePoint3::new(start).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint3::new(start).unwrap(),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: id(VertexId::mint, scope, key),
-            point: id(PointId::mint, scope, key),
-            tolerance: None,
-        });
-        ir.geometry.curves.push(Curve {
-            id: id(CurveId::mint, scope, key),
-            source_object: None,
-            parameter_range: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        ir.geometry.vertices.push(Vertex::new(
+            id(VertexId::mint, scope, key),
+            id(PointId::mint, scope, key),
+        ));
+        ir.geometry.curves.push(Curve::new(
+            id(CurveId::mint, scope, key),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                 CircleCurve::try_new(circle.center, circle.axis, circle.reference, circle.radius)
                     .unwrap(),
             )),
-        });
+        ));
         ir.geometry.edges.push(Edge {
-            id: id(EdgeId::mint, scope, key),
-            carrier: EdgeCarrier::new(Some(id(CurveId::mint, scope, key)), Some([0.0, TAU]))
-                .unwrap(),
             ends: Some(EdgeEnds::new(
                 id(VertexId::mint, scope, key),
                 id(VertexId::mint, scope, key),
             )),
-            tolerance: None,
+            ..Edge::new(
+                id(EdgeId::mint, scope, key),
+                EdgeCarrier::new(Some(id(CurveId::mint, scope, key)), Some([0.0, TAU])).unwrap(),
+            )
         });
         let [u, v] = circle.pcurve_origin;
         let [du, dv] = circle.pcurve_direction;
@@ -103,17 +94,14 @@ pub(super) fn circle_sheet(
             metadata: PcurveMetadata::general(None, None, None),
         });
         ir.geometry.coedges.push(Coedge {
-            id: id(CoedgeId::mint, scope, key),
-            owner_loop: id(LoopId::mint, scope, key),
-            edge: id(EdgeId::mint, scope, key),
-            radial_next: id(CoedgeId::mint, scope, key),
-            sense: circle.sense,
-            pcurves: vec![PcurveUse {
-                pcurve: id(PcurveId::mint, scope, key),
-                isoparametric: None,
-                parameter_range: None,
-            }],
-            use_curve: None,
+            pcurves: vec![PcurveUse::new(id(PcurveId::mint, scope, key))],
+            ..Coedge::new(
+                id(CoedgeId::mint, scope, key),
+                id(LoopId::mint, scope, key),
+                id(EdgeId::mint, scope, key),
+                id(CoedgeId::mint, scope, key),
+                circle.sense,
+            )
         });
         ir.geometry.loops.push(Loop {
             id: id(LoopId::mint, scope, key),
@@ -123,21 +111,18 @@ pub(super) fn circle_sheet(
             ),
         });
     }
-    ir.geometry.faces.push(Face {
-        id: id(FaceId::mint, scope, "face"),
-        shell: id(ShellId::mint, scope, "shell"),
-        surface: id(SurfaceId::mint, scope, "surface"),
+    ir.geometry.faces.push(Face::new(
+        id(FaceId::mint, scope, "face"),
+        id(ShellId::mint, scope, "shell"),
+        id(SurfaceId::mint, scope, "surface"),
         sense,
-        loops: FaceLoops::unspecified(
+        FaceLoops::unspecified(
             circles
                 .iter()
                 .map(|circle| id(LoopId::mint, scope, circle.key))
                 .collect(),
         ),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ));
     ir.geometry.shells.push(Shell::new(
         id(ShellId::mint, scope, "shell"),
         id(RegionId::mint, scope, "region"),
@@ -148,13 +133,8 @@ pub(super) fn circle_sheet(
         vec![id(ShellId::mint, scope, "shell")],
     ));
     ir.geometry.bodies.push(Body {
-        id: id(BodyId::mint, scope, "sheet"),
-        kind: BodyKind::Sheet,
-        transform: None,
         name: Some(name.to_owned()),
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(id(BodyId::mint, scope, "sheet"), BodyKind::Sheet)
     });
     ir.finalize();
     ir

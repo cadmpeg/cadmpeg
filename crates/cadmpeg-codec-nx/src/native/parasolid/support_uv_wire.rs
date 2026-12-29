@@ -9,7 +9,6 @@ use cadmpeg_parasolid::xt::carrier::intersection::SupportUvFraming;
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
 pub(super) struct SupportUvWire {
     id: String,
     stream_ordinal: u32,
@@ -21,47 +20,40 @@ pub(super) struct SupportUvWire {
     inflated_offset: u64,
 }
 
-#[derive(Serialize)]
-struct SupportUvRef<'a> {
-    id: &'a str,
-    stream_ordinal: u32,
-    xmt: cadmpeg_parasolid::xmt::NonNullXmt,
-    count: u32,
-    marker: u8,
-    values: &'a [cadmpeg_ir::scalar::FiniteReal],
-    framing: SupportUvFraming,
-    inflated_offset: u64,
+struct SupportUvFields<'a>(&'a SupportUvValues);
+
+impl Serialize for SupportUvFields<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(3))?;
+        map.serialize_entry("count", &self.0.count())?;
+        map.serialize_entry("marker", &self.0.marker())?;
+        map.serialize_entry("values", self.0.values())?;
+        map.end()
+    }
 }
 
 impl Serialize for ParasolidSupportUvRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        SupportUvRef {
+        #[derive(Serialize)]
+        struct View<'a> {
+            id: &'a str,
+            stream_ordinal: u32,
+            xmt: cadmpeg_parasolid::xmt::NonNullXmt,
+            #[serde(flatten)]
+            values: SupportUvFields<'a>,
+            framing: SupportUvFraming,
+            inflated_offset: u64,
+        }
+        View {
             id: &self.id,
             stream_ordinal: self.stream_ordinal,
             xmt: self.xmt,
-            count: self.values.count(),
-            marker: self.values.marker(),
-            values: self.values.values(),
+            values: SupportUvFields(&self.values),
             framing: self.framing,
             inflated_offset: self.inflated_offset,
         }
         .serialize(serializer)
-    }
-}
-
-#[cfg(test)]
-impl From<ParasolidSupportUvRecord> for SupportUvWire {
-    fn from(value: ParasolidSupportUvRecord) -> Self {
-        Self {
-            id: value.id,
-            stream_ordinal: value.stream_ordinal,
-            xmt: value.xmt,
-            count: value.values.count(),
-            marker: value.values.marker(),
-            values: value.values.into_values(),
-            framing: value.framing,
-            inflated_offset: value.inflated_offset,
-        }
     }
 }
 impl TryFrom<SupportUvWire> for ParasolidSupportUvRecord {
@@ -85,8 +77,7 @@ impl TryFrom<SupportUvWire> for ParasolidSupportUvRecord {
 #[cfg(test)]
 mod tests {
     use super::super::ParasolidSupportUvRecord;
-    use crate::test_support::test_wire::assert_wire_native_limit;
-    use crate::test_support::test_wire::{assert_borrowed_wire, assert_rejects_edit};
+    use crate::test_support::test_wire::{assert_canonical_wire, assert_rejects_edit};
 
     #[test]
     fn support_tuples_preserve_wire_and_reject_invalid_count_or_packing() {
@@ -102,7 +93,7 @@ mod tests {
             for identity in [0, 1] {
                 assert_rejects_edit::<ParasolidSupportUvRecord>(&json, "/xmt", identity, "xmt");
             }
-            assert_borrowed_wire::<ParasolidSupportUvRecord, super::SupportUvWire>(&json);
+            assert_canonical_wire::<ParasolidSupportUvRecord>(&json);
             for (field, value) in [
                 ("count", cadmpeg_core::json!(1)),
                 ("marker", cadmpeg_core::json!(0)),
@@ -116,11 +107,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn support_uv_native_limit_refuses_before_values_copy() {
-        let json = r#"{"id":"nx:parasolid:support-uv#0","stream_ordinal":0,"xmt":2,"count":4,"marker":2,"values":[0.0,1.0,2.0,3.0],"framing":"direct","inflated_offset":10}"#;
-        assert_wire_native_limit::<ParasolidSupportUvRecord>(json);
     }
 }

@@ -3,37 +3,31 @@
 
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_operand_history::historical_face_id;
-use crate::history_records::states::{
-    bound_history_state_pair, bound_scope_history, effective_scope_previous_history_state_id,
-    unique_history_state_pair,
-};
-use crate::history_records::{AsmHistoricalTopology, AsmHistory};
-use std::collections::{HashMap, HashSet};
+use super::topology_rows::surface_of_face;
+use crate::design::scope_members::{OperandPlaces, ScopeGroups};
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
+use std::collections::HashMap;
 
 pub(super) fn bind_profile_face_group_cardinality(
     decode: &cadmpeg_core::decode::DecodeContext<'_>,
-    operands: &mut [crate::records::topology::face::DesignFaceOperand],
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
-    operand_groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
+    operands: &mut [cadmpeg_f3d_native::records::topology::face::DesignFaceOperand],
+    scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
+    operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
     withdrawals: &mut super::fallback_face::Withdrawals,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let scope_groups = ScopeGroups::of(operand_groups);
+    let places = OperandPlaces::of(operands);
     for scope in scopes {
-        let scoped_history = if scope_histories.contains_key(&scope.id) {
-            let Some(history) = bound_scope_history(&scope.id, scope_histories, histories) else {
-                continue;
-            };
-            Some(history)
-        } else {
-            None
-        };
-        let scoped_histories = scoped_history.map_or(histories, std::slice::from_ref);
-        let Some(profile_groups) = crate::design::face_resolve::extrude_profile_group_roots(
-            decode,
-            scope,
-            operand_groups,
-        )?
+        let histories = histories_of_scope(&scope.id, scope_histories, histories);
+        if histories.is_empty() {
+            continue;
+        }
+        let Some(profile_groups) =
+            crate::design::face_resolve::extrude_profile_group_roots(decode, scope, &scope_groups)?
         else {
             continue;
         };
@@ -41,8 +35,8 @@ pub(super) fn bind_profile_face_group_cardinality(
             let Some(indices) = crate::design::face_resolve::extrude_profile_group_operand_indices(
                 decode,
                 group,
-                operand_groups,
-                operands,
+                &scope_groups,
+                &places.list(operands),
             )?
             else {
                 continue;
@@ -56,26 +50,10 @@ pub(super) fn bind_profile_face_group_cardinality(
             {
                 continue;
             }
-            let (Some(state_id), Some(previous_state_id)) = (
-                scope.history_state_id(),
-                effective_scope_previous_history_state_id(scope, scoped_histories),
-            ) else {
+            let Some((history, state, previous)) = scope_state_pair(scope, histories) else {
                 continue;
             };
-            let history_pair = if scoped_history.is_some() {
-                bound_history_state_pair(
-                    &scope.id,
-                    state_id,
-                    previous_state_id,
-                    scope_histories,
-                    histories,
-                )
-            } else {
-                unique_history_state_pair(histories, state_id, previous_state_id)
-            };
-            let Some((history, state, previous)) = history_pair else {
-                continue;
-            };
+            let previous_state_id = previous.state_id;
             let changed_faces = face_changes_across_state_chain(history, state, previous_state_id);
             let (Some(topology), Some(changed_faces)) = (history.topology(previous), changed_faces)
             else {
@@ -83,15 +61,15 @@ pub(super) fn bind_profile_face_group_cardinality(
             };
             let paired_aggregate = crate::design::face_resolve::is_paired_extrude_profile_aggregate(
                 group,
-                operand_groups,
-                operands,
+                &scope_groups,
+                &places.list(operands),
             );
             let faces =
                 if paired_aggregate {
                     if let Some(transition) = state.transition.as_ref().filter(|transition| {
                         transition.previous_state_id == Some(previous_state_id)
                     }) {
-                        let mut preceding_faces = HashSet::new();
+                        let mut preceding_faces = FastSet::default();
                         for face in &topology.faces {
                             preceding_faces.insert(*face);
                         }
@@ -102,12 +80,7 @@ pub(super) fn bind_profile_face_group_cardinality(
                             && deleted.len() == transition.topology.faces.deleted.len()
                             && deleted.iter().all(|face| {
                                 preceding_faces.contains(face)
-                                    && topology
-                                        .face_surfaces
-                                        .iter()
-                                        .filter(|binding| binding.entity == *face)
-                                        .count()
-                                        == 1
+                                    && surface_of_face(&topology, *face).is_some()
                             }))
                         .then_some(deleted)
                     } else {
@@ -137,6 +110,15 @@ pub(super) fn bind_profile_face_group_cardinality(
                 );
                 continue;
             }
+            if indices.len() > 1 {
+                withdrawals.losses.push(
+                    crate::loss::F3dLossCode::FeatureExtrudeProfileFaceOrderAssumed.note(format!(
+                        "Extrude profile group {}: its {} unresolved members take the faces {faces:?} in ascending face-slot order without evidence pairing each member to its face.",
+                        group.id,
+                        indices.len()
+                    )),
+                );
+            }
             for (index, face) in indices.into_iter().zip(faces) {
                 let face_id = historical_face_id(face)?;
                 let preceding_id = face_id.clone();
@@ -153,24 +135,17 @@ pub(super) fn bind_profile_face_group_cardinality(
 
 pub(super) fn profile_face_group_cardinality_candidates(
     topology: &AsmHistoricalTopology,
-    changed_faces: &HashSet<i64>,
+    changed_faces: &FastSet<i64>,
     member_count: usize,
 ) -> Option<Vec<i64>> {
-    let preceding_faces = crate::history_records::FamilySlots::new(&topology.faces);
-    let mut faces_by_carrier = HashMap::<i64, Vec<i64>>::new();
+    let preceding_faces = cadmpeg_f3d_native::history_records::FamilySlots::new(&topology.faces);
+    let mut faces_by_carrier = FastMap::<i64, Vec<i64>>::default();
     for face in changed_faces
         .iter()
         .copied()
         .filter(|face| preceding_faces.contains(*face))
     {
-        let mut bindings = topology
-            .face_surfaces
-            .iter()
-            .filter(|binding| binding.entity == face);
-        let Some(carrier) = bindings.next().map(|binding| binding.carrier) else {
-            continue;
-        };
-        if bindings.next().is_none() {
+        if let Some(carrier) = surface_of_face(topology, face) {
             faces_by_carrier.entry(carrier).or_default().push(face);
         }
     }

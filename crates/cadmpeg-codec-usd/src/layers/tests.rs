@@ -3,8 +3,7 @@
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePolicy};
 
 use super::load;
-use crate::test_support::Files;
-use crate::text::grammar::parse_layer;
+use crate::test_support::{parse_layer, Files};
 
 const ROOT: &str = "#usda 1.0\n(\n    subLayers = [@./base.usda@, @./absent.usda@]\n)\ndef Xform \"A\" (\n    references = @./part.usda@\n)\n{\n}\n";
 
@@ -61,5 +60,113 @@ fn a_layer_that_several_layers_name_is_charged_to_the_input_budget_once() {
     for referrer in referrers {
         assert_eq!(layers.resolve(referrer, "./library.usda"), Some(library));
     }
+    ctx.finish_session().unwrap();
+}
+
+#[test]
+fn a_package_relative_asset_path_is_reported_as_unavailable() {
+    let root = "#usda 1.0\n(\n    subLayers = [@pkg.usdz[sub.usda]@]\n)\ndef Xform \"A\" (\n    references = @pkg.usdz[part.usda]@\n)\n{\n}\n";
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, root_view) =
+        DecodeContext::from_root_bytes(root.as_bytes(), &arena, &policy).unwrap();
+    let _ = root_view;
+    let parsed = parse_layer(&ctx, root.as_bytes()).unwrap();
+    let layers = load(&ctx, parsed, None).unwrap();
+    assert!(
+        layers.unavailable.contains_key("pkg.usdz[sub.usda]"),
+        "{:?}",
+        layers.unavailable
+    );
+    assert!(
+        layers.unavailable.contains_key("pkg.usdz[part.usda]"),
+        "{:?}",
+        layers.unavailable
+    );
+    ctx.finish_session().unwrap();
+}
+
+#[test]
+fn a_usdz_root_layer_named_by_a_companion_loads_once() {
+    let root_text = b"#usda 1.0\n(\n    subLayers = [@sub.usda@]\n)\ndef Xform \"Root\" {\n}\n";
+    let sub_text = b"#usda 1.0\n(\n    subLayers = [@root.usda@]\n)\ndef Xform \"Sub\" {\n}\n";
+    let (bytes, _) = crate::usdz::package(&[("root.usda", root_text), ("sub.usda", sub_text)]);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, root_view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let mut source = crate::usdz::source::source(&ctx, root_view, None).unwrap();
+    let root = crate::usdz::source::parse(&ctx, &mut source, None).unwrap();
+    let layers = load(&ctx, root, source.package.take()).unwrap();
+    assert_eq!(layers.all.len(), 2);
+    assert_eq!(layers.stack(0), vec![0, 1]);
+    ctx.finish_session().unwrap();
+}
+
+#[test]
+fn a_companion_usdz_root_layer_named_by_its_sublayer_loads_once() {
+    let pkg_root = b"#usda 1.0\n(\n    subLayers = [@sub.usda@]\n)\ndef Xform \"PkgRoot\" {\n}\n";
+    let pkg_sub =
+        b"#usda 1.0\n(\n    subLayers = [@pkg_root.usda@]\n)\ndef Xform \"PkgSub\" {\n}\n";
+    let (pkg_bytes, _) =
+        crate::usdz::package(&[("pkg_root.usda", pkg_root), ("sub.usda", pkg_sub)]);
+    let pkg_bytes: &'static [u8] = Box::leak(pkg_bytes.into_boxed_slice());
+    let root_text = "#usda 1.0\n(\n    subLayers = [@./pkg.usdz@]\n)\ndef Xform \"Top\" {\n}\n";
+    let files = Files(vec![("pkg.usdz", pkg_bytes)]);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(root_text.as_bytes(), &arena, &policy).unwrap();
+    let ctx = ctx.with_companions(&files);
+    let root = parse_layer(&ctx, root_text.as_bytes()).unwrap();
+    let layers = load(&ctx, root, None).unwrap();
+    assert_eq!(layers.all.len(), 3);
+    assert_eq!(layers.stack(0), vec![0, 1, 2]);
+    ctx.finish_session().unwrap();
+}
+
+#[derive(Debug)]
+struct RootedFiles {
+    root_id: &'static str,
+    files: Files,
+}
+
+impl cadmpeg_core::decode::Companions for RootedFiles {
+    fn root_id(&self) -> Option<String> {
+        Some(self.root_id.to_owned())
+    }
+
+    fn locate(
+        &self,
+        anchor: Option<&str>,
+        path: &str,
+    ) -> Result<String, cadmpeg_core::decode::CompanionError> {
+        self.files.locate(anchor, path)
+    }
+
+    fn open(
+        &self,
+        anchor: Option<&str>,
+        path: &str,
+        max_bytes: u64,
+    ) -> Result<cadmpeg_core::decode::Companion, cadmpeg_core::decode::CompanionError> {
+        self.files.open(anchor, path, max_bytes)
+    }
+}
+
+#[test]
+fn a_loose_root_file_named_by_a_companion_loads_once() {
+    let root_text = b"#usda 1.0\n(\n    subLayers = [@./sub.usda@]\n)\ndef Xform \"Root\" {\n}\n";
+    let sub_text = b"#usda 1.0\n(\n    subLayers = [@./root.usda@]\n)\ndef Xform \"Sub\" {\n}\n";
+    let files = RootedFiles {
+        root_id: "root.usda",
+        files: Files(vec![("root.usda", root_text), ("sub.usda", sub_text)]),
+    };
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(root_text, &arena, &policy).unwrap();
+    let ctx = ctx.with_companions(&files);
+    let root = parse_layer(&ctx, root_text).unwrap();
+    let layers = load(&ctx, root, None).unwrap();
+    assert_eq!(layers.all.len(), 2);
+    assert_eq!(layers.stack(0), vec![0, 1]);
     ctx.finish_session().unwrap();
 }

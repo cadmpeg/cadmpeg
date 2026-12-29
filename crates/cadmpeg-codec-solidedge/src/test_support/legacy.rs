@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{Member2d, ProfileFrame, Slots};
+use super::{Member2d, ProfileFrame, Slot, Slots};
 
 pub(super) fn classes(names: &[&'static str]) -> Vec<&'static str> {
     names
@@ -43,13 +43,38 @@ fn extent_document_as(
     )
 }
 
-pub(crate) fn extent_document(
-    function: &str,
-    frame: &ProfileFrame,
-    members: &[Member2d],
-    slots: Slots,
-) -> Vec<u8> {
-    extent_document_as(function, frame, members, slots, ProfileForm::Current)
+pub(crate) struct OpenExtent<'a> {
+    pub(crate) function: &'a str,
+    pub(crate) members: &'a [Member2d],
+    pub(crate) slots: Slots,
+    pub(crate) profile_side: Slot,
+    pub(crate) tail: &'a [u8],
+    pub(crate) state: u32,
+    pub(crate) older: bool,
+}
+
+pub(crate) fn open_extent_document(frame: &ProfileFrame, extent: &OpenExtent<'_>) -> Vec<u8> {
+    let classes = if extent.older {
+        classes(&super::EXTENT_CLASSES)
+    } else {
+        super::EXTENT_CLASSES.to_vec()
+    };
+    let form = super::ExtentForm {
+        first_member: 200,
+        profile_side: extent.profile_side,
+        classes: &classes,
+        profile: ProfileForm::Current,
+        tail: extent.tail,
+        state: extent.state,
+    };
+    super::extent_document_in_form(
+        extent.function,
+        frame,
+        extent.members,
+        extent.slots,
+        &[],
+        &form,
+    )
 }
 
 pub(crate) fn loft_document(
@@ -71,7 +96,6 @@ pub(super) enum ProfileForm {
     Current,
     Extended,
     Both,
-    WrongMarkers,
 }
 
 pub(super) fn profile_body(frame: &ProfileFrame, members: u32, plane: u32) -> Vec<u8> {
@@ -98,13 +122,4 @@ pub(crate) fn extended_extent_document(
         ProfileForm::Extended
     };
     extent_document_as(function, frame, members, slots, form)
-}
-
-pub(crate) fn invalid_extended_extent_document(
-    function: &str,
-    frame: &ProfileFrame,
-    members: &[Member2d],
-    slots: Slots,
-) -> Vec<u8> {
-    extent_document_as(function, frame, members, slots, ProfileForm::WrongMarkers)
 }

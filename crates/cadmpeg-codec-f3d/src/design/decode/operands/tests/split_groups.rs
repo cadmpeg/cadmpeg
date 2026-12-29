@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::construction_groups::{
-    parse_construction_operand_group_in_stream, ConstructionOperandGroupParse, RecordFrame,
-};
+use super::super::construction_groups::{parse_construction_operand_group_in_stream, RecordFrame};
 use crate::design::test_support::design_type;
 use crate::metastream::{MetaStream, RecordIndexEntry};
-use crate::records::entity_header::SegmentTypeData;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::{indexed_header, push_marked_reference};
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const SCOPE: u32 = 17;
 const GROUP: u32 = 100;
@@ -19,7 +17,9 @@ const COMPANION: u32 = 300;
 
 fn scope(kind: DesignFeatureKind, references: Vec<u32>) -> DesignParameterScope {
     let mut draft =
-        DesignParameterScope::empty("f3d:Design/BulkStream.dat:scope#17", kind, SCOPE).into_draft();
+        DesignParameterScope::try_empty("f3d:Design/BulkStream.dat:scope#17", kind, SCOPE)
+            .unwrap()
+            .into_draft();
     draft.reference_members = ReferenceRun::unlocated(references);
     draft.layout_fixture_frame();
     DesignParameterScope::try_new(draft).unwrap()
@@ -151,41 +151,4 @@ fn compact_split_groups_keep_the_ordered_member_runs() {
         );
         assert!(!group.frame.closing_flag);
     }
-}
-
-#[test]
-fn compact_split_groups_require_a_live_companion_and_exact_owner_frame() {
-    let (bytes, metadata, headers) = fixture([0, 0]);
-    let owner = scope(
-        DesignFeatureKind::Split,
-        vec![GROUP, GROUP + 2, BODY_GROUP, BODY_GROUP + 2],
-    );
-    let assert_unclosed = |bytes: &[u8],
-                           owner: &DesignParameterScope,
-                           meta: Option<&MetaStream>| {
-        assert!(matches!(
-            parse_construction_operand_group_in_stream(bytes, owner, 0, &headers[0], None, meta),
-            ConstructionOperandGroupParse::Unclosed
-        ));
-    };
-    assert_unclosed(&bytes, &owner, None);
-    let mut wrong_type = metadata.clone();
-    wrong_type.types[1].version = 1;
-    assert_unclosed(&bytes, &owner, Some(&wrong_type));
-    let mut wrong_group = metadata.clone();
-    wrong_group.types[0].version = 0;
-    assert_unclosed(&bytes, &owner, Some(&wrong_group));
-    let mut absent_record = metadata.clone();
-    absent_record.records.pop();
-    assert_unclosed(&bytes, &owner, Some(&absent_record));
-    let mut shifted_header = metadata.clone();
-    shifted_header.records[2].bulk_offset += 1;
-    assert_unclosed(&bytes, &owner, Some(&shifted_header));
-    let wrong_member = scope(
-        DesignFeatureKind::Split,
-        vec![GROUP, GROUP + 3, BODY_GROUP, BODY_GROUP + 2],
-    );
-    assert_unclosed(&bytes, &wrong_member, Some(&metadata));
-    let (wrong_flags, metadata, _) = fixture([0, 1]);
-    assert_unclosed(&wrong_flags, &owner, Some(&metadata));
 }

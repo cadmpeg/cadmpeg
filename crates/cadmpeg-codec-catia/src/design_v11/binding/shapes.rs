@@ -46,7 +46,6 @@ use crate::operation::shape::{
 };
 use crate::operation::{Effect, ScalarKind, Target};
 
-/// State `stated` in `operation`, whose class establishes its kind.
 pub(super) fn bind(
     operation: &mut FeatureOperation,
     stated: &ShapeOperands,
@@ -60,14 +59,12 @@ pub(super) fn bind(
     Ok(())
 }
 
-/// Add `options` to those of `operation`.
 pub(super) fn hold(operation: &mut FeatureOperation, options: NativeOptions) {
-    if let Some(held) = native_options(operation) {
+    if let Some(held) = operation.native_options_mut() {
         held.extend(options);
     }
 }
 
-/// The options `stated`, by name. A blank name states no option.
 pub(super) fn options(
     stated: &[(String, OptionValue)],
     reach: Reach<'_>,
@@ -113,39 +110,6 @@ fn stored((id, kind): &(ParameterId, ScalarKind)) -> NativeOption {
     }
 }
 
-/// The options of an operation whose operands have some.
-pub(in crate::design_v11) fn native_options(
-    operation: &mut FeatureOperation,
-) -> Option<&mut NativeOptions> {
-    Some(match operation {
-        FeatureOperation::Datum(of) => &mut of.native_options,
-        FeatureOperation::Extrude(of) => &mut of.native_options,
-        FeatureOperation::Revolve(of) => &mut of.native_options,
-        FeatureOperation::Sweep(of) => &mut of.native_options,
-        FeatureOperation::ImplicitSweep(of) => &mut of.native_options,
-        FeatureOperation::Loft(of) => &mut of.native_options,
-        FeatureOperation::TransformBodies(of) => &mut of.native_options,
-        FeatureOperation::Pattern(of) => &mut of.native_options,
-        FeatureOperation::Patch(of) => &mut of.native_options,
-        FeatureOperation::Knit(of) => &mut of.native_options,
-        FeatureOperation::Extract(of) => &mut of.native_options,
-        FeatureOperation::Extend(of) => &mut of.native_options,
-        FeatureOperation::Offset(of) => &mut of.native_options,
-        FeatureOperation::Split(of) => &mut of.native_options,
-        FeatureOperation::Fillet(of) => &mut of.native_options,
-        FeatureOperation::Chamfer(of) => &mut of.native_options,
-        FeatureOperation::SheetMetal(of) => &mut of.native_options,
-        FeatureOperation::Hole(of) => &mut of.native_options,
-        FeatureOperation::Thread(of) => &mut of.native_options,
-        FeatureOperation::Curve(of) => &mut of.native_options,
-        FeatureOperation::TemplateInstance(of) => &mut of.native_options,
-        FeatureOperation::Stored { native_options, .. }
-        | FeatureOperation::Unresolved { native_options, .. }
-        | FeatureOperation::Native { native_options, .. } => native_options,
-        _ => return None,
-    })
-}
-
 fn state(
     operation: &mut FeatureOperation,
     shape: &Shape,
@@ -167,10 +131,10 @@ fn state(
                 extrude.direction = Some(course(direction, *reversed, reach)?);
             }
             if let Some(ends) = ends {
-                extrude.span = Some(Span::Between {
-                    start: Box::new(limit(&ends.start, reach)?),
-                    end: Box::new(limit(&ends.end, reach)?),
-                });
+                extrude.span = Some(Span::between(
+                    limit(&ends.start, reach)?,
+                    limit(&ends.end, reach)?,
+                ));
             }
         }
         (Shape::Patch(borders), FeatureOperation::Patch(patch)) => {
@@ -179,8 +143,8 @@ fn state(
                     .iter()
                     .map(|border| {
                         Ok(PatchEdge {
-                            curve: reach.one(&border.curve, Field::Path)?,
                             condition: condition(border, reach)?,
+                            ..PatchEdge::new(reach.one(&border.curve, Field::Path)?)
                         })
                     })
                     .collect::<Result<_, CodecError>>()?,
@@ -203,7 +167,7 @@ fn state(
                 objective: parameter(healed.objective.as_ref()),
                 tangency: parameter(healed.tangency.as_ref()),
                 tangency_objective: parameter(healed.tangency_objective.as_ref()),
-                frozen: None,
+                ..Healing::new()
             });
         }
         (
@@ -275,7 +239,6 @@ fn state(
                     *stated = SplitTool::Plane(Box::new(on(plane, reach)?));
                 }
                 tools => {
-                    // A datum alone is no geometry that cuts.
                     let field = match tools {
                         [_] => Field::Geometry,
                         _ => Field::Any,
@@ -313,7 +276,6 @@ fn state(
     Ok(())
 }
 
-/// The operation of a class whose operands state its kind.
 fn build(
     shape: &Shape,
     options: &mut NativeOptions,
@@ -325,8 +287,6 @@ fn build(
             axis,
             turn,
         } => FeatureOperation::Revolve(Box::new(Revolve {
-            profile: reach.one(profile, Field::Profile)?,
-            loops: None,
             axis: match axis {
                 Some(Turning::Element(line)) => Some(on(line, reach)?),
                 Some(Turning::Sketch(pick)) => reach
@@ -335,10 +295,7 @@ fn build(
                 None => None,
             },
             span: turn.clone(),
-            fit: None,
-            output: sheet(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Revolve::new(reach.one(profile, Field::Profile)?, sheet())
         })),
         Shape::Sweep {
             profile,
@@ -346,29 +303,17 @@ fn build(
             guides,
             limits,
         } => FeatureOperation::Sweep(Box::new(Sweep {
-            section: SweepSection::Profile(reach.one(profile, Field::Profile)?),
-            path: reach.one(path, Field::Path)?,
-            controls: SweepControls {
-                orientation: None,
-                twist: None,
-                scaling: None,
-            },
             guides: guides
                 .iter()
-                .map(|guide| {
-                    Ok(SweepGuide {
-                        path: reach.one(guide, Field::Path)?,
-                        extent: None,
-                    })
-                })
+                .map(|guide| Ok(SweepGuide::new(reach.one(guide, Field::Path)?)))
                 .collect::<Result<_, CodecError>>()?,
-            extent: None,
-            placement: None,
-            limits: relimits(limits, reach)?,
-            transition: None,
-            output: sheet(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Sweep::new(
+                SweepSection::Profile(reach.one(profile, Field::Profile)?),
+                reach.one(path, Field::Path)?,
+                SweepControls::new(),
+                relimits(limits, reach)?,
+                sheet(),
+            )
         })),
         Shape::ImplicitSweep {
             section,
@@ -376,17 +321,16 @@ fn build(
             limits,
             solution,
         } => FeatureOperation::ImplicitSweep(Box::new(ImplicitSweep {
-            section: section_of(section, reach)?,
             spine: spine
                 .as_ref()
                 .map(|spine| reach.one(spine, Field::Path))
                 .transpose()?,
-            limits: relimits(limits, reach)?,
             solution: *solution,
-            corner: None,
-            output: sheet(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..ImplicitSweep::new(
+                section_of(section, reach)?,
+                relimits(limits, reach)?,
+                sheet(),
+            )
         })),
         Shape::Loft {
             sections,
@@ -411,49 +355,35 @@ fn build(
             faces: [first, second],
             radius,
         } => {
-            let side = |target| {
-                Ok::<_, CodecError>(FaceSide {
-                    faces: reach.one(target, Field::Geometry)?,
-                    hold: None,
-                })
-            };
+            let side =
+                |target| Ok::<_, CodecError>(FaceSide::new(reach.one(target, Field::Geometry)?));
             FeatureOperation::Fillet(Box::new(Fillet {
                 sets: vec![FilletSet::Faces {
                     first: side(first)?,
                     second: Box::new(side(second)?),
                     section: FilletSection {
                         size: parameter(radius.as_ref()).map(FilletSize::Radius),
-                        profile: None,
-                        weight: None,
+                        ..FilletSection::new()
                     },
                     spine: None,
                     near: None,
                     trim: None,
                 }],
-                controls: operations::blend_controls(),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..Fillet::new(operations::blend_controls())
             }))
         }
-        Shape::Wire(wire) => FeatureOperation::Curve(Box::new(CurveFeature {
-            definition: curve(wire, reach)?,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
+        Shape::Wire(wire) => {
+            FeatureOperation::Curve(Box::new(CurveFeature::new(curve(wire, reach)?)))
+        }
         Shape::Template(template) => {
             FeatureOperation::TemplateInstance(Box::new(TemplateInstance {
-                template: Template {
-                    name: template.name.clone(),
-                    library: None,
-                    variant: None,
-                },
                 inputs: template
                     .inputs
                     .iter()
                     .map(|(role, target)| {
                         Ok(TemplateInput {
                             role: role.clone(),
-                            reference: reach.one(target, Field::Any)?,
+                            ..TemplateInput::new(reach.one(target, Field::Any)?)
                         })
                     })
                     .collect::<Result<_, CodecError>>()?,
@@ -462,12 +392,13 @@ fn build(
                     .iter()
                     .map(|(role, parameter)| TemplateParameter {
                         role: role.clone(),
-                        parameter: parameter.clone(),
+                        ..TemplateParameter::new(parameter.clone())
                     })
                     .collect(),
-                members: Vec::new(),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..TemplateInstance::new(Template {
+                    name: template.name.clone(),
+                    ..Template::new()
+                })
             }))
         }
         Shape::Extrude { .. }
@@ -481,10 +412,11 @@ fn build(
     }))
 }
 
-const fn sheet() -> SolidOutput {
+fn sheet() -> SolidOutput {
     SolidOutput {
         body: Some(BodyForm::Sheet),
         boolean: Some(Boolean::NewBody),
+        ..SolidOutput::new()
     }
 }
 
@@ -492,8 +424,6 @@ fn parameter<T>(id: Option<&ParameterId>) -> Option<Dimension<T>> {
     id.cloned().map(Dimension::Parameter)
 }
 
-/// The selection of `targets` for a feature that joins or trims two or more
-/// elements. One stored element is the seed of a rule that adds no other.
 fn several<O: MemberOrder>(
     targets: &[Target],
     reach: Reach<'_>,
@@ -523,8 +453,8 @@ fn input(
     Ok(ConstructionInput {
         role: Some(whole(relation)),
         reference: Some(InputReference::Picks(picks)),
-        value: None,
         reversed,
+        ..ConstructionInput::new()
     })
 }
 
@@ -535,7 +465,6 @@ const fn whole(relation: Relation) -> InputRole {
     }
 }
 
-/// The element that lies on `target`.
 pub(super) fn on<K: ConstructionKind>(
     target: &Target,
     reach: Reach<'_>,
@@ -543,14 +472,6 @@ pub(super) fn on<K: ConstructionKind>(
     related(target, Relation::Coincident, None, reach)
 }
 
-fn on_each<K: ConstructionKind>(
-    target: Option<&Target>,
-    reach: Reach<'_>,
-) -> Result<Option<Construction<K>>, CodecError> {
-    target.map(|target| on(target, reach)).transpose()
-}
-
-/// The direction of an extrude.
 pub(super) fn course(
     direction: &Heading,
     reversed: Option<bool>,
@@ -567,7 +488,6 @@ pub(super) fn course(
     })
 }
 
-/// The constructed direction. `None` along the normal of the profile.
 fn heading(
     heading: &Heading,
     reversed: Option<bool>,
@@ -585,9 +505,8 @@ fn heading(
             });
             Ok(Some(construction(ConstructionInput {
                 role: Some(whole(Relation::Coordinates)),
-                reference: None,
                 value: Some(ScalarDimension::Components { x, y, z }),
-                reversed: None,
+                ..ConstructionInput::new()
             })))
         }
         Heading::Components { components, frame } => {
@@ -606,7 +525,7 @@ fn heading(
                 role: Some(whole(Relation::Coordinates)),
                 reference: reference.map(InputReference::Picks),
                 value: Some(ScalarDimension::Components { x, y, z }),
-                reversed: None,
+                ..ConstructionInput::new()
             })))
         }
     }
@@ -625,6 +544,7 @@ fn relimits(
     Ok(SpineLimits {
         start: end_at(start)?,
         end: end_at(end)?,
+        ..SpineLimits::new()
     })
 }
 
@@ -718,7 +638,6 @@ fn loft(
         _ => None,
     };
     Ok(Loft {
-        start: None,
         sections: sections
             .iter()
             .map(|section| {
@@ -728,65 +647,41 @@ fn loft(
                     .map(|point| reach.one(point, Field::Any))
                     .transpose()?;
                 Ok(Section {
-                    form: SectionForm::Profile(reach.one(&section.curve, Field::Profile)?),
                     flip: section.reversed.map(Dimension::Literal),
                     seam: seam.map(Seam::Vertex),
                     condition: condition(section, reach)?,
-                    trim_support: None,
-                    spine_point: None,
+                    ..Section::new(SectionForm::Profile(
+                        reach.one(&section.curve, Field::Profile)?,
+                    ))
                 })
             })
             .collect::<Result<_, CodecError>>()?,
-        end: None,
-        cross: Vec::new(),
         spine: spine
             .map(|spine| {
                 Ok::<_, CodecError>(Spine::Path {
                     path: reach.one(spine, Field::Path)?,
-                    controls: Box::new(SweepControls {
-                        orientation: None,
-                        twist: None,
-                        scaling: None,
-                    }),
+                    controls: Box::new(SweepControls::new()),
                 })
             })
             .transpose()?,
         guides: guides
             .iter()
-            .map(|guide| {
-                Ok(Guide {
-                    path: reach.one(guide, Field::Path)?,
-                    tangency: None,
-                    influence: None,
-                })
-            })
+            .map(|guide| Ok(Guide::new(reach.one(guide, Field::Path)?)))
             .collect::<Result<_, CodecError>>()?,
         correspondence: mode.map(|mode| Correspondence {
             mode: Some(mode),
-            connectors: Vec::new(),
+            ..Correspondence::new()
         }),
-        shape: LoftShape {
-            style: None,
-            max_degree: None,
-            rebuild: None,
-            ruled: None,
-            closed: None,
-            relimit: None,
-            merge_tangent_faces: None,
-            smoothing: None,
-            section_law: None,
-        },
-        output: solid.map_or_else(sheet, |effect| SolidOutput {
-            body: None,
-            boolean: Some(operations::boolean(effect, reach.place)),
-        }),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Loft::new(
+            LoftShape::new(),
+            solid.map_or_else(sheet, |effect| SolidOutput {
+                boolean: Some(operations::boolean(effect, reach.place)),
+                ..SolidOutput::new()
+            }),
+        )
     })
 }
 
-/// A transform copies its element, or moves the body that lists it where it
-/// selects that body's solid.
 fn transform(
     element: &Target,
     in_place: bool,
@@ -802,16 +697,11 @@ fn transform(
     };
     let step = match motion {
         Motion::MirrorPlane(plane) if !in_place => {
-            return Ok(FeatureOperation::Pattern(Box::new(Pattern {
-                seeds: PatternSeeds::Bodies { bodies, join: None },
-                layout: PatternLayout::Mirror(MirrorLayout {
-                    plane: on(plane, reach)?,
-                    stitch_tolerance: None,
-                }),
-                instances: PatternInstances::Implicit(Vec::new()),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            })));
+            return Ok(FeatureOperation::Pattern(Box::new(Pattern::new(
+                PatternSeeds::Bodies { bodies, join: None },
+                PatternLayout::Mirror(MirrorLayout::new(on(plane, reach)?)),
+                PatternInstances::Implicit(Vec::new()),
+            ))));
         }
         Motion::MirrorPlane(plane) => {
             let plane = option(&OptionValue::Records(vec![plane.clone()]), reach)?;
@@ -867,11 +757,6 @@ fn transform(
     };
     Ok(FeatureOperation::TransformBodies(Box::new(
         TransformBodies {
-            bodies,
-            transformation: Transformation {
-                steps: vec![step],
-                resolved: None,
-            },
             mode: Some(if in_place {
                 TransformMode::Move
             } else {
@@ -880,8 +765,13 @@ fn transform(
                     divisions: Some(Dimension::Literal(1)),
                 }
             }),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..TransformBodies::new(
+                bodies,
+                Transformation {
+                    steps: vec![step],
+                    ..Transformation::new()
+                },
+            )
         },
     )))
 }
@@ -905,11 +795,10 @@ fn circle(
             CircleInput::RadiusTo(target) => input(target, Relation::Radius, None, reach),
             CircleInput::Radius(radius) => Ok(ConstructionInput {
                 role: Some(whole(Relation::Radius)),
-                reference: None,
                 value: Some(ScalarDimension::Length(Dimension::Parameter(
                     radius.clone(),
                 ))),
-                reversed: None,
+                ..ConstructionInput::new()
             }),
         })
         .collect::<Result<_, CodecError>>()?;
@@ -925,20 +814,20 @@ fn circle(
 
 fn fit_point(point: &FitPoint, reach: Reach<'_>) -> Result<SplinePoint, CodecError> {
     Ok(SplinePoint {
-        point: on(&point.point, reach)?,
         tangent: match &point.tangent {
             Some(tangent) => heading(tangent, None, reach)?,
             None => None,
         },
         tension: parameter(point.tension.as_ref()),
+        ..SplinePoint::new(on(&point.point, reach)?)
     })
 }
 
 fn curve(wire: &Wire, reach: Reach<'_>) -> Result<CurveDefinition, CodecError> {
     Ok(match wire {
         Wire::Intersection([first, second]) => CurveDefinition::Intersection {
-            first: each(first, reach)?,
-            second: each(second, reach)?,
+            first: reach.records_or_unread(first, Field::Any)?,
+            second: reach.records_or_unread(second, Field::Any)?,
         },
         Wire::Projection {
             source,
@@ -946,8 +835,8 @@ fn curve(wire: &Wire, reach: Reach<'_>) -> Result<CurveDefinition, CodecError> {
             normal,
             along,
         } => CurveDefinition::Projection {
-            source: each(source, reach)?,
-            onto: each(onto, reach)?,
+            source: reach.records_or_unread(source, Field::Any)?,
+            onto: reach.records_or_unread(onto, Field::Any)?,
             direction: match along {
                 _ if *normal => Some(ProjectionDirection::SurfaceNormal),
                 Some(along) => heading(along, None, reach)?.map(ProjectionDirection::Along),
@@ -955,12 +844,8 @@ fn curve(wire: &Wire, reach: Reach<'_>) -> Result<CurveDefinition, CodecError> {
             },
         },
         Wire::Combined([first, second]) => {
-            let operand = |target| {
-                Ok::<_, CodecError>(CombineOperand {
-                    curve: reach.one(target, Field::Path)?,
-                    direction: None,
-                })
-            };
+            let operand =
+                |target| Ok::<_, CodecError>(CombineOperand::new(reach.one(target, Field::Path)?));
             CurveDefinition::Combined {
                 first: operand(first)?,
                 second: operand(second)?,
@@ -973,22 +858,23 @@ fn curve(wire: &Wire, reach: Reach<'_>) -> Result<CurveDefinition, CodecError> {
             pitch,
             height,
         } => CurveDefinition::Helix(Helix {
-            placement: construction(ConstructionInput {
-                role: Some(InputRole {
-                    subject: Subject::ZAxis,
-                    relation: Relation::Coincident,
-                }),
-                ..input(axis, Relation::Coincident, None, reach)?
-            }),
             start: Some(HelixStart::Point(on(start, reach)?)),
-            shape: HelixShape::Helix {
-                law: Some(HelixLaw::PitchHeight {
-                    pitch: parameter(pitch.as_ref()),
-                    height: parameter(height.as_ref()),
+            ..Helix::new(
+                construction(ConstructionInput {
+                    role: Some(InputRole {
+                        subject: Subject::ZAxis,
+                        relation: Relation::Coincident,
+                    }),
+                    ..input(axis, Relation::Coincident, None, reach)?
                 }),
-                taper: None,
-            },
-            hand: None,
+                HelixShape::Helix {
+                    law: Some(HelixLaw::PitchHeight {
+                        pitch: parameter(pitch.as_ref()),
+                        height: parameter(height.as_ref()),
+                    }),
+                    taper: None,
+                },
+            )
         }),
         Wire::Spline {
             points,
@@ -1004,6 +890,7 @@ fn curve(wire: &Wire, reach: Reach<'_>) -> Result<CurveDefinition, CodecError> {
                 .as_ref()
                 .map(|support| reach.one(support, Field::Any))
                 .transpose()?,
+            ..SplineCurve::new()
         }),
         Wire::Circle(inputs) => CurveDefinition::Constructed(circle(inputs, reach)?),
         Wire::Corner { arc, trim } => CurveDefinition::Corner {
@@ -1034,15 +921,14 @@ fn curve(wire: &Wire, reach: Reach<'_>) -> Result<CurveDefinition, CodecError> {
         Wire::Connection(ends) => {
             let end = |stated: &crate::operation::shape::Connected| {
                 Ok::<_, CodecError>(BridgeEnd {
-                    curve: reach.one(&stated.curve, Field::Path)?,
-                    at: on_each(stated.at.as_ref(), reach)?,
+                    at: stated.at.as_ref().map(|at| on(at, reach)).transpose()?,
                     continuity: stated.contact.map(|contact| match contact {
                         Contact::Point => Continuity::G0,
                         Contact::Tangent => Continuity::G1,
                         Contact::Curvature => Continuity::G2,
                     }),
                     tension: parameter(stated.tension.as_ref()),
-                    reversed: None,
+                    ..BridgeEnd::new(reach.one(&stated.curve, Field::Path)?)
                 })
             };
             let [first, second] = &**ends;
@@ -1062,13 +948,4 @@ fn curve(wire: &Wire, reach: Reach<'_>) -> Result<CurveDefinition, CodecError> {
             continuity: None,
         },
     })
-}
-
-/// The selection of the elements `targets`, which stays unread where there are
-/// none.
-fn each<O: MemberOrder>(targets: &[Target], reach: Reach<'_>) -> Result<Selection<O>, CodecError> {
-    if targets.is_empty() {
-        return Ok(selections::unread(reach.place.anchor()));
-    }
-    reach.records(targets, Field::Any)
 }

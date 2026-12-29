@@ -1,109 +1,85 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The groups of the faces of a written shell that shared edges or vertices
-//! join.
+//! The groups of the faces of a written sheet body that shared edges or
+//! vertices join.
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::disjoint_set;
-use cadmpeg_ir::topology::{Face, FaceBoundary, LoopBoundary};
-use cadmpeg_ir::CadIr;
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::ids::ShellId;
+use cadmpeg_ir::topology::{Body, BodyKind, Face, FaceBoundary, Shell};
 
-/// An edge or a vertex that a face uses.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Incidence<'ir> {
-    Edge(&'ir str),
-    Vertex(&'ir str),
-}
-
-/// Union-find over the positions of the faces of one shell.
-struct Groups<'ir> {
-    parents: Vec<usize>,
-    first: BTreeMap<Incidence<'ir>, usize>,
-}
-
-impl<'ir> Groups<'ir> {
-    fn join(&mut self, incidence: Incidence<'ir>, face: usize) {
-        let first = *self.first.entry(incidence).or_insert(face);
-        disjoint_set::union(&mut self.parents, first, face);
+pub(super) fn one_shell_per_sheet(geometry: &Topology) -> Cow<'_, [Face]> {
+    let sheets = geometry
+        .bodies
+        .iter()
+        .filter(|body| body.kind == BodyKind::Sheet)
+        .map(|body| &body.id)
+        .collect::<BTreeSet<_>>();
+    let mut firsts = BTreeMap::<&ShellId, &ShellId>::new();
+    for region in &geometry.regions {
+        if !sheets.contains(&region.body) {
+            continue;
+        }
+        let mut shells = region.stated_shells();
+        if let Some(first) = shells.next() {
+            firsts.extend(shells.map(|shell| (shell, first)));
+        }
     }
+    if firsts.is_empty() {
+        return Cow::Borrowed(&geometry.faces);
+    }
+    let mut faces = geometry.faces.clone();
+    for face in &mut faces {
+        if let Some(first) = firsts.get(&face.shell) {
+            face.shell = (*first).clone();
+        }
+    }
+    Cow::Owned(faces)
 }
 
-/// `faces` in the groups that the edges and vertices they share join, each
-/// group in the order of `faces`, and the groups in the order of their first
-/// face. Fewer than two faces, or a face that states no boundary, are one
-/// group.
-pub(super) fn joined_groups<'a>(ir: &CadIr, faces: &[&'a Face]) -> Vec<Vec<&'a Face>> {
-    if faces.len() < 2
-        || faces
+pub(super) fn joined_groups<'a>(
+    faces: &'a [Face],
+    groups: &[usize],
+    shells: &[&Shell],
+) -> Vec<Vec<&'a Face>> {
+    let shells = shells
+        .iter()
+        .map(|shell| &shell.id)
+        .collect::<BTreeSet<_>>();
+    let members = || {
+        groups
             .iter()
-            .any(|face| face.loops.boundary().is_none_or(FaceBoundary::is_empty))
-    {
-        return vec![faces.to_vec()];
-    }
-    let positions: BTreeMap<&str, usize> = faces
-        .iter()
-        .enumerate()
-        .map(|(position, face)| (face.id.as_str(), position))
-        .collect();
-    let loop_faces: BTreeMap<&str, usize> = ir
-        .geometry
-        .loops
-        .iter()
-        .filter_map(|loop_| {
-            positions
-                .get(loop_.face.as_str())
-                .map(|position| (loop_.id.as_str(), *position))
-        })
-        .collect();
-    let edges: BTreeMap<&str, _> = ir
-        .geometry
-        .edges
-        .iter()
-        .map(|edge| (edge.id.as_str(), edge))
-        .collect();
-    let mut groups = Groups {
-        parents: (0..faces.len()).collect(),
-        first: BTreeMap::new(),
+            .zip(faces)
+            .filter(|(_, face)| shells.contains(&face.shell))
     };
-    for coedge in &ir.geometry.coedges {
-        let Some(&face) = loop_faces.get(coedge.owner_loop.as_str()) else {
-            continue;
+    let unbounded = members()
+        .filter(|(_, face)| face.loops.boundary().is_none_or(FaceBoundary::is_empty))
+        .map(|(_, face)| &face.shell)
+        .collect::<BTreeSet<_>>();
+    let mut joined: BTreeMap<(usize, Option<&ShellId>), Vec<&Face>> = BTreeMap::new();
+    let mut kept: BTreeMap<&ShellId, usize> = BTreeMap::new();
+    for (group, face) in members() {
+        let key = if unbounded.contains(&face.shell) {
+            let first = *kept.entry(&face.shell).or_insert(*group);
+            (first, Some(&face.shell))
+        } else {
+            (*group, None)
         };
-        groups.join(Incidence::Edge(coedge.edge.as_str()), face);
-        if let Some(edge) = edges.get(coedge.edge.as_str()) {
-            for vertex in edge.vertices() {
-                groups.join(Incidence::Vertex(vertex.as_str()), face);
-            }
-        }
+        joined.entry(key).or_default().push(face);
     }
-    for loop_ in &ir.geometry.loops {
-        let Some(&face) = loop_faces.get(loop_.id.as_str()) else {
-            continue;
-        };
-        match &loop_.boundary {
-            LoopBoundary::Vertex { vertex, .. } => {
-                groups.join(Incidence::Vertex(vertex.as_str()), face);
-            }
-            LoopBoundary::Ring(ring) => {
-                for use_ in ring.vertex_uses() {
-                    groups.join(Incidence::Vertex(use_.vertex.as_str()), face);
-                }
-            }
-        }
-    }
-    let mut ordered: Vec<Vec<&'a Face>> = Vec::new();
-    let mut positions = BTreeMap::new();
-    for (position, face) in faces.iter().enumerate() {
-        let slot = positions
-            .entry(disjoint_set::root(&mut groups.parents, position))
-            .or_insert_with(|| {
-                ordered.push(Vec::new());
-                ordered.len() - 1
-            });
-        ordered[*slot].push(face);
-    }
-    ordered
+    joined.into_values().collect()
 }
 
-#[cfg(test)]
-mod tests;
+pub(super) fn regrouped(body: &Body, shells: &[&Shell], written: usize) -> Option<String> {
+    let own = match shells {
+        [shell] if written > 1 => format!("shell {} of body {}", shell.id, body.id),
+        [_] | [] => return None,
+        _ => format!("body {}, which has {} shells,", body.id, shells.len()),
+    };
+    Some(if written > 1 {
+        format!("{own} was written as {written} shells, one for each group of faces that shared edges or vertices join; each reads back as a sheet body of its own")
+    } else {
+        format!("{own} was written as one shell, since shared edges or vertices join all its faces")
+    })
+}

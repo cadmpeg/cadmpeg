@@ -15,7 +15,6 @@ fn refused() -> Refusal {
     Refusal::form("this stored query expression is not supported yet")
 }
 
-/// Whether `source` is the plain-text form of a query object.
 pub(super) fn is_script(source: &str) -> bool {
     !source.contains("qCompressed(")
         && (source.contains("makeQuery(")
@@ -89,7 +88,7 @@ fn tokens(source: &str) -> Reading<Vec<Token>> {
         } else {
             return Err(refused());
         }
-        if out.len() > crate::reader::ROWS * 16 {
+        if out.len() > crate::archive::ROWS * 16 {
             return Err("the stored query exceeds the row limit".into());
         }
     }
@@ -104,7 +103,6 @@ struct Parser {
     cached: usize,
 }
 
-/// The query object that `source` states.
 pub(super) fn resolved(source: &str) -> Reading<Value> {
     let mut parser = Parser {
         tokens: tokens(source)?,
@@ -161,7 +159,7 @@ impl Parser {
                 self.expect(';')?;
                 let size = json::to_vec(&value).map_err(|_| refused())?.len();
                 if self.vars.insert(name, (value, size)).is_some()
-                    || self.vars.len() > crate::reader::ROWS
+                    || self.vars.len() > crate::archive::ROWS
                 {
                     return Err(refused());
                 }
@@ -185,7 +183,7 @@ impl Parser {
 
     fn expression(&mut self, depth: usize) -> Reading<Value> {
         self.nodes += 1;
-        if depth > 64 || self.nodes > crate::reader::ROWS {
+        if depth > 64 || self.nodes > crate::archive::ROWS {
             return Err("the stored query exceeds the nesting or row limit".into());
         }
         let token = self.peek().cloned().ok_or_else(refused)?;
@@ -193,7 +191,6 @@ impl Parser {
         match token {
             Token::Text(text) => Ok(Value::String(text)),
             Token::Number(number) => {
-                // A whole number stays an integer, so that a side `1.0` reads as `1`.
                 let whole = number.strip_suffix(".0").unwrap_or(&number);
                 if let Ok(integer) = whole.parse::<i64>() {
                     return Ok(Value::from(integer));

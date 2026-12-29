@@ -1,25 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native spherical UV jets selected by complete source owner occurrences.
 
+use std::collections::BTreeSet;
+
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::end_order::EndOrder;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbsPoles};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{Coedge, PcurveUse, Sense, Vertex};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::weighted_edges::FileEdgeTables;
+use crate::admission::FamilyEntityAdmission;
 use crate::families::b2::records::{b2_sphere_geometry, b2_spheres_from_records};
 use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::consolidated::edge_identity::{endpoint_address, source_tag};
 use crate::families::consolidated::owner_closure::OwnerClosureIndex;
-use crate::families::FamilyEntityAdmission;
 use crate::wire::records::{family_pcurves_from_records, ConsolidatedFamily, ConsolidatedRecord};
 
 const OPERATION: &str = "transfer source-owned spherical pcurves";
@@ -66,7 +69,7 @@ fn replaceable(coedge: &Coedge, annotations: &cadmpeg_ir::Annotations) -> bool {
         })
 }
 
-fn endpoint_matches(point: Point3, stored: Point3, tolerance: f64) -> bool {
+pub(super) fn endpoint_matches(point: Point3, stored: Point3, tolerance: f64) -> bool {
     if point.distance(stored) <= tolerance {
         return true;
     }
@@ -112,20 +115,23 @@ fn directed_range(
         lifted[at] = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
             cadmpeg_ir::eval::decode::surface_point(ctx, surface, uv.get().u, uv.get().v),
         )?)?
-        .map(cadmpeg_ir::units::FinitePoint3::get);
+        .map(cadmpeg_ir::scalar::FinitePoint3::get);
     }
     let [Some(first), Some(second)] = lifted else {
         return Ok(None);
     };
-    let forward = endpoint_matches(first, endpoints[0].0, endpoints[0].1)
-        && endpoint_matches(second, endpoints[1].0, endpoints[1].1);
-    let reversed = endpoint_matches(second, endpoints[0].0, endpoints[0].1)
-        && endpoint_matches(first, endpoints[1].0, endpoints[1].1);
-    if forward == reversed {
+    let meets =
+        |image, (stored, tolerance): (Point3, f64)| endpoint_matches(image, stored, tolerance);
+    let [start, end] = endpoints;
+    let Some(along_edge) = EndOrder::of(
+        meets(first, start) && meets(second, end),
+        meets(first, end) && meets(second, start),
+    )
+    .and_then(EndOrder::sense) else {
         return Ok(None);
-    }
+    };
     let mut directed = range;
-    if reversed ^ (sense == Sense::Reversed) {
+    if along_edge != sense {
         directed.reverse();
     }
     Ok(Some(
@@ -166,12 +172,12 @@ fn retained_size(
     match nurbs.pole_rows() {
         PcurveNurbsPoles::Polynomial { points } => add(
             points.len(),
-            std::mem::size_of::<cadmpeg_ir::units::FinitePoint2>(),
+            std::mem::size_of::<cadmpeg_ir::scalar::FinitePoint2>(),
         )?,
         PcurveNurbsPoles::Rational { points } => add(
             points.len(),
             std::mem::size_of::<
-                cadmpeg_ir::geometry::pcurve::WeightedPole2<cadmpeg_ir::units::FinitePoint2>,
+                cadmpeg_ir::geometry::pcurve::WeightedPole2<cadmpeg_ir::scalar::FinitePoint2>,
             >(),
         )?,
     }
@@ -303,15 +309,13 @@ pub(in crate::families) fn attach_in_sources_with_journal(
     let mut used = 0;
     {
         let mut planned_ids = std::collections::HashSet::new();
-        let mut use_counts = std::collections::HashMap::new();
-        for usage in ir
-            .geometry
-            .coedges
-            .iter()
-            .flat_map(|coedge| &coedge.pcurves)
-        {
-            *use_counts.entry(usage.pcurve.as_str()).or_insert(0usize) += 1;
-        }
+        let once_used = cadmpeg_core::decode::unique_keys(
+            ir.geometry
+                .coedges
+                .iter()
+                .flat_map(|coedge| &coedge.pcurves)
+                .map(|usage| usage.pcurve.as_str()),
+        );
         let model = ModelIndex::new_model_only(ir);
         for edge in &ir.geometry.edges {
             let Some(curve) = edge
@@ -442,9 +446,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                 };
                 let Some(geometry) = super::consolidated_jet_pcurve(
                     &jet,
-                    &super::ConsolidatedCarrierChart::Sphere {
-                        radius: sphere.radius.get(),
-                    },
+                    &super::ConsolidatedCarrierChart::Scaled(sphere.chart()),
                     refusal,
                 ) else {
                     result.unresolved_source_uses += 1;
@@ -500,7 +502,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                     geometry,
                     metadata: PcurveMetadata::general(
                         None,
-                        cadmpeg_ir::units::FiniteVector::new(range),
+                        cadmpeg_ir::scalar::FiniteVector::new(range),
                         None,
                     ),
                 };
@@ -533,7 +535,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                 let replaced_pcurve = coedge.pcurves.first().map(|usage| usage.pcurve.clone());
                 if replaced_pcurve
                     .as_ref()
-                    .is_some_and(|replaced| use_counts.get(replaced.as_str()) != Some(&1))
+                    .is_some_and(|replaced| !once_used.contains(replaced.as_str()))
                 {
                     result.unresolved_existing_uses += 1;
                     continue;
@@ -543,9 +545,8 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                     ctx.alloc_filled(
                         1,
                         PcurveUse {
-                            pcurve: id,
-                            isoparametric: None,
                             parameter_range: Some(directed),
+                            ..PcurveUse::new(id)
                         },
                         OPERATION,
                     )?
@@ -577,13 +578,20 @@ pub(in crate::families) fn attach_in_sources_with_journal(
     for _ in 0..used {
         admission.charge()?;
     }
-    for plan in plans.into_iter().take(used).flatten() {
-        if let Some(replaced_pcurve) = plan.replaced_pcurve {
-            ir.geometry
-                .pcurves
-                .retain(|pcurve| pcurve.id != replaced_pcurve);
+    let replaced_pcurves: BTreeSet<_> = plans[..used]
+        .iter()
+        .flatten()
+        .filter_map(|plan| plan.replaced_pcurve.clone())
+        .collect();
+    if !replaced_pcurves.is_empty() {
+        ir.geometry
+            .pcurves
+            .retain(|pcurve| !replaced_pcurves.contains(&pcurve.id));
+        for replaced_pcurve in &replaced_pcurves {
             annotations.remove_entity(replaced_pcurve.as_str());
         }
+    }
+    for plan in plans.into_iter().take(used).flatten() {
         crate::assemble::annotate(
             annotations,
             &plan.pcurve.id,
@@ -598,9 +606,8 @@ pub(in crate::families) fn attach_in_sources_with_journal(
             coedge.pcurves = plan.use_slots;
         } else {
             coedge.pcurves[0] = PcurveUse {
-                pcurve: plan.pcurve.id.clone(),
-                isoparametric: None,
                 parameter_range: Some(plan.directed),
+                ..PcurveUse::new(plan.pcurve.id.clone())
             };
         }
         annotations.derived(&coedge.id, "pcurves")?;

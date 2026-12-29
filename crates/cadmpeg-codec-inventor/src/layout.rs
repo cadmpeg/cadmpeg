@@ -84,9 +84,6 @@ pub(crate) mod pm_dc_derived_component_fields {
     /// Offset of `references` (`u32[4]`, little-endian). Spec §13.4.
     #[cfg(test)]
     pub(crate) const REFERENCES: usize = 4;
-    /// Offset of `marker` (`u32`, little-endian). Spec §13.4.
-    #[cfg(test)]
-    pub(crate) const MARKER: usize = 20;
     /// Stated value of `marker` (`u32`). Spec §13.4.
     pub(crate) const MARKER_VALUE: u32 = 0x3000_0004;
     /// Offset of `count` (`u32`, little-endian). Spec §13.4.
@@ -211,6 +208,54 @@ pub(crate) mod kernel_carrier_footer_class_offsets {
 pub(crate) mod protein_header {
     /// Record length in bytes. Spec §7.
     pub(crate) const LEN: usize = 4;
+}
+
+/// Byte offsets for the `ufrx_model_state_suffix_head` record.
+///
+/// Spec §8. Record length 10 B.
+pub(crate) mod ufrx_model_state_suffix_head {
+    /// Record length in bytes. Spec §8.
+    pub(crate) const LEN: usize = 10;
+}
+
+/// Byte offsets for the `ufrx_model_state_suffix_tail` record.
+///
+/// Spec §8. Record length 67 B.
+pub(crate) mod ufrx_model_state_suffix_tail {
+    /// Record length in bytes. Spec §8.
+    pub(crate) const LEN: usize = 67;
+}
+
+/// Byte offsets for the `ufrx_occurrence_pattern_table` record.
+///
+/// Spec §8. Record length 4 B.
+pub(crate) mod ufrx_occurrence_pattern_table {
+    /// Record length in bytes. Spec §8.
+    pub(crate) const LEN: usize = 4;
+}
+
+/// Byte offsets for the `ufrx_occurrence_pattern` record.
+///
+/// Spec §8. Record length 16 B.
+pub(crate) mod ufrx_occurrence_pattern {
+    /// Record length in bytes. Spec §8.
+    pub(crate) const LEN: usize = 16;
+}
+
+/// Byte offsets for the `ufrx_occurrence_pattern_source` record.
+///
+/// Spec §8. Record length 8 B.
+pub(crate) mod ufrx_occurrence_pattern_source {
+    /// Record length in bytes. Spec §8.
+    pub(crate) const LEN: usize = 8;
+}
+
+/// Byte offsets for the `ufrx_occurrence_pattern_copy` record.
+///
+/// Spec §8. Record length 16 B.
+pub(crate) mod ufrx_occurrence_pattern_copy {
+    /// Record length in bytes. Spec §8.
+    pub(crate) const LEN: usize = 16;
 }
 
 /// Byte offsets for the `meta_segment_pair` record.
@@ -474,90 +519,42 @@ pub(crate) mod pm_dc_mirror_options_tail {
         [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 }
 
-/// Byte offsets for the `pm_dc_mirror_instance_map_single_tail_v19` record.
+/// Byte offsets for the `pm_dc_mirror_instance_map_single_tail` record.
 ///
 /// Spec §13. Record length 56 B.
 ///
 /// ```text
-/// Offsets start after the segment-major-19 content header.
+/// Offsets start after the state content header, which has no stamps. Segment major version 19 stores a qualified reference in `source`; version 25 stores a source index.
 /// ```
-pub(crate) mod pm_dc_mirror_instance_map_single_tail_v19 {
+pub(crate) mod pm_dc_mirror_instance_map_single_tail {
     /// Record length in bytes. Spec §13.
     pub(crate) const LEN: usize = 56;
-    /// Offset of `state` (`i32`, little-endian). Spec §13.
-    #[cfg(test)]
-    pub(crate) const STATE: usize = 0;
     /// Stated value of `state` (`i32`). Spec §13.
     pub(crate) const STATE_VALUE: i32 = -1;
-    /// Offset of `map_marker` (`u16`, little-endian). Spec §13.
-    #[cfg(test)]
-    pub(crate) const MAP_MARKER: usize = 4;
     /// Stated value of `map_marker` (`u16`). Spec §13.
     pub(crate) const MAP_MARKER_VALUE: u16 = 0x0006;
-    /// Offset of `map_signature` (`u16`, little-endian). Spec §13.
-    #[cfg(test)]
-    pub(crate) const MAP_SIGNATURE: usize = 6;
     /// Stated value of `map_signature` (`u16`). Spec §13.
     pub(crate) const MAP_SIGNATURE_VALUE: u16 = 0x3000;
-    /// Offset of `map_count` (`u32`, little-endian). Spec §13.
-    #[cfg(test)]
-    pub(crate) const MAP_COUNT: usize = 8;
     /// Stated value of `map_count` (`u32`). Spec §13.
     pub(crate) const MAP_COUNT_VALUE: u32 = 0x0000_0001;
-    /// Offset of `map_value` (`u32`, little-endian). Spec §13.
-    #[cfg(test)]
-    pub(crate) const MAP_VALUE: usize = 12;
     /// Stated value of `map_value` (`u32`). Spec §13.
     pub(crate) const MAP_VALUE_VALUE: u32 = 0x0000_0000;
-    /// Offset of `source_tag` (`u32`, little-endian). Spec §13.
-    #[cfg(test)]
-    pub(crate) const SOURCE_TAG: usize = 16;
     /// Stated value of `source_tag` (`u32`). Spec §13.
     pub(crate) const SOURCE_TAG_VALUE: u32 = 0x3000_0002;
-    /// Offset of `source` (`u32`, little-endian). Spec §13.
-    #[cfg(test)]
-    pub(crate) const SOURCE: usize = 20;
-    /// Offset of `result_marker` (`u16`, little-endian). Spec §13.
-    #[cfg(test)]
-    pub(crate) const RESULT_MARKER: usize = 24;
     /// Stated value of `result_marker` (`u16`). Spec §13.
     pub(crate) const RESULT_MARKER_VALUE: u16 = 0x0002;
-    /// Offset of `result_signature` (`u16`, little-endian). Spec §13.
-    #[cfg(test)]
-    pub(crate) const RESULT_SIGNATURE: usize = 26;
     /// Stated value of `result_signature` (`u16`). Spec §13.
     pub(crate) const RESULT_SIGNATURE_VALUE: u16 = 0x3000;
-    /// Offset of `result_count` (`u32`, little-endian). Spec §13.
-    #[cfg(test)]
-    pub(crate) const RESULT_COUNT: usize = 28;
     /// Stated value of `result_count` (`u32`). Spec §13.
     pub(crate) const RESULT_COUNT_VALUE: u32 = 0x0000_0001;
-    /// Offset of `result_metadata0` (`u32`, little-endian). Spec §13.
-    #[cfg(test)]
-    pub(crate) const RESULT_METADATA0: usize = 32;
     /// Stated value of `result_metadata0` (`u32`). Spec §13.
     pub(crate) const RESULT_METADATA0_VALUE: u32 = 0x0000_0001;
-    /// Offset of `result_metadata1` (`u32`, little-endian). Spec §13.
-    #[cfg(test)]
-    pub(crate) const RESULT_METADATA1: usize = 36;
     /// Stated value of `result_metadata1` (`u32`). Spec §13.
     pub(crate) const RESULT_METADATA1_VALUE: u32 = 0x0000_0000;
-    /// Offset of `result` (`u32`, little-endian). Spec §13.
-    #[cfg(test)]
-    pub(crate) const RESULT: usize = 40;
-    /// Offset of `terminal_value` (`u32`, little-endian). Spec §13.
-    #[cfg(test)]
-    pub(crate) const TERMINAL_VALUE: usize = 44;
     /// Stated value of `terminal_value` (`u32`). Spec §13.
     pub(crate) const TERMINAL_VALUE_VALUE: u32 = 0x0000_0002;
-    /// Offset of `owner_count` (`u32`, little-endian). Spec §13.
-    #[cfg(test)]
-    pub(crate) const OWNER_COUNT: usize = 48;
     /// Stated value of `owner_count` (`u32`). Spec §13.
     pub(crate) const OWNER_COUNT_VALUE: u32 = 0x0000_0001;
-    /// Offset of `owner` (`u32`, little-endian). Spec §13.
-    #[cfg(test)]
-    pub(crate) const OWNER: usize = 52;
 }
 
 /// Byte offsets for the `pm_dc_mirror_plane_reference_tail_v19` record.
@@ -810,8 +807,12 @@ pub(crate) mod pm_dc_frame_row_v25 {
     pub(crate) const THIRD_VALUE: usize = 30;
     /// Offset of `datums` (`u32[3]`, little-endian). Spec §13.11.
     pub(crate) const DATUMS: usize = 34;
-    /// Offset of `datum_modifiers` (`u8[36]`). Spec §13.11.
+    /// Offset of `datum_modifiers` (`u32[3]`, little-endian). Spec §13.11.
     pub(crate) const DATUM_MODIFIERS: usize = 46;
+    /// Offset of `common_datums` (`u32[3]`, little-endian). Spec §13.11.
+    pub(crate) const COMMON_DATUMS: usize = 58;
+    /// Offset of `common_datum_modifiers` (`u32[3]`, little-endian). Spec §13.11.
+    pub(crate) const COMMON_DATUM_MODIFIERS: usize = 70;
 }
 
 /// Byte offsets for the `pm_dc_frame_row_v28` record.
@@ -886,8 +887,6 @@ pub(crate) mod pm_dc_generated_name_tail {
     pub(crate) const LEAD_VALUE: u32 = 0x0000_0000;
     /// Offset of `second` (`u32`, little-endian). Spec §13.11.
     pub(crate) const SECOND: usize = 4;
-    /// Stated value of `second` (`u32`). Spec §13.11.
-    pub(crate) const SECOND_VALUE: u32 = 0x0000_0000;
     /// Offset of `associative_id` (`u32`, little-endian). Spec §13.11.
     pub(crate) const ASSOCIATIVE_ID: usize = 8;
     /// Offset of `role` (`u32`, little-endian). Spec §13.11.

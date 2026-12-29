@@ -10,6 +10,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeDepth, InspectOptions};
 use cadmpeg_core::dialect::Admission;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::unknown::part::{record_undecoded_kind, record_unreadable_kind};
 use cadmpeg_ir::ContainerSummary;
@@ -22,6 +23,7 @@ use crate::test_support::{
 use crate::PvzCodec;
 
 mod curved_solids;
+mod hostile;
 
 fn inspect(bytes: &[u8]) -> ContainerSummary {
     PvzCodec
@@ -123,7 +125,7 @@ fn decode_classifies_the_package_and_reports_an_undecodable_structure() {
     );
     assert!(result.ir().model.tessellations.is_empty());
 
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(report.is_ok(), "{report:?}");
 }
 
@@ -193,12 +195,29 @@ fn the_assembly_maps_to_products_placements_meshes_and_appearances() {
             cadmpeg_ir::tessellation::Meshed::definition(definition.id.clone())
         );
     }
+    let property = |definition: usize, name: &str, value: &str| {
+        (
+            AttributeTarget::ProductDefinition(model.product_definitions[definition].id.clone()),
+            name.to_owned(),
+            vec![Some(AttributeValue::String(value.to_owned()))],
+        )
+    };
     assert_eq!(
-        model.product_definitions[0]
-            .bom_properties
-            .values()
+        model
+            .attributes
+            .iter()
+            .map(|attribute| {
+                (
+                    attribute.target.entity.clone(),
+                    attribute.name.clone(),
+                    attribute.values.clone(),
+                )
+            })
             .collect::<Vec<_>>(),
-        ["TOP-001"]
+        [
+            property(0, "PART_NUMBER", "TOP-001"),
+            property(2, "MATERIAL", "STEEL"),
+        ]
     );
 
     let turned = model
@@ -240,14 +259,14 @@ fn the_assembly_maps_to_products_placements_meshes_and_appearances() {
         [
             PvzLossCode::StructureBoundsNotTransferred.kind(),
             PvzLossCode::AttributeRecordsUndecoded.kind(),
-            PvzLossCode::AttributeAppearanceTail.kind(),
-            PvzLossCode::TessellationPatchFields.kind(),
             PvzLossCode::TessellationEdgesNotTransferred.kind(),
             PvzLossCode::GeometryPreambleUndecoded.kind(),
+            PvzLossCode::AttributeAppearanceTail.kind(),
+            PvzLossCode::TessellationPatchFields.kind(),
             cadmpeg_ir::unknown::part::record_unreadable_kind(),
         ]
     );
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(report.is_ok(), "{report:?}");
 }
 
@@ -284,7 +303,6 @@ fn a_pinned_decode_refuses_an_exact_stream_that_does_not_decode() {
     assert_eq!(rejection.loss().message, given_up.message);
 }
 
-/// A package whose structure places one leaf definition `count` times.
 fn wide_package(count: usize) -> Vec<u8> {
     use crate::test_support::pvs::{self, definition, occurrence, Node, Place};
     let pool = Node::leaf(0x01, pvs::string_pool_payload(&[])).encode();
@@ -521,13 +539,8 @@ fn an_unknown_structure_signature_is_residual_and_charged() {
 #[test]
 fn an_unreadable_central_directory_is_recovered_and_charged() {
     let bytes = stored_archive(&[("model.pvs", PVS_0304), ("model.ol", OL_09)]);
-    let central = bytes
-        .windows(4)
-        .position(|window| window == b"PK\x01\x02")
-        .unwrap();
-    let local_only = &bytes[..central];
 
-    let result = decode(local_only);
+    let result = decode(cadmpeg_test_support::zip_fixture::local_members(&bytes));
     assert_eq!(primary_dialect(&result), "pvz:pvs-0304");
     assert_eq!(
         loss_kinds(&result),
@@ -620,7 +633,7 @@ fn exact_streams_become_solids_that_keep_their_tessellation() {
         "{exact:?}"
     );
     assert!(result.report().geometry_transferred());
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     let serious: Vec<_> = report
         .findings
         .iter()
@@ -671,11 +684,42 @@ fn closed_and_open_shells_of_one_member_become_a_solid_and_a_sheet() {
         .map(|mesh| mesh.of.body().cloned())
         .collect();
     assert_eq!(meshes, [Some(solid.id.clone())]);
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     let serious: Vec<_> = report
         .findings
         .iter()
         .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Warning)
         .collect();
     assert!(serious.is_empty(), "{serious:?}");
+}
+
+#[test]
+fn inspect_lists_other_members_when_one_exceeds_per_expand_limit() {
+    use cadmpeg_test_support::zip_fixture::{archive, deflate_stored_block, RawEntry};
+    let large = vec![b'x'; 2048];
+    let bytes = archive(&[
+        RawEntry::stored("model.pvs", PVS_0304),
+        RawEntry::stored("small.ol", OL_09),
+        RawEntry::compressed("large.ol", 8, &deflate_stored_block(&large), &large),
+    ]);
+    let mut options = InspectOptions::default();
+    options.limits.max_decompressed_bytes_per_expand = 1024;
+    let summary = PvzCodec
+        .inspect(&mut Cursor::new(&bytes), &options)
+        .expect("per-expand limit on one member should not fail inspection");
+    let small = summary
+        .entries
+        .iter()
+        .find(|entry| entry.name == "small.ol")
+        .unwrap();
+    let large_entry = summary
+        .entries
+        .iter()
+        .find(|entry| entry.name == "large.ol")
+        .unwrap();
+    assert_eq!(
+        small.attributes.get("signature").map(String::as_str),
+        Some("DIV-OL09BL")
+    );
+    assert!(large_entry.attributes.contains_key("open_error"));
 }

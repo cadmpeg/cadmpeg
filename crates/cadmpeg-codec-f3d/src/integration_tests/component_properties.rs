@@ -4,11 +4,9 @@
 
 use crate::loss::F3dLossCode;
 
-/// The part number and the description of each definition of a decode that
-/// states one, in the order of the part numbers.
 fn stated(bytes: &[u8]) -> Vec<(Option<String>, Option<String>)> {
     let result = crate::test_support::native_fixture::decode_full(bytes);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     for code in [
         F3dLossCode::ComponentPropertiesUnread,

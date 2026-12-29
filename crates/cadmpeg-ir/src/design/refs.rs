@@ -24,6 +24,7 @@ use crate::ids::{
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum EntityRef {
     /// A body.
     Body(BodyId),
@@ -131,11 +132,20 @@ impl RecordRef {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ConfigurationRef {
     /// A configuration of this document.
     Local(ConfigurationId),
     /// A configuration by its name, which identifies it.
     Named(NonBlankString),
+}
+
+impl ConfigurationRef {
+    /// Whether this reference names a local configuration of the document.
+    #[must_use]
+    pub(crate) const fn is_local(&self) -> bool {
+        matches!(self, Self::Local(_))
+    }
 }
 
 /// A member of a design container: a feature or a nested container.
@@ -149,11 +159,24 @@ pub enum ConfigurationRef {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Member {
     /// A feature.
     Feature(FeatureId),
     /// A nested container.
     Container(ContainerId),
+}
+
+impl Member {
+    /// The last feature of `members`. A nested container has no state in the
+    /// container that holds it, so a state is named by the feature before it.
+    #[must_use]
+    pub fn last_feature(members: &[Self]) -> Option<&Self> {
+        members
+            .iter()
+            .rev()
+            .find(|member| matches!(member, Self::Feature(_)))
+    }
 }
 
 /// A position in a design container.
@@ -167,11 +190,43 @@ pub enum Member {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Position {
     /// The start of a container, before its first member.
     Start(ContainerId),
     /// The position after a member.
     After(Member),
+}
+
+impl Position {
+    /// The position after the first members `before` of the ordered container
+    /// `container`, in its one spelling (§5.3): after the last feature of
+    /// them, else the start of the container.
+    #[must_use]
+    pub fn after_members(container: &ContainerId, before: &[Member]) -> Self {
+        Member::last_feature(before).map_or_else(
+            || Self::Start(container.clone()),
+            |feature| Self::After(feature.clone()),
+        )
+    }
+
+    /// The id of the feature or container that the position stands at.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        match self {
+            Self::After(Member::Feature(id)) => id.as_str(),
+            Self::After(Member::Container(id)) | Self::Start(id) => id.as_str(),
+        }
+    }
+
+    /// The feature that the position follows.
+    #[must_use]
+    pub const fn feature(&self) -> Option<&FeatureId> {
+        match self {
+            Self::After(Member::Feature(feature)) => Some(feature),
+            Self::After(Member::Container(_)) | Self::Start(_) => None,
+        }
+    }
 }
 
 /// What an evaluation evaluates: the state at a position, or a tool body of
@@ -186,6 +241,7 @@ pub enum Position {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Evaluated {
     /// The state at a position.
     State(Position),
@@ -193,10 +249,33 @@ pub enum Evaluated {
     Tool(FeatureId),
 }
 
+impl Evaluated {
+    /// The position of the state, `None` for a tool body.
+    #[must_use]
+    pub const fn state(&self) -> Option<&Position> {
+        match self {
+            Self::State(position) => Some(position),
+            Self::Tool(_) => None,
+        }
+    }
+
+    /// The feature whose tool body or whose state after it this is.
+    #[must_use]
+    pub const fn feature(&self) -> Option<&FeatureId> {
+        match self {
+            Self::State(position) => position.feature(),
+            Self::Tool(feature) => Some(feature),
+        }
+    }
+}
+
 /// A state, by the evaluation that holds it, in a configuration.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct StateRef {
     /// The configuration of the state. `None` is the configuration in use.
     #[serde(
@@ -210,3 +289,12 @@ pub struct StateRef {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_configuration, ConfigurationId, "configuration");
+
+/// Where a state holds a record that left the current geometry.
+#[derive(Debug, Clone, Copy, cadmpeg_derive::New)]
+pub struct InState<'s> {
+    /// The state.
+    pub state: &'s StateRef,
+    /// The id of the record there; `None` where it keeps its id.
+    pub id: Option<&'s str>,
+}

@@ -13,13 +13,10 @@ use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, HyperbolaCurve, LineCurve,
     ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
 };
-use cadmpeg_ir::geometry::nurbs::{
-    NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
-};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{
     CirclePcurve, EllipsePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
 };
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::{
     AxisRevolutionSurfaceConstruction, LinearSweepSurfaceConstruction,
@@ -30,20 +27,21 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, LoopId, PcurveId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, HypotDirection2, UnitVector3};
 use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary,
-    LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
+    radial_rings, AnchoredVertexUse, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop,
+    LoopBoundary, LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 
 use crate::brep::{
-    AnalyticSurface, Brep, Catalog, CurveKind, Frame, PcurveKind, Reference, SurfaceKind,
+    finite_point, rational, scale as brep_scale, Brep, Catalog, CurveKind, Frame, PcurveKind,
+    Reference, SurfaceKind,
 };
 use crate::ids::brep as id;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 
-/// The entities of one B-rep, in arena order.
 #[derive(Debug, Default)]
 pub(crate) struct Imported {
     pub(crate) points: Vec<Point>,
@@ -59,63 +57,39 @@ pub(crate) struct Imported {
     pub(crate) shells: Vec<Shell>,
     pub(crate) regions: Vec<Region>,
     pub(crate) kind: Option<BodyKind>,
-    /// The IR face of each `brep:face:id`.
     pub(crate) face_ids: BTreeMap<i64, FaceId>,
-    /// Each face stated partial, with the reason its boundary is not stated
-    /// in full.
     pub(crate) unstated: Vec<String>,
 }
 
-/// Why a B-rep has no neutral form.
 type Refusal = String;
 
-/// A pole of a loop: the position of the coedge before it, when one comes
-/// before it, the pole vertex, and its pcurve with the pcurve's identity.
 type PoleUse = (Option<usize>, usize, Option<(Reference, PcurveId)>);
 
 fn vector(values: [f64; 3]) -> Vector3 {
     Vector3::new(values[0], values[1], values[2])
 }
 
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+fn unit(values: [f64; 3]) -> Option<UnitVector3> {
+    UnitVector3::normalized_nonzero(FiniteVector3::new(vector(values))?)
 }
 
-fn unit(values: [f64; 3]) -> Option<[f64; 3]> {
-    let length = dot(values, values).sqrt();
-    (length.is_finite() && length > 0.0).then(|| values.map(|value| value / length))
-}
-
-/// A frame's origin, unit axis, and unit reference direction, with the
-/// reference direction made orthogonal to the axis.
 fn orthonormal(frame: &Frame, scale: f64) -> Result<(Point3, Vector3, Vector3), Refusal> {
     let axis = unit(frame.axis).ok_or("a frame axis is zero or not finite")?;
-    let along = dot(frame.ref_direction, axis);
-    let reference = unit([
-        frame.ref_direction[0] - along * axis[0],
-        frame.ref_direction[1] - along * axis[1],
-        frame.ref_direction[2] - along * axis[2],
-    ])
-    .ok_or("a frame reference direction is parallel to its axis")?;
+    let reference = axis
+        .perpendicular_direction(vector(frame.ref_direction))
+        .ok_or("a frame reference direction is parallel to its axis")?;
     let [x, y, z] = frame.position.map(|value| value * scale);
-    Ok((Point3::new(x, y, z), vector(axis), vector(reference)))
+    Ok((Point3::new(x, y, z), *axis.as_raw(), *reference.as_raw()))
 }
 
-/// The factor from a record curve parameter to its IR parameter.
-fn curve_factor(brep: &Brep, curve: Reference, scale: f64) -> f64 {
-    match curve {
-        (Catalog::Analytic, index) => match brep.analytic_curves.get(index).map(|curve| curve.kind)
-        {
-            Some(CurveKind::Line) => scale,
-            Some(CurveKind::Circle | CurveKind::Ellipse) => brep.angle_scale,
-            Some(CurveKind::Parabola | CurveKind::Hyperbola) | None => 1.0,
-        },
-        (Catalog::Nurbs, _) => 1.0,
+fn unit_factor(brep: &Brep, scale: f64, unit: brep_scale::ParamUnit) -> f64 {
+    match unit {
+        brep_scale::ParamUnit::Length => scale,
+        brep_scale::ParamUnit::Angle => brep.angle_scale,
+        brep_scale::ParamUnit::One => 1.0,
     }
 }
 
-/// Whether a curve is a circle or an ellipse, whose parameter has period
-/// `2π`.
 fn is_periodic_conic(brep: &Brep, curve: Reference) -> bool {
     matches!(curve, (Catalog::Analytic, index)
     if matches!(
@@ -124,45 +98,8 @@ fn is_periodic_conic(brep: &Brep, curve: Reference) -> bool {
     ))
 }
 
-/// The factors from the `(u, v)` of a record surface to its IR
-/// parameters.
 fn chart(brep: &Brep, surface: Reference, scale: f64) -> [f64; 2] {
-    let angle = brep.angle_scale;
-    let profile = |record: &AnalyticSurface| {
-        record
-            .profile
-            .map_or(1.0, |profile| curve_factor(brep, profile, scale))
-    };
-    match surface {
-        (Catalog::Analytic, index) => match brep.analytic_surfaces.get(index) {
-            Some(record) => match record.kind {
-                SurfaceKind::Plane => [scale, scale],
-                SurfaceKind::Cylinder | SurfaceKind::Cone => [angle, scale],
-                SurfaceKind::Sphere | SurfaceKind::Torus => [angle, angle],
-                SurfaceKind::Extrusion => [profile(record), scale],
-                SurfaceKind::Revolution => [angle, profile(record)],
-            },
-            None => [1.0, 1.0],
-        },
-        (Catalog::Nurbs, _) => [1.0, 1.0],
-    }
-}
-
-/// The weights of a rational record, or `None` when every weight is one.
-fn rational(weights: &[f64]) -> Option<Vec<f64>> {
-    weights
-        .iter()
-        .any(|weight| *weight != 1.0)
-        .then(|| weights.to_vec())
-}
-
-fn finite_point(point: [f64; 3], scale: f64) -> Result<FinitePoint3, Refusal> {
-    FinitePoint3::new(Point3::new(
-        point[0] * scale,
-        point[1] * scale,
-        point[2] * scale,
-    ))
-    .ok_or_else(|| "a position is not finite".to_owned())
+    brep_scale::chart_units(brep, surface).map(|unit| unit_factor(brep, scale, unit))
 }
 
 fn curve_geometry(
@@ -177,7 +114,7 @@ fn curve_geometry(
                 CurveKind::Line => {
                     let axis = unit(record.frame.axis).ok_or("a line direction is zero")?;
                     let [x, y, z] = record.frame.position.map(|value| value * scale);
-                    (Point3::new(x, y, z), vector(axis), vector(axis))
+                    (Point3::new(x, y, z), *axis.as_raw(), *axis.as_raw())
                 }
                 _ => orthonormal(&record.frame, scale)?,
             };
@@ -233,8 +170,6 @@ fn curve_geometry(
     }
 }
 
-/// The surface geometry of an analytic or NURBS record. An extrusion or a
-/// revolution returns its construction.
 enum SurfaceShape {
     Solved(SolvedSurfaceGeometry),
     Constructed(Box<ProceduralSurfaceDefinition>),
@@ -258,7 +193,7 @@ fn surface_shape(
                         .and_then(&profile)
                         .ok_or("an extrusion has no profile curve")?;
                     let axis = unit(record.frame.axis).ok_or("an extrusion direction is zero")?;
-                    return LinearSweepSurfaceConstruction::try_new(directrix, vector(axis))
+                    return LinearSweepSurfaceConstruction::try_new(directrix, *axis.as_raw())
                         .map(|construction| {
                             SurfaceShape::Constructed(Box::new(
                                 ProceduralSurfaceDefinition::LinearSweep(construction),
@@ -271,10 +206,8 @@ fn surface_shape(
                         .profile
                         .and_then(&profile)
                         .ok_or("a revolution has no profile curve")?;
-                    let axis = unit(record.frame.axis).ok_or("a revolution axis is zero")?;
+                    let direction = unit(record.frame.axis).ok_or("a revolution axis is zero")?;
                     let origin = finite_point(record.frame.position, scale)?;
-                    let direction = cadmpeg_ir::units::UnitVector3::new(vector(axis))
-                        .ok_or("a revolution axis is not a unit vector")?;
                     return Ok(SurfaceShape::Constructed(Box::new(
                         ProceduralSurfaceDefinition::AxisRevolution(
                             AxisRevolutionSurfaceConstruction::from_parts(
@@ -322,37 +255,11 @@ fn surface_shape(
         }
         (Catalog::Nurbs, index) => {
             let record = &brep.nurbs_surfaces[index];
-            let mut rows = Vec::new();
-            let mut weights = Vec::new();
-            for i in 0..record.u_count {
-                let mut row = Vec::new();
-                let mut weight_row = Vec::new();
-                for j in 0..record.v_count {
-                    let at = i * record.v_count + j;
-                    row.push(finite_point(record.points[at], scale)?.get());
-                    weight_row.push(record.weights[at]);
-                }
-                rows.push(row);
-                weights.push(weight_row);
-            }
-            let degree =
-                |order: usize| u32::try_from(order - 1).map_err(|_| "an order exceeds u32");
-            let (u_degree, v_degree) = (degree(record.u_order)?, degree(record.v_order)?);
-            let build = |periodic: [bool; 2]| {
-                let lanes = rational(&record.weights).map(|_| weights.clone());
-                NurbsPoleGrid::from_lanes(rows.clone(), lanes).and_then(|poles| {
-                    NurbsSurface::new(
-                        NurbsSurfaceAxis::new(u_degree, record.u_knots.clone(), periodic[0]),
-                        NurbsSurfaceAxis::new(v_degree, record.v_knots.clone(), periodic[1]),
-                        poles,
-                        false,
-                    )
-                })
-            };
             let periodic =
                 [record.u_form, record.v_form].map(|form| form == crate::brep::Form::Periodic);
-            build(periodic)
-                .or_else(|_| build([false, false]))
+            record
+                .surface(scale, periodic)
+                .or_else(|_| record.surface(scale, [false; 2]))
                 .map(|surface| SurfaceShape::Solved(SolvedSurfaceGeometry::Nurbs(surface)))
                 .map_err(|error| format!("NURBS surface {index}: {error}"))
         }
@@ -369,17 +276,9 @@ fn pcurve_geometry(
         (Catalog::Analytic, index) => {
             let record = &brep.analytic_pcurves[index];
             let center = Point2::new(record.position[0] * scale, record.position[1] * scale);
-            let length = (record.ref_direction[0].powi(2) + record.ref_direction[1].powi(2)).sqrt();
-            if !(length.is_finite() && length > 0.0) {
-                return Err(format!(
-                    "analytic pcurve {index} has a zero reference direction"
-                ));
-            }
-            let x = Point2::new(
-                record.ref_direction[0] / length,
-                record.ref_direction[1] / length,
-            );
-            let y = Point2::new(-x.v, x.u);
+            let (x, _) = HypotDirection2::normalized_with_length(record.ref_direction)
+                .ok_or_else(|| format!("analytic pcurve {index} has a zero reference direction"))?;
+            let [x, y] = [x, x.quarter_turn()].map(|axis| Point2::from(axis.get()));
             let param = |position: usize| record.params.get(position).copied().unwrap_or_default();
             let geometry = match record.kind {
                 PcurveKind::Circle => CirclePcurve::try_new(center, x, y, param(0) * scale)
@@ -456,7 +355,6 @@ fn degenerate(brep: &Brep, edge: usize) -> bool {
     }
 }
 
-/// Adds pcurve `pcurve` as `pcurve_id` and returns its use.
 fn pcurve_use(
     out: &mut Imported,
     brep: &Brep,
@@ -474,9 +372,8 @@ fn pcurve_use(
         },
     });
     Ok(PcurveUse {
-        pcurve: pcurve_id,
-        isoparametric: None,
         parameter_range,
+        ..PcurveUse::new(pcurve_id)
     })
 }
 
@@ -484,12 +381,9 @@ fn catalog_name(catalog: Catalog) -> &'static str {
     catalog.token()
 }
 
-/// Imports the B-rep of definition `key`, its lengths multiplied by `scale`.
 pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Refusal> {
     let mut out = Imported::default();
 
-    // Ownership: each loop in one face, each oriented edge in one loop, each
-    // face in one shell, each shell in at most one solid.
     let mut loop_face = vec![None; brep.loops.len()];
     for (face, record) in brep.faces.iter().enumerate() {
         for loop_ in &record.loops {
@@ -543,7 +437,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         _ => BodyKind::General,
     });
 
-    // Carriers that the topology reaches.
     let mut curve_refs: BTreeSet<(u8, usize)> = BTreeSet::new();
     let catalog_key = |catalog: Catalog| match catalog {
         Catalog::Analytic => 0_u8,
@@ -581,12 +474,10 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         );
         let curve_id = id::curve(key, catalog_name(reference.0), index);
         let geometry = curve_geometry(brep, reference, scale)?;
-        out.curves.push(Curve {
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(geometry),
-            parameter_range: None,
-            source_object: None,
-        });
+        out.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(geometry),
+        ));
         curve_ids.insert((catalog, index), curve_id);
     }
     let mut surface_ids: BTreeMap<(u8, usize), (SurfaceId, usize)> = BTreeMap::new();
@@ -596,19 +487,15 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             curve_ids.get(&(catalog_key(profile.0), profile.1)).cloned()
         })?;
         match shape {
-            SurfaceShape::Solved(geometry) => out.surfaces.push(Surface {
-                id: surface_id.clone(),
-                geometry: SurfaceGeometry::Solved(geometry),
-                source_object: None,
-            }),
+            SurfaceShape::Solved(geometry) => out.surfaces.push(Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Solved(geometry),
+            )),
             SurfaceShape::Constructed(definition) => {
-                out.surfaces.push(Surface {
-                    id: surface_id.clone(),
-                    geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                        record: None,
-                    }),
-                    source_object: None,
-                });
+                out.surfaces.push(Surface::new(
+                    surface_id.clone(),
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+                ));
                 out.constructions.push((
                     surface_id.clone(),
                     ProceduralSurface::new(id::construction(key, reference.1), *definition, None),
@@ -621,7 +508,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         );
     }
 
-    // Vertices that edges or vertex loops reach.
     let mut used_vertices = BTreeSet::new();
     for edge in &used_edges {
         used_vertices.extend(brep.edges[*edge].vertices);
@@ -642,15 +528,10 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             finite_point(brep.vertices[*vertex], scale)?,
             None,
         ));
-        out.vertices.push(Vertex {
-            id: id::vertex(key, *vertex),
-            point,
-            tolerance: None,
-        });
+        out.vertices
+            .push(Vertex::new(id::vertex(key, *vertex), point));
     }
 
-    // Edges. The IR edge runs from its start to its end in the direction of
-    // increasing curve parameter.
     let edge_ids: BTreeMap<usize, EdgeId> = used_edges
         .iter()
         .map(|edge| (*edge, id::edge(key, *edge)))
@@ -665,11 +546,9 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         };
         let carrier = match record.curve {
             Some(curve) => {
-                let factor = curve_factor(brep, curve, scale);
+                let factor = unit_factor(brep, scale, brep_scale::curve_param_unit(brep, curve));
                 let mut range = record.range.map(|value| value * factor);
                 if is_periodic_conic(brep, curve) {
-                    // The IR anchors a conic range in one turn; whole turns
-                    // name the same points.
                     let turns = (range[0] / std::f64::consts::TAU).floor();
                     range = range.map(|value| value - turns * std::f64::consts::TAU);
                 }
@@ -692,18 +571,15 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             .filter(|tolerance| *tolerance > brep.tolerance)
             .and_then(|tolerance| cadmpeg_ir::scalar::PositiveLength::new(tolerance * scale));
         out.edges.push(Edge {
-            id: edge_id.clone(),
-            carrier,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 id::vertex(key, start),
                 id::vertex(key, end),
             )),
             tolerance,
+            ..Edge::new(edge_id.clone(), carrier)
         });
     }
 
-    // Loops and their coedges.
-    let mut radial: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (loop_, record) in brep.loops.iter().enumerate() {
         let Some(face) = loop_face[loop_] else {
             continue;
@@ -760,19 +636,19 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
                     scale,
                 )?);
             }
-            radial.entry(use_.edge).or_default().push(out.coedges.len());
             out.coedges.push(Coedge {
-                id: coedge_id.clone(),
-                owner_loop: loop_id.clone(),
-                edge: id::edge(key, use_.edge),
-                radial_next: coedge_id.clone(),
-                sense: if edge.same_sense == use_.orientation {
-                    Sense::Forward
-                } else {
-                    Sense::Reversed
-                },
                 pcurves,
-                use_curve: None,
+                ..Coedge::new(
+                    coedge_id.clone(),
+                    loop_id.clone(),
+                    id::edge(key, use_.edge),
+                    coedge_id.clone(),
+                    if edge.same_sense == use_.orientation {
+                        Sense::Forward
+                    } else {
+                        Sense::Reversed
+                    },
+                )
             });
             coedge_ids.push(coedge_id);
         }
@@ -805,9 +681,8 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
                 .cloned()
                 .ok_or_else(|| format!("loop {loop_} has a pole after no oriented edge"))?;
             vertex_uses.push(AnchoredVertexUse {
-                vertex: id::vertex(key, vertex),
-                after,
                 pcurves,
+                ..AnchoredVertexUse::new(id::vertex(key, vertex), after)
             });
         }
         if coedge_ids.is_empty() {
@@ -821,16 +696,8 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             boundary: LoopBoundary::Ring(ring),
         });
     }
-    for members in radial.values() {
-        for (position, member) in members.iter().enumerate() {
-            let next = out.coedges[members[(position + 1) % members.len()]]
-                .id
-                .clone();
-            out.coedges[*member].radial_next = next;
-        }
-    }
+    radial_rings::link(&mut out.coedges);
 
-    // Faces, shells, regions.
     let written_loops: BTreeSet<LoopId> = out.loops.iter().map(|loop_| loop_.id.clone()).collect();
     for (face, record) in brep.faces.iter().enumerate() {
         let face_id = id::face(key, face);
@@ -841,9 +708,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             .map(|loop_| id::loop_(key, *loop_))
             .filter(|loop_| written_loops.contains(loop_))
             .collect();
-        // A loop with no edge and no vertex, or only degenerate edges, is not
-        // written. A face left with no loop on a closed surface is whole; on
-        // a plane, cylinder, or cone it states no extent and is partial.
         let loops = match loops.split_first() {
             Some((outer, inner)) => FaceLoops::classified(outer.clone(), inner.to_vec()),
             None => {
@@ -862,20 +726,17 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             }
         };
         let shell = face_shell[face].unwrap_or_default();
-        out.faces.push(Face {
-            id: face_id.clone(),
-            shell: id::shell(key, shell),
-            surface: surface.clone(),
-            sense: if record.same_sense {
+        out.faces.push(Face::new(
+            face_id.clone(),
+            id::shell(key, shell),
+            surface.clone(),
+            if record.same_sense {
                 Sense::Forward
             } else {
                 Sense::Reversed
             },
             loops,
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ));
         out.face_ids.insert(record.id, face_id);
     }
     for (shell, record) in brep.shells.iter().enumerate() {
@@ -899,67 +760,59 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
 #[cfg(test)]
 mod tests;
 
-/// The B-reps of the `BrepArray` prim `prim`.
-pub(super) fn decoded(
-    prim: &crate::stage::Prim<'_>,
-    issues: &mut crate::schema::Issues,
-) -> Result<crate::brep::solid::Decoded, crate::brep::solid::Fault> {
-    let packed = crate::brep::solid::read(prim, issues)?;
-    crate::brep::solid::decode(&packed)
+pub(super) struct CachedBrep {
+    has_breps: bool,
+    breps: usize,
+    decoded: Option<Result<crate::brep::solid::Decoded, crate::brep::solid::Fault>>,
+    pub(super) issues: Option<crate::schema::Issues>,
 }
 
-/// Whether `prim` is a fallback of a sibling `BrepArray` prim whose B-reps
-/// decode.
-pub(super) fn is_fallback(
-    stage: &crate::stage::Stage<'_>,
+fn decode_brep(
     prim: &crate::stage::Prim<'_>,
-    issues: &mut crate::schema::Issues,
-) -> bool {
-    let Some(name) = prim.custom_data_text(crate::brep::solid::FALLBACK_KEY) else {
-        return false;
+) -> (
+    Result<crate::brep::solid::Decoded, crate::brep::solid::Fault>,
+    usize,
+    crate::schema::Issues,
+) {
+    let mut issues = crate::schema::Issues::default();
+    let (decoded, breps) = match crate::brep::solid::read(prim, &mut issues) {
+        Ok(packed) => (
+            crate::brep::solid::decode(&packed),
+            packed.region_count.len().max(1),
+        ),
+        Err(fault) => (Err(fault), 1),
     };
-    let Some((parent, _)) = prim.path.rsplit_once('/') else {
-        return false;
-    };
-    let sibling = format!("{}/{name}", if parent.is_empty() { "" } else { parent });
-    stage.find(&sibling).is_some_and(|sibling| {
-        sibling.type_name() == Some(crate::brep::solid::PRIM_TYPE)
-            && decoded(sibling, issues).is_ok_and(|decoded| !decoded.breps.is_empty())
-    })
+    (decoded, breps, issues)
 }
 
-/// The `BrepArray` child of a group prim whose other children are all its
-/// fallbacks (spec §17.5), when its B-reps decode.
-pub(super) fn folded(
-    stage: &crate::stage::Stage<'_>,
-    prim: &crate::stage::Prim<'_>,
-    issues: &mut crate::schema::Issues,
-) -> Option<usize> {
-    if !matches!(prim.type_name(), None | Some("Xform")) {
-        return None;
+pub(super) fn merge_issues(dst: &mut crate::schema::Issues, src: Option<crate::schema::Issues>) {
+    if let Some(issues) = src {
+        dst.malformed.extend(issues.malformed);
+        dst.animated.extend(issues.animated);
+        dst.color_spaces.extend(issues.color_spaces);
     }
-    let mut source = None;
-    for child in &prim.children {
-        let child_prim = stage.prims.get(*child)?;
-        if child_prim.type_name() == Some(crate::brep::solid::PRIM_TYPE) && source.is_none() {
-            source = Some(*child);
-        }
-    }
-    let source = source?;
-    let name = &stage.prims.get(source)?.name;
-    let all_fallbacks = prim.children.iter().all(|child| {
-        *child == source
-            || stage.prims.get(*child).is_some_and(|child| {
-                child.custom_data_text(crate::brep::solid::FALLBACK_KEY) == Some(name.as_str())
-                    || crate::schema::physics::is_primitive_collider(child, issues)
-            })
-    });
-    (all_fallbacks
-        && decoded(stage.prims.get(source)?, issues).is_ok_and(|decoded| !decoded.breps.is_empty()))
-    .then_some(source)
 }
 
-/// The body key of the B-rep at `ordinal` of the `BrepArray` keyed `key`.
+fn has_breps(cache: &mut BTreeMap<String, CachedBrep>, prim: &crate::stage::Prim<'_>) -> bool {
+    if let Some(cached) = cache.get(&prim.path) {
+        return cached.has_breps;
+    }
+    let (decoded, breps, issues) = decode_brep(prim);
+    let has_breps = decoded
+        .as_ref()
+        .is_ok_and(|decoded| !decoded.breps.is_empty());
+    cache.insert(
+        prim.path.clone(),
+        CachedBrep {
+            has_breps,
+            breps,
+            decoded: Some(decoded),
+            issues: Some(issues),
+        },
+    );
+    has_breps
+}
+
 fn brep_key(key: &str, ordinal: usize) -> String {
     if ordinal == 0 {
         key.to_owned()
@@ -969,8 +822,48 @@ fn brep_key(key: &str, ordinal: usize) -> String {
 }
 
 impl super::Builder<'_, '_, '_, '_> {
-    /// Adds a body for each B-rep of the `BrepArray` prim `prim`, and the
-    /// fallback meshes of `fallbacks` as tessellations of its first body.
+    pub(super) fn is_fallback_brep(&mut self, prim: &crate::stage::Prim<'_>) -> bool {
+        let Some(name) = prim.custom_data_text(crate::brep::solid::FALLBACK_KEY) else {
+            return false;
+        };
+        let Some((parent, _)) = prim.path.rsplit_once('/') else {
+            return false;
+        };
+        let sibling = format!("{}/{name}", if parent.is_empty() { "" } else { parent });
+        let Some(sibling) = self.stage.find(&sibling) else {
+            return false;
+        };
+        sibling.type_name() == Some(crate::brep::solid::PRIM_TYPE)
+            && has_breps(&mut self.breps, sibling)
+    }
+
+    /// The `BrepArray` child of a group prim whose other children are all its
+    /// fallbacks (spec §17.5), when its B-reps decode.
+    pub(super) fn folded_brep(&mut self, prim: &crate::stage::Prim<'_>) -> Option<usize> {
+        if !matches!(prim.type_name(), None | Some("Xform")) {
+            return None;
+        }
+        let stage = self.stage;
+        let mut source = None;
+        for child in &prim.children {
+            let child_prim = stage.prims.get(*child)?;
+            if child_prim.type_name() == Some(crate::brep::solid::PRIM_TYPE) && source.is_none() {
+                source = Some(*child);
+            }
+        }
+        let source = source?;
+        let source_prim = stage.prims.get(source)?;
+        let name = &source_prim.name;
+        let all_fallbacks = prim.children.iter().all(|child| {
+            *child == source
+                || stage.prims.get(*child).is_some_and(|child| {
+                    child.custom_data_text(crate::brep::solid::FALLBACK_KEY) == Some(name.as_str())
+                        || crate::schema::physics::is_primitive_collider(child, &mut self.issues)
+                })
+        });
+        (all_fallbacks && has_breps(&mut self.breps, source_prim)).then_some(source)
+    }
+
     pub(super) fn brep_array(
         &mut self,
         prim: &crate::stage::Prim<'_>,
@@ -979,12 +872,35 @@ impl super::Builder<'_, '_, '_, '_> {
         folded: bool,
     ) -> Result<Vec<cadmpeg_ir::ids::BodyId>, cadmpeg_core::CodecError> {
         let since = self.issues.malformed.len();
-        let (decoded, breps) = match crate::brep::solid::read(prim, &mut self.issues) {
-            Ok(packed) => (
-                crate::brep::solid::decode(&packed),
-                packed.region_count.len().max(1),
-            ),
-            Err(fault) => (Err(fault), 1),
+        let (decoded, breps) = match self.breps.get_mut(&prim.path) {
+            Some(entry) => match entry.decoded.take() {
+                Some(decoded) => {
+                    merge_issues(&mut self.issues, entry.issues.take());
+                    (decoded, entry.breps)
+                }
+                None => {
+                    let (decoded, breps, issues) = decode_brep(prim);
+                    merge_issues(&mut self.issues, Some(issues));
+                    (decoded, breps)
+                }
+            },
+            None => {
+                let (decoded, breps, issues) = decode_brep(prim);
+                let has_breps = decoded
+                    .as_ref()
+                    .is_ok_and(|decoded| !decoded.breps.is_empty());
+                self.breps.insert(
+                    prim.path.clone(),
+                    CachedBrep {
+                        has_breps,
+                        breps,
+                        decoded: None,
+                        issues: None,
+                    },
+                );
+                merge_issues(&mut self.issues, Some(issues));
+                (decoded, breps)
+            }
         };
         let decoded = match decoded {
             Ok(decoded) => decoded,
@@ -1008,6 +924,13 @@ impl super::Builder<'_, '_, '_, '_> {
                 .brep_elements
                 .entry(prim.path.clone())
                 .or_default() += decoded.untransferred;
+        }
+        if decoded.underived_pcurves > 0 {
+            *self
+                .tallies
+                .brep_underived_pcurves
+                .entry(prim.path.clone())
+                .or_default() += decoded.underived_pcurves;
         }
         let mut bodies = Vec::new();
         let mut keys: BTreeMap<usize, String> = BTreeMap::new();
@@ -1084,50 +1007,12 @@ impl super::Builder<'_, '_, '_, '_> {
             if child.type_name() != Some("GeomSubset") {
                 continue;
             }
-            if let (true, Some((parent_material, outer)), Some((child_material, _))) = (
-                folded,
-                crate::schema::shading::direct_binding(prim),
-                crate::schema::shading::direct_binding(child),
-            ) {
-                let parent_preview = !prim
-                    .relationship_targets("material:binding:preview")
-                    .is_empty();
-                let child_preview = !child
-                    .relationship_targets("material:binding:preview")
-                    .is_empty();
-                if (parent_preview && !child_preview)
-                    || (outer && (parent_preview || !child_preview))
-                {
-                    self.tallies.binding_drops.insert(format!(
-                        "{}: material {child_material}, material {parent_material} from {} takes priority",
-                        child.path, prim.path
-                    ));
-                    continue;
-                }
-            }
-            if child
-                .relationship_targets("material:binding:preview")
-                .is_empty()
-            {
-                if let (Some((target, _)), Some((preview, ancestor))) = (
-                    crate::schema::shading::direct_binding(child),
-                    crate::schema::shading::inherited_preview(stage, child),
-                ) {
-                    self.tallies.binding_drops.insert(format!(
-                        "{}: material:binding {target}, preview {preview} from {ancestor} takes priority",
-                        child.path
-                    ));
-                    if child.in_instance.is_none() {
-                        continue;
-                    }
-                }
+            if folded && self.covers_subset(prim, child) {
+                continue;
             }
             let element = crate::schema::token(child, "elementType", &mut self.issues);
             let indices =
                 crate::schema::integers(child, "indices", &mut self.issues).unwrap_or_default();
-            let bound = crate::schema::shading::direct_binding(child).map(|(target, _)| {
-                crate::schema::shading::material(stage, &target, &mut self.issues)
-            });
             let targets: Option<Vec<cadmpeg_ir::appearance::AppearanceTarget>> =
                 match element.as_deref() {
                     Some("face") => indices
@@ -1151,9 +1036,8 @@ impl super::Builder<'_, '_, '_, '_> {
                         .collect(),
                     _ => None,
                 };
-            let (Some(targets), Some(crate::schema::shading::Bound::Surface(surface))) =
-                (targets, bound)
-            else {
+            let bound = crate::schema::shading::direct_binding(child);
+            let (Some(targets), Some((material, _))) = (targets, bound) else {
                 *self
                     .tallies
                     .brep_subsets
@@ -1161,28 +1045,23 @@ impl super::Builder<'_, '_, '_, '_> {
                     .or_default() += 1;
                 continue;
             };
+            let Some(surface) = self.bound_surface(child, &material) else {
+                continue;
+            };
             let appearance = self.appearance(&surface)?;
             for (ordinal, target) in targets.into_iter().enumerate() {
-                self.ir
-                    .model
-                    .appearance_bindings
-                    .push(cadmpeg_ir::appearance::AppearanceBinding {
-                        id: crate::ids::subset_binding(key, &format!("{}#{ordinal}", child.path)),
-                        target: target.into(),
-                        appearance: appearance.clone(),
-                        precedence: None,
-                        source_entity_id: Some(child.path.clone()),
-                        visible: None,
-                        channels: BTreeMap::new(),
-                        native_ref: None,
-                    });
-                self.admit("usd_appearance")?;
+                self.bind(
+                    appearance.clone(),
+                    crate::ids::subset_binding(key, &format!("{}#{ordinal}", child.path)),
+                    target,
+                    None,
+                    &child.path,
+                )?;
             }
         }
         Ok(())
     }
 
-    /// Binds the material of `prim` to `body`.
     fn body_material(
         &mut self,
         prim: &crate::stage::Prim<'_>,
@@ -1192,15 +1071,7 @@ impl super::Builder<'_, '_, '_, '_> {
         let Some((target, _)) = crate::schema::shading::direct_binding(prim) else {
             return Ok(());
         };
-        if self.preview_replaces(prim, &target) {
-            return Ok(());
-        }
-        let crate::schema::shading::Bound::Surface(surface) =
-            crate::schema::shading::material(self.stage, &target, &mut self.issues)
-        else {
-            self.tallies
-                .binding_drops
-                .insert(format!("{}: {target}", prim.path));
+        let Some(surface) = self.bound_surface(prim, &target) else {
             return Ok(());
         };
         self.bind_surface(
@@ -1212,8 +1083,6 @@ impl super::Builder<'_, '_, '_, '_> {
         )
     }
 
-    /// Adds fallback mesh `ordinal` of definition `key` as a tessellation of
-    /// `body`.
     fn fallback_mesh(
         &mut self,
         prim: &crate::stage::Prim<'_>,
@@ -1226,44 +1095,32 @@ impl super::Builder<'_, '_, '_, '_> {
         } else {
             format!("{key}/{}", prim.name)
         };
+        let id = crate::ids::tessellation(&tessellation_key);
+        let binding = crate::ids::appearance_binding(&format!("{tessellation_key}#fallback"));
+        self.unconsumed_primvars(prim, super::Role::Mesh);
         let since = self.issues.malformed.len();
-        let mesh = match crate::schema::mesh::read(self.stage, prim, &mut self.issues) {
-            Ok(mesh) => mesh,
+        let built = match crate::schema::mesh::read(self.stage, prim, &mut self.issues) {
+            Ok(mesh) => self
+                .mesh_tessellation(prim, &tessellation_key, &mesh)?
+                .map(|(tessellation, color)| (tessellation, color, mesh)),
             Err(cause) => {
-                let error = self.charge_malformed(
-                    since,
-                    "the mesh states no points, or no face of three points",
-                );
-                self.tallies.given_up.push(GivenUpRecord::new(
-                    crate::ids::tessellation(&tessellation_key),
-                    cause,
-                    error,
-                ));
-                return Ok(());
+                self.give_up_unread_mesh(&tessellation_key, cause, since);
+                None
             }
         };
-        self.ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(
-                mesh.points.len() * super::MESH_VERTEX_BYTES
-                    + mesh.triangles.len() * super::MESH_TRIANGLE_BYTES,
-            ),
-            super::RETAIN_MESH,
-        )?;
-        let space = match self.display_color_space(prim) {
-            crate::color::ColorSpace::Unsupported => None,
-            space => Some(space),
+        let Some((tessellation, color, mesh)) = built else {
+            self.drop_binding_with(prim, binding, &id);
+            return Ok(());
         };
-        let tessellation = match self.tessellation(&tessellation_key, &mesh, space) {
-            Ok(tessellation) => tessellation,
-            Err(reason) => {
-                self.tallies.given_up.push(GivenUpRecord::new(
-                    crate::ids::tessellation(&tessellation_key),
-                    Cause::Undecoded,
-                    reason,
-                ));
-                return Ok(());
-            }
-        };
+        let of_body = self
+            .ir
+            .geometry
+            .bodies
+            .iter()
+            .rfind(|held| held.id == *body);
+        if color.is_some() && color != of_body.and_then(|body| body.color) {
+            self.tallies.display_colors.insert(prim.path.clone());
+        }
         self.ir
             .model
             .tessellations
@@ -1271,82 +1128,28 @@ impl super::Builder<'_, '_, '_, '_> {
                 body: body.clone(),
                 faces: Vec::new(),
             }));
-        let own_binding = crate::schema::shading::direct_binding(prim);
-        if let Some((target, _)) = &own_binding {
-            let inherited = if prim
-                .relationship_targets("material:binding:preview")
-                .is_empty()
-            {
-                crate::schema::shading::inherited_preview(self.stage, prim)
-            } else {
-                None
-            };
-            let emit = if let Some((preview, ancestor)) = inherited {
-                self.tallies.binding_drops.insert(format!(
-                    "{}: material:binding {target}, preview {preview} from {ancestor} takes priority", prim.path
-                ));
-                prim.in_instance.is_some()
-            } else {
-                true
-            };
-            if emit {
-                if let crate::schema::shading::Bound::Surface(surface) =
-                    crate::schema::shading::material(self.stage, target, &mut self.issues)
-                {
-                    let appearance = self.appearance(&surface)?;
-                    self.ir.model.appearance_bindings.push(
-                        cadmpeg_ir::appearance::AppearanceBinding {
-                            id: crate::ids::appearance_binding(&format!(
-                                "{tessellation_key}#fallback"
-                            )),
-                            target: cadmpeg_ir::appearance::AppearanceTarget::Tessellation(
-                                crate::ids::tessellation(&tessellation_key),
-                            )
-                            .into(),
-                            appearance,
-                            precedence: None,
-                            source_entity_id: Some(prim.path.clone()),
-                            visible: None,
-                            channels: BTreeMap::new(),
-                            native_ref: None,
-                        },
-                    );
-                    self.admit("usd_appearance")?;
-                } else {
-                    self.tallies
-                        .binding_drops
-                        .insert(format!("{}: material {target}", prim.path));
-                }
+        if let Some((target, _)) = crate::schema::shading::direct_binding(prim) {
+            if let Some(surface) = self.bound_surface(prim, &target) {
+                self.bind_surface(
+                    &surface,
+                    binding,
+                    cadmpeg_ir::appearance::AppearanceTarget::Tessellation(id),
+                    None,
+                    &prim.path,
+                )?;
             }
         }
         for subset in &mesh.subsets {
             let Some(child) = self.stage.find(&subset.path) else {
                 continue;
             };
-            let parent_preview = !prim
-                .relationship_targets("material:binding:preview")
-                .is_empty();
-            let child_preview = !child
-                .relationship_targets("material:binding:preview")
-                .is_empty();
-            if let (Some((parent, true)), Some((target, _))) =
-                (&own_binding, crate::schema::shading::direct_binding(child))
-            {
-                if parent_preview || !child_preview {
-                    self.tallies.binding_drops.insert(format!(
-                        "{}: material {target}, material {parent} from {} takes priority",
-                        child.path, prim.path
-                    ));
-                    continue;
-                }
+            if !self.covers_subset(prim, child) {
+                self.subset_material(&subset.path, &tessellation_key)?;
             }
-            self.subset_material(&subset.path, &tessellation_key)?;
         }
         self.admit("usd_mesh")
     }
 
-    /// Adds the body of B-rep records `records`, which `prim` defines, or
-    /// gives the reason that the records have no neutral form.
     pub(super) fn brep_body(
         &mut self,
         prim: &crate::stage::Prim<'_>,
@@ -1375,8 +1178,6 @@ impl super::Builder<'_, '_, '_, '_> {
             unstated,
         } = imported;
         let geometry = &mut self.ir.geometry;
-        // A construction that does not attach gives the body up, so none of
-        // its records may stay.
         let kept = (
             geometry.curves.len(),
             geometry.surfaces.len(),
@@ -1384,7 +1185,7 @@ impl super::Builder<'_, '_, '_, '_> {
         );
         geometry.curves.extend(curves);
         geometry.surfaces.extend(surfaces);
-        if let Err(error) = geometry.add_procedural_surfaces(constructions)? {
+        if let Err(error) = geometry.add_procedural_batch(constructions)? {
             geometry.curves.truncate(kept.0);
             geometry.surfaces.truncate(kept.1);
             geometry.procedural_surfaces.truncate(kept.2);

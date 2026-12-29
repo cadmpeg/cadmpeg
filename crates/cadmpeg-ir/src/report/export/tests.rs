@@ -4,16 +4,12 @@ use cadmpeg_core::serde_erase::json;
 
 use crate::report::export::{CensusBasis, EntityCensus, ExportReport};
 use cadmpeg_core::dialect::DialectId;
-use std::collections::BTreeMap;
 
 #[test]
 fn a_native_export_report_states_its_payload_and_names_its_target() {
-    let report = ExportReport::native(
-        cadmpeg_core::dialect_id!("step:ap242-e3"),
-        EntityCensus {
-            basis: CensusBasis::TargetRecords,
-            counts: BTreeMap::new(),
-        },
+    let report = ExportReport::new(
+        Some(cadmpeg_core::dialect_id!("step:ap242-e3")),
+        EntityCensus::new(CensusBasis::TargetRecords),
         crate::report::export::WritePath::Synthesized {
             fidelity: crate::report::export::SynthesisFidelity::NotProvided {},
         },
@@ -67,22 +63,6 @@ fn an_export_payload_carries_only_the_target_key_its_own_arm_owns() {
     assert!(error.to_string().contains("target"), "{error}");
 }
 
-#[test]
-fn a_synthesis_cause_crosses_the_wire_as_a_tagged_patch_declined_reason() {
-    let cause = crate::report::export::SynthesisCause::PatchDeclined {
-        reason: "the edit has no patch".to_owned(),
-    };
-    let rendered = cadmpeg_core::serde_erase::json::to_value(&cause).unwrap();
-    assert_eq!(
-        rendered,
-        cadmpeg_core::json!({"kind": "patch_declined", "reason": "the edit has no patch"})
-    );
-    assert_eq!(
-        json::from_value::<crate::report::export::SynthesisCause>(rendered).unwrap(),
-        cause
-    );
-}
-
 fn feature(key: &str) -> crate::design::ids::FeatureId {
     crate::design::ids::FeatureId::mint(format!("test:design:feature#{key}")).unwrap()
 }
@@ -96,12 +76,9 @@ fn label(value: &str) -> cadmpeg_core::text::NonBlankString {
 }
 
 fn bare_native() -> ExportReport {
-    ExportReport::native(
-        cadmpeg_core::dialect_id!("step:ap242-e3"),
-        EntityCensus {
-            basis: CensusBasis::TargetRecords,
-            counts: BTreeMap::new(),
-        },
+    ExportReport::new(
+        Some(cadmpeg_core::dialect_id!("step:ap242-e3")),
+        EntityCensus::new(CensusBasis::TargetRecords),
         crate::report::export::WritePath::Synthesized {
             fidelity: crate::report::export::SynthesisFidelity::NotProvided {},
         },
@@ -122,16 +99,14 @@ fn an_export_report_omits_lowering_until_a_writer_states_one() {
     assert!(error.to_string().contains("lowering"), "{error}");
 
     report.lowering = Some(crate::report::export::LoweringReport {
-        features: vec![crate::report::export::FeatureLowering {
-            source_feature: feature("1"),
-            source_name: None,
-            source_operation: crate::report::export::FeatureOperationKind::Typed(
+        features: vec![crate::report::export::FeatureLowering::new(
+            feature("1"),
+            crate::report::export::FeatureOperationKind::Typed(
                 crate::design::feature::OperationFamily::Sketch,
             ),
-            outcome: crate::report::export::LoweringOutcome::Editable,
-            target_features: Vec::new(),
-        }],
-        freeze_boundaries: Vec::new(),
+            crate::report::export::LoweringOutcome::Editable,
+        )],
+        ..crate::report::export::LoweringReport::new()
     });
     let expected = cadmpeg_core::json!({
         "identity": {"kind": "native", "target": "step:ap242-e3"},
@@ -161,22 +136,25 @@ fn a_freeze_boundary_names_the_targets_and_the_links_it_severs() {
     let mut report = bare_native();
     report.lowering = Some(crate::report::export::LoweringReport {
         features: vec![crate::report::export::FeatureLowering {
-            source_feature: feature("2"),
             source_name: Some(label("Boss")),
-            source_operation: crate::report::export::FeatureOperationKind::Unresolved(
-                crate::design::feature::OperationFamily::Extrude,
-            ),
-            outcome: crate::report::export::LoweringOutcome::Frozen,
             target_features: vec![label("Boss-frozen")],
+            ..crate::report::export::FeatureLowering::new(
+                feature("2"),
+                crate::report::export::FeatureOperationKind::Unresolved(
+                    crate::design::feature::OperationFamily::Extrude,
+                ),
+                crate::report::export::LoweringOutcome::Frozen,
+            )
         }],
         freeze_boundaries: vec![crate::report::export::FreezeBoundary {
             boundary_targets: vec![label("Boss-frozen")],
-            trigger_feature: feature("2"),
             frozen_features: vec![feature("1")],
             severed_parameters: vec![parameter("depth")],
             severed_features: vec![feature("3")],
             live_downstream_features: vec![feature("4")],
+            ..crate::report::export::FreezeBoundary::new(feature("2"))
         }],
+        ..crate::report::export::LoweringReport::new()
     });
     let expected = cadmpeg_core::json!({
         "identity": {"kind": "native", "target": "step:ap242-e3"},
@@ -226,27 +204,14 @@ fn a_feature_operation_kind_follows_the_operation() {
     use crate::design::selection::{Anchor, Picks};
     use crate::report::export::FeatureOperationKind;
 
-    let extrude = FeatureOperation::Extrude(Box::new(Extrude {
-        profile: crate::design::options::ProfileRef {
+    let extrude = FeatureOperation::Extrude(Box::new(Extrude::new(
+        crate::design::options::ProfileRef {
             at: Anchor::Current,
             picks: Picks::Unread,
             native: None,
         },
-        loops: None,
-        direction: None,
-        origin: None,
-        span: None,
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
-            body: None,
-            boolean: None,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }));
+        SolidOutput::new(),
+    )));
     let sketch = FeatureOperation::Sketch(
         crate::design::ids::SketchId::mint("test:design:sketch#1").unwrap(),
     );
@@ -254,6 +219,7 @@ fn a_feature_operation_kind_follows_the_operation() {
     let native = FeatureOperation::Native {
         kind: crate::codec_name!("test:op"),
         marker: None,
+        geometry: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     };

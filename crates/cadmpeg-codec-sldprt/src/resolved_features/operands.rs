@@ -1,56 +1,74 @@
 //! Scalar operand marker resolution over the link graph.
 
+use super::relation_table::LaneHandles;
 use super::selections::{
     operand_accepts_marker, operand_allows_compatible_ordinal_fallback,
     operand_uses_compatible_ordinal,
 };
+use crate::design_read::relations::ArrayKind;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputOperand, FeatureInputOperandKind, SketchInputEntity, SketchInputKind,
 };
 use crate::sole::sole;
+use cadmpeg_core::decode::index_from_u64;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn resolve_scalar_operand_markers<'a>(
     entities: impl IntoIterator<Item = &'a SketchInputEntity>,
     operands: &[FeatureInputOperand],
+    handles: &LaneHandles,
 ) -> Vec<Option<&'a SketchInputEntity>> {
     let entities = entities.into_iter().collect::<Vec<_>>();
+    let resolve = |operand: &FeatureInputOperand, excluded: &dyn Fn(&str) -> bool| {
+        let (kind, address) = (operand.kind, operand.entity_index);
+        let stated = stated_array(kind, handles);
+        let records = stated.and_then(|array| {
+            let offsets = entities
+                .iter()
+                .filter_map(|entity| index_from_u64(entity.offset()));
+            handles.beside(offsets, array, address)
+        });
+        if let Some(records) = records {
+            let on_record = |entity: &&SketchInputEntity| {
+                index_from_u64(entity.offset()).is_some_and(|offset| records.contains(&offset))
+            };
+            return sole(entities.iter().copied().filter(on_record))
+                .filter(|marker| !excluded(marker.id()));
+        }
+        resolve_operand_marker_excluding(&entities, kind, address, excluded).filter(|marker| {
+            let point = matches!(
+                marker.kind(),
+                SketchInputKind::Point | SketchInputKind::ConstrainedPoint
+            );
+            stated.is_none_or(|array| point == (array == ArrayKind::Point))
+        })
+    };
     let mut resolved = Vec::with_capacity(operands.len());
     let mut cache = HashMap::new();
     for operand in operands {
         let key = (operand.kind, operand.entity_index);
-        resolved.push(*cache.entry(key).or_insert_with(|| {
-            resolve_operand_marker_excluding(&entities, operand.kind, operand.entity_index, |_| {
-                false
-            })
-        }));
+        resolved.push(
+            *cache
+                .entry(key)
+                .or_insert_with(|| resolve(operand, &|_| false)),
+        );
     }
     if let ([first_operand, second_operand], [Some(first), Some(second)]) =
         (operands, resolved.as_slice())
     {
         if first.id() == second.id() && first_operand.entity_index != second_operand.entity_index {
             let alternatives = [
-                resolve_operand_marker_excluding(
-                    &entities,
-                    first_operand.kind,
-                    first_operand.entity_index,
-                    |id| id == second.id(),
-                )
-                .map(|alternative| [alternative, *second]),
-                resolve_operand_marker_excluding(
-                    &entities,
-                    second_operand.kind,
-                    second_operand.entity_index,
-                    |id| id == first.id(),
-                )
-                .map(|alternative| [*first, alternative]),
+                resolve(first_operand, &|id| id == second.id())
+                    .map(|alternative| [alternative, *second]),
+                resolve(second_operand, &|id| id == first.id())
+                    .map(|alternative| [*first, alternative]),
             ];
-            let mut alternatives = alternatives
+            let alternatives = alternatives
                 .into_iter()
                 .flatten()
                 .filter(|[left, right]| left.id() != right.id());
-            if let (Some(alternative), None) = (alternatives.next(), alternatives.next()) {
+            if let Some(alternative) = sole(alternatives) {
                 resolved[0] = Some(alternative[0]);
                 resolved[1] = Some(alternative[1]);
             }
@@ -62,15 +80,21 @@ pub(crate) fn resolve_scalar_operand_markers<'a>(
     }
     for (operand, target) in operands.iter().zip(&mut resolved) {
         if target.is_none() {
-            *target = resolve_operand_marker_excluding(
-                &entities,
-                operand.kind,
-                operand.entity_index,
-                |id| resolved_siblings.contains(id),
-            );
+            *target = resolve(operand, &|id| resolved_siblings.contains(id));
         }
     }
     resolved
+}
+
+/// The record array that the lane states for the tag of an operand. A tag is a
+/// class number of its lane, so the lane decides ahead of the fixed reading of
+/// the tag.
+fn stated_array(kind: FeatureInputOperandKind, handles: &LaneHandles) -> Option<ArrayKind> {
+    handles.kind(match kind {
+        FeatureInputOperandKind::D6 => 0x80d6,
+        FeatureInputOperandKind::E1 => 0x80e1,
+        FeatureInputOperandKind::Native(tag) => tag.value(),
+    })
 }
 
 #[cfg(test)]
@@ -229,10 +253,6 @@ fn resolve_operand_marker_excluding<'a>(
             NativeOperandTag::TAG_80AC | NativeOperandTag::TAG_80D5 | NativeOperandTag::TAG_8138
         )
     ) {
-        // These class-scoped relation cells use the same address precedence
-        // as point references, but may also name a relation handle whose
-        // links resolve to a point locus. A line or arc sharing the address
-        // is not a candidate for this operand family.
         let indexed = entities
             .iter()
             .copied()
@@ -485,7 +505,7 @@ pub(super) fn linked_coordinate_line_endpoints<'a>(
     {
         return None;
     }
-    (first.id() != second.id()).then_some([first, second])
+    super::typed_relations::distinct_endpoints([first, second])
 }
 
 pub(super) fn coordinate_line_endpoints_with_linked_point<'a>(

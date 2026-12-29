@@ -2,8 +2,6 @@
 //! A part with two extrusions and one current body, and the results that list
 //! its wrappers.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -20,27 +18,13 @@ use crate::feature::result::FeatureResult;
 use crate::test_support::{design_node, root_part_ir};
 
 pub(in crate::design_v11) fn extrude(boolean: Boolean) -> FeatureOperation {
-    FeatureOperation::Extrude(Box::new(Extrude {
-        profile: Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            native: None,
-        },
-        loops: None,
-        direction: None,
-        origin: None,
-        span: None,
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
-            body: None,
+    FeatureOperation::Extrude(Box::new(Extrude::new(
+        Selection::new(Anchor::Input, Picks::Unread),
+        SolidOutput {
             boolean: Some(boolean),
+            ..SolidOutput::new()
         },
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    }))
+    )))
 }
 
 pub(in crate::design_v11) fn join() -> Boolean {
@@ -59,8 +43,6 @@ pub(in crate::design_v11) fn result(feature: &str, wrapper: &str) -> FeatureResu
     }
 }
 
-/// A part whose features `first` and `second` hold the operations given, and
-/// whose current state holds one body.
 pub(in crate::design_v11) fn part(first: Boolean, second: Boolean) -> (CadIr, BodyId) {
     let mut ir = root_part_ir();
     let body: Body = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({

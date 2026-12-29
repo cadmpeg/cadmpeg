@@ -100,3 +100,17 @@ fn an_ellipse_off_the_sketch_plane_has_no_planar_geometry() {
         .is_none());
     }
 }
+
+#[test]
+fn an_elliptical_arc_that_runs_down_states_the_same_piece_from_its_other_end() {
+    for (minor, expected) in [(1.0, [0.5, 1.5]), (-1.0, [-1.5, -0.5])] {
+        let geometry = planar_ellipse(
+            Point3::new(1.0, 2.0, 0.0),
+            [Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, minor, 0.0)],
+            radii(),
+            [1.5, 0.5],
+            LINEAR_TOLERANCE,
+        );
+        assert_eq!(ellipse_range(geometry.as_ref()), Some(expected));
+    }
+}

@@ -9,10 +9,10 @@ fn planar_pcurve_recovers_a_solid_for_each_geometry_writer() {
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
     use cadmpeg_ir::ids::PcurveId;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::scalar::DirectedParameterRange;
     use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, PcurveUse, Sense};
 
     fn round_trip<C: Encoder + Codec>(
@@ -111,14 +111,14 @@ fn planar_pcurve_recovers_a_solid_for_each_geometry_writer() {
         },
         metadata: PcurveMetadata::general(
             None,
-            cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]),
+            cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0]),
             None,
         ),
     });
     ir.geometry.coedges[coedge].pcurves.push(PcurveUse {
-        pcurve,
         isoparametric: Some(first.u == last.u || first.v == last.v),
         parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+        ..PcurveUse::new(pcurve)
     });
     ir.geometry.edges[0].carrier = EdgeCarrier::Free;
     ir.geometry.curves.retain(|curve| curve.id != old_curve);
@@ -130,6 +130,7 @@ fn planar_pcurve_recovers_a_solid_for_each_geometry_writer() {
 
 #[cfg(all(feature = "step", feature = "iges"))]
 mod box_pass;
+mod help;
 mod repro;
 
 #[cfg(all(

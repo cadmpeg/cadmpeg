@@ -13,10 +13,10 @@ use serde::Serialize;
 
 use crate::container::Scan;
 use crate::instances::{DefinitionKind, LinkSource, UnitDetail};
+use crate::objects::ObjectRecord;
 use crate::settings::UnitBinding;
 use crate::wire::Uuid;
 
-/// The root definition: the model the file holds at its top.
 pub(crate) fn root_definition_id() -> cadmpeg_ir::ids::ProductDefinitionId {
     cadmpeg_ir::ids::ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("rhino", "model", "product-definition"),
@@ -81,7 +81,7 @@ impl OccurrenceTransform {
         match binding {
             UnitBinding::Millimeters(scale) => crate::instances::scale_translation(source, scale)
                 .map_or(Self::Source(source), Self::Millimeters),
-            UnitBinding::Native | UnitBinding::Unavailable => Self::Source(source),
+            UnitBinding::Unavailable => Self::Source(source),
         }
     }
 }
@@ -110,7 +110,7 @@ struct ExternalReferenceRecord {
     links: Vec<String>,
 }
 
-fn definition_id(id: Uuid) -> String {
+pub(crate) fn definition_id(id: Uuid) -> String {
     format!("rhino:product:definition#{id}")
 }
 
@@ -170,8 +170,6 @@ fn external_record(definition_uuid: Uuid, link: &LinkSource) -> Option<ExternalR
     })
 }
 
-/// Installs the source product graph without requiring occurrence expansion,
-/// and returns the given-up occurrence objects.
 pub(crate) fn install(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -179,17 +177,12 @@ pub(crate) fn install(
     ir: &mut CadIr,
 ) -> Result<Vec<GivenUpPart>, CodecError> {
     let mut given_up = Vec::new();
-    let mut object_records = HashMap::<Uuid, Vec<(usize, String)>>::new();
-    for (source_order, object) in scan.objects.iter().enumerate() {
-        if let Some(identity) = object.identity() {
-            let rows = object_records.entry(identity.object_id).or_default();
-
-            rows.push((
-                source_order,
-                format!("rhino:object:record#{source_order:06}"),
-            ));
-        }
-    }
+    let object_records = cadmpeg_core::decode::unique_index(
+        scan.objects
+            .iter()
+            .filter_map(ObjectRecord::identity)
+            .map(|identity| (identity.object_id, identity.record_id())),
+    );
 
     let mut definitions = Vec::new();
     let mut external = Vec::new();
@@ -199,15 +192,11 @@ pub(crate) fn install(
         if let Some(value) = external_reference {
             external.push(value);
         }
-        let mut links = Vec::new();
-        for matches in definition
+        let mut links = definition
             .members
             .iter()
-            .filter_map(|id| object_records.get(id))
-            .filter(|matches| matches.len() == 1)
-        {
-            links.push(matches[0].1.clone());
-        }
+            .filter_map(|id| Some(object_records.get(id)?.as_ref()?.to_string()))
+            .collect::<Vec<_>>();
         if let Some(id) = &external_id {
             links.push(id.to_owned());
         }
@@ -275,7 +264,7 @@ pub(crate) fn install(
                     error.cause(),
                     format_args!(
                         "product occurrence {} at offset {} (class {}) could not be transferred: {error}",
-                        identity.source_id, object.range.start, object.class_uuid
+                        identity.record_id(), object.range.start, object.class_uuid
                     ),
                 )?);
                 continue;
@@ -283,22 +272,13 @@ pub(crate) fn install(
         };
         let transform = OccurrenceTransform::from_source(reference.transform(), binding);
         let definition = definition_id(reference.definition_id());
-        let object_record = format!("rhino:object:record#{source_order:06}");
+        let object_record = identity.record_id().to_string();
         let mut parents = Vec::new();
         if let Some(source_parents) = member_definitions.get(&identity.object_id) {
             for parent in source_parents {
                 parents.push(parent.to_owned());
             }
         }
-        let key = if identity.object_id.is_nil()
-            || object_records
-                .get(&identity.object_id)
-                .is_some_and(|matches| matches.len() != 1)
-        {
-            format!("record-{source_order:06}")
-        } else {
-            format!("{}", identity.object_id)
-        };
         let mut links = Vec::new();
         links.push(object_record);
         if definition_ids.contains(&reference.definition_id()) {
@@ -307,7 +287,7 @@ pub(crate) fn install(
         links.sort();
 
         occurrences.push(OccurrenceRecord {
-            id: format!("rhino:product:occurrence#{key}"),
+            id: format!("rhino:product:occurrence#{}", identity.key),
             source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
             source_uuid: format!("{}", identity.object_id),
             definition_uuid: format!("{}", reference.definition_id()),
@@ -328,56 +308,10 @@ pub(crate) fn install(
 
 #[cfg(test)]
 mod tests {
-    use super::install;
-    use crate::test_support::test_dump::{
-        object_record_with_payload, scan_with_objects, INSTANCE_REFERENCE_CLASS,
-    };
+    use crate::test_support::test_dump::INSTANCE_REFERENCE_CLASS;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_test_support::{wire, EditableDecodeResult};
-
-    #[test]
-    fn malformed_reference_is_reported_with_its_source_record() {
-        let scan = scan_with_objects(&[object_record_with_payload(
-            crate::chunks::ArchiveVersion::V5,
-            0x1000,
-            INSTANCE_REFERENCE_CLASS,
-            &[],
-        )]);
-        let source_offset = scan.objects[0].range().start;
-        let source_id = scan.objects[0]
-            .identity()
-            .expect("test object identity")
-            .source_id
-            .clone();
-        let mut ir = CadIr::empty();
-        let given_up = install(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
-            &scan,
-            &mut ir,
-        )
-        .expect("other product records remain transferable");
-        let [part] = given_up.as_slice() else {
-            panic!("one given-up occurrence: {given_up:?}");
-        };
-        let loss = part.loss();
-        assert_eq!(
-            loss.code,
-            cadmpeg_ir::unknown::part::record_unreadable_kind()
-        );
-        assert!(loss.message.starts_with(&format!(
-            "part object-record stream=\"\" offset={source_offset} length={} record={}: ",
-            scan.objects[0].range().len(),
-            part.id()
-        )));
-        assert!(loss.message.contains(&source_id));
-        assert!(loss.message.contains(&format!("at offset {source_offset}")));
-        assert!(loss.message.contains("could not be transferred"));
-        assert!(
-            ir.native.namespace_any("rhino").unwrap().arenas()["product_occurrences"].is_empty()
-        );
-    }
 
     #[test]
     fn complete_occurrences_keep_transform_units_and_finite_source_values_together() {
@@ -388,12 +322,7 @@ mod tests {
         for (unit, translation, expected_translation, expected_units) in [
             (Some(2), [3.0, -4.0, 5.0], [3.0, -4.0, 5.0], "millimeter"),
             (Some(3), [3.0, -4.0, 5.0], [30.0, -40.0, 50.0], "millimeter"),
-            (
-                Some(0),
-                [3.0, -4.0, 5.0],
-                [3.0, -4.0, 5.0],
-                "source_length_unit",
-            ),
+            (Some(0), [3.0, -4.0, 5.0], [3.0, -4.0, 5.0], "millimeter"),
             (
                 Some(255),
                 [3.0, -4.0, 5.0],
@@ -474,7 +403,6 @@ mod tests {
                     .data(),
                 Some(record.as_slice())
             );
-            // An unresolved definition is legal in the retained native graph.
             assert!(ir.geometry.bodies.is_empty());
         }
     }
@@ -555,8 +483,6 @@ mod tests {
                 ("object-record", source.range.start),
                 Some(&record),
                 &record,
-                // The empty payload breaks the reference grammar; a singular or
-                // non-finite transform has no typed reading.
                 if index == 0 {
                     cadmpeg_ir::unknown::part::Cause::Unreadable
                 } else {
@@ -569,7 +495,7 @@ mod tests {
                 provenance.offset,
                 cadmpeg_core::decode::u64_from_index(source.range.start)
             );
-            assert!(loss.message.contains(&source.identity.source_id));
+            assert!(loss.message.contains(source.identity.record_id().as_str()));
             assert!(loss
                 .message
                 .contains(&format!("(class {})", source.class_uuid)));

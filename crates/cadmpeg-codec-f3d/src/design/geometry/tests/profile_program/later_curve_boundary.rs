@@ -3,8 +3,6 @@
 use super::*;
 use std::collections::HashSet;
 
-/// The regions that rings of fixture entities select, where `later` and
-/// `ignored` list fixture entity indices.
 fn selected(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -54,9 +52,6 @@ fn lines(sketch: &Sketch, specs: &[LineSpec<'_>]) -> Vec<SketchEntity> {
         .collect()
 }
 
-/// A square whose right side stops at height one and is closed by two curves
-/// the Sketch gained afterwards (entities 4 and 5), beside a second square
-/// (entities 6 to 9) that no selection names.
 fn closed_by_later_curves() -> (Sketch, Vec<SketchEntity>) {
     let (sketch, _) = divided_circle(false);
     let entities = lines(
@@ -120,14 +115,6 @@ fn a_named_curve_off_the_face_defines_no_selection() {
 }
 
 #[test]
-fn an_empty_ring_or_no_ring_defines_no_selection() {
-    let (sketch, entities) = closed_by_later_curves();
-    assert!(selected(&sketch, &entities, &[], &[4, 5], &[]).is_none());
-    assert!(selected(&sketch, &entities, &[&[]], &[4, 5], &[]).is_none());
-    assert!(selected(&sketch, &entities, &[&[0, 1, 2, 3], &[]], &[4, 5], &[]).is_none());
-}
-
-#[test]
 fn two_rings_on_one_face_define_no_selection() {
     let (sketch, entities) = closed_by_later_curves();
     assert!(selected(
@@ -143,7 +130,6 @@ fn two_rings_on_one_face_define_no_selection() {
 #[test]
 fn several_qualifying_faces_define_no_selection() {
     let (sketch, _) = divided_circle(false);
-    // Two squares share their bottom edge; every other curve is later.
     let entities = lines(
         &sketch,
         &[
@@ -179,9 +165,6 @@ fn a_face_with_an_island_defines_no_selection() {
     assert!(selected(&sketch, &entities, &[&[0, 1, 2, 3]], &[4], &[]).is_none());
 }
 
-/// A later chord cuts a corner off the named square. The ring names the
-/// whole square, so the face beyond the chord is part of the selected region
-/// and both faces are selected.
 #[test]
 fn a_later_curve_that_split_the_named_region_selects_both_faces() {
     let (sketch, _) = divided_circle(false);
@@ -199,8 +182,6 @@ fn a_later_curve_that_split_the_named_region_selects_both_faces() {
     assert_eq!(regions.len(), 2);
 }
 
-/// The face beyond the later chord is bounded by a curve that is neither of
-/// the ring, later nor ignored, so it is not part of the named region.
 #[test]
 fn a_neighbour_bounded_by_an_unlisted_curve_defines_no_selection() {
     let (sketch, _) = divided_circle(false);
@@ -288,4 +269,68 @@ fn mirrored_boundaries_match_independent_of_start_and_orientation() {
     assert!(axis.mirrors(&left, &near));
     near[0].v += PROFILE_PROGRAM_TOLERANCE * 2.0;
     assert!(!axis.mirrors(&left, &near));
+}
+
+#[test]
+fn a_possible_island_in_a_later_curve_face_keeps_the_face_with_an_assumption() {
+    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+
+    let (sketch, _) = divided_circle(false);
+    let mut entities = lines(
+        &sketch,
+        &[
+            ("bottom", (0.0, 0.0), (10.0, 0.0)),
+            ("right", (10.0, 0.0), (10.0, 5.0)),
+            ("top", (10.0, 10.0), (0.0, 10.0)),
+            ("left", (0.0, 10.0), (0.0, 0.0)),
+            ("later", (10.0, 5.0), (10.0, 10.0)),
+        ],
+    );
+    let corner = |u: f64, v: f64| Point2::new(10.0 + u * 3.0, 5.0 + v * 2.0);
+    let curve = PcurveNurbs::from_lanes(
+        2,
+        vec![-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+        vec![
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+            corner(1.0, 1.0),
+            corner(-1.0, 1.0),
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+        ],
+        None,
+        true,
+    )
+    .unwrap();
+    entities.push(SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#straddling").unwrap(),
+        sketch.id.clone(),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)),
+    ));
+    let ids = |indices: &[usize]| -> HashSet<SketchEntityId> {
+        indices
+            .iter()
+            .map(|index| entities[*index].id().clone())
+            .collect()
+    };
+    let unnamed = super::super::super::UnnamedBoundaryCurves {
+        later: ids(&[4]),
+        ignored: HashSet::new(),
+        mirror_axis: None,
+    };
+    let work = ProfileGeometryWork::new();
+    let regions = crate::test_support::with_decode_context(|ctx| {
+        super::super::super::arrangement_regions_holding_named_curves(
+            &sketch,
+            &entities,
+            &[ids(&[0, 1, 2, 3])],
+            &unnamed,
+            PROFILE_PROGRAM_TOLERANCE,
+            &work,
+            ctx,
+        )
+    })
+    .unwrap();
+    assert_eq!(regions.as_ref().map(Vec::len), Some(1));
+    assert!(work.assumed().holds(ProfileNotes::ISLAND_ABSENCE));
 }

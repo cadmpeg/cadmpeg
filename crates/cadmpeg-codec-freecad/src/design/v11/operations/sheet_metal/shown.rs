@@ -2,26 +2,22 @@
 //! What a stored sheet shows: where its wall lies about the profile, and how
 //! it is folded along a line.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use cadmpeg_ir::design::ops::sheet_metal::{BendLineFace, BendZone, LineSide, RadiusSide};
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::ids::{BodyId, VertexId};
+use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-use crate::design::placed;
+use crate::native::{DIRECTION_TOLERANCE, POSITION_TOLERANCE_MM as POSITION_TOLERANCE};
 
-/// The distance in millimetres below which two stored positions agree.
-const POSITION_TOLERANCE: f64 = 1.0e-5;
-/// The sine of the angle below which two stored directions agree.
-const DIRECTION_TOLERANCE: f64 = 1.0e-6;
-
-/// The flat faces, the cylinders, and the vertices of one stored body.
 #[derive(Debug, Default)]
 pub(super) struct Sheet {
     pub(super) flats: Vec<Flat>,
@@ -29,39 +25,31 @@ pub(super) struct Sheet {
     pub(super) vertices: Vec<Point3>,
 }
 
-/// A flat face.
 #[derive(Debug)]
 pub(super) struct Flat {
     pub(super) origin: Point3,
-    /// The normal away from the material.
-    pub(super) normal: Vector3,
+    pub(super) normal: UnitVector3,
     pub(super) vertices: Vec<Point3>,
 }
 
-/// The surface of a cylindrical face.
 #[derive(Debug)]
 pub(super) struct Cylinder {
     pub(super) origin: Point3,
-    pub(super) axis: Vector3,
+    pub(super) axis: UnitVector3,
     pub(super) radius: f64,
 }
 
-/// The first line of a base wall profile and the sizes of the wall.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Wall {
     pub(super) start: Point3,
     pub(super) end: Point3,
-    /// The profile normal.
-    pub(super) normal: Vector3,
+    pub(super) normal: UnitVector3,
     pub(super) thickness: f64,
     pub(super) radius: f64,
-    /// Where the wall starts and ends along the profile normal.
     pub(super) extent: [f64; 2],
-    /// The profile has a corner.
     pub(super) bent: bool,
 }
 
-/// Where a wall lies about its profile, seen against the profile normal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum WallPlace {
     Left,
@@ -72,19 +60,15 @@ pub(super) enum WallPlace {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ShownWall {
     pub(super) place: WallPlace,
-    /// `None` where the profile has no corner.
     pub(super) radius_side: Option<RadiusSide>,
 }
 
-/// A fold line and the sizes of the fold.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Fold {
     pub(super) start: Point3,
     pub(super) end: Point3,
-    /// The normal of the plane of the line's sketch.
-    pub(super) normal: Vector3,
+    pub(super) normal: UnitVector3,
     pub(super) angle: f64,
-    /// The inner radius.
     pub(super) radius: f64,
     pub(super) neutral_factor: f64,
 }
@@ -100,19 +84,6 @@ fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= POSITION_TOLERANCE
 }
 
-fn parallel(a: Vector3, b: Vector3) -> bool {
-    a.cross(b).norm() <= DIRECTION_TOLERANCE
-}
-
-fn same_direction(a: Vector3, b: Vector3) -> bool {
-    parallel(a, b) && a.dot(b) > 0.0
-}
-
-fn scaled(vector: Vector3, factor: f64) -> Vector3 {
-    Vector3::new(vector.x * factor, vector.y * factor, vector.z * factor)
-}
-
-/// The one value of `values`, where all of them agree.
 fn only<T: PartialEq>(values: impl IntoIterator<Item = T>) -> Option<T> {
     let mut values = values.into_iter();
     let first = values.next()?;
@@ -120,141 +91,65 @@ fn only<T: PartialEq>(values: impl IntoIterator<Item = T>) -> Option<T> {
 }
 
 impl Sheet {
-    /// The faces of `body`. `None` where the model does not hold the body, or
-    /// where its placement is not rigid.
-    pub(super) fn of(geometry: &Topology, body: &BodyId) -> Option<Self> {
-        let placement = geometry
-            .bodies
-            .iter()
-            .find(|candidate| candidate.id == *body)?
+    pub(super) fn of(records: &TopologyRecords<'_>, body: &BodyId) -> Option<Self> {
+        let placement = records
+            .bodies(body.as_str())?
             .transform
             .unwrap_or_else(Transform::identity);
         let point = |point: Point3| placement.apply_point(point).map(FinitePoint3::get);
         let direction = |vector: UnitVector3| {
             let moved = *placement.apply_vector(Vector3::from(vector))?.as_raw();
-            ((moved.norm() - 1.0).abs() <= DIRECTION_TOLERANCE).then_some(moved)
+            ((moved.norm() - 1.0).abs() <= DIRECTION_TOLERANCE)
+                .then(|| UnitVector3::normalized(moved))
+                .flatten()
         };
-        let regions = geometry
-            .regions
-            .iter()
-            .filter(|region| region.body == *body)
-            .map(|region| region.id.as_str())
-            .collect::<HashSet<_>>();
-        let shells = geometry
-            .shells
-            .iter()
-            .filter(|shell| regions.contains(shell.region.as_str()))
-            .map(|shell| shell.id.as_str())
-            .collect::<HashSet<_>>();
-        let faces = geometry
-            .faces
-            .iter()
-            .filter(|face| shells.contains(face.shell.as_str()))
-            .map(|face| (face.id.as_str(), face))
-            .collect::<HashMap<_, _>>();
-        let loops = geometry
-            .loops
-            .iter()
-            .filter(|ring| faces.contains_key(ring.face.as_str()))
-            .map(|ring| (ring.id.as_str(), ring.face.as_str()))
-            .collect::<HashMap<_, _>>();
-        let mut face_edges = HashMap::<&str, Vec<&str>>::new();
-        for coedge in &geometry.coedges {
-            if let Some(&face) = loops.get(coedge.owner_loop.as_str()) {
-                face_edges
-                    .entry(face)
-                    .or_default()
-                    .push(coedge.edge.as_str());
-            }
-        }
-        let used = face_edges
-            .values()
-            .flatten()
-            .copied()
-            .collect::<HashSet<_>>();
-        let edges = geometry
-            .edges
-            .iter()
-            .filter(|edge| used.contains(edge.id.as_str()))
-            .map(|edge| (edge.id.as_str(), edge))
-            .collect::<HashMap<_, _>>();
-        let used = edges
-            .values()
-            .flat_map(|edge| edge.vertices())
-            .map(VertexId::as_str)
-            .collect::<HashSet<_>>();
-        let vertices = geometry
-            .vertices
-            .iter()
-            .filter(|vertex| used.contains(vertex.id.as_str()))
-            .map(|vertex| (vertex.id.as_str(), vertex.point.as_str()))
-            .collect::<HashMap<_, _>>();
-        let used = vertices.values().copied().collect::<HashSet<_>>();
-        let points = geometry
-            .points
-            .iter()
-            .filter(|point| used.contains(point.id.as_str()))
-            .map(|held| Some((held.id.as_str(), point(held.position().get())?)))
-            .collect::<Option<HashMap<_, _>>>()?;
-        let used = faces
-            .values()
-            .map(|face| face.surface.as_str())
-            .collect::<HashSet<_>>();
-        let surfaces = geometry
-            .surfaces
-            .iter()
-            .filter(|surface| used.contains(surface.id.as_str()))
-            .map(|surface| (surface.id.as_str(), surface))
-            .collect::<HashMap<_, _>>();
-        let mut sheet = Self {
-            vertices: points.values().copied().collect(),
-            ..Self::default()
-        };
-        for (id, face) in &faces {
-            let surface = surfaces.get(face.surface.as_str())?;
-            match placed::surface(surface).as_deref() {
-                Some(SolvedSurfaceGeometry::Plane(plane)) => {
-                    let normal = direction(*plane.frame().axis())?;
-                    sheet.flats.push(Flat {
-                        origin: point(plane.origin().get())?,
-                        normal: match face.sense {
-                            Sense::Forward => normal,
-                            Sense::Reversed => scaled(normal, -1.0),
-                        },
-                        vertices: face_edges
-                            .get(id)
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|edge| edges.get(edge))
-                            .flat_map(|edge| edge.vertices())
-                            .filter_map(|vertex| points.get(vertices.get(vertex.as_str())?))
-                            .copied()
-                            .collect(),
-                    });
-                }
-                Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
-                    sheet.cylinders.push(Cylinder {
-                        origin: point(cylinder.origin().get())?,
-                        axis: direction(*cylinder.frame().axis())?,
-                        radius: cylinder.radius().get(),
-                    });
-                }
-                _ => {}
+        let mut sheet = Self::default();
+        let mut seen = HashSet::new();
+        for face in records.geometry().faces_of_bodies(|id| id == body) {
+            let vertices = (records.edge_points(face)?.into_iter())
+                .map(|held| {
+                    let placed = point(held.position().get())?;
+                    if seen.insert(&held.id) {
+                        sheet.vertices.push(placed);
+                    }
+                    Some(placed)
+                })
+                .collect::<Option<Vec<_>>>()?;
+            let surface = records.surfaces(face.surface.as_str())?;
+            let Some(shown) = surface
+                .geometry
+                .solved()
+                .and_then(SolvedSurfaceGeometry::flattened)
+            else {
+                continue;
+            };
+            if let Some((origin, normal)) =
+                crate::design::stored_shape::outward_plane(face, shown.as_ref())
+            {
+                sheet.flats.push(Flat {
+                    origin: point(origin)?,
+                    normal: direction(normal)?,
+                    vertices,
+                });
+            } else if let SolvedSurfaceGeometry::Cylinder(cylinder) = shown.as_ref() {
+                sheet.cylinders.push(Cylinder {
+                    origin: point(cylinder.origin().get())?,
+                    axis: direction(*cylinder.frame().axis())?,
+                    radius: cylinder.radius().get(),
+                });
             }
         }
         Some(sheet)
     }
 
-    /// Where `wall` lies, or what the sheet does not show of it.
     pub(super) fn wall(&self, wall: &Wall) -> Result<ShownWall, &'static str> {
-        let along = UnitVector3::normalized(wall.end.vector_from(wall.start))
-            .map(Vector3::from)
+        let left = UnitVector3::normalized(wall.end.vector_from(wall.start))
+            .and_then(|along| UnitVector3::normalized(wall.normal.as_raw().cross(*along.as_raw())))
             .ok_or("the first line of its profile has no length")?;
-        let left = wall.normal.cross(along);
         let [from, to] = self
             .vertices
             .iter()
-            .map(|vertex| vertex.vector_from(wall.start).dot(wall.normal))
+            .map(|vertex| vertex.vector_from(wall.start).dot(*wall.normal.as_raw()))
             .fold([f64::INFINITY, f64::NEG_INFINITY], |[from, to], at| {
                 [from.min(at), to.max(at)]
             });
@@ -264,8 +159,14 @@ impl Sheet {
         let offsets = self
             .flats
             .iter()
-            .filter(|flat| parallel(flat.normal, left))
-            .map(|flat| flat.origin.vector_from(wall.start).dot(left))
+            .filter_map(|flat| {
+                parallel::planes(
+                    (wall.start, left),
+                    (flat.origin, flat.normal),
+                    DIRECTION_TOLERANCE,
+                )
+            })
+            .map(|(_, offset)| offset)
             .collect::<Vec<_>>();
         let holds = |at: f64| offsets.iter().any(|offset| near(*offset, at));
         let half = wall.thickness / 2.0;
@@ -289,10 +190,11 @@ impl Sheet {
             self.cylinders
                 .iter()
                 .filter(|cylinder| {
-                    parallel(cylinder.axis, wall.normal) && near(cylinder.radius, wall.radius)
+                    parallel::directions(cylinder.axis, wall.normal, DIRECTION_TOLERANCE).is_some()
+                        && near(cylinder.radius, wall.radius)
                 })
                 .filter_map(|cylinder| {
-                    let axis = cylinder.origin.vector_from(wall.start).dot(left);
+                    let axis = cylinder.origin.vector_from(wall.start).dot(*left.as_raw());
                     let [first, second] = sides.map(|side| axis - side);
                     let (first, second) = if first > 0.0 && second > 0.0 {
                         (first, second)
@@ -317,65 +219,63 @@ impl Sheet {
         })
     }
 
-    /// How the sheet is folded, or what it does not show of `fold`.
     pub(super) fn fold(&self, fold: &Fold) -> Result<ShownFold, &'static str> {
         let along = UnitVector3::normalized(fold.end.vector_from(fold.start))
-            .map(Vector3::from)
             .ok_or("its bend line has no length")?;
         let carriers = self
             .flats
             .iter()
-            .filter(|flat| {
-                parallel(flat.normal, fold.normal)
-                    && near(fold.start.vector_from(flat.origin).dot(flat.normal), 0.0)
+            .filter_map(|flat| {
+                let (sense, height) = parallel::planes(
+                    (flat.origin, flat.normal),
+                    (fold.start, fold.normal),
+                    DIRECTION_TOLERANCE,
+                )?;
+                near(height, 0.0).then_some((flat, sense))
             })
             .collect::<Vec<_>>();
-        let outward = only(
-            carriers
-                .iter()
-                .map(|flat| flat.normal.dot(fold.normal) > 0.0),
-        )
-        .map(|with| {
-            if with {
-                fold.normal
-            } else {
-                scaled(fold.normal, -1.0)
-            }
-        })
-        .ok_or("its stored body has no face in the plane of its bend line")?;
-        let left = along.cross(outward);
-        let [low, high] = carriers
+        let outward = only(carriers.iter().map(|(_, sense)| *sense))
+            .map(|sense| match sense {
+                Sense::Forward => fold.normal,
+                Sense::Reversed => fold.normal.negated(),
+            })
+            .ok_or("its stored body has no face in the plane of its bend line")?;
+        let left = along.as_raw().cross(*outward.as_raw());
+        let heights = carriers
             .iter()
-            .flat_map(|flat| &flat.vertices)
-            .map(|vertex| vertex.vector_from(fold.start).dot(left))
-            .fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], at| {
-                [low.min(at), high.max(at)]
-            });
-        let (fixed_side, moving) = if low >= -POSITION_TOLERANCE && high > POSITION_TOLERANCE {
-            (LineSide::Left, scaled(left, -1.0))
-        } else if high <= POSITION_TOLERANCE && low < -POSITION_TOLERANCE {
-            (LineSide::Right, left)
-        } else {
-            return Err("its stored body does not show which side of its bend line stays put");
+            .flat_map(|(flat, _)| &flat.vertices)
+            .map(|vertex| vertex.vector_from(fold.start).dot(left));
+        let (fixed_side, moving) = match Side::of_values(heights, POSITION_TOLERANCE) {
+            Side::Positive => (LineSide::Left, left.scale(-1.0)),
+            Side::Negative => (LineSide::Right, left),
+            Side::On | Side::Both => {
+                return Err("its stored body does not show which side of its bend line stays put");
+            }
         };
-        // The thicknesses the flat side of the sheet can have.
         let depths = self
             .flats
             .iter()
-            .filter(|flat| same_direction(flat.normal, scaled(outward, -1.0)))
-            .map(|flat| fold.start.vector_from(flat.origin).dot(outward))
-            .filter(|depth| *depth > POSITION_TOLERANCE)
+            .filter_map(|flat| {
+                parallel::planes(
+                    (fold.start, outward),
+                    (flat.origin, flat.normal),
+                    DIRECTION_TOLERANCE,
+                )
+            })
+            .filter(|(sense, height)| *sense == Sense::Reversed && *height < -POSITION_TOLERANCE)
+            .map(|(_, height)| -height)
             .collect::<Vec<_>>();
         let shown = only(
             self.cylinders
                 .iter()
                 .filter(|cylinder| {
-                    parallel(cylinder.axis, along) && near(cylinder.radius, fold.radius)
+                    parallel::directions(cylinder.axis, along, DIRECTION_TOLERANCE).is_some()
+                        && near(cylinder.radius, fold.radius)
                 })
                 .flat_map(|cylinder| depths.iter().map(move |depth| (cylinder, *depth)))
                 .flat_map(|(cylinder, depth)| {
                     let axis = cylinder.origin.vector_from(fold.start);
-                    let rise = axis.dot(outward);
+                    let rise = axis.dot(*outward.as_raw());
                     let line_face = if near(rise, fold.radius) {
                         Some(BendLineFace::Inner)
                     } else if near(rise, -(fold.radius + depth)) {
@@ -407,15 +307,12 @@ impl Sheet {
         })
     }
 
-    /// Whether the sheet has the face that the line's face continues in beyond
-    /// the bend: turned by the angle about the bend axis, at the same distance
-    /// from it.
     fn is_turned(
         &self,
         fold: &Fold,
         line_face: BendLineFace,
         cylinder: &Cylinder,
-        outward: Vector3,
+        outward: UnitVector3,
         moving: Vector3,
         rise: f64,
     ) -> bool {
@@ -424,10 +321,16 @@ impl Sheet {
             BendLineFace::Inner => -sin,
             BendLineFace::Outer => sin,
         };
-        let turned = scaled(outward, cos) + scaled(moving, toward);
-        self.flats.iter().any(|flat| {
-            same_direction(flat.normal, turned)
-                && near(cylinder.origin.vector_from(flat.origin).dot(turned), rise)
+        let turned = outward.as_raw().scale(cos) + moving.scale(toward);
+        UnitVector3::normalized(turned).is_some_and(|turned| {
+            self.flats.iter().any(|flat| {
+                parallel::planes(
+                    (cylinder.origin, turned),
+                    (flat.origin, flat.normal),
+                    DIRECTION_TOLERANCE,
+                )
+                .is_some_and(|(sense, height)| sense == Sense::Forward && near(-height, rise))
+            })
         })
     }
 }

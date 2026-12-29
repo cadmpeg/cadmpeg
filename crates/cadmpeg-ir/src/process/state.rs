@@ -5,20 +5,19 @@
 //! `as_is`, `to_be`, `removal`). States use the storage of evaluations: a
 //! base with a delta applied, sharing records by id. Bases form a forest.
 
-use std::collections::BTreeMap;
-
+use crate::design::state_chain::{within, ArenaChains, StateLink};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::design::evaluation::{self, ChainLink, EvaluationStatus, StateBase, StateDelta};
+use crate::design::evaluation::{EvaluationStatus, StateBase, StateDelta};
 use crate::design::ids::{ConfigurationId, FeatureId};
 use crate::design::ids::{OperationId, ProcessStateId, SetupId};
 
 /// Stored workpiece geometry at one point of the process.
 ///
 /// At most one state per (`of`, `configuration`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -55,6 +54,8 @@ pub struct ProcessState {
     )]
     pub feature: Option<FeatureId>,
 }
+
+arena_record!(ProcessState, ProcessState, id);
 
 /// A stored process state: its base with a delta applied.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -106,48 +107,36 @@ pub enum ProcessBase {
     State(ProcessStateId),
 }
 
-/// Walks every chain of state bases of `states` and refuses one deeper than
-/// the state chain ceiling or one that is a cycle.
-///
-/// A chain continues through a design evaluation that a `ProcessBase::Design`
-/// base names: `evaluations` holds the depth of each evaluation by its id. A
-/// state with content has depth one more than its base: the process state a
-/// `ProcessBase::State` base names, or that evaluation. A base that names no
-/// record of either, or another design arm, has depth zero.
-pub(crate) fn admit_state_chains(
-    states: &[ProcessState],
-    evaluations: &BTreeMap<&str, u64>,
-    cycles: evaluation::Cycles,
-) -> Result<(), String> {
-    let mut index = BTreeMap::new();
-    for (at, state) in states.iter().enumerate() {
-        index.entry(state.id.as_str()).or_insert(at);
-    }
-    evaluation::chain_depths(
-        states,
-        |state| match &state.content {
-            None => ChainLink::Unstored,
-            Some(ProcessContent {
-                base: ProcessBase::State(base),
-                ..
-            }) => index
-                .get(base.as_str())
-                .map_or(ChainLink::Below(0), |&base| ChainLink::Within(base)),
-            Some(ProcessContent {
-                base: ProcessBase::Design(StateBase::Evaluation(base)),
-                ..
-            }) => ChainLink::Below(evaluations.get(base.as_str()).copied().unwrap_or(0)),
-            Some(ProcessContent {
-                base: ProcessBase::Design(StateBase::Empty | StateBase::Current(_)),
-                ..
-            }) => ChainLink::Below(0),
-        },
-        |state| format!("process state {}", state.id.as_str()),
-        cycles,
-    )?;
-    Ok(())
-}
-
 cadmpeg_core::named_optional_field!(deserialize_configuration, ConfigurationId, "configuration");
 cadmpeg_core::named_optional_field!(deserialize_content, ProcessContent, "content");
 cadmpeg_core::named_optional_field!(deserialize_feature, FeatureId, "feature");
+
+impl<'a> ArenaChains<'a> {
+    #[doc(hidden)]
+    pub fn of_process_states(states: &'a [ProcessState], evaluations: &ArenaChains<'_>) -> Self {
+        Self::new(
+            states,
+            |state| state.id.as_str(),
+            |state, by_id| match &state.content {
+                None => StateLink::Unstored,
+                Some(ProcessContent {
+                    base: ProcessBase::State(base),
+                    ..
+                }) => within(by_id, base.as_str()),
+                Some(ProcessContent {
+                    base: ProcessBase::Design(StateBase::Evaluation(base)),
+                    ..
+                }) => StateLink::Below(
+                    evaluations
+                        .by_id
+                        .get(base.as_str())
+                        .map_or(0, |&at| evaluations.chains[at].1.depth),
+                ),
+                Some(ProcessContent {
+                    base: ProcessBase::Design(StateBase::Empty | StateBase::Current(_)),
+                    ..
+                }) => StateLink::Below(0),
+            },
+        )
+    }
+}

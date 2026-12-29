@@ -3,16 +3,16 @@
 
 use super::Transform;
 use crate::math::portable::Portable;
-use crate::math::sum::finite_dot;
 use crate::math::{Point3, Vector3};
+use crate::scalar::sum::finite_dot;
+use crate::scalar::UnitVector3;
 use crate::scalar::{Angle, FiniteReal};
-use crate::units::{ProperRigidTransform, UnitVector3};
+use crate::transform::ProperRigidTransform;
 
 /// A turn about a direction, counterclockwise for a viewer whom the direction
 /// points at.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Turn {
-    /// The direction, of unit length to rounding.
     axis: Vector3,
     sine: f64,
     cosine: f64,
@@ -105,7 +105,6 @@ impl ProperRigidTransform {
     pub fn quaternion(&self) -> [f64; 4] {
         let rows = self.affine_rows();
         let trace = rows[0][0] + rows[1][1] + rows[2][2];
-        // Each branch divides by a component of at least one half.
         let mut quaternion = [0.0; 4];
         if trace > 0.0 {
             let divisor = (trace + 1.0).sqrt() * 2.0;
@@ -148,7 +147,7 @@ impl ProperRigidTransform {
         let largest = quaternion
             .iter()
             .fold(0.0_f64, |largest, value| largest.max(value.abs()));
-        let exponent = crate::math::power_of_two_bound(largest)?;
+        let exponent = crate::scalar::power_of_two_bound(largest)?;
         let quaternion =
             quaternion.map(|value| crate::math::power_of_two_product(value, -exponent));
         let norm = quaternion

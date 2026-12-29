@@ -40,7 +40,7 @@ fn blind(length: f64) -> NonZeroLength {
 
 fn rectilinear_family(stations: &[(f64, bool)]) -> RectilinearPlaneFamily {
     RectilinearPlaneFamily {
-        normal: [0.0, 1.0, 0.0],
+        normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
         stations: stations
             .iter()
             .map(|(coordinate, reversed)| RectilinearPlaneStation {
@@ -69,17 +69,18 @@ fn generated_fixture(
         next_surface: 0,
         offset: usize::try_from(id).expect("fixture index fits usize"),
     };
-    let plane = |id, origin, normal| Surface {
-        id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                origin,
-                normal,
-                Vector3::new(0.0, 0.0, 1.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
-        source_object: None,
+    let plane = |id, origin, normal| {
+        Surface::new(
+            SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    origin,
+                    normal,
+                    Vector3::new(0.0, 0.0, 1.0),
+                )
+                .expect("valid PlaneSurface fixture"),
+            )),
+        )
     };
     let mut scan = crate::test_support::empty_container_scan();
     let mut ir = CadIr::empty();
@@ -228,6 +229,35 @@ fn generated_rectilinear_extent_uses_unique_section_origin() {
 }
 
 #[test]
+fn generated_rectilinear_extent_needs_every_plane_of_the_feature() {
+    let extent = |stations: &[_]| {
+        let (scan, mut ir, section) = generated_fixture(stations, 0.0);
+        if let Some(cap) = ir
+            .geometry
+            .surfaces
+            .iter_mut()
+            .find(|surface| surface.id.as_str().ends_with("#35"))
+        {
+            cap.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+        }
+        generated_rectilinear_plane_extent(
+            &scan,
+            &ir,
+            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            7,
+            Some(&section),
+        )
+        .expect("admitted extent")
+    };
+    let known = [(31, 0.0, false), (32, 3.0, true)];
+    assert_eq!(
+        extent(&known),
+        Some((ExtrudeExtent::OneSided(blind(3.0)), [0.0, 1.0, 0.0]))
+    );
+    assert_eq!(extent(&[known[0], known[1], (35, 8.0, true)]), None);
+}
+
+#[test]
 fn generated_rectilinear_extent_rejects_ambiguous_or_missing_section_flags() {
     {
         let (mut scan, ir, section) = generated_fixture(&[(31, -6.0, false), (32, 8.0, true)], 0.0);
@@ -278,17 +308,18 @@ fn rectilinear_extent_reconciles_native_and_transferred_planes() {
             next_surface: 0,
             offset: usize::try_from(id).expect("fixture index fits usize"),
         };
-        let plane = |id, origin, normal| Surface {
-            id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    origin,
-                    normal,
-                    Vector3::new(0.0, 0.0, 1.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
-            source_object: None,
+        let plane = |id, origin, normal| {
+            Surface::new(
+                SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                        origin,
+                        normal,
+                        Vector3::new(0.0, 0.0, 1.0),
+                    )
+                    .expect("valid PlaneSurface fixture"),
+                )),
+            )
         };
         let mut scan = crate::test_support::empty_container_scan();
         scan.surfaces.rows.extend([
@@ -302,12 +333,10 @@ fn rectilinear_extent_reconciles_native_and_transferred_planes() {
         ]);
         let mut ir = CadIr::empty();
         ir.geometry.surfaces.extend([
-            Surface {
-                id: SurfaceId::mint("creo:visibgeom:surface#37".to_string())
-                    .expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-                source_object: None,
-            },
+            Surface::new(
+                SurfaceId::mint("creo:visibgeom:surface#37".to_string()).expect("identity grammar"),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            ),
             plane(31, Point3::new(0.0, 6.0, 0.0), Vector3::new(0.0, 1.0, 0.0)),
             plane(32, Point3::new(0.0, 48.0, 0.0), Vector3::new(0.0, 1.0, 0.0)),
             plane(33, Point3::new(4.0, 48.0, 0.0), Vector3::new(1.0, 0.0, 0.0)),
@@ -319,6 +348,18 @@ fn rectilinear_extent_reconciles_native_and_transferred_planes() {
             plane(36, Point3::new(0.0, 30.0, 0.0), Vector3::new(0.0, 1.0, 0.0)),
             plane(35, Point3::new(0.0, 48.0, 0.0), Vector3::new(0.0, 1.0, 0.0)),
         ]);
+        assert_eq!(
+            generated_rectilinear_plane_extent(
+                &scan,
+                &ir,
+                &crate::decode::source_carriers::SourceUnitCarriers::default(),
+                7,
+                Some(&section())
+            )
+            .expect("admitted extent"),
+            None
+        );
+        scan.surfaces.rows.retain(|row| row.id != 37);
         assert_eq!(
             generated_rectilinear_plane_extent(
                 &scan,

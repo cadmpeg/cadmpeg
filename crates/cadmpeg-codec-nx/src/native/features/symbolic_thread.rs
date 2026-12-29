@@ -70,7 +70,6 @@ impl SymbolicThreadConstruction {
     }
 }
 
-/// Whether a text frame is the mode frame.
 pub(super) fn is_mode(text: &str) -> bool {
     matches!(text, "CUT" | "Cut")
 }
@@ -89,13 +88,11 @@ pub(super) fn read_construction(
     if class.is_none_or(|class| class.name != PARAMETER_CLASS) {
         return Ok(None);
     }
-    let mut cuts = frames.iter().filter(|frame| is_mode(frame.value.as_str()));
-    let Some(cut) = cuts.next() else {
+    let Some(cut) =
+        crate::om::unique_candidate(frames.iter().filter(|frame| is_mode(frame.value.as_str())))
+    else {
         return Ok(None);
     };
-    if cuts.next().is_some() {
-        return Ok(None);
-    }
     let Some((field, offset)) = SymbolicThreadWitness::read(record.payload_view(), cut.offset)?
     else {
         return Ok(None);

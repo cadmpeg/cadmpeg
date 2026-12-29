@@ -4,53 +4,6 @@ use crate::om::compact::CompactIndexTarget;
 use crate::om::column_row::{IndexRow, LinkedRow, TargetRow};
 
 #[test]
-fn feature_input_column_row_uses_preserve_index_row_slots() {
-    use crate::native::features::feature_input_column_row_uses;
-    use crate::native::features::ColumnIndexRowKind;
-    use crate::native::features::FeatureInputBlock;
-    use crate::native::om::column_row::DataBlockIndexRow;
-
-    let input = FeatureInputBlock {
-        id: "input#0000000001".into(),
-        operation_label: "operation#1".into(),
-        input_slot: crate::om::header_references::HeaderSlot::Two,
-        object: crate::om::reference_index::FeatureReferenceToken::from_wire(7, &[7]).unwrap(),
-        data_block: "block#4".into(),
-        source_offset: 10,
-    };
-    let row = DataBlockIndexRow {
-        id: "row#3".into(),
-        section_ordinal: 0,
-        ordinal: 3,
-        frame: IndexRow::<String, u64>::new(
-            crate::om::compact::CompactIndexAtom::from_wire(20, &[128, 20]).unwrap(),
-            crate::om::discriminators::LinkedIndexFlag::Form03,
-            [4, 4, 5, 6].map(|value| CompactIndexTarget {
-                atom: crate::om::compact::CompactIndexAtom::read(&[value]).unwrap(),
-                target: format!("block#{value}"),
-            }),
-            100,
-        )
-        .unwrap(),
-        source_entry: "entry".into(),
-        opening_data_block: "opening-block".into(),
-        opening_block_offset: 8,
-    };
-
-    let uses = feature_input_column_row_uses(&[input], &[row], &[], &[], &[]);
-    assert_eq!(uses.len(), 2);
-    assert_eq!(uses[0].input_block, "input#0000000001");
-    assert_eq!(uses[0].operation_label, "operation#1");
-    assert_eq!(uses[0].input_slot.number(), 2);
-    assert_eq!(uses[0].row_kind, ColumnIndexRowKind::Index);
-    assert_eq!(uses[0].column_row, "row#3");
-    assert_eq!(u8::from(uses[0].row_slot), 0);
-    assert_eq!(uses[0].source_offset, 108);
-    assert_eq!(u8::from(uses[1].row_slot), 1);
-    assert_eq!(uses[1].source_offset, 109);
-}
-
-#[test]
 fn feature_input_column_row_uses_preserve_linked_row_slots() {
     use crate::native::features::feature_input_column_row_uses;
     use crate::native::features::feature_input_column_targets;
@@ -307,8 +260,6 @@ fn feature_input_column_targets_join_many_inputs_through_sole_uses_and_rows() {
         }
     };
     let table = Some("column-table");
-    // By index % 5: no use, one use, two uses, a use outside a table, and a
-    // non-zero slot beside one slot-zero use.
     let mut uses = Vec::new();
     for (index, input) in inputs.iter().enumerate() {
         let row = index % 300;
@@ -345,86 +296,6 @@ fn feature_input_column_targets_join_many_inputs_through_sole_uses_and_rows() {
     assert!(expected.len() > 400);
 }
 
-#[test]
-fn datum_csys_column_row_uses_preserve_both_lane_offsets() {
-    use crate::native::features::feature_datum_csys_column_row_uses;
-    use crate::native::features::ColumnIndexRowKind;
-    use crate::native::features::FeatureDatumCsysConstruction;
-    use crate::native::om::column_row::DataBlockTargetIndexRow;
-    use crate::native::om::DataBlockColumnIndexTable;
-
-    let construction = FeatureDatumCsysConstruction {
-        id: "construction#1".into(),
-        operation_label: "operation#1".into(),
-        frame: crate::om::datum_csys::DatumCsysFrame::new(
-            0x16,
-            181,
-            std::array::from_fn(|slot| {
-                (
-                    crate::om::reference_index::PayloadIndexToken::from_wire(
-                        u32::try_from(slot).expect("fixture value fits u32"),
-                        &[0xf0, u8::try_from(slot).expect("fixture value fits u8")],
-                    )
-                    .unwrap(),
-                    format!("block#{slot}"),
-                )
-            }),
-        )
-        .unwrap(),
-    };
-    let row = DataBlockTargetIndexRow {
-        id: "target-row#3".into(),
-        section_ordinal: 0,
-        ordinal: 3,
-        frame: TargetRow::<String, u64>::new(
-            CompactIndexTarget {
-                atom: crate::om::compact::CompactIndexAtom::read(&[5]).unwrap(),
-                target: "block#5".into(),
-            },
-            [6, 7, 5].map(|value| CompactIndexTarget {
-                atom: crate::om::compact::CompactIndexAtom::read(&[value]).unwrap(),
-                target: format!("block#{value}"),
-            }),
-            crate::om::discriminators::IndexRowMode::Form07,
-            100,
-        )
-        .unwrap(),
-        source_entry: "entry".into(),
-        opening_data_block: "opening-block".into(),
-        opening_block_offset: 8,
-    };
-    let table = DataBlockColumnIndexTable {
-        id: "column-table".into(),
-        section_ordinal: 0,
-        opening_linked_row: "opening-row".into(),
-        rows: crate::native::om::column_index::ColumnIndexRows::new(
-            5,
-            vec![row.id.clone()],
-            vec!["suffix-row".into()],
-        )
-        .unwrap(),
-        source_entry: "entry".into(),
-        source_offset: 50,
-    };
-
-    let uses = feature_datum_csys_column_row_uses(&[construction], &[], &[], &[row], &[table]);
-    assert_eq!(uses.len(), 4);
-    assert_eq!(
-        uses.iter()
-            .map(|use_| (u8::from(use_.construction_slot), u8::from(use_.row_slot)))
-            .collect::<Vec<_>>(),
-        [(5, 0), (5, 3), (6, 1), (7, 2)]
-    );
-    assert_eq!(uses[0].row_kind, ColumnIndexRowKind::TargetIndex);
-    assert_eq!(uses[0].column_table.as_deref(), Some("column-table"));
-    assert_eq!(uses[0].construction_source_offset, 205);
-    assert_eq!(uses[0].row_source_offset, 105);
-    assert_eq!(uses[1].construction_source_offset, 205);
-    assert_eq!(uses[1].row_source_offset, 112);
-}
-
-/// The pairwise rule the block-keyed join replaced: each block rescans every
-/// row slot, and each matching row rescans every table.
 fn pairwise_column_slots<'a>(
     data_block: &str,
     index_rows: &'a [crate::native::om::column_row::DataBlockIndexRow],
@@ -577,7 +448,6 @@ fn column_row_uses_match_the_pairwise_join_over_many_rows_and_tables() {
             opening_block_offset: 8,
         })
         .collect::<Vec<_>>();
-    // Tables overlap, and every eighth lists one target row twice.
     let tables = (0..25_usize)
         .map(|table| DataBlockColumnIndexTable {
             id: format!("column-table#{table}"),

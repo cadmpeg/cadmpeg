@@ -12,30 +12,18 @@ use super::face_records::{push_corners, push_face, push_loop, push_side, push_su
 use super::{area, FACETED_AREA_RATIO};
 use crate::{Options, Tessellator};
 
-/// Half angle of the cone that `cone_to_apex` narrows along.
 const APEX_HALF_ANGLE: f64 = std::f64::consts::FRAC_PI_4;
 
-/// The form of the inner loop's edge of `cone_to_apex`.
 #[derive(Clone, Copy, Debug)]
 enum Apex {
-    /// Closed on the apex, on a degenerate curve at the apex, with no range.
     Point,
-    /// As `Point`, on the identity placement of the degenerate curve.
     Placed,
-    /// As `Point`, with the base circle stating no range either.
     UnrangedBase,
-    /// As `Point`, with the range `[0, 1]`.
     Ranged,
-    /// As `Point`, on a degenerate curve away from the apex.
     Far,
-    /// From the apex to the base vertex, on a degenerate curve at the apex,
-    /// with no range.
     Open,
 }
 
-/// The cone of base radius 1 about `z` that narrows up `+z` at half angle
-/// `APEX_HALF_ANGLE` from its base circle at `z = 0` to its apex. Its outer
-/// loop is the base circle; its inner loop is one edge of form `apex`.
 fn cone_to_apex(apex: Apex) -> (CadIr, FaceId) {
     let top = Point3::new(0.0, 0.0, 1.0 / APEX_HALF_ANGLE.tan());
     let corners = [Point3::new(1.0, 0.0, 0.0), top];
@@ -95,7 +83,6 @@ fn cone_to_apex(apex: Apex) -> (CadIr, FaceId) {
     (ir, face)
 }
 
-/// The samples of edge `index` of `ir`.
 fn edge_samples(ir: &cadmpeg_ir::CadIr, index: usize) -> crate::boundary::Sampled {
     let model = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     let options = Options::default();
@@ -108,11 +95,6 @@ fn edge_samples(ir: &cadmpeg_ir::CadIr, index: usize) -> crate::boundary::Sample
     )
 }
 
-/// An apex edge, closed on the apex on a degenerate curve at the apex with
-/// no range, directly or through a placement, is one boundary point: the
-/// face meshes the cone's lateral area `π r s`, with slant height
-/// `s = r / sin α`. A closed base circle with no range keeps its whole
-/// circle.
 #[test]
 fn a_cone_whose_apex_edge_is_one_point_meshes_its_lateral_area() {
     let expected = std::f64::consts::PI / APEX_HALF_ANGLE.sin();
@@ -133,9 +115,6 @@ fn a_cone_whose_apex_edge_is_one_point_meshes_its_lateral_area() {
     }
 }
 
-/// A degenerate edge that states a range samples its curve; one between two
-/// vertices, or on a point away from its vertex, has no samples with no
-/// range.
 #[test]
 fn a_ranged_open_or_distant_point_edge_is_no_boundary_point() {
     let (ir, _) = cone_to_apex(Apex::Ranged);
@@ -152,9 +131,6 @@ fn a_ranged_open_or_distant_point_edge_is_no_boundary_point() {
     }
 }
 
-/// A sphere of radius 1 whose only loop is one edge closed on its north pole
-/// on a degenerate curve at the pole with no range: that loop bounds no area,
-/// as a vertex loop does, and the face meshes the whole sphere, `4π`.
 #[test]
 fn a_face_whose_only_loop_is_one_point_meshes_its_whole_surface() {
     use cadmpeg_ir::geometry::analytic::{DegenerateCurve, SphereSurface};
@@ -179,10 +155,9 @@ fn a_face_whose_only_loop_is_one_point_meshes_its_whole_surface() {
     let curve = CurveId::mint("test:model:curve#pole").unwrap();
     let edge = EdgeId::mint("test:model:edge#pole").unwrap();
     let coedge = CoedgeId::mint("test:model:coedge#pole").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
             SphereSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -191,55 +166,44 @@ fn a_face_whose_only_loop_is_one_point_meshes_its_whole_surface() {
             )
             .unwrap(),
         )),
-    });
+    ));
     ir.geometry.points.push(Point::new(
         point.clone(),
-        cadmpeg_ir::units::FinitePoint3::new(pole).unwrap(),
+        cadmpeg_ir::scalar::FinitePoint3::new(pole).unwrap(),
         None,
     ));
-    ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point,
-        tolerance: None,
-    });
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        source_object: None,
-        parameter_range: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
+    ir.geometry
+        .vertices
+        .push(Vertex::new(vertex.clone(), point));
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
             DegenerateCurve::try_new(pole).unwrap(),
         )),
-    });
+    ));
     ir.geometry.edges.push(Edge {
-        id: edge.clone(),
-        carrier: EdgeCarrier::new(Some(curve), None).unwrap(),
         ends: Some(EdgeEnds::new(vertex.clone(), vertex)),
-        tolerance: None,
+        ..Edge::new(edge.clone(), EdgeCarrier::new(Some(curve), None).unwrap())
     });
-    ir.geometry.coedges.push(Coedge {
-        id: coedge.clone(),
-        owner_loop: loop_id.clone(),
+    ir.geometry.coedges.push(Coedge::new(
+        coedge.clone(),
+        loop_id.clone(),
         edge,
-        radial_next: coedge.clone(),
-        sense: Sense::Forward,
-        pcurves: Vec::new(),
-        use_curve: None,
-    });
+        coedge.clone(),
+        Sense::Forward,
+    ));
     ir.geometry.loops.push(Loop {
         id: loop_id.clone(),
         face: face.clone(),
         boundary: LoopBoundary::Ring(LoopRing::new(vec![coedge], Vec::new()).unwrap()),
     });
-    ir.geometry.faces.push(Face {
-        id: face.clone(),
-        shell: ShellId::mint("test:model:shell#sphere").unwrap(),
+    ir.geometry.faces.push(Face::new(
+        face.clone(),
+        ShellId::mint("test:model:shell#sphere").unwrap(),
         surface,
-        sense: Sense::Forward,
-        loops: FaceLoops::classified(loop_id, Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+        Sense::Forward,
+        FaceLoops::classified(loop_id, Vec::new()),
+    ));
     let mesh = Tessellator::new(&ir, Options::default())
         .face(&face)
         .unwrap();

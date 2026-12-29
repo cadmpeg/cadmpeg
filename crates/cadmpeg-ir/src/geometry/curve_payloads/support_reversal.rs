@@ -3,21 +3,63 @@
 
 use super::super::support_reversal::{reverse_cache_first_form, reversed_side};
 use super::{
-    SilhouetteCurveConstruction, SpringCurvePayload, SurfaceOffsetCurveConstruction,
-    ThreeSurfaceIntersectionCurvePayload, TwoSidedOffsetCurveConstruction,
+    DeformableCurveConstruction, ProjectionCurvePayload, SilhouetteCurveConstruction,
+    SpringCurvePayload, SurfaceOffsetCurveConstruction, ThreeSurfaceIntersectionCurvePayload,
+    TwoSidedOffsetCurveConstruction,
 };
 use crate::geometry::legacy_cache::CacheContract;
-use crate::geometry::surface_curves::SpringLayout;
+use crate::geometry::surface_curves::{SpringLayout, SpringPcurve};
 
 impl SpringCurvePayload {
-    pub(crate) fn reverse_cache_first_about_zero(&mut self) -> Option<()> {
-        let SpringLayout::CacheFirst { context, form } = &mut self.layout else {
-            return None;
-        };
-        let reversed = context.reversed_about_zero()?;
-        *context = reversed.clone();
-        self.context = reversed;
-        reverse_cache_first_form(form);
+    pub(crate) fn reverse_about_zero(&mut self) -> Option<()> {
+        match &mut self.layout {
+            SpringLayout::CacheFirst { context, form } => {
+                let reversed = context.reversed_about_zero()?;
+                *context = reversed.clone();
+                self.context = reversed;
+                reverse_cache_first_form(form);
+                Some(())
+            }
+            SpringLayout::ContextFirst {
+                first_pcurve,
+                second_pcurve,
+                parameter_range,
+                discontinuities,
+                ..
+            } => {
+                let reversed = self.context.reversed_about_zero()?;
+                let new_range = reversed.parameter_range();
+                let new_disc = reversed.discontinuities()?.clone();
+                if let SpringPcurve::Pcurve(pcurve) = first_pcurve.as_mut() {
+                    if let Some(rev) = &reversed.sides()[0].pcurve {
+                        *pcurve = rev.geometry.clone();
+                    }
+                }
+                if let Some(pcurve) = second_pcurve.as_mut() {
+                    if let Some(rev) = &reversed.sides()[1].pcurve {
+                        *pcurve = rev.geometry.clone();
+                    }
+                }
+                *parameter_range = new_range;
+                *discontinuities = new_disc;
+                self.context = reversed;
+                Some(())
+            }
+        }
+    }
+}
+
+impl ProjectionCurvePayload {
+    pub(crate) fn reverse_about_zero(&mut self) -> Option<()> {
+        self.context = self.context.reversed_about_zero()?;
+        Some(())
+    }
+}
+
+impl DeformableCurveConstruction {
+    pub(crate) fn reverse_about_zero(&mut self) -> Option<()> {
+        self.context = self.context.reversed_about_zero()?;
+        reverse_cache_first_form(&mut self.cache_first);
         Some(())
     }
 }
@@ -47,9 +89,6 @@ impl SilhouetteCurveConstruction {
 }
 
 impl SurfaceOffsetCurveConstruction {
-    /// The base endpoints pair with the context endpoints by position, so
-    /// they swap with them. They are base-curve parameters and keep their
-    /// values.
     pub(crate) fn reverse_about_zero(&mut self) -> Option<()> {
         self.context = self.context.reversed_about_zero()?;
         self.base_endpoints.reverse();

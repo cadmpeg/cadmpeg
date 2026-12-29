@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(dead_code)] // Each focused harness uses a different subset.
+#![allow(dead_code)]
 
 use std::io::{Cursor, Write};
 

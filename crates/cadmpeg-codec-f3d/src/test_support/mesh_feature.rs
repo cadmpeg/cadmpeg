@@ -2,12 +2,11 @@
 
 use cadmpeg_core::serde_erase::json;
 
-/// A mesh feature of `scope`, with a body for each of `tessellations`.
 pub(crate) fn mesh_feature_fixture(
     id: &str,
     scope: u32,
     tessellations: &[Option<&str>],
-) -> crate::records::mesh::DesignMeshFeature {
+) -> cadmpeg_f3d_native::records::mesh::DesignMeshFeature {
     let record = |index: u32, offset: usize, length: usize| {
         cadmpeg_core::json!({
             "class_tag": "256", "record_index": index, "byte_offset": offset,
@@ -76,7 +75,6 @@ pub(crate) fn mesh_feature_fixture(
     .expect("mesh feature")
 }
 
-/// A mesh operation reference field: the marker, the target and six zero bytes.
 pub(crate) fn reference(target: u32) -> [u8; 11] {
     let mut bytes = [0; 11];
     bytes[0] = 1;

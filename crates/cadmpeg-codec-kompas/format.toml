@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "kompas"
+name = "ASCON KOMPAS-3D"
+scopes = ["kompas"]
+codec = "KompasCodec"
+extensions = ["m3d", "a3d", "cdw"]

@@ -5,8 +5,6 @@ use super::container::{make_block, outer_header};
 use crate::test_support::put_class_declaration;
 use crate::test_support::put_cstring;
 
-/// A plane as the mirror record stores it, in metres: a point, a normal, and
-/// the frame rows with their translation.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct StoredPlane {
     pub(crate) point: [f64; 3],
@@ -15,8 +13,6 @@ pub(crate) struct StoredPlane {
     pub(crate) translation: [f64; 3],
 }
 
-/// The plane normal to X that holds `x` metres: its frame columns are -Z, Y,
-/// and X.
 pub(crate) fn x_plane(x: f64) -> StoredPlane {
     StoredPlane {
         point: [x, 0.0, 0.0],
@@ -34,7 +30,6 @@ fn named_object(out: &mut Vec<u8>, name: &str, id: u32) {
     }
 }
 
-/// The bytes of a stored plane, its flag set.
 pub(crate) fn plane_bytes(plane: StoredPlane) -> Vec<u8> {
     let mut out = Vec::new();
     let doubles = |out: &mut Vec<u8>, values: &[f64]| {
@@ -49,7 +44,6 @@ pub(crate) fn plane_bytes(plane: StoredPlane) -> Vec<u8> {
     out
 }
 
-/// A `ResolvedFeatures` stream with one mirror feature record.
 pub(crate) fn resolved_features(
     feature: u32,
     plane: StoredPlane,
@@ -78,8 +72,6 @@ pub(crate) fn resolved_features(
     out
 }
 
-/// A `Config-N` stream with one pattern component, whose instance name and
-/// item record name `named` and `item`.
 pub(crate) fn configuration(component: u32, named: u32, item: u32) -> Vec<u8> {
     let mut out = vec![0; 8];
     put_class_declaration(&mut out, 1, "moReferencePattern_c");
@@ -96,9 +88,6 @@ pub(crate) fn configuration(component: u32, named: u32, item: u32) -> Vec<u8> {
     out
 }
 
-/// A component tree whose root places the seed (`swID` 24, stamp 578) of
-/// model 8 at (60, 30, 15) mm, and the result (`swID` 26) of `result_model`
-/// with the `swTransform` `result`.
 pub(crate) fn tree(result_model: &str, result: &str) -> String {
     format!(
         r#"<swSolidWorks>
@@ -121,8 +110,6 @@ pub(crate) fn tree(result_model: &str, result: &str) -> String {
     )
 }
 
-/// A block-envelope assembly that holds the tree, a `KeyWords` section that
-/// lists mirror feature 25, and the two streams of configuration 0.
 pub(crate) fn assembly(tree: &str, resolved_features: &[u8], configuration: &[u8]) -> Vec<u8> {
     let keywords = r#"<Keywords id="1" Name="Top"><Feature id="25" Name="MirrorComponent1" Type="MirrorComponent"/></Keywords>"#;
     let mut source = outer_header();

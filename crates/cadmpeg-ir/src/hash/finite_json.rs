@@ -9,15 +9,22 @@
 //!
 //! Readers of a whole IR value that need `serde_json`'s own float spelling or
 //! the names of the structs it holds take the same walk through
-//! [`write_serde_json`], so each IR type compiles one JSON serializer.
+//! [`write_json`], so each IR type compiles one JSON serializer.
 //! [`to_json_value`] takes it too, so a `serde_json::Value` of an IR type
 //! reuses this serializer's code instead of compiling every IR type against
 //! `serde_json`'s value serializer as well.
 
-use cadmpeg_core::finite_json::{self as core_json, FiniteJsonError, JsonFloats, JsonStructs};
+pub use cadmpeg_core::finite_json::JsonFloats;
+use cadmpeg_core::finite_json::{self as core_json, FiniteJsonError, JsonStructs};
 use serde::ser::{Error as _, Serialize};
 
-pub(crate) mod admission;
+/// Type-erased serialization callback accepted by [`write_json_erased`].
+pub(crate) type ErasedSerialize<'a> = &'a dyn Fn(
+    cadmpeg_core::serde_erase::SerAdapter<'_>,
+)
+    -> Result<(), cadmpeg_core::serde_erase::SerError>;
+
+pub mod admission;
 #[cfg(test)]
 mod tests;
 use admission::CanonicalAdmission;
@@ -59,47 +66,7 @@ impl From<FiniteJsonError> for CanonicalJsonError {
     }
 }
 
-/// Writes `value` as canonical pretty JSON, refusing a non-finite float.
-///
-/// The bytes are the ones `serde_json::to_writer_pretty` produces. The float
-/// refusal is the adapter's, not `serde_json`'s: `serde_json` writes a
-/// non-finite float as `null`.
-pub(super) fn write_canonical_json<T: Serialize + ?Sized>(
-    admission: CanonicalAdmission<'_, '_>,
-    writer: &mut dyn std::io::Write,
-    value: &T,
-) -> Result<(), CanonicalJsonError> {
-    write_json(admission, JsonFloats::Canonical, None, writer, value)
-}
-
-/// Writes an already-erased value as canonical pretty JSON, refusing a
-/// non-finite float without adding a second erasure layer.
-pub(crate) fn write_canonical_json_erased(
-    admission: CanonicalAdmission<'_, '_>,
-    writer: &mut dyn std::io::Write,
-    write: &dyn Fn(
-        cadmpeg_core::serde_erase::SerAdapter<'_>,
-    ) -> Result<(), cadmpeg_core::serde_erase::SerError>,
-) -> Result<(), CanonicalJsonError> {
-    write_json_erased(admission, JsonFloats::Canonical, None, writer, write)
-}
-
-/// Writes an already-erased value as pretty JSON with `serde_json` float
-/// semantics (negative zero normalized to zero, non-finite floats written as
-/// `null`) without adding a second erasure layer.
-pub(crate) fn write_serde_json_erased(
-    admission: CanonicalAdmission<'_, '_>,
-    writer: &mut dyn std::io::Write,
-    write: &dyn Fn(
-        cadmpeg_core::serde_erase::SerAdapter<'_>,
-    ) -> Result<(), cadmpeg_core::serde_erase::SerError>,
-) -> Result<(), CanonicalJsonError> {
-    write_json_erased(admission, JsonFloats::SerdeJson, None, writer, write)
-}
-
-/// Receives the structs and maps a [`write_serde_json`] walk writes, in
-/// writing order.
-pub(crate) trait Structs {
+pub trait Structs {
     /// A struct named `name` begins: its JSON text follows.
     fn begin(&self, name: &'static str);
     /// The innermost struct that began has ended: its JSON text precedes.
@@ -124,27 +91,15 @@ impl JsonStructs for StructsBridge<'_> {
     }
 }
 
-/// Writes `value` as the pretty JSON `serde_json::to_writer_pretty` produces,
-/// admitting each value through `admission`.
+/// Writes `value` as pretty JSON, admitting each value through `admission`.
 ///
-/// Floats are spelled as `serde_json` spells them, except that negative zero
-/// is written as zero (§2.5): a non-finite float is `null`. `structs` receives each struct the
-/// walk writes.
-///
-/// # Errors
-///
-/// [`CanonicalJsonError::Resource`] when `admission` refuses a value, and
-/// [`CanonicalJsonError::Serialize`] when the value or the writer fails.
-pub(crate) fn write_serde_json<T: Serialize + ?Sized>(
-    admission: CanonicalAdmission<'_, '_>,
-    structs: Option<&dyn Structs>,
-    writer: &mut dyn std::io::Write,
-    value: &T,
-) -> Result<(), CanonicalJsonError> {
-    write_json(admission, JsonFloats::SerdeJson, structs, writer, value)
-}
-
-fn write_json<T: Serialize + ?Sized>(
+/// `floats` selects whether non-finite floats are refused
+/// ([`JsonFloats::Canonical`]), written as `null` ([`JsonFloats::SerdeJson`]),
+/// or converted as `serde_json::to_value` does ([`JsonFloats::Value`]).
+/// Negative zero is always written as zero (§2.5). `structs` receives each
+/// struct the walk writes.
+#[doc(hidden)]
+pub fn write_json<T: Serialize + ?Sized>(
     admission: CanonicalAdmission<'_, '_>,
     floats: JsonFloats,
     structs: Option<&dyn Structs>,
@@ -156,14 +111,12 @@ fn write_json<T: Serialize + ?Sized>(
     })
 }
 
-fn write_json_erased(
+pub(crate) fn write_json_erased(
     admission: CanonicalAdmission<'_, '_>,
     floats: JsonFloats,
     structs: Option<&dyn Structs>,
     writer: &mut dyn std::io::Write,
-    write: &dyn Fn(
-        cadmpeg_core::serde_erase::SerAdapter<'_>,
-    ) -> Result<(), cadmpeg_core::serde_erase::SerError>,
+    write: ErasedSerialize<'_>,
 ) -> Result<(), CanonicalJsonError> {
     let bridge = structs.map(StructsBridge);
     let hooks: Option<&dyn JsonStructs> = bridge.as_ref().map(|item| {
@@ -174,6 +127,35 @@ fn write_json_erased(
         .map_err(CanonicalJsonError::from)
 }
 
+fn render_canonical_json_string<T: Serialize + ?Sized>(
+    value: &T,
+    compact: bool,
+) -> Result<String, CanonicalJsonError> {
+    let bytes = if compact {
+        let mut out = Compact::default();
+        write_json(
+            CanonicalAdmission::unlimited(),
+            JsonFloats::Canonical,
+            None,
+            &mut out,
+            value,
+        )?;
+        out.bytes
+    } else {
+        let mut out = Vec::new();
+        write_json(
+            CanonicalAdmission::unlimited(),
+            JsonFloats::Canonical,
+            None,
+            &mut out,
+            value,
+        )?;
+        out
+    };
+    String::from_utf8(bytes)
+        .map_err(|error| CanonicalJsonError::Serialize(serde_json::Error::custom(error)))
+}
+
 /// Renders `value` as canonical pretty JSON text, refusing a non-finite float.
 ///
 /// This is the one route every production write of an IR document takes: the
@@ -182,34 +164,22 @@ fn write_json_erased(
 pub fn to_canonical_json_string<T: Serialize + ?Sized>(
     value: &T,
 ) -> Result<String, CanonicalJsonError> {
-    let mut bytes = Vec::new();
-    write_canonical_json(CanonicalAdmission::unlimited(), &mut bytes, value)?;
-    String::from_utf8(bytes)
-        .map_err(|error| CanonicalJsonError::Serialize(serde_json::Error::custom(error)))
+    render_canonical_json_string(value, false)
 }
 
-/// Renders `value` as canonical JSON text with no whitespace between tokens:
-/// the text `serde_json::to_string` writes, with canonical floats. A
-/// non-finite float is refused.
-pub(crate) fn to_compact_canonical_json_string<T: Serialize + ?Sized>(
+#[doc(hidden)]
+pub fn to_compact_canonical_json_string<T: Serialize + ?Sized>(
     value: &T,
 ) -> Result<String, CanonicalJsonError> {
-    let mut compact = Compact::default();
-    write_canonical_json(CanonicalAdmission::unlimited(), &mut compact, value)?;
-    String::from_utf8(compact.bytes)
-        .map_err(|error| CanonicalJsonError::Serialize(serde_json::Error::custom(error)))
+    render_canonical_json_string(value, true)
 }
 
-/// Keeps the pretty JSON written to it without the spaces and line breaks
-/// between tokens.
 #[derive(Default)]
 struct Compact {
     bytes: Vec<u8>,
     tokens: JsonTokens,
 }
 
-/// Tells the spaces and line feeds between the tokens of a JSON text, read
-/// byte by byte, from the bytes of the tokens.
 #[derive(Default)]
 pub(crate) struct JsonTokens {
     in_string: bool,
@@ -217,7 +187,6 @@ pub(crate) struct JsonTokens {
 }
 
 impl JsonTokens {
-    /// Whether `byte`, the next byte of the text, belongs to a token.
     pub(crate) fn keeps(&mut self, byte: u8) -> bool {
         if self.in_string {
             if self.escaped {
@@ -270,12 +239,10 @@ pub fn to_json_value<T: Serialize + ?Sized>(
     let mut bytes = Vec::new();
     write_json_value_bytes(&mut bytes, value)?;
     let text = String::from_utf8(bytes).map_err(serde_json::Error::custom)?;
-    crate::native::replay::value(&text)
+    crate::json_text::replay::value(&text)
 }
 
-/// Writes `value` into `bytes` as JSON text with `to_json_value` float
-/// semantics, reusing the canonical serializer's monomorphizations.
-pub(crate) fn write_json_value_bytes<T: Serialize + ?Sized>(
+pub fn write_json_value_bytes<T: Serialize + ?Sized>(
     bytes: &mut Vec<u8>,
     value: &T,
 ) -> Result<(), serde_json::Error> {

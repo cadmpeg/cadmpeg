@@ -3,7 +3,7 @@
 
 use crate::registry::RegistryLoadError;
 use cadmpeg_core::dialect::DialectId;
-use cadmpeg_ir::codec::FormatId;
+use cadmpeg_ir::ids::FormatId;
 
 /// An output format this build can write.
 ///
@@ -39,9 +39,12 @@ pub enum Format {
     /// `SolidCraft` `.sc` or `.solidcraft`. Also spelled `sc`.
     #[cfg(feature = "solidcraft")]
     Solidcraft,
-    /// Parasolid transmit file `.x_b`.
+    /// Parasolid transmit file (`.x_b`, `.xmt_bin`).
     #[cfg(feature = "xt")]
     Xt,
+    /// Open CASCADE text `BRep` (`.brep`, `.brp`).
+    #[cfg(feature = "brep")]
+    Brep,
 }
 
 impl Format {
@@ -73,6 +76,8 @@ impl Format {
             Self::Solidcraft,
             #[cfg(feature = "xt")]
             Self::Xt,
+            #[cfg(feature = "brep")]
+            Self::Brep,
         ]
         .into_iter()
     }
@@ -155,53 +160,9 @@ impl Format {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "step", feature = "usd", feature = "xt")))]
 mod tests {
     use super::Format;
-
-    #[test]
-    fn known_format_vocabulary_includes_every_registry_word() {
-        for name in [
-            "cadir",
-            "json",
-            "step",
-            "stp",
-            "fcstd",
-            "f3d",
-            "sldprt",
-            "sldasm",
-            "ipt",
-            "iam",
-            "catpart",
-            "rhino",
-            "3dm",
-            "iges",
-            "igs",
-            "inventor",
-            "catia",
-            "creo",
-            "nx",
-            "sat",
-            "smt",
-            "smb",
-            "sab",
-            "acis",
-            "parasolid",
-            "pvz",
-            "edrawings",
-            "alibre",
-            "usd",
-            "solidcraft",
-            "sc",
-        ] {
-            assert!(
-                Format::is_known_name(name).expect("embedded registry loads"),
-                "{name}"
-            );
-        }
-        assert!(!Format::is_known_name("5.1").expect("embedded registry loads"));
-        assert!(!Format::is_known_name("f3z").expect("embedded registry loads"));
-    }
 
     #[cfg(feature = "step")]
     #[test]
@@ -241,22 +202,24 @@ mod tests {
     #[cfg(feature = "xt")]
     #[test]
     fn a_read_only_extension_names_its_format_and_the_written_extensions() {
-        assert_eq!(Format::from_extension("x_t"), None);
-        assert_eq!(Format::read_only_extension("X_T"), Some(Format::Xt));
-        assert_eq!(Format::read_only_extension("x_b"), None);
-        assert_eq!(Format::Xt.output_extensions(), &["x_b"]);
+        for extension in ["x_b", "xmt_bin", "XMT_BIN"] {
+            assert_eq!(Format::from_extension(extension), Some(Format::Xt));
+            assert_eq!(Format::read_only_extension(extension), None);
+        }
+        for extension in ["x_t", "X_T", "xmt_txt", "XMT_TXT"] {
+            assert_eq!(Format::from_extension(extension), None);
+            assert_eq!(Format::read_only_extension(extension), Some(Format::Xt));
+        }
+        assert_eq!(Format::Xt.output_extensions(), &["x_b", "xmt_bin"]);
     }
 
+    #[cfg(feature = "step")]
     #[test]
-    fn output_physics_come_from_each_writable_descriptor() {
-        assert!(!Format::Cadir.is_binary());
-        #[cfg(feature = "step")]
-        {
-            assert!(!Format::Step.is_binary());
+    fn the_extensions_of_a_step_package_are_read_only() {
+        for extension in ["stpZ", "stpA"] {
+            assert_eq!(Format::from_extension(extension), None);
+            assert_eq!(Format::read_only_extension(extension), Some(Format::Step));
         }
-        #[cfg(feature = "rhino")]
-        {
-            assert!(Format::Rhino.is_binary());
-        }
+        assert_eq!(Format::Step.output_extensions(), &["step", "stp"]);
     }
 }

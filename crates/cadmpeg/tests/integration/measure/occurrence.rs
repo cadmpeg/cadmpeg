@@ -26,8 +26,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 use predicates::prelude::{predicate, PredicateBooleanExt};
 use serde_json::Value;
 use tempfile::tempdir;
@@ -150,7 +151,6 @@ fn a_subassembly_occurrence_measures_the_bodies_of_its_subtree() {
     );
 }
 
-/// The assembly as CADIR with `edit` applied to its occurrences.
 fn edited(dir: &Path, edit: impl Fn(&mut Value)) -> PathBuf {
     let cadir = dir.join("assembly.cadir.json");
     cadmpeg()
@@ -168,7 +168,6 @@ fn edited(dir: &Path, edit: impl Fn(&mut Value)) -> PathBuf {
     out
 }
 
-/// Applies `edit` to the occurrence `id` of a CADIR document.
 fn edit_occurrence(document: &mut Value, id: &str, edit: impl FnOnce(&mut Occurrence)) {
     let entry = document["model"]["occurrences"]
         .as_array_mut()
@@ -181,8 +180,6 @@ fn edit_occurrence(document: &mut Value, id: &str, edit: impl FnOnce(&mut Occurr
     *entry = json::to_value(occurrence).unwrap();
 }
 
-/// Points the occurrence `id` at a new definition stored in `document`,
-/// which is not read.
 fn place_externally(cadir: &mut Value, id: &str, document: ExternalDocument) {
     let external = ProductDefinitionId::mint("test:measure:product#external").unwrap();
     cadir["model"]["product_definitions"]
@@ -269,8 +266,6 @@ fn a_scaled_chain_or_an_external_prototype_gives_no_rows() {
     );
 }
 
-/// Each TSV row states its space: `model`, or `occurrence` with the
-/// occurrence ID, in every table.
 #[test]
 fn tsv_rows_state_their_placement_space() {
     let path = assembly();

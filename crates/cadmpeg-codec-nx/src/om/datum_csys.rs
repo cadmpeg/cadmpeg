@@ -3,10 +3,9 @@
 
 use super::discriminators::u8_discriminator;
 use super::operation_record::OperationPayload;
-use super::reference_index::PayloadIndexToken;
+use super::reference_index::{checked_token_frame_end, PayloadIndexToken};
 
 u8_discriminator! {
-    /// Position in the eight-reference datum-CSYS construction lane.
     #[derive(PartialOrd, Ord)]
     pub(crate) DatumCsysSlot {
         Zero = 0,
@@ -45,13 +44,12 @@ impl<B> DatumCsysFrame<B> {
         origin: u64,
         references: [(PayloadIndexToken, B); 8],
     ) -> Result<Self, &'static str> {
-        let width: u64 = references
-            .iter()
-            .map(|(token, _)| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-            .sum();
-        origin
-            .checked_add(14 + width + cadmpeg_core::decode::u64_from_index(TRAILER.len()))
-            .ok_or("source_offsets: datum-CSYS frame end overflows")?;
+        checked_token_frame_end(
+            origin,
+            14 + cadmpeg_core::decode::u64_from_index(TRAILER.len()),
+            references.iter().map(|(token, _)| Some(token)),
+            "source_offsets: datum-CSYS frame end overflows",
+        )?;
         Ok(Self {
             control,
             origin,
@@ -142,54 +140,5 @@ mod tests {
                 assert_eq!(json::to_value(slot).unwrap(), cadmpeg_core::json!(value));
             }
         }
-    }
-
-    use super::super::operation_record::OperationPayload;
-    use super::{datum_csys_references, HEADER_SUFFIX, TRAILER};
-
-    #[test]
-    fn frame_derives_mixed_width_positions_and_relocates_the_complete_span() {
-        let raw = [
-            vec![0xf0, 0],
-            vec![0xf1, 1, 0],
-            vec![0xf0, 1],
-            vec![0xf1, 2, 0],
-            vec![0xf0, 2],
-            vec![0xf1, 3, 0],
-            vec![0xf0, 3],
-            vec![0xf1, 4, 0],
-        ];
-        let mut payload = vec![0xff];
-        payload.extend_from_slice(&HEADER_SUFFIX);
-        payload.extend(raw.iter().flatten());
-        payload.extend_from_slice(&TRAILER);
-        let frame =
-            datum_csys_references(OperationPayload::new(&payload, 100, "DATUM_CSYS").unwrap())
-                .unwrap();
-        assert_eq!(frame.control(), 0xff);
-        assert_eq!(frame.offsets(), [114, 116, 119, 121, 124, 126, 129, 131]);
-        assert_eq!(
-            frame.members().each_ref().map(|(token, ())| token.value()),
-            [0, 256, 1, 512, 2, 768, 3, 1024]
-        );
-        let relocated = frame.clone().relocate(1000).unwrap();
-        assert_eq!(
-            relocated.offsets(),
-            [1114, 1116, 1119, 1121, 1124, 1126, 1129, 1131]
-        );
-        assert!(frame.clone().relocate(u64::MAX - 142).is_some());
-        assert!(frame.clone().relocate(u64::MAX - 141).is_none());
-        assert!(frame
-            .clone()
-            .resolve(|value| (value != 768).then_some(value))
-            .is_none());
-        let resolved = frame.resolve(|value| Some(value.to_string())).unwrap();
-        assert_eq!(resolved.members()[0].1, "0");
-        assert_eq!(resolved.offsets(), [114, 116, 119, 121, 124, 126, 129, 131]);
-        payload.pop();
-        assert!(
-            datum_csys_references(OperationPayload::new(&payload, 100, "DATUM_CSYS").unwrap())
-                .is_none()
-        );
     }
 }

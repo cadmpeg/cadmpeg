@@ -4,14 +4,20 @@ use super::{body_producers, read};
 use crate::design::feature_project::paste_copy::tests::{component_body, paste_scope};
 use crate::design::features::ordinals;
 use crate::design::test_support::synthetic_feature_timelines;
-use crate::records::bodies::DesignBodyBinding;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_ir::ids::BodyId;
 
 fn results(scope: &DesignParameterScope, bindings: &[DesignBodyBinding]) -> Option<Vec<BodyId>> {
     let scopes = std::slice::from_ref(scope);
     let timelines = synthetic_feature_timelines(scopes);
-    let mut producers = read(scopes, &timelines, &ordinals(scopes, &timelines), bindings);
+    let mut producers = read(
+        scopes,
+        &timelines,
+        &ordinals(scopes, &timelines),
+        &BodyRows::new(bindings),
+    );
     assert_eq!(producers.len(), 1);
     producers.remove(0).results
 }
@@ -51,11 +57,12 @@ fn a_base_feature_results_in_the_bodies_that_its_entities_bind() {
 #[test]
 fn a_scope_outside_the_timeline_is_no_producer() {
     let scope = paste_scope(&[], &[20]);
-    let placed = DesignParameterScope::empty(
+    let placed = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#11",
         DesignFeatureKind::Extrude,
         11,
-    );
+    )
+    .unwrap();
     let timelines = synthetic_feature_timelines(std::slice::from_ref(&placed));
     let scopes = [scope, placed];
     let binding = component_body(20, "f3d:model:body#1", 3);
@@ -63,7 +70,7 @@ fn a_scope_outside_the_timeline_is_no_producer() {
         &scopes,
         &timelines,
         &ordinals(&scopes, &timelines),
-        std::slice::from_ref(&binding),
+        &BodyRows::new(std::slice::from_ref(&binding)),
     );
     let ids = producers
         .iter()
@@ -76,11 +83,12 @@ fn a_scope_outside_the_timeline_is_no_producer() {
 fn a_feature_produces_bodies_by_its_records_or_by_the_history() {
     let stated = paste_scope(&[], &[20]);
     let extrude = |record: u32| {
-        DesignParameterScope::empty(
+        DesignParameterScope::try_empty(
             &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record}"),
             DesignFeatureKind::Extrude,
             record,
         )
+        .unwrap()
     };
     let mut bound = extrude(11);
     bound.output_bodies = vec![body("f3d:model:body#7")];
@@ -89,7 +97,7 @@ fn a_feature_produces_bodies_by_its_records_or_by_the_history() {
         .iter()
         .map(crate::record_ids::neutral_feature_id)
         .collect();
-    let native = crate::native::F3dNative {
+    let native = cadmpeg_f3d_native::native::F3dNative {
         design_feature_timelines: synthetic_feature_timelines(&scopes),
         design_parameter_scopes: scopes,
         design_body_bindings: vec![component_body(20, "f3d:model:body#1", 3)],
@@ -106,13 +114,14 @@ fn base_history_bindings_keep_the_complete_result_order() {
     second.body = None;
     second.history_only = true;
     let bindings = [first, second];
-    let rows = super::history_bindings(&scope, &bindings).unwrap();
+    let rows = super::history_bindings(&scope, &BodyRows::new(&bindings)).unwrap();
     assert_eq!(
         rows.iter().map(|row| row.entity_suffix).collect::<Vec<_>>(),
         [20, 30]
     );
-    assert!(super::history_bindings(&scope, &bindings[..1]).is_none());
+    assert!(super::history_bindings(&scope, &BodyRows::new(&bindings[..1])).is_none());
     let mut ambiguous = bindings.to_vec();
     ambiguous.push(bindings[1].clone());
-    assert!(super::history_bindings(&scope, &ambiguous).is_none());
+    ambiguous[2].asm_body_key += 1;
+    assert!(super::history_bindings(&scope, &BodyRows::new(&ambiguous)).is_none());
 }

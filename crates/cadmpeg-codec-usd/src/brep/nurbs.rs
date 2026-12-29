@@ -1,24 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-//! NURBS curve operations the B-rep writer needs: reversal, extraction of a
-//! parameter segment, and the exact rational form of a harmonic arc.
-use cadmpeg_ir::math::portable::Portable;
+//! NURBS curve operations the B-rep writer needs: reversal and extraction of a
+//! parameter segment.
+use cadmpeg_ir::geometry::nurbs::bezier::HomogeneousBezierSpan;
+use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
+use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
 
-/// Ternary-search steps that refine a nearest-point parameter.
-const NEAREST_ITERATIONS: usize = 80;
-/// Golden-section steps that refine a distance bound: they shrink the
-/// bracket about the nearest seed below 1e-9 of its width.
-const DISTANCE_ITERATIONS: usize = 44;
-/// `(√5 - 1) / 2`, the share of a golden-section bracket each probe keeps.
-const INVERSE_GOLDEN_RATIO: f64 = 0.618_033_988_749_894_8;
-/// Samples of each knot span that compare a curve with its knots removed
-/// against the original.
+const NEAREST_ITERATIONS: u32 = 80;
+const DISTANCE_ITERATIONS: u32 = 44;
+/// No squared distance is this small, so a search runs all its steps.
+const NEVER_ENOUGH: f64 = -1.0;
 const REMOVAL_CHECKS: usize = 8;
 
-/// Points of a curve at evenly spaced parameters, from the start of its
-/// domain.
 type SeedSamples<const N: usize> = ([f64; 2], f64, Vec<(f64, [f64; N])>, bool);
 
-/// Seeds per AABB pruning block in [`OwnedSeeds`].
 const SEED_BLOCK_SIZE: usize = 16;
 
 struct SeedBlock<const N: usize> {
@@ -59,7 +53,6 @@ pub(crate) struct OwnedSeeds<const N: usize> {
 }
 
 impl<const N: usize> OwnedSeeds<N> {
-    /// Whether an evaluated curve point proves the distance is within `limit`.
     pub(crate) fn within(&self, target: [f64; N], limit: f64) -> bool {
         let limit_bounds = (self.infallible && limit >= 0.0).then(|| {
             let lo = (limit * (1.0 - 4.0 * f64::EPSILON)).max(0.0);
@@ -88,7 +81,7 @@ impl<const N: usize> OwnedSeeds<N> {
             &self.curve,
             target,
             bracket,
-            self.infallible.then_some(limit),
+            limit_sq_lo.unwrap_or(NEVER_ENOUGH),
         )
         .is_some_and(|gap| gap <= limit)
     }
@@ -125,9 +118,6 @@ fn build_seed_blocks<const N: usize>(coords: &[[f64; N]]) -> Vec<SeedBlock<N>> {
     blocks
 }
 
-/// Returns `None` when a seed proves `dist_sq <= limit_sq_lo` (early exit).
-/// Otherwise returns the exact same `((best_t, best_sq), bracket)` as
-/// [`bracket_points`].
 fn bracket_owned<const N: usize>(
     domain: [f64; 2],
     step: f64,
@@ -161,8 +151,6 @@ fn bracket_owned<const N: usize>(
             }
         }
     } else {
-        // Seed `best_sq` from block heads so the AABB pass prunes most blocks
-        // even when the nearest seed lies late in the curve.
         for block in blocks.iter().skip(1) {
             let idx = block.start;
             let value = squared_distance(coords[idx], target);
@@ -226,44 +214,78 @@ fn bracket_points<const N: usize>(
     (best, [(best.0 - step).max(low), (best.0 + step).min(high)])
 }
 
+fn nearest_from_bracket_curve<const N: usize>(
+    curve: &Nurbs<N>,
+    target: [f64; N],
+    ((parameter, value), bracket): ((f64, f64), [f64; 2]),
+    iterations: u32,
+    enough: f64,
+) -> Option<Minimum> {
+    let mut cache = SpanPointCache::new(curve);
+    let sample = Minimum { parameter, value };
+    narrowed(bracket, sample, iterations, enough, |t| {
+        let point = cache.point_at(t).ok_or(())?;
+        Ok::<_, ()>(squared_distance(point, target))
+    })
+    .ok()
+}
+
 fn distance_from_bracket_curve<const N: usize>(
     curve: &Nurbs<N>,
     target: [f64; N],
-    ((_, mut least), [mut left, mut right]): ((f64, f64), [f64; 2]),
-    limit: Option<f64>,
+    bracket: ((f64, f64), [f64; 2]),
+    enough: f64,
 ) -> Option<f64> {
-    let mut cache = SpanPointCache::new(curve);
-    let mut first = right - INVERSE_GOLDEN_RATIO * (right - left);
-    let mut second = left + INVERSE_GOLDEN_RATIO * (right - left);
-    let (mut at_first, mut at_second) = (
-        squared_distance(cache.point_at(first)?, target),
-        squared_distance(cache.point_at(second)?, target),
-    );
-    let limit_bounds = limit.filter(|l| *l >= 0.0).map(|l| {
-        let lo = (l * (1.0 - 4.0 * f64::EPSILON)).max(0.0);
-        let hi = l * (1.0 + 4.0 * f64::EPSILON);
-        (l, lo * lo, hi * hi)
-    });
-    for _ in 0..DISTANCE_ITERATIONS {
-        least = least.min(at_first).min(at_second);
-        if let Some((limit, limit_sq_lo, limit_sq_hi)) = limit_bounds {
-            if within_squared(least, limit, limit_sq_lo, limit_sq_hi) {
-                return Some(least.sqrt());
+    nearest_from_bracket_curve(curve, target, bracket, DISTANCE_ITERATIONS, enough)
+        .map(|least| least.value.sqrt())
+}
+
+#[inline]
+fn de_boor_fixed<const N: usize>(
+    degree: usize,
+    knots: &[f64],
+    first: usize,
+    t: f64,
+    work: &mut [[f64; N]; 4],
+    mut weights: Option<&mut [f64; 4]>,
+) {
+    for level in 1..=degree {
+        for j in (level..=degree).rev() {
+            let index = first + j;
+            let denominator = knots[index + degree + 1 - level] - knots[index];
+            let alpha = if denominator == 0.0 {
+                0.0
+            } else {
+                (t - knots[index]) / denominator
+            };
+            let one_minus = 1.0 - alpha;
+            let prev = work[j - 1];
+            for (dst, prev_val) in work[j].iter_mut().zip(prev) {
+                *dst = alpha * *dst + one_minus * prev_val;
             }
-        } else if limit.is_some_and(|limit| least.sqrt() <= limit) {
-            return Some(least.sqrt());
-        }
-        if at_first <= at_second {
-            (right, second, at_second) = (second, first, at_first);
-            first = right - INVERSE_GOLDEN_RATIO * (right - left);
-            at_first = squared_distance(cache.point_at(first)?, target);
-        } else {
-            (left, first, at_first) = (first, second, at_second);
-            second = left + INVERSE_GOLDEN_RATIO * (right - left);
-            at_second = squared_distance(cache.point_at(second)?, target);
+            if let Some(ww) = weights.as_deref_mut() {
+                ww[j] = alpha * ww[j] + one_minus * ww[j - 1];
+            }
         }
     }
-    Some(least.min(at_first).min(at_second).sqrt())
+}
+
+#[inline]
+fn de_boor_poly_fixed<const N: usize>(
+    degree: usize,
+    knots: &[f64],
+    points: &[[f64; N]],
+    first: usize,
+    span: usize,
+    t: f64,
+) -> Option<[f64; N]> {
+    let mut work = [[0.0; N]; 4];
+    let pts = points.get(first..=span)?;
+    for (dst, src) in work[..=degree].iter_mut().zip(pts) {
+        *dst = *src;
+    }
+    de_boor_fixed(degree, knots, first, t, &mut work, None);
+    Some(work[degree])
 }
 
 struct ActiveSpan<const N: usize> {
@@ -276,9 +298,6 @@ struct ActiveSpan<const N: usize> {
     homog_w: [f64; 4],
 }
 
-/// Bit-identical NURBS point evaluator that caches the active knot span,
-/// polynomial-weight flag, and weighted control points across clustered
-/// golden-section probes.
 struct SpanPointCache<'c, const N: usize> {
     curve: &'c Nurbs<N>,
     low: f64,
@@ -363,23 +382,7 @@ impl<'c, const N: usize> SpanPointCache<'c, N> {
         if !active.poly {
             let mut work = active.homog;
             let mut ww = active.homog_w;
-            for level in 1..=degree {
-                for j in (level..=degree).rev() {
-                    let index = first + j;
-                    let denominator = knots[index + degree + 1 - level] - knots[index];
-                    let alpha = if denominator == 0.0 {
-                        0.0
-                    } else {
-                        (t - knots[index]) / denominator
-                    };
-                    let one_minus = 1.0 - alpha;
-                    let prev = work[j - 1];
-                    for (dst, prev_val) in work[j].iter_mut().zip(prev) {
-                        *dst = alpha * *dst + one_minus * prev_val;
-                    }
-                    ww[j] = alpha * ww[j] + one_minus * ww[j - 1];
-                }
-            }
+            de_boor_fixed(degree, knots, first, t, &mut work, Some(&mut ww));
             let weight = ww[degree];
             if weight == 0.0 {
                 return None;
@@ -390,28 +393,7 @@ impl<'c, const N: usize> SpanPointCache<'c, N> {
             }
             return Some(point);
         }
-        let mut work = [[0.0; N]; 4];
-        let pts = points.get(first..=active.span)?;
-        for (dst, src) in work[..=degree].iter_mut().zip(pts) {
-            *dst = *src;
-        }
-        for level in 1..=degree {
-            for j in (level..=degree).rev() {
-                let index = first + j;
-                let denominator = knots[index + degree + 1 - level] - knots[index];
-                let alpha = if denominator == 0.0 {
-                    0.0
-                } else {
-                    (t - knots[index]) / denominator
-                };
-                let one_minus = 1.0 - alpha;
-                let prev = work[j - 1];
-                for (dst, prev_val) in work[j].iter_mut().zip(prev) {
-                    *dst = alpha * *dst + one_minus * prev_val;
-                }
-            }
-        }
-        Some(work[degree])
+        de_boor_poly_fixed(degree, knots, points, first, active.span, t)
     }
 }
 
@@ -427,25 +409,23 @@ fn within_points<const N: usize>(
 ) -> bool {
     let bracket = bracket_points(domain, step, points, target);
     let ((_, least), _) = bracket;
+    let mut enough = NEVER_ENOUGH;
     if infallible && limit >= 0.0 {
         let limit_lo = (limit * (1.0 - 4.0 * f64::EPSILON)).max(0.0);
         let limit_hi = limit * (1.0 + 4.0 * f64::EPSILON);
-        if within_squared(least, limit, limit_lo * limit_lo, limit_hi * limit_hi) {
+        enough = limit_lo * limit_lo;
+        if within_squared(least, limit, enough, limit_hi * limit_hi) {
             return true;
         }
     }
-    distance_from_bracket_curve(curve, target, bracket, infallible.then_some(limit))
-        .is_some_and(|gap| gap <= limit)
+    distance_from_bracket_curve(curve, target, bracket, enough).is_some_and(|gap| gap <= limit)
 }
 
 impl<const N: usize> Seeds<'_, N> {
-    /// The parameter and squared distance of the seed nearest `target`, and
-    /// the bracket of the domain one seed step either side of it.
     fn bracket(&self, target: [f64; N]) -> ((f64, f64), [f64; 2]) {
         bracket_points(self.domain, self.step, &self.points, target)
     }
 
-    /// Whether an evaluated curve point proves the distance is within `limit`.
     #[cfg(test)]
     pub(crate) fn within(&self, target: [f64; N], limit: f64) -> bool {
         within_points(
@@ -459,44 +439,27 @@ impl<const N: usize> Seeds<'_, N> {
         )
     }
 
-    /// The parameter of the curve's domain whose point is nearest `target`.
     pub(crate) fn nearest(&self, target: [f64; N]) -> Option<f64> {
-        let distance = |t: f64| {
-            self.curve
-                .point_at(t)
-                .map(|point| squared_distance(point, target))
-        };
-        let (_, [mut left, mut right]) = self.bracket(target);
-        for _ in 0..NEAREST_ITERATIONS {
-            let first = left + (right - left) / 3.0;
-            let second = right - (right - left) / 3.0;
-            if distance(first)? <= distance(second)? {
-                right = second;
-            } else {
-                left = first;
-            }
-        }
-        Some(f64::midpoint(left, right))
+        nearest_from_bracket_curve(
+            self.curve,
+            target,
+            self.bracket(target),
+            NEAREST_ITERATIONS,
+            0.0,
+        )
+        .map(|least| least.parameter)
     }
 
-    /// An upper bound on the distance from `target` to the curve: the least
-    /// distance from `target` to a curve point evaluated by a golden-section
-    /// search about the nearest seed. Each evaluated point lies on the
-    /// curve, so the bound holds wherever the search ends. Where the
-    /// distance has one minimum in the bracket, the bound exceeds it by at
-    /// most the curve's movement over 1e-9 of the bracket.
     #[cfg(test)]
     pub(crate) fn distance(&self, target: [f64; N]) -> Option<f64> {
-        distance_from_bracket_curve(self.curve, target, self.bracket(target), None)
+        distance_from_bracket_curve(self.curve, target, self.bracket(target), NEVER_ENOUGH)
     }
 }
 
-/// The squared distance between two points.
 fn squared_distance<const N: usize>(a: [f64; N], b: [f64; N]) -> f64 {
     a.iter().zip(b).map(|(a, b)| (a - b) * (a - b)).sum::<f64>()
 }
 
-/// Homogeneous values that [`point_at`] holds on the stack.
 const STACK_VALUES: usize = 64;
 
 /// The point at parameter `t` of the domain `[knots[degree],
@@ -525,28 +488,7 @@ pub(crate) fn point_at<const N: usize>(
             .get(first..=span)
             .is_some_and(|w| w.iter().all(|v| *v == 1.0))
     {
-        let mut work = [[0.0; N]; 4];
-        let pts = points.get(first..=span)?;
-        for (dst, src) in work[..=degree].iter_mut().zip(pts) {
-            *dst = *src;
-        }
-        for level in 1..=degree {
-            for j in (level..=degree).rev() {
-                let index = first + j;
-                let denominator = knots[index + degree + 1 - level] - knots[index];
-                let alpha = if denominator == 0.0 {
-                    0.0
-                } else {
-                    (t - knots[index]) / denominator
-                };
-                let one_minus = 1.0 - alpha;
-                let prev = work[j - 1];
-                for (dst, prev_val) in work[j].iter_mut().zip(prev) {
-                    *dst = alpha * *dst + one_minus * prev_val;
-                }
-            }
-        }
-        return Some(work[degree]);
+        return de_boor_poly_fixed(degree, knots, points, first, span, t);
     }
     let width = N + 1;
     let len = (degree + 1) * width;
@@ -594,8 +536,7 @@ pub(crate) fn point_at<const N: usize>(
     Some(point)
 }
 
-/// The distance between two homogeneous rows.
-fn row_distance(a: &[f64], b: &[f64]) -> f64 {
+fn row_distance(a: &[f64; 4], b: &[f64; 4]) -> f64 {
     a.iter()
         .zip(b)
         .map(|(x, y)| (x - y).powi(2))
@@ -603,19 +544,14 @@ fn row_distance(a: &[f64], b: &[f64]) -> f64 {
         .sqrt()
 }
 
-/// `a · x + b · y` of two homogeneous rows.
-fn combined(a: f64, x: &[f64], b: f64, y: &[f64]) -> Vec<f64> {
-    x.iter().zip(y).map(|(x, y)| a * x + b * y).collect()
+fn combined(a: f64, x: &[f64; 4], b: f64, y: &[f64; 4]) -> [f64; 4] {
+    std::array::from_fn(|lane| a * x[lane] + b * y[lane])
 }
 
-/// Removes the knot at index `last` (its last occurrence, of multiplicity
-/// `multiplicity`) up to `multiplicity` times from `knots` and `rows`, while
-/// each removal changes the homogeneous control polygon by at most
-/// `tolerance` (The NURBS Book, A5.8). Returns the number of removals.
 fn remove_knot(
     degree: usize,
     knots: &mut Vec<f64>,
-    rows: &mut Vec<Vec<f64>>,
+    rows: &mut Vec<[f64; 4]>,
     last: usize,
     multiplicity: usize,
     tolerance: f64,
@@ -630,10 +566,7 @@ fn remove_knot(
     let mut removed = 0;
     while removed < multiplicity {
         let offset = first - 1;
-        let width = end + 2 - offset;
-        let mut temp: Vec<Vec<f64>> = (0..width).map(|_| Vec::new()).collect();
-        temp[0].clone_from(&rows[offset]);
-        temp[width - 1].clone_from(&rows[end + 1]);
+        let mut temp = rows[offset..=end + 1].to_vec();
         let (mut i, mut j) = (first, end);
         let (mut ii, mut jj) = (1, end - offset);
         while j > i + removed {
@@ -673,8 +606,8 @@ fn remove_knot(
         }
         let (mut i, mut j) = (first, end);
         while j > i + removed {
-            rows[i].clone_from(&temp[i - offset]);
-            rows[j].clone_from(&temp[j - offset]);
+            rows[i] = temp[i - offset];
+            rows[j] = temp[j - offset];
             i += 1;
             j -= 1;
         }
@@ -702,7 +635,6 @@ fn remove_knot(
     Some(removed)
 }
 
-/// A NURBS curve of `N` coordinates with one weight per control point.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Nurbs<const N: usize> {
     pub(crate) degree: usize,
@@ -712,7 +644,6 @@ pub(crate) struct Nurbs<const N: usize> {
 }
 
 impl<const N: usize> Nurbs<N> {
-    /// `record` as a curve of the NURBS helpers.
     pub(crate) fn from_record(record: &super::NurbsCurveRecord<N>) -> Option<Self> {
         Some(Self {
             degree: record.order.checked_sub(1)?,
@@ -722,7 +653,6 @@ impl<const N: usize> Nurbs<N> {
         })
     }
 
-    /// The parameter domain `[knots[p], knots[n]]`.
     pub(crate) fn domain(&self) -> Option<[f64; 2]> {
         Some([
             *self.knots.get(self.degree)?,
@@ -730,48 +660,40 @@ impl<const N: usize> Nurbs<N> {
         ])
     }
 
-    /// The same curve traversed the other way, on the reflected knot vector
-    /// `a + b − k`.
     pub(crate) fn reversed(&self) -> Option<Self> {
         let [first, last] = [*self.knots.first()?, *self.knots.last()?];
         Some(Self {
             degree: self.degree,
-            knots: self
-                .knots
-                .iter()
-                .rev()
-                .map(|knot| first + last - knot)
-                .collect(),
+            knots: cadmpeg_ir::scalar::reflected_knots(&self.knots, [first, last]),
             points: self.points.iter().rev().copied().collect(),
             weights: self.weights.iter().rev().copied().collect(),
         })
     }
 
-    fn homogeneous(&self) -> Vec<Vec<f64>> {
+    fn homogeneous(&self) -> Vec<[f64; 4]> {
+        const { assert!(N <= 3) };
         self.points
             .iter()
             .zip(&self.weights)
             .map(|(point, weight)| {
-                let mut row: Vec<f64> = point.iter().map(|value| value * weight).collect();
-                row.push(*weight);
+                let mut row = [0.0, 0.0, 0.0, *weight];
+                for (lane, value) in row.iter_mut().zip(point) {
+                    *lane = value * weight;
+                }
                 row
             })
             .collect()
     }
 
-    fn from_homogeneous(degree: usize, knots: Vec<f64>, rows: &[Vec<f64>]) -> Option<Self> {
+    fn from_homogeneous(degree: usize, knots: Vec<f64>, rows: &[[f64; 4]]) -> Option<Self> {
         let mut points = Vec::new();
         let mut weights = Vec::new();
         for row in rows {
-            let weight = *row.get(N)?;
+            let weight = row[3];
             if weight == 0.0 || !weight.is_finite() {
                 return None;
             }
-            let mut point = [0.0; N];
-            for (axis, value) in point.iter_mut().enumerate() {
-                *value = row[axis] / weight;
-            }
-            points.push(point);
+            points.push(std::array::from_fn(|axis| row[axis] / weight));
             weights.push(weight);
         }
         Some(Self {
@@ -782,52 +704,6 @@ impl<const N: usize> Nurbs<N> {
         })
     }
 
-    /// Inserts knot `value` until its multiplicity is the degree, each time
-    /// in the last span `[knots[s], knots[s + 1]]` with a control point `s`
-    /// that holds `value`.
-    fn saturate(degree: usize, knots: &mut Vec<f64>, rows: &mut Vec<Vec<f64>>, value: f64) {
-        let multiplicity = knots.iter().filter(|knot| **knot == value).count();
-        for _ in multiplicity..degree {
-            let Some(span) = knots
-                .windows(2)
-                .enumerate()
-                .take(rows.len())
-                .rev()
-                .find(|(_, pair)| pair[0] <= value && value <= pair[1])
-                .map(|(index, _)| index)
-            else {
-                return;
-            };
-            let mut inserted = Vec::new();
-            for index in 0..=rows.len() {
-                let row = if index + degree <= span {
-                    rows[index].clone()
-                } else if index > span {
-                    rows[index - 1].clone()
-                } else {
-                    let denominator = knots[index + degree] - knots[index];
-                    let alpha = if denominator == 0.0 {
-                        0.0
-                    } else {
-                        (value - knots[index]) / denominator
-                    };
-                    rows[index]
-                        .iter()
-                        .zip(&rows[index - 1])
-                        .map(|(current, previous)| alpha * current + (1.0 - alpha) * previous)
-                        .collect()
-                };
-                inserted.push(row);
-            }
-            *rows = inserted;
-            knots.insert(span + 1, value);
-        }
-    }
-
-    /// The same curve with each interior knot removed as often as the curve
-    /// allows within `tolerance`, or the curve itself when no knot can be
-    /// removed or the reduced curve departs from it by more than
-    /// `tolerance`.
     pub(crate) fn without_knots(&self, tolerance: f64) -> Self {
         self.reduced(tolerance).unwrap_or_else(|| self.clone())
     }
@@ -894,33 +770,25 @@ impl<const N: usize> Nurbs<N> {
         Some(reduced)
     }
 
-    /// The part of the curve on `[start, end]`, `start < end`, clamped at
-    /// both ends.
-    pub(crate) fn segment(&self, start: f64, end: f64) -> Option<Self> {
+    fn restricted(&self, range: [f64; 2]) -> Option<HomogeneousSpline> {
         let [low, high] = self.domain()?;
-        if !(low <= start && start < end && end <= high) {
+        if !(low <= range[0] && range[1] <= high) {
             return None;
         }
-        let degree = self.degree;
-        let mut knots = self.knots.clone();
-        let mut rows = self.homogeneous();
-        Self::saturate(degree, &mut knots, &mut rows, start);
-        Self::saturate(degree, &mut knots, &mut rows, end);
-        // With a knot of multiplicity `degree` at indices `r..` the curve
-        // passes through control point `r - 1` there.
-        let last_start = knots.iter().rposition(|knot| *knot == start)?;
-        let first_end = knots.iter().position(|knot| *knot == end)?;
-        let point_start = last_start.checked_sub(degree)?;
-        let point_end = first_end.checked_sub(1)?;
-        if point_end < point_start {
-            return None;
-        }
-        let mut segment_knots: Vec<f64> = std::iter::repeat_n(start, degree + 1).collect();
-        segment_knots.extend_from_slice(knots.get(last_start + 1..first_end)?);
-        segment_knots.extend(std::iter::repeat_n(end, degree + 1));
-        let segment_rows = rows.get(point_start..=point_end)?;
-        let curve = Self::from_homogeneous(degree, segment_knots, segment_rows)?;
-        (curve.knots.len() == curve.points.len() + degree + 1).then_some(curve)
+        let degree = u32::try_from(self.degree).ok()?;
+        HomogeneousSpline::new(degree, self.knots.clone(), self.homogeneous(), true)
+            .ok()?
+            .restricted(range, 0.0)
+            .ok()
+    }
+
+    pub(crate) fn segment(&self, start: f64, end: f64) -> Option<Self> {
+        let part = self.restricted([start, end])?;
+        Self::from_homogeneous(self.degree, part.knots().to_vec(), part.poles())
+    }
+
+    pub(crate) fn bezier_spans(&self, start: f64, end: f64) -> Option<Vec<HomogeneousBezierSpan>> {
+        self.restricted([start, end])?.bezier_spans()
     }
 
     /// The point at parameter `t` of the domain, by de Boor's algorithm.
@@ -928,7 +796,6 @@ impl<const N: usize> Nurbs<N> {
         point_at(self.degree, &self.knots, &self.points, &self.weights, t)
     }
 
-    /// The parameter of the domain whose point is nearest `target`.
     pub(crate) fn nearest(&self, target: [f64; N]) -> Option<f64> {
         self.seeds()?.nearest(target)
     }
@@ -943,7 +810,6 @@ impl<const N: usize> Nurbs<N> {
         })
     }
 
-    /// Consumes `self` into owned spaced seed samples shareable across threads.
     pub(crate) fn into_owned_seeds(self) -> Option<OwnedSeeds<N>> {
         let (domain, step, points, infallible) = self.seed_samples()?;
         let mut ts = Vec::with_capacity(points.len());
@@ -1005,7 +871,6 @@ impl<const N: usize> Nurbs<N> {
             .all(|weight| *weight >= f64::MIN_POSITIVE && *weight <= f64::MAX / 4.0)
     }
 
-    /// Maps each control point; weights and knots are unchanged.
     pub(crate) fn map(&self, map: impl Fn([f64; N]) -> [f64; N]) -> Self {
         Self {
             degree: self.degree,
@@ -1014,56 +879,6 @@ impl<const N: usize> Nurbs<N> {
             weights: self.weights.clone(),
         }
     }
-}
-
-/// The rational quadratic form of the harmonic arc
-/// `center + cos t · a + sin t · b` for `t` from `start` to `end`.
-pub(crate) fn harmonic_arc<const N: usize>(
-    center: [f64; N],
-    a: [f64; N],
-    b: [f64; N],
-    start: f64,
-    end: f64,
-) -> Option<Nurbs<N>> {
-    let sweep = end - start;
-    if sweep == 0.0 || !sweep.is_finite() {
-        return None;
-    }
-    let pieces = (sweep.abs() / std::f64::consts::FRAC_PI_2).ceil().max(1.0);
-    let count = cadmpeg_core::convert::truncate_f64_to_usize(pieces)?;
-    let step = sweep / pieces;
-    let at = |angle: f64, scale: f64| {
-        let mut point = center;
-        for axis in 0..N {
-            point[axis] +=
-                scale * (angle.portable_cos() * a[axis] + angle.portable_sin() * b[axis]);
-        }
-        point
-    };
-    let half = step / 2.0;
-    let middle_weight = half.portable_cos();
-    let mut points = vec![at(start, 1.0)];
-    let mut weights = vec![1.0];
-    let mut knots = vec![0.0, 0.0, 0.0];
-    for piece in 0..count {
-        let from = start + step * cadmpeg_core::convert::f64_from_index(piece)?;
-        points.push(at(from + half, 1.0 / middle_weight));
-        weights.push(middle_weight);
-        points.push(at(from + step, 1.0));
-        weights.push(1.0);
-        let knot = cadmpeg_core::convert::f64_from_index(piece + 1)?;
-        knots.push(knot);
-        knots.push(knot);
-    }
-    if let Some(last) = knots.last().copied() {
-        knots.push(last);
-    }
-    Some(Nurbs {
-        degree: 2,
-        knots,
-        points,
-        weights,
-    })
 }
 
 #[cfg(test)]
@@ -1175,7 +990,6 @@ mod polynomial_tests {
             assert!(!seeds.within(near_target, exact_dist * 0.5));
             assert!(!owned.within(near_target, exact_dist * 0.5));
 
-            // Verify SpanPointCache matches point_at bit-for-bit across all spans.
             let mut cache = super::SpanPointCache::new(&nurbs);
             for step in 0..=80 {
                 let t = f64::from(step) / 80.0;
@@ -1186,7 +1000,6 @@ mod polynomial_tests {
                 }
             }
 
-            // Verify rational (non-unit weight) SpanPointCache and AABB-pruned OwnedSeeds match bit-for-bit.
             let mut rational = nurbs.clone();
             for (i, w) in rational.weights.iter_mut().enumerate() {
                 *w = 0.5 + 0.3 * f64::from(u32::try_from(i).unwrap_or(0));

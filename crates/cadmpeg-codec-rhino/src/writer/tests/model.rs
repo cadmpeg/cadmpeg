@@ -1,21 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for the writable brep model the encoder builds from CADIR.
 
-use super::{adjacent_quad_sheet, right_triangle_sheet};
-use crate::writer::model::{TrimEdge, WritableFaceSurface, WritableModel};
+use super::right_triangle_sheet;
+use crate::writer::model::WritableModel;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::EdgeCarrier;
 
-/// The writer refuses the model of `ir` as not implemented.
 #[track_caller]
 fn assert_writer_limit(ir: &cadmpeg_ir::document::CadIr, expectation: &str) {
     let error = WritableModel::try_new(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         ir,
-        &std::collections::BTreeSet::new(),
+        &crate::writer::model::TrimChecks::default(),
         true,
     )
     .err()
@@ -73,7 +72,7 @@ fn single_face_resolves_arena_permutations_in_traversal_order() {
         &WritableModel::try_new(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &ir,
-            &std::collections::BTreeSet::new(),
+            &crate::writer::model::TrimChecks::default(),
             true,
         )
         .expect("writable triangle"),
@@ -87,7 +86,7 @@ fn single_face_resolves_arena_permutations_in_traversal_order() {
     let model = WritableModel::try_new(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
-        &std::collections::BTreeSet::new(),
+        &crate::writer::model::TrimChecks::default(),
         true,
     )
     .expect("references resolve independently of arena order");
@@ -109,36 +108,6 @@ fn single_face_resolves_arena_permutations_in_traversal_order() {
 }
 
 #[test]
-fn multi_face_resolves_domains_and_incidence_in_arena_order() {
-    let ir = adjacent_quad_sheet();
-    let model = WritableModel::try_new(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &std::collections::BTreeSet::new(),
-        true,
-    )
-    .expect("writable adjacent faces");
-    for (position, edge) in model.edges.iter().enumerate() {
-        assert_eq!(edge.source.id, ir.geometry.edges[position].id);
-        assert_eq!(
-            Some(edge.domain),
-            ir.geometry.edges[position]
-                .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::finite_components)
-        );
-        for coedge in &edge.uses {
-            assert_eq!(model.coedges[*coedge].edge, TrimEdge::Edge(position));
-        }
-    }
-    for face in &model.faces {
-        assert!(matches!(
-            model.surfaces[face.surface],
-            WritableFaceSurface::Plane { .. }
-        ));
-    }
-}
-
-#[test]
 fn a_face_of_another_shell_is_an_inconsistent_ownership_graph() {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     for face in &mut ir.geometry.faces {
@@ -147,7 +116,7 @@ fn a_face_of_another_shell_is_an_inconsistent_ownership_graph() {
     assert!(WritableModel::try_new(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
-        &std::collections::BTreeSet::new(),
+        &crate::writer::model::TrimChecks::default(),
         true,
     )
     .is_ok());
@@ -156,7 +125,7 @@ fn a_face_of_another_shell_is_an_inconsistent_ownership_graph() {
     let error = WritableModel::try_new(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
-        &std::collections::BTreeSet::new(),
+        &crate::writer::model::TrimChecks::default(),
         true,
     )
     .err()

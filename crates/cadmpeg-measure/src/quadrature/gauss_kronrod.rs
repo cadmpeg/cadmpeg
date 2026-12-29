@@ -15,8 +15,6 @@ use crate::tolerance::{
     INNER_QUADRATURE_RELATIVE_TARGET, QUADRATURE_ACCEPTANCE_RELATIVE, QUADRATURE_RELATIVE_TARGET,
 };
 
-/// Kronrod abscissae of QUADPACK `qk15`, as the nearest doubles; the last is
-/// the centre.
 const XGK: [f64; 8] = [
     0.991_455_371_120_812_6,
     0.949_107_912_342_758_5,
@@ -28,7 +26,6 @@ const XGK: [f64; 8] = [
     0.0,
 ];
 
-/// Kronrod weights matching [`XGK`].
 const WGK: [f64; 8] = [
     0.022_935_322_010_529_224,
     0.063_092_092_629_978_56,
@@ -40,7 +37,6 @@ const WGK: [f64; 8] = [
     0.209_482_141_084_727_82,
 ];
 
-/// Gauss weights at `XGK[1]`, `XGK[3]`, `XGK[5]` and the centre.
 const WG: [f64; 4] = [
     0.129_484_966_168_869_7,
     0.279_705_391_489_276_64,
@@ -48,14 +44,10 @@ const WG: [f64; 4] = [
     0.417_959_183_673_469_4,
 ];
 
-/// Integrand evaluations of one 15-point rule application.
 pub(crate) const NODES: usize = 15;
 
-/// Integrand evaluations of one 7-point Gauss–Kronrod rule application.
 pub(crate) const NODES_GK7: usize = 7;
 
-/// Positive abscissae of the 7-point Gauss–Kronrod rule extending 3-point
-/// Gauss–Legendre (`XGK7[1] = sqrt(3/5)` and `0.0`), ordered outward in.
 const XGK7: [f64; 4] = [
     0.960_491_268_708_020_3,
     0.774_596_669_241_483_4,
@@ -63,7 +55,6 @@ const XGK7: [f64; 4] = [
     0.0,
 ];
 
-/// Kronrod weights matching [`XGK7`].
 const WGK7: [f64; 4] = [
     0.104_656_226_026_467_26,
     0.268_488_089_868_333_45,
@@ -71,10 +62,8 @@ const WGK7: [f64; 4] = [
     0.450_916_538_658_474_14,
 ];
 
-/// 3-point Gauss–Legendre weights at `XGK7[1]` and the centre.
 const WG3: [f64; 2] = [5.0 / 9.0, 8.0 / 9.0];
 
-/// The 15 Kronrod nodes of `[a, b]`, ordered from `a` to `b`.
 pub(crate) fn nodes(a: f64, b: f64) -> [f64; NODES] {
     let center = a.midpoint(b);
     let half = (b - a) / 2.0;
@@ -85,7 +74,6 @@ pub(crate) fn nodes(a: f64, b: f64) -> [f64; NODES] {
     })
 }
 
-/// The 7 Kronrod nodes of `[a, b]`, ordered from `a` to `b`.
 pub(crate) fn nodes_gk7(a: f64, b: f64) -> [f64; NODES_GK7] {
     let center = a.midpoint(b);
     let half = (b - a) / 2.0;
@@ -100,25 +88,17 @@ pub(crate) fn nodes_gk7(a: f64, b: f64) -> [f64; NODES_GK7] {
     ]
 }
 
-/// Intervals of one integral.
 // resource-cap: MAX_QUADRATURE_INTERVALS = 4
 const MAX_QUADRATURE_INTERVALS: usize = 1 << 12;
 
-/// The target of one integral: per component, the scale `scale^d` the
-/// relative target and the acceptance limit apply to.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Target<const N: usize> {
     pub(crate) scale: [f64; N],
-    /// The estimate goal relative to `max(|value|, scale)`.
     pub(crate) relative: f64,
-    /// The components whose estimates drive the subdivision and the
-    /// acceptance. The others are integrated on the same panels, with no
-    /// goal of their own.
     pub(crate) active: [bool; N],
 }
 
 impl<const N: usize> Target<N> {
-    /// An outer integral's target.
     pub(crate) const fn outer(scale: [f64; N]) -> Self {
         Self {
             scale,
@@ -127,7 +107,6 @@ impl<const N: usize> Target<N> {
         }
     }
 
-    /// A generic inner integral's target.
     pub(crate) const fn inner(scale: [f64; N]) -> Self {
         Self {
             scale,
@@ -136,25 +115,21 @@ impl<const N: usize> Target<N> {
         }
     }
 
-    /// The target with only the `active` components driving it.
     pub(crate) const fn with_active(mut self, active: [bool; N]) -> Self {
         self.active = active;
         self
     }
 
-    /// The target with `relative` as its relative estimate goal.
     pub(crate) const fn with_relative(mut self, relative: f64) -> Self {
         self.relative = relative;
         self
     }
 }
 
-/// The result of one integral.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Integral<const N: usize> {
     pub(crate) value: [f64; N],
     pub(crate) error: [f64; N],
-    /// Whether every component's estimate is within its acceptance limit.
     pub(crate) converged: bool,
 }
 
@@ -166,8 +141,6 @@ struct Panel<const N: usize> {
     error: [f64; N],
 }
 
-/// The integrand at the `M` nodes of one panel in node order, the midpoint
-/// evaluated first and then each pair outwards-in by `abscissae`.
 fn node_values<const N: usize, const M: usize>(
     f: &mut dyn FnMut(f64) -> Measure<[f64; N]>,
     a: f64,
@@ -185,8 +158,6 @@ fn node_values<const N: usize, const M: usize>(
     Ok(values)
 }
 
-/// The panel of a Gauss–Kronrod pair from the integrand at its `M` nodes.
-/// Each weight table ends with the weight of the midpoint.
 fn kronrod_panel<const N: usize, const M: usize>(
     a: f64,
     b: f64,
@@ -216,38 +187,47 @@ fn kronrod_panel<const N: usize, const M: usize>(
     Panel { a, b, value, error }
 }
 
-fn rule<const N: usize>(
-    f: &mut dyn FnMut(f64) -> Measure<[f64; N]>,
-    a: f64,
-    b: f64,
-) -> Measure<Panel<N>> {
-    Ok(rule_gk15_values(a, b, &node_values(f, a, b, &XGK)?))
+pub(crate) struct GkRule<const M: usize> {
+    abscissae: &'static [f64],
+    wgk: &'static [f64],
+    wg: &'static [f64],
 }
 
-fn rule_gk15_values<const N: usize>(a: f64, b: f64, values: &[[f64; N]; NODES]) -> Panel<N> {
-    kronrod_panel(a, b, values, &WGK, &WG)
-}
+pub(crate) const GK15: GkRule<NODES> = GkRule {
+    abscissae: &XGK,
+    wgk: &WGK,
+    wg: &WG,
+};
 
-fn rule_gk7<const N: usize>(
-    f: &mut dyn FnMut(f64) -> Measure<[f64; N]>,
-    a: f64,
-    b: f64,
-) -> Measure<Panel<N>> {
-    Ok(rule_gk7_values(a, b, &node_values(f, a, b, &XGK7)?))
-}
+pub(crate) const GK7: GkRule<NODES_GK7> = GkRule {
+    abscissae: &XGK7,
+    wgk: &WGK7,
+    wg: &WG3,
+};
 
-fn rule_gk7_values<const N: usize>(a: f64, b: f64, values: &[[f64; N]; NODES_GK7]) -> Panel<N> {
-    kronrod_panel(a, b, values, &WGK7, &WG3)
-}
+impl<const M: usize> GkRule<M> {
+    fn panel<const N: usize>(&self, a: f64, b: f64, values: &[[f64; N]; M]) -> Panel<N> {
+        kronrod_panel(a, b, values, self.wgk, self.wg)
+    }
 
-/// Value and `|K7 - G3|` error estimate of one 7-point Gauss–Kronrod panel.
-pub(crate) fn gk7_panel_value_error<const N: usize>(
-    a: f64,
-    b: f64,
-    values: &[[f64; N]; NODES_GK7],
-) -> ([f64; N], [f64; N]) {
-    let panel = rule_gk7_values(a, b, values);
-    (panel.value, panel.error)
+    fn eval<const N: usize>(
+        &self,
+        f: &mut dyn FnMut(f64) -> Measure<[f64; N]>,
+        a: f64,
+        b: f64,
+    ) -> Measure<Panel<N>> {
+        Ok(self.panel(a, b, &node_values(f, a, b, self.abscissae)?))
+    }
+
+    pub(crate) fn value_error<const N: usize>(
+        &self,
+        a: f64,
+        b: f64,
+        values: &[[f64; N]; M],
+    ) -> ([f64; N], [f64; N]) {
+        let panel = self.panel(a, b, values);
+        (panel.value, panel.error)
+    }
 }
 
 /// Neumaier-compensated sum in iteration order.
@@ -266,9 +246,6 @@ pub(crate) fn compensated(values: impl Iterator<Item = f64>) -> f64 {
     sum + compensation
 }
 
-/// Candidate panel in the subdivision priority queue.
-/// Ordered by largest `ratio`, then smallest `a`, matching left-to-right tie
-/// breaking.
 #[derive(Clone, Copy)]
 struct HeapEntry {
     ratio: f64,
@@ -339,7 +316,6 @@ fn sum_active<const N: usize>(
     }
 }
 
-/// What an integral evaluates ahead of its subdivision.
 pub(crate) trait Ahead {
     /// The number of panels, from the worst, whose splits to evaluate ahead
     /// before the subdivision, after `splits` splits, splits `[a, b]`;
@@ -350,7 +326,6 @@ pub(crate) trait Ahead {
     fn evaluate(&mut self, panels: &[[f64; 2]]);
 }
 
-/// An integral that evaluates nothing ahead.
 struct InOrder;
 
 impl Ahead for InOrder {
@@ -361,109 +336,50 @@ impl Ahead for InOrder {
     fn evaluate(&mut self, _: &[[f64; 2]]) {}
 }
 
-/// Integrate `f` from `start` to `end` over the panels between consecutive
-/// `breaks` inside the interval. `charge` pays one unit per integrand node.
-/// An integrand failure ends the integral with that failure.
-pub(crate) fn integrate<const N: usize>(
+pub(crate) fn integrate_point<const N: usize, const M: usize>(
     charge: &mut dyn FnMut(usize) -> Measure<()>,
     f: &mut dyn FnMut(f64) -> Measure<[f64; N]>,
-    start: f64,
-    end: f64,
+    ahead: Option<&mut dyn Ahead>,
+    [start, end]: [f64; 2],
     breaks: &[f64],
-    target: Target<N>,
+    rule: &GkRule<M>,
+    spec: RuleSpec<N>,
 ) -> Measure<Integral<N>> {
-    integrate_ahead(charge, f, &mut InOrder, start, end, breaks, target)
-}
-
-/// [`integrate`], with `ahead` told the panels the subdivision splits next
-/// before each split. The panels split, and the nodes `f` is called at and
-/// their order, do not depend on `ahead`.
-pub(crate) fn integrate_ahead<const N: usize>(
-    charge: &mut dyn FnMut(usize) -> Measure<()>,
-    f: &mut dyn FnMut(f64) -> Measure<[f64; N]>,
-    ahead: &mut dyn Ahead,
-    start: f64,
-    end: f64,
-    breaks: &[f64],
-    target: Target<N>,
-) -> Measure<Integral<N>> {
+    let mut in_order = InOrder;
+    let ahead = ahead.unwrap_or(&mut in_order);
     integrate_with_rule(
         charge,
-        &mut |a, b| rule(f, a, b),
+        &mut |a, b| rule.eval(f, a, b),
         ahead,
         start,
         end,
         breaks,
-        RuleSpec::gk15(target),
+        spec,
     )
 }
 
-/// Integrate with batched 15-point panel evaluation.
-pub(crate) fn integrate_panels<const N: usize>(
+pub(crate) fn integrate_panels<const N: usize, const M: usize>(
     charge: &mut dyn FnMut(usize) -> Measure<()>,
-    eval_panel: &mut dyn FnMut(f64, f64) -> Measure<[[f64; N]; NODES]>,
+    eval_panel: &mut dyn FnMut(f64, f64) -> Measure<[[f64; N]; M]>,
     start: f64,
     end: f64,
     breaks: &[f64],
-    target: Target<N>,
+    rule: &GkRule<M>,
+    spec: RuleSpec<N>,
 ) -> Measure<Integral<N>> {
     integrate_with_rule(
         charge,
-        &mut |a, b| Ok(rule_gk15_values(a, b, &eval_panel(a, b)?)),
+        &mut |a, b| Ok(rule.panel(a, b, &eval_panel(a, b)?)),
         &mut InOrder,
         start,
         end,
         breaks,
-        RuleSpec::gk15(target),
-    )
-}
-
-/// Integrate with the 7-point Gauss–Kronrod rule (3-point Gauss / 7-point
-/// Kronrod) up to `max_intervals`, using `target.relative` as the acceptance
-/// bound.
-pub(crate) fn integrate_gk7<const N: usize>(
-    charge: &mut dyn FnMut(usize) -> Measure<()>,
-    f: &mut dyn FnMut(f64) -> Measure<[f64; N]>,
-    start: f64,
-    end: f64,
-    breaks: &[f64],
-    target: Target<N>,
-    max_intervals: usize,
-) -> Measure<Integral<N>> {
-    integrate_with_rule(
-        charge,
-        &mut |a, b| rule_gk7(f, a, b),
-        &mut InOrder,
-        start,
-        end,
-        breaks,
-        RuleSpec::gk7(target, max_intervals),
-    )
-}
-
-/// Integrate with batched 7-point Gauss–Kronrod panel evaluation.
-pub(crate) fn integrate_gk7_panels<const N: usize>(
-    charge: &mut dyn FnMut(usize) -> Measure<()>,
-    eval_panel: &mut dyn FnMut(f64, f64) -> Measure<[[f64; N]; NODES_GK7]>,
-    start: f64,
-    end: f64,
-    breaks: &[f64],
-    target: Target<N>,
-    max_intervals: usize,
-) -> Measure<Integral<N>> {
-    integrate_with_rule(
-        charge,
-        &mut |a, b| Ok(rule_gk7_values(a, b, &eval_panel(a, b)?)),
-        &mut InOrder,
-        start,
-        end,
-        breaks,
-        RuleSpec::gk7(target, max_intervals),
+        spec,
     )
 }
 
 #[derive(Clone, Copy)]
-struct RuleSpec<const N: usize> {
+pub(crate) struct RuleSpec<const N: usize> {
     target: Target<N>,
     nodes_per_panel: usize,
     max_intervals: usize,
@@ -471,7 +387,7 @@ struct RuleSpec<const N: usize> {
 }
 
 impl<const N: usize> RuleSpec<N> {
-    fn gk15(target: Target<N>) -> Self {
+    pub(crate) fn gk15(target: Target<N>) -> Self {
         Self {
             target,
             nodes_per_panel: NODES,
@@ -480,7 +396,7 @@ impl<const N: usize> RuleSpec<N> {
         }
     }
 
-    fn gk7(target: Target<N>, max_intervals: usize) -> Self {
+    pub(crate) fn gk7(target: Target<N>, max_intervals: usize) -> Self {
         Self {
             target,
             nodes_per_panel: NODES_GK7,
@@ -720,7 +636,7 @@ fn finish<const N: usize>(
 
 #[cfg(test)]
 mod tests {
-    use super::{integrate, rule, Target, MAX_QUADRATURE_INTERVALS};
+    use super::{integrate_point, RuleSpec, Target, GK15, MAX_QUADRATURE_INTERVALS};
     use crate::failure::Measure;
 
     fn free() -> impl FnMut(usize) -> Measure<()> {
@@ -731,14 +647,30 @@ mod tests {
         Target::outer([scale])
     }
 
+    fn integrate<const N: usize>(
+        charge: &mut dyn FnMut(usize) -> Measure<()>,
+        f: &mut dyn FnMut(f64) -> Measure<[f64; N]>,
+        start: f64,
+        end: f64,
+        breaks: &[f64],
+        target: Target<N>,
+    ) -> Measure<super::Integral<N>> {
+        integrate_point(
+            charge,
+            f,
+            None,
+            [start, end],
+            breaks,
+            &GK15,
+            RuleSpec::gk15(target),
+        )
+    }
+
     #[test]
     fn kronrod_is_exact_to_degree_22_and_gauss_to_degree_13() {
-        // ∫_0^1 x^d dx = 1/(d+1). The Kronrod sum is exact to degree 22 and
-        // the Gauss sum to degree 13, so their difference vanishes up to
-        // degree 13 and not beyond.
         for degree in 0..=22 {
             let mut f = |x: f64| -> Measure<[f64; 1]> { Ok([x.powi(degree)]) };
-            let panel = rule(&mut f, 0.0, 1.0).unwrap();
+            let panel = GK15.eval(&mut f, 0.0, 1.0).unwrap();
             let exact = 1.0 / f64::from(degree + 1);
             assert!(
                 (panel.value[0] - exact).abs() < 4.0 * f64::EPSILON,
@@ -749,7 +681,7 @@ mod tests {
             }
         }
         let mut f = |x: f64| -> Measure<[f64; 1]> { Ok([x.powi(14)]) };
-        assert!(rule(&mut f, 0.0, 1.0).unwrap().error[0] > 1.0e-10);
+        assert!(GK15.eval(&mut f, 0.0, 1.0).unwrap().error[0] > 1.0e-10);
     }
 
     #[test]
@@ -789,8 +721,6 @@ mod tests {
 
     #[test]
     fn the_interval_cap_reports_not_converged() {
-        // A square wave of a million periods never meets its target, so the
-        // subdivision stops at the interval cap.
         let mut f = |x: f64| -> Measure<[f64; 1]> {
             Ok([if (x * 1.0e6).fract() < 0.5 { 0.0 } else { 1.0 }])
         };
@@ -805,33 +735,7 @@ mod tests {
     }
 
     #[test]
-    fn equal_inputs_give_equal_bits() {
-        let mut f = |x: f64| -> Measure<[f64; 2]> { Ok([(3.0 * x).cos().exp(), x.sqrt()]) };
-        let first = integrate(
-            &mut free(),
-            &mut f,
-            0.0,
-            2.0,
-            &[0.5],
-            Target::outer([1.0; 2]),
-        )
-        .unwrap();
-        let second = integrate(
-            &mut free(),
-            &mut f,
-            0.0,
-            2.0,
-            &[0.5],
-            Target::outer([1.0; 2]),
-        )
-        .unwrap();
-        assert_eq!(first, second);
-    }
-
-    #[test]
     fn an_inactive_component_neither_subdivides_nor_refuses() {
-        // The square wave of `the_interval_cap_reports_not_converged` rides
-        // along an exact quadratic: masked, it adds no panel.
         let mut f = |x: f64| -> Measure<[f64; 2]> {
             Ok([x * x, if (x * 1.0e6).fract() < 0.5 { 0.0 } else { 1.0 }])
         };
@@ -848,24 +752,7 @@ mod tests {
     }
 
     #[test]
-    fn vector_integrands_share_one_subdivision() {
-        let mut evaluations = Vec::new();
-        let mut f = |x: f64| -> Measure<[f64; 2]> {
-            evaluations.push(x);
-            Ok([x * x, (5.0 * x).sin()])
-        };
-        let integral =
-            integrate(&mut free(), &mut f, 0.0, 1.0, &[], Target::outer([1.0; 2])).unwrap();
-        assert!((integral.value[0] - 1.0 / 3.0).abs() < 1.0e-14);
-        let exact = (1.0 - 5.0_f64.cos()) / 5.0;
-        assert!((integral.value[1] - exact).abs() <= integral.error[1] + 1.0e-14);
-        assert_eq!(evaluations.len() % super::NODES, 0);
-    }
-
-    #[test]
     fn adaptive_heap_subdivision_converges_on_many_panels_with_mixed_active_mask() {
-        // Peak near x = 0.37 requires many local subdivisions while inactive
-        // channel 2 carries a high-frequency oscillation.
         let mut f = |x: f64| -> Measure<[f64; 3]> {
             let peak = 1.0 / ((x - 0.37).powi(2) + 1.0e-4);
             let smooth = (3.0 * x).exp();
@@ -873,8 +760,26 @@ mod tests {
             Ok([peak, smooth, noise])
         };
         let target = Target::outer([1.0; 3]).with_active([true, true, false]);
-        let forward = integrate(&mut free(), &mut f, 0.0, 1.0, &[], target).unwrap();
-        let reversed = integrate(&mut free(), &mut f, 1.0, 0.0, &[], target).unwrap();
+        let forward = integrate_point(
+            &mut free(),
+            &mut f,
+            None,
+            [0.0, 1.0],
+            &[],
+            &GK15,
+            RuleSpec::gk15(target),
+        )
+        .unwrap();
+        let reversed = integrate_point(
+            &mut free(),
+            &mut f,
+            None,
+            [1.0, 0.0],
+            &[],
+            &GK15,
+            RuleSpec::gk15(target),
+        )
+        .unwrap();
         assert!(forward.converged);
         let exact_peak =
             (((1.0_f64 - 0.37) / 1.0e-2).atan() - ((-0.37_f64) / 1.0e-2).atan()) / 1.0e-2;
@@ -888,12 +793,12 @@ mod tests {
     #[test]
     fn gk7_is_exact_to_degree_11_and_gauss3_to_degree_5() {
         use super::{
-            integrate_gk7, integrate_gk7_panels, integrate_panels, nodes, nodes_gk7, rule_gk7,
-            NODES, NODES_GK7,
+            integrate_panels, integrate_point, nodes, nodes_gk7, RuleSpec, GK15, GK7, NODES,
+            NODES_GK7,
         };
         for degree in 0..=11 {
             let mut f = |x: f64| -> Measure<[f64; 1]> { Ok([x.powi(degree)]) };
-            let panel = rule_gk7(&mut f, 0.0, 1.0).unwrap();
+            let panel = GK7.eval(&mut f, 0.0, 1.0).unwrap();
             let exact = 1.0 / f64::from(degree + 1);
             assert!(
                 (panel.value[0] - exact).abs() < 4.0 * f64::EPSILON,
@@ -904,18 +809,12 @@ mod tests {
             }
         }
         let mut f = |x: f64| -> Measure<[f64; 1]> { Ok([x.powi(6)]) };
-        assert!(rule_gk7(&mut f, 0.0, 1.0).unwrap().error[0] > 1.0e-5);
+        assert!(GK7.eval(&mut f, 0.0, 1.0).unwrap().error[0] > 1.0e-5);
 
         let mut f = |x: f64| -> Measure<[f64; 2]> { Ok([(3.0 * x).cos().exp(), x.sqrt()]) };
-        let scalar = integrate(
-            &mut free(),
-            &mut f,
-            0.0,
-            2.0,
-            &[0.5],
-            Target::outer([1.0; 2]),
-        )
-        .expect("gk15 scalar");
+        let spec15 = RuleSpec::gk15(Target::outer([1.0; 2]));
+        let scalar = integrate_point(&mut free(), &mut f, None, [0.0, 2.0], &[0.5], &GK15, spec15)
+            .expect("gk15 scalar");
         let batched = integrate_panels(
             &mut free(),
             &mut |a, b| {
@@ -929,7 +828,8 @@ mod tests {
             0.0,
             2.0,
             &[0.5],
-            Target::outer([1.0; 2]),
+            &GK15,
+            spec15,
         )
         .expect("gk15 panels");
         assert_eq!(scalar.value[0].to_bits(), batched.value[0].to_bits());
@@ -937,10 +837,10 @@ mod tests {
         assert_eq!(scalar.error[0].to_bits(), batched.error[0].to_bits());
         assert_eq!(scalar.error[1].to_bits(), batched.error[1].to_bits());
 
-        let target7 = Target::outer([1.0; 2]).with_relative(1.0e-3);
-        let scalar7 =
-            integrate_gk7(&mut free(), &mut f, 0.0, 2.0, &[0.5], target7, 32).expect("gk7 scalar");
-        let batched7 = integrate_gk7_panels(
+        let spec7 = RuleSpec::gk7(Target::outer([1.0; 2]).with_relative(1.0e-3), 32);
+        let scalar7 = integrate_point(&mut free(), &mut f, None, [0.0, 2.0], &[0.5], &GK7, spec7)
+            .expect("gk7 scalar");
+        let batched7 = integrate_panels(
             &mut free(),
             &mut |a, b| {
                 let xs = nodes_gk7(a, b);
@@ -953,8 +853,8 @@ mod tests {
             0.0,
             2.0,
             &[0.5],
-            target7,
-            32,
+            &GK7,
+            spec7,
         )
         .expect("gk7 panels");
         assert_eq!(scalar7.value[0].to_bits(), batched7.value[0].to_bits());

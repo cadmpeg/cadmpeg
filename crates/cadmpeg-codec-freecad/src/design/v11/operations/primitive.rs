@@ -14,7 +14,6 @@ use super::{
     NativeOption, SolidOutput, Stating,
 };
 
-/// The design primitive of `read`, and whether a stored operand is not in it.
 pub(super) fn solid(
     read: &ReadPrimitive,
     stating: &Stating<'_>,
@@ -138,19 +137,20 @@ pub(super) fn solid(
         }
     }
     let operation = FeatureOperation::Primitive(Box::new(Primitive {
-        shape,
         placement: stating.frame(losses),
-        output: SolidOutput {
-            body: Some(BodyForm::Solid),
-            boolean: Some(stated_boolean(read.boolean, &stating.anchor)),
-        },
         native_options,
-        source_settings: BTreeMap::new(),
+        ..Primitive::new(
+            shape,
+            SolidOutput {
+                body: Some(BodyForm::Solid),
+                boolean: Some(stated_boolean(read.boolean, &stating.anchor)),
+                ..SolidOutput::new()
+            },
+        )
     }));
     (operation, read.skew.is_some())
 }
 
-/// The design rectangle of `read`, and whether a stored operand is not in it.
 pub(super) fn plane(
     read: &ReadPlane,
     stating: &Stating<'_>,
@@ -158,26 +158,27 @@ pub(super) fn plane(
 ) -> (FeatureOperation, bool) {
     let sizes = Sizes(stating);
     let operation = FeatureOperation::Primitive(Box::new(Primitive {
-        shape: PrimitiveShape::Plane {
-            size: [
-                sizes.positive("Length", read.length.into()),
-                sizes.positive("Width", read.width.into()),
-            ],
-        },
         placement: stating.frame(losses),
-        output: SolidOutput {
-            body: Some(BodyForm::Sheet),
-            boolean: Some(Boolean::NewBody),
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Primitive::new(
+            PrimitiveShape::Plane {
+                size: [
+                    sizes.positive("Length", read.length.into()),
+                    sizes.positive("Width", read.width.into()),
+                ],
+            },
+            SolidOutput {
+                body: Some(BodyForm::Sheet),
+                boolean: Some(Boolean::NewBody),
+                ..SolidOutput::new()
+            },
+        )
     }));
     (operation, false)
 }
 
-struct Sizes<'a>(&'a Stating<'a>);
+struct Sizes<'a, 'c>(&'a Stating<'c>);
 
-impl Sizes<'_> {
+impl Sizes<'_, '_> {
     fn positive(&self, name: &str, value: Length) -> Option<Dimension<PositiveLength>> {
         let size = PositiveLength::try_from(value).ok()?;
         Some(self.0.dimension(name, size, value.get()))
@@ -186,5 +187,68 @@ impl Sizes<'_> {
     fn nonnegative(&self, name: &str, value: Length) -> Option<Dimension<NonNegativeLength>> {
         let size = NonNegativeLength::try_from(value).ok()?;
         Some(self.0.dimension(name, size, value.get()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::{Codec, DecodeOptions};
+
+    use crate::test_support::test_archive::archive;
+    use crate::FcstdCodec;
+
+    #[test]
+    fn driven_zero_skew_angle_is_kept_as_native_option() {
+        let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="Spreadsheet::Sheet" name="Sheet"/>
+ <Object type="Part::Cylinder" name="Cyl"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Sheet"><Properties Count="1">
+  <Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="1"><Cell address="A1" content="0"/></Cells></Property>
+ </Properties></Object>
+ <Object name="Cyl"><Properties Count="6">
+  <Property name="Radius" type="App::PropertyLength"><Float value="5"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Angle" type="App::PropertyAngle"><Float value="360"/></Property>
+  <Property name="FirstAngle" type="App::PropertyAngle"><Float value="0"/></Property>
+  <Property name="SecondAngle" type="App::PropertyAngle"><Float value="0"/></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="FirstAngle" expression="Sheet.A1 * 1 deg"/></ExpressionEngine></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+        let decoded = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(document)),
+                &DecodeOptions::default(),
+            )
+            .expect("decode");
+        let feature = decoded
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|f| crate::test_support::of_object(f, "Cyl"))
+            .expect("cylinder feature");
+        let FeatureOperation::Primitive(prim) = &feature.definition.operation else {
+            panic!("expected primitive")
+        };
+        assert!(
+            prim.native_options
+                .contains_key(&cadmpeg_ir::codec_name!("fcstd:FirstAngle")),
+            "expected fcstd:FirstAngle native option: {:?}",
+            prim.native_options
+        );
+        assert!(
+            decoded
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code.local_code() == "feature.operand-not-transferred"),
+            "expected feature.operand-not-transferred loss"
+        );
     }
 }

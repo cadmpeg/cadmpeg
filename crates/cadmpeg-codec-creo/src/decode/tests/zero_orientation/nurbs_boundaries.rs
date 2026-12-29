@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NURBS boundary regressions.
 
-use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::quadratic::Coefficient;
 use crate::decode::surfaces::nurbs_boundaries::{
     cubic_extrusion_plane_generator_curve, cubic_unit_interval_roots, nurbs_plane_boundary_curve,
     shared_extrusion_generator_curve,
 };
+use crate::plane::PlaneEquation;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
 };
@@ -39,12 +39,10 @@ fn extrusion_nurbs_boundary_requires_one_plane_supported_control_edge() {
     .expect("valid extrusion surface");
     let boundary = nurbs_plane_boundary_curve(
         &surface,
-        7,
         PlaneEquation {
             origin: [0.0, 1.0, 0.0],
             normal: [0.0, 1.0, 0.0],
         },
-        &mut crate::lane_refusal::LaneRefusals::new(),
     )
     .expect("v1 boundary");
     let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(boundary)) = boundary else {
@@ -68,12 +66,10 @@ fn extrusion_nurbs_boundary_requires_one_plane_supported_control_edge() {
 
     let generator = nurbs_plane_boundary_curve(
         &surface,
-        7,
         PlaneEquation {
             origin: [3.0, 0.0, 0.0],
             normal: [1.0, 0.0, 0.0],
         },
-        &mut crate::lane_refusal::LaneRefusals::new(),
     )
     .expect("u1 boundary");
     let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(generator)) = generator else {
@@ -89,12 +85,10 @@ fn extrusion_nurbs_boundary_requires_one_plane_supported_control_edge() {
 
     assert!(nurbs_plane_boundary_curve(
         &surface,
-        7,
         PlaneEquation {
             origin: [0.0, 0.5, 0.0],
             normal: [0.0, 1.0, 0.0],
         },
-        &mut crate::lane_refusal::LaneRefusals::new(),
     )
     .is_none());
     let mut coplanar = surface.clone();
@@ -102,7 +96,7 @@ fn extrusion_nurbs_boundary_requires_one_plane_supported_control_edge() {
         .try_map_control_points(|_, point| {
             let mut point = point.get();
             point.z = 0.0;
-            cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
+            cadmpeg_ir::scalar::FinitePoint3::new(point).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                     "control_points contains a non-finite point".into(),
                 )
@@ -111,12 +105,10 @@ fn extrusion_nurbs_boundary_requires_one_plane_supported_control_edge() {
         .expect("finite fixture geometry preserves NURBS invariants");
     assert!(nurbs_plane_boundary_curve(
         &coplanar,
-        7,
         PlaneEquation {
             origin: [0.0, 0.0, 0.0],
             normal: [0.0, 0.0, 1.0],
         },
-        &mut crate::lane_refusal::LaneRefusals::new(),
     )
     .is_none());
     let restored = surface.poles();
@@ -126,7 +118,7 @@ fn extrusion_nurbs_boundary_requires_one_plane_supported_control_edge() {
             if let Some(value) = restored.get(index) {
                 point = value.get();
             }
-            cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
+            cadmpeg_ir::scalar::FinitePoint3::new(point).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                     "control_points contains a non-finite point".into(),
                 )
@@ -170,14 +162,8 @@ fn shared_extrusion_generator_requires_equivalent_boundaries_and_separated_nets(
         false,
     )
     .expect("valid second extrusion surface");
-    let shared = shared_extrusion_generator_curve(
-        &first,
-        7,
-        &second,
-        9,
-        &mut crate::lane_refusal::LaneRefusals::new(),
-    )
-    .expect("shared generator boundary");
+    let shared =
+        shared_extrusion_generator_curve(&first, &second).expect("shared generator boundary");
     let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(shared)) = shared else {
         panic!("shared extrusion generator must retain its NURBS representation");
     };
@@ -219,14 +205,7 @@ fn shared_extrusion_generator_requires_equivalent_boundaries_and_separated_nets(
         })
     }
     .expect("finite fixture geometry preserves NURBS invariants");
-    assert!(shared_extrusion_generator_curve(
-        &first,
-        7,
-        &reversed,
-        9,
-        &mut crate::lane_refusal::LaneRefusals::new()
-    )
-    .is_some());
+    assert!(shared_extrusion_generator_curve(&first, &reversed,).is_some());
 
     let mut same_side = second.clone();
     let mut same_side_grid = same_side.pole_grid().raw_points();
@@ -254,14 +233,7 @@ fn shared_extrusion_generator_requires_equivalent_boundaries_and_separated_nets(
         })
     }
     .expect("finite fixture geometry preserves NURBS invariants");
-    assert!(shared_extrusion_generator_curve(
-        &first,
-        7,
-        &same_side,
-        9,
-        &mut crate::lane_refusal::LaneRefusals::new()
-    )
-    .is_none());
+    assert!(shared_extrusion_generator_curve(&first, &same_side,).is_none());
 
     let mut periodic_transverse = second.clone();
     {
@@ -284,14 +256,7 @@ fn shared_extrusion_generator_requires_equivalent_boundaries_and_separated_nets(
         })
         .expect("admitted periodic fixture");
     };
-    assert!(shared_extrusion_generator_curve(
-        &first,
-        7,
-        &periodic_transverse,
-        9,
-        &mut crate::lane_refusal::LaneRefusals::new()
-    )
-    .is_none());
+    assert!(shared_extrusion_generator_curve(&first, &periodic_transverse,).is_none());
 
     let mut different_boundary = second;
     let mut different_grid = different_boundary.pole_grid().raw_points();
@@ -318,14 +283,7 @@ fn shared_extrusion_generator_requires_equivalent_boundaries_and_separated_nets(
         })
     }
     .expect("finite fixture geometry preserves NURBS invariants");
-    assert!(shared_extrusion_generator_curve(
-        &first,
-        7,
-        &different_boundary,
-        9,
-        &mut crate::lane_refusal::LaneRefusals::new()
-    )
-    .is_none());
+    assert!(shared_extrusion_generator_curve(&first, &different_boundary,).is_none());
 }
 
 #[test]

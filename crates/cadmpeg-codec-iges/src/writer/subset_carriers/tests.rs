@@ -13,7 +13,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::CadIr;
 
 use super::bound_subset_carriers;
@@ -26,9 +26,6 @@ fn construction_id() -> ProceduralCurveId {
     ProceduralCurveId::try_from("test:model:construction#cut".to_owned()).expect("identity grammar")
 }
 
-/// A document with the line `cut.source` along x, and the curve `cut`, its
-/// subset over `[2, 5]` carried by the subset's local cache with no
-/// interval.
 fn subset() -> (CadIr, CurveId) {
     let mut ir = CadIr::empty();
     let source_id = curve_id("cut.source");
@@ -39,19 +36,13 @@ fn subset() -> (CadIr, CurveId) {
     let subset = SubsetCurveConstruction::try_new(source_id.clone(), [2.0, 5.0], true, None)
         .expect("a subset of the source");
     let cache = subset.local_cache(&source).expect("a local cache");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: source_id,
-        geometry: CurveGeometry::Solved(source),
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(source_id, CurveGeometry::Solved(source)));
     let id = curve_id("cut");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(cache),
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(id.clone(), CurveGeometry::Solved(cache)));
     ir.geometry
         .add_procedural_curve(
             &id,

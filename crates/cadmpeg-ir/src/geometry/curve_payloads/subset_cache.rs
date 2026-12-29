@@ -11,7 +11,7 @@ use crate::geometry::analytic::{
 use crate::geometry::{PlacedCurve, SolvedCurveGeometry};
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
-use crate::units::OrthonormalFrame3;
+use crate::scalar::OrthonormalFrame3;
 
 impl SubsetCurveConstruction {
     /// The source geometry reparameterized onto this subset's local
@@ -96,131 +96,106 @@ fn local_geometry(
     }
 }
 
-/// An ellipse whose angle 0 lies at `angle` is not in major-axis form: it is
-/// `center + cos(s) * point(angle) + sin(s) * tangent(angle)`, the unit circle
-/// placed by the affine map with those conjugate semi-diameters as columns.
 fn phased_ellipse(ellipse: &EllipseCurve, angle: f64, sense: bool) -> Option<SolvedCurveGeometry> {
-    let x = *ellipse.frame().reference().as_raw();
-    let y = *ellipse.frame().binormal().as_raw();
-    let axis = *ellipse.frame().axis().as_raw();
     let (major, minor) = (ellipse.major_radius().get(), ellipse.minor_radius().get());
     let (sin, cos) = angle.portable_sin_cos();
     let turn = if sense { 1.0 } else { -1.0 };
-    let combine =
-        |a: f64, b: f64| Vector3::new(a * x.x + b * y.x, a * x.y + b * y.y, a * x.z + b * y.z);
-    let first = combine(major * cos, minor * sin);
-    let second = combine(-turn * major * sin, turn * minor * cos);
-    let center = ellipse.center().get();
-    let transform = crate::transform::Transform::affine([
-        [first.x, second.x, axis.x, center.x],
-        [first.y, second.y, axis.y, center.y],
-        [first.z, second.z, axis.z, center.z],
-    ])?;
-    let unit = CircleCurve::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.0,
+    placed_conic(
+        SolvedCurveGeometry::Circle(unit_conic(|o, z, x| CircleCurve::try_new(o, z, x, 1.0))?),
+        ellipse.frame(),
+        [
+            [major * cos, minor * sin],
+            [-turn * major * sin, turn * minor * cos],
+        ],
+        ellipse.center().get(),
     )
-    .ok()?;
-    PlacedCurve::try_new(Box::new(SolvedCurveGeometry::Circle(unit)), transform)
-        .ok()
-        .map(SolvedCurveGeometry::Transformed)
 }
 
-/// A parabola whose parameter 0 lies at `origin` is not in vertex form: it is
-/// `point(origin) + s * tangent(origin) + s^2 * f * x`, the parabola of focal
-/// distance 1 placed by the affine map that shears its axes to those vectors.
 fn phased_parabola(
     parabola: &ParabolaCurve,
     origin: f64,
     sense: bool,
 ) -> Option<SolvedCurveGeometry> {
+    let frame = parabola.frame();
     if origin == 0.0 {
-        let frame = rotated_frame(parabola.frame(), 0.0, sense)?;
         return Some(SolvedCurveGeometry::Parabola(ParabolaCurve::new(
             parabola.vertex(),
-            frame,
+            rotated_frame(frame, 0.0, sense)?,
             parabola.focal_distance(),
         )));
     }
-    let x = *parabola.frame().reference().as_raw();
-    let y = *parabola.frame().binormal().as_raw();
     let focal = parabola.focal_distance().get();
     let turn = if sense { 1.0 } else { -1.0 };
-    let vertex = parabola.vertex().get();
     let along = focal * origin;
-    let unit = ParabolaCurve::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.0,
-    )
-    .ok()?;
+    let moved = combine(frame, [along * origin, 2.0 * along]);
     placed_conic(
-        SolvedCurveGeometry::Parabola(unit),
-        combine(focal, x, 0.0, y),
-        combine(turn * along, x, turn * focal, y),
-        *parabola.frame().axis().as_raw(),
-        vertex.translated(combine(along * origin, x, 2.0 * along, y), 1.0),
+        SolvedCurveGeometry::Parabola(unit_conic(|o, z, x| ParabolaCurve::try_new(o, z, x, 1.0))?),
+        frame,
+        [[focal, 0.0], [turn * along, turn * focal]],
+        parabola.vertex().get().translated(moved, 1.0),
     )
 }
 
-/// A hyperbola whose parameter 0 lies at `origin` is not in vertex form: it is
-/// `center + cosh(s) * point(origin) + sinh(s) * tangent(origin)`, the unit
-/// hyperbola placed by the affine map with those vectors as columns.
 fn phased_hyperbola(
     hyperbola: &HyperbolaCurve,
     origin: f64,
     sense: bool,
 ) -> Option<SolvedCurveGeometry> {
+    let frame = hyperbola.frame();
     if origin == 0.0 {
-        let frame = rotated_frame(hyperbola.frame(), 0.0, sense)?;
         return Some(SolvedCurveGeometry::Hyperbola(HyperbolaCurve::new(
             hyperbola.center(),
-            frame,
+            rotated_frame(frame, 0.0, sense)?,
             hyperbola.major_radius(),
             hyperbola.minor_radius(),
         )));
     }
-    let x = *hyperbola.frame().reference().as_raw();
-    let y = *hyperbola.frame().binormal().as_raw();
     let (major, minor) = (
         hyperbola.major_radius().get(),
         hyperbola.minor_radius().get(),
     );
     let (sinh, cosh) = (origin.portable_sinh(), origin.portable_cosh());
     let turn = if sense { 1.0 } else { -1.0 };
-    let unit = HyperbolaCurve::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.0,
-        1.0,
-    )
-    .ok()?;
+    let unit = unit_conic(|o, z, x| HyperbolaCurve::try_new(o, z, x, 1.0, 1.0))?;
     placed_conic(
         SolvedCurveGeometry::Hyperbola(unit),
-        combine(major * cosh, x, minor * sinh, y),
-        combine(turn * major * sinh, x, turn * minor * cosh, y),
-        *hyperbola.frame().axis().as_raw(),
+        frame,
+        [
+            [major * cosh, minor * sinh],
+            [turn * major * sinh, turn * minor * cosh],
+        ],
         hyperbola.center().get(),
     )
 }
 
-/// `a * x + b * y`.
-fn combine(a: f64, x: Vector3, b: f64, y: Vector3) -> Vector3 {
+/// The vector with the components `[a, b]` along the reference direction and
+/// the binormal of `frame`.
+fn combine(frame: &OrthonormalFrame3, [a, b]: [f64; 2]) -> Vector3 {
+    let (x, y) = (*frame.reference().as_raw(), *frame.binormal().as_raw());
     Vector3::new(a * x.x + b * y.x, a * x.y + b * y.y, a * x.z + b * y.z)
 }
 
-/// `unit` placed by the affine map with these columns.
+fn unit_conic<T>(
+    build: impl FnOnce(Point3, Vector3, Vector3) -> Result<T, &'static str>,
+) -> Option<T> {
+    build(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .ok()
+}
+
+/// The unit conic `unit` with its axes placed on the vectors `axes`, each in
+/// the plane of `frame`, and its origin on `origin`.
 fn placed_conic(
     unit: SolvedCurveGeometry,
-    first: Vector3,
-    second: Vector3,
-    axis: Vector3,
+    frame: &OrthonormalFrame3,
+    axes: [[f64; 2]; 2],
     origin: Point3,
 ) -> Option<SolvedCurveGeometry> {
+    let [first, second] = axes.map(|axis| combine(frame, axis));
+    let axis = *frame.axis().as_raw();
     let transform = crate::transform::Transform::affine([
         [first.x, second.x, axis.x, origin.x],
         [first.y, second.y, axis.y, origin.y],
@@ -231,18 +206,9 @@ fn placed_conic(
         .map(SolvedCurveGeometry::Transformed)
 }
 
-/// The frame whose angle 0 lies at `angle` of `frame`, with the axis
-/// reversed for a false sense so that the angle runs back.
 fn rotated_frame(frame: &OrthonormalFrame3, angle: f64, sense: bool) -> Option<OrthonormalFrame3> {
-    let x = frame.reference().as_raw();
-    let y = frame.binormal();
-    let y = y.as_raw();
     let (sin, cos) = angle.portable_sin_cos();
-    let reference = Vector3::new(
-        cos * x.x + sin * y.x,
-        cos * x.y + sin * y.y,
-        cos * x.z + sin * y.z,
-    );
+    let reference = combine(frame, [cos, sin]);
     let axis = if sense {
         *frame.axis()
     } else {

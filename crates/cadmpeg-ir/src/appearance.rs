@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Material and visual-appearance assets plus topology bindings.
 
+use crate::design::configuration::AppearancePrecedence;
 use std::collections::BTreeMap;
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AppearanceId, BodyId, EdgeId, FaceId, Identity, VertexId};
+use crate::ids::{AppearanceBindingId, AppearanceId, BodyId, EdgeId, FaceId, Identity, VertexId};
 use crate::references::InstanceTarget;
 use crate::scalar::{Angle, FiniteReal, Length};
 use crate::topology::Color;
@@ -17,6 +18,7 @@ use cadmpeg_core::text::NonBlankString;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Appearance {
     /// Stable arena id.
     pub id: AppearanceId,
@@ -85,6 +87,39 @@ pub struct Appearance {
     pub textures: Vec<TextureRef>,
 }
 
+entity_schema!(Appearance, Appearance);
+
+impl Appearance {
+    /// The appearance `id` that states nothing yet.
+    #[must_use]
+    pub fn new(id: AppearanceId) -> Self {
+        Self {
+            id,
+            name: None,
+            asset_guid: None,
+            library_id: None,
+            visual_guid: None,
+            physical_token: None,
+            schema: None,
+            category: None,
+            base_color: None,
+            properties: BTreeMap::new(),
+            textures: Vec::new(),
+        }
+    }
+
+    /// The appearance `id` of a source that states a color alone, under the
+    /// name `schema` of the source's form of it.
+    #[must_use]
+    pub fn of_color(id: AppearanceId, schema: impl Into<String>, color: Color) -> Self {
+        Self {
+            schema: Some(schema.into()),
+            base_color: Some(color),
+            ..Self::new(id)
+        }
+    }
+}
+
 /// The source identity of one texture asset.
 ///
 /// A GUID and a document asset id are different facts. The arm says which
@@ -99,6 +134,7 @@ pub struct Appearance {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum TextureAssetId {
     /// The source texture asset's GUID.
     Guid(NonBlankString),
@@ -107,9 +143,10 @@ pub enum TextureAssetId {
 }
 
 /// One texture asset connected to an appearance shader slot.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TextureRef {
     /// Source texture asset GUID, or the id of its record in the document assets.
     pub asset_guid: TextureAssetId,
@@ -137,14 +174,42 @@ pub struct TextureRef {
     pub bump: Option<BumpMap>,
 }
 
+/// Projects the 2×2 linear map with columns `u_col` and `v_col` onto
+/// `R(rotation) · diag(u_scale, v_scale)` using area-preserving QR
+/// decomposition (`v_scale = det / u_scale`).
+///
+/// Returns `([u_scale, v_scale], rotation_radians, exact)` where `exact` is
+/// true when the columns are orthogonal within `shear_tolerance` relative to
+/// their lengths (or either column is zero).
+#[must_use]
+pub fn decompose_uv_linear(
+    u_col: [f64; 2],
+    v_col: [f64; 2],
+    shear_tolerance: f64,
+) -> ([f64; 2], f64, bool) {
+    use crate::math::portable::Portable;
+
+    let [u0, u1] = u_col;
+    let [v0, v1] = v_col;
+    let u_scale = u0.portable_hypot(u1);
+    let v_mag = v0.portable_hypot(v1);
+    let det = u0 * v1 - u1 * v0;
+    let v_scale = if u_scale == 0.0 { 0.0 } else { det / u_scale };
+    let rotation = u1.portable_atan2(u0);
+    let dot = u0 * v0 + u1 * v1;
+    let exact = u_scale == 0.0 || v_mag == 0.0 || dot.abs() <= shear_tolerance * u_scale * v_mag;
+    ([u_scale, v_scale], rotation, exact)
+}
+
 /// Neutral two-dimensional texture-coordinate mapping.
 ///
 /// A texture is read at `offset + R(rotation) · (scale ⊙ (u, v))`, where
 /// `(u, v)` are the texture coordinates and `R` rotates them counterclockwise.
 /// A control that is absent is not stated.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TextureMap2d {
     /// Source mapping channel.
     #[serde(
@@ -257,9 +322,10 @@ pub struct TextureMap2d {
 }
 
 /// Bump-map interpretation and amplitudes.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct BumpMap {
     /// Whether the bitmap stores tangent-space normals instead of heights.
     /// Absent when the source does not state which.
@@ -294,6 +360,7 @@ pub struct BumpMap {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum AppearanceTarget {
     /// Whole-body appearance.
     Body(BodyId),
@@ -315,11 +382,11 @@ pub enum AppearanceTarget {
     /// Standalone point geometry appearance.
     Point(crate::ids::PointId),
     /// Tessellated geometry appearance.
-    Tessellation(crate::tessellation::TessellationId),
+    Tessellation(crate::ids::TessellationId),
     /// Appearance of one triangle group of a tessellation.
     TriangleGroup {
         /// The tessellation.
-        tessellation: crate::tessellation::TessellationId,
+        tessellation: crate::ids::TessellationId,
         /// The `source_id` of the group.
         group: String,
     },
@@ -339,37 +406,39 @@ pub enum AppearanceTarget {
     Unresolved,
 }
 
-/// How an appearance stated in one definition stands against what the
-/// definitions it places state for the entities under its target.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    cadmpeg_derive::DeserializeName,
-)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum AppearancePrecedence {
-    /// The appearance holds over everything the placed definitions state.
-    Outer,
-    /// The appearance holds over what the placed definitions state on its
-    /// own target or a farther one, and under what they state on a nearer one.
-    Nearest,
+impl AppearanceTarget {
+    /// The id of the record the target names, or `None` where it is
+    /// unresolved.
+    #[must_use]
+    pub fn record_id(&self) -> Option<&str> {
+        match self {
+            Self::Body(id) => Some(id.as_str()),
+            Self::Occurrence(id) => Some(id.as_str()),
+            Self::Definition(id) => Some(id.as_str()),
+            Self::Face(id) => Some(id.as_str()),
+            Self::Edge(id) => Some(id.as_str()),
+            Self::Vertex(id) => Some(id.as_str()),
+            Self::Surface(id) => Some(id.as_str()),
+            Self::Curve(id) => Some(id.as_str()),
+            Self::Point(id) => Some(id.as_str()),
+            Self::Tessellation(id)
+            | Self::TriangleGroup {
+                tessellation: id, ..
+            } => Some(id.as_str()),
+            Self::Record { id, .. } => Some(id.as_str()),
+            Self::Unresolved => None,
+        }
+    }
 }
 
 /// An explicit appearance assignment.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct AppearanceBinding {
     /// Globally unique deterministic assignment identity.
-    pub id: crate::ids::AppearanceBindingId,
+    pub id: AppearanceBindingId,
     /// The assigned entity, in the placed instance and the state that hold
     /// it.
     pub target: InstanceTarget<AppearanceTarget>,
@@ -411,10 +480,33 @@ pub struct AppearanceBinding {
     pub native_ref: Option<Identity>,
 }
 
+entity_schema!(AppearanceBinding, AppearanceBinding);
+
+impl AppearanceBinding {
+    /// The assignment `id` of `appearance` to `target` that states nothing
+    /// else.
+    #[must_use]
+    pub fn new(
+        id: AppearanceBindingId,
+        target: impl Into<InstanceTarget<AppearanceTarget>>,
+        appearance: AppearanceId,
+    ) -> Self {
+        Self {
+            id,
+            target: target.into(),
+            appearance,
+            precedence: None,
+            source_entity_id: None,
+            visible: None,
+            channels: BTreeMap::new(),
+            native_ref: None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_asset_guid, String, "asset_guid");
 cadmpeg_core::named_optional_field!(deserialize_library_id, String, "library_id");
@@ -455,5 +547,3 @@ cadmpeg_core::named_optional_field!(deserialize_real_world_scale_x, Length, "rea
 cadmpeg_core::named_optional_field!(deserialize_real_world_scale_y, Length, "real_world_scale_y");
 cadmpeg_core::named_optional_field!(deserialize_depth, Length, "depth");
 cadmpeg_core::named_optional_field!(deserialize_normal_scale, FiniteReal, "normal_scale");
-
-mod identity_rewrite;

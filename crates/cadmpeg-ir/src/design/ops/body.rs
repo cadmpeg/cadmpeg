@@ -29,7 +29,7 @@ use crate::design::ops::surface::ExtendMethod;
 use crate::design::options::{BooleanOp, NativeOptions, ProjectionDirection};
 use crate::design::selection::{OrderedSelection, SetSelection};
 use crate::ids::OccurrenceId;
-use crate::products::ExternalDocument;
+use crate::provenance::ExternalDocument;
 use crate::scalar::{Angle, FiniteReal, Length, NonNegativeLength, NonZeroReal, PositiveLength};
 use crate::transform::Transform;
 
@@ -38,7 +38,7 @@ mod tests;
 
 /// A repetition of seeds along a layout. A mirror is a pattern whose layout
 /// is one reflection.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -190,7 +190,7 @@ pub enum InstanceChange {
 }
 
 /// An instance that is features of its own.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -204,7 +204,7 @@ pub struct PatternMember {
 /// A group of features created from a template, with the template's inputs
 /// bound to selections and its parameters to design parameters. The instance
 /// adds no geometry of its own.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -229,7 +229,7 @@ pub struct TemplateInstance {
 }
 
 /// The template an instance was created from.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -258,7 +258,7 @@ pub struct Template {
 }
 
 /// One input of a template instance.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -275,7 +275,7 @@ pub struct TemplateInput {
 }
 
 /// The binding of one template parameter.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -292,7 +292,7 @@ pub struct TemplateParameter {
 }
 
 /// A Boolean combination of bodies.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -353,7 +353,7 @@ pub struct NewComponent {
 
 /// One operation that splits bodies and faces, trims them, and cuts bodies
 /// with a surface.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -487,122 +487,104 @@ pub enum SplitMethod {
 
 /// The pieces a split keeps. `S` is the side flag of the tools, or one per
 /// element.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "snake_case",
-    deny_unknown_fields,
-    bound(
-        serialize = "S: Serialize",
-        deserialize = "S: ::serde::de::DeserializeOwned"
-    )
-)]
-#[derive(cadmpeg_derive::OneZero)]
-pub enum Kept<S> {
-    /// Every piece.
-    All {
-        /// The form of the pieces. `None` means not read.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_form"
-        )]
-        form: Option<PieceForm>,
-    },
-    /// For each side-defining tool or element, the side its oriented normal
-    /// points to, or the other side where the flag is true.
-    Side {
-        /// The flags.
-        side: S,
-    },
-    /// The kept or removed pieces. A piece pick targets the input face or
-    /// body that the split cuts and locates the piece by its domain.
-    Pieces {
-        /// The kept pieces.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_keep"
-        )]
-        keep: Option<Box<SetSelection>>,
-        /// The removed pieces.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_remove"
-        )]
-        remove: Option<Box<SetSelection>>,
-    },
-    /// A source choice whose meaning is not established.
-    Native(NonBlankString),
+macro_rules! define_kept {
+    ($name:ident; $(#[$meta:meta])*) => {
+        $(#[$meta])*
+        pub enum $name<S> {
+            /// Every piece.
+            All {
+                /// The form of the pieces. `None` means not read.
+                #[serde(
+                    default,
+                    skip_serializing_if = "Option::is_none",
+                    deserialize_with = "deserialize_form"
+                )]
+                form: Option<PieceForm>,
+            },
+            /// For each side-defining tool or element, the side its oriented normal
+            /// points to, or the other side where the flag is true.
+            Side {
+                /// The flags.
+                side: S,
+            },
+            /// The kept or removed pieces. A piece pick targets the input face or
+            /// body that the split cuts and locates the piece by its domain.
+            Pieces {
+                /// The kept pieces.
+                #[serde(
+                    default,
+                    skip_serializing_if = "Option::is_none",
+                    deserialize_with = "deserialize_keep"
+                )]
+                keep: Option<Box<SetSelection>>,
+                /// The removed pieces.
+                #[serde(
+                    default,
+                    skip_serializing_if = "Option::is_none",
+                    deserialize_with = "deserialize_remove"
+                )]
+                remove: Option<Box<SetSelection>>,
+            },
+            /// A source choice whose meaning is not established.
+            Native(NonBlankString),
+        }
+    };
+}
+
+define_kept! {
+    Kept;
+    /// The pieces a split keeps. `S` is the side flag of the tools, or one per
+    /// element.
+    #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+    #[serde(
+        tag = "kind",
+        content = "value",
+        rename_all = "snake_case",
+        deny_unknown_fields,
+        bound(
+            serialize = "S: Serialize",
+            deserialize = "S: ::serde::de::DeserializeOwned"
+        )
+    )]
+    #[derive(cadmpeg_derive::OneZero)]
 }
 
 #[cfg(feature = "schema")]
-#[doc(hidden)]
-/// The pieces a split keeps. `S` is the side flag of the tools, or one per
-/// element.
-#[derive(JsonSchema)]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "snake_case",
-    deny_unknown_fields,
-    bound(
-        serialize = "S: Serialize",
-        deserialize = "S: ::serde::de::DeserializeOwned"
-    )
-)]
-
-pub enum KeptSchema<S> {
-    /// Every piece.
-    All {
-        /// The form of the pieces. `None` means not read.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_form"
-        )]
-        form: Option<PieceForm>,
-    },
-    /// For each side-defining tool or element, the side its oriented normal
-    /// points to, or the other side where the flag is true.
-    Side {
-        /// The flags.
-        side: S,
-    },
-    /// The kept or removed pieces. A piece pick targets the input face or
-    /// body that the split cuts and locates the piece by its domain.
-    Pieces {
-        /// The kept pieces.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_keep"
-        )]
-        keep: Option<Box<SetSelection>>,
-        /// The removed pieces.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_remove"
-        )]
-        remove: Option<Box<SetSelection>>,
-    },
-    /// A source choice whose meaning is not established.
-    Native(NonBlankString),
+define_kept! {
+    KeptSchema;
+    #[doc(hidden)]
+    /// The pieces a split keeps. `S` is the side flag of the tools, or one per
+    /// element.
+    #[derive(JsonSchema)]
+    #[serde(
+        tag = "kind",
+        content = "value",
+        rename_all = "snake_case",
+        deny_unknown_fields,
+        bound(
+            serialize = "S: Serialize",
+            deserialize = "S: ::serde::de::DeserializeOwned"
+        )
+    )]
 }
 
 #[cfg(feature = "schema")]
 impl<S: JsonSchema> JsonSchema for Kept<S> {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         let side = S::schema_name();
-        let side = match side.as_ref() {
-            "Dimension_Boolean_ParameterId" => "Side",
-            "Array_of_Nullable_Dimension_Boolean_ParameterId" => "ElementSides",
-            other => other,
-        };
-        format!("Kept_{side}").into()
+        crate::schema_name_mapped(
+            "Kept",
+            &[(
+                side.as_ref(),
+                &[
+                    ("Dimension_Boolean_ParameterId", "Side"),
+                    (
+                        "Array_of_Nullable_Dimension_Boolean_ParameterId",
+                        "ElementSides",
+                    ),
+                ],
+            )],
+        )
     }
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         KeptSchema::<S>::json_schema(generator)
@@ -624,7 +606,7 @@ pub enum PieceForm {
 }
 
 /// A removal of bodies.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -662,7 +644,7 @@ pub enum Retention {
 
 /// A reversal of surface bodies in place: every face normal of each picked body
 /// changes direction. The bodies keep their identity, and no copy is made.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -680,7 +662,7 @@ pub struct ReverseBodies {
 
 /// New geometry that copies the picked entities: bodies as bodies, faces as
 /// one sheet body, edges and curves as a wire body.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -705,7 +687,7 @@ pub struct Extract {
 }
 
 /// A motion or copy of bodies by a transformation. It always has a step.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -761,7 +743,7 @@ pub enum TransformMode {
 }
 
 /// A transformation: steps applied in order.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -868,7 +850,7 @@ pub enum TransformStep {
 }
 
 /// A relation of a connector on a moved body to fixed geometry.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -915,7 +897,7 @@ pub enum ScaleFactors {
 }
 
 /// Faces moved rigidly by a transformation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -934,7 +916,7 @@ pub struct MoveFaces {
 }
 
 /// A removal of faces.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -990,7 +972,7 @@ pub enum Heal {
 }
 
 /// Faces replaced with the faces of `replacement`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1011,7 +993,7 @@ pub struct ReplaceFaces {
 /// A replacement of part of a body's boundary by a sheet whose boundary lies
 /// on the body: material is added where the sheet lies outside the body and
 /// removed where it lies inside.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1046,7 +1028,7 @@ pub struct Graft {
 
 /// A deformation of bodies between two trim planes normal to the z axis of
 /// `frame`, which changes only the region between them.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]

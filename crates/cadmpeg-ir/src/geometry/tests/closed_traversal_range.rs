@@ -12,10 +12,9 @@ use crate::transform::Transform;
 fn endpoints(geometry: &SolvedCurveGeometry) -> Option<[f64; 2]> {
     geometry
         .closed_traversal_range()
-        .map(crate::topology::IncreasingParameterInterval::endpoints)
+        .map(crate::scalar::IncreasingParameterInterval::endpoints)
 }
 
-/// A degree-1 square loop over the clamped knot domain `[1, 5]`.
 fn clamped_square() -> NurbsCurve {
     NurbsCurve::from_lanes(
         1,

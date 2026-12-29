@@ -2,12 +2,14 @@
 
 mod assembly;
 mod base;
+mod companion;
 mod giveups;
 mod kernel;
 mod mirror;
 mod motion;
 mod nist_ctc_01;
 
+use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -22,7 +24,6 @@ use crate::InventorCodec;
 
 mod combine;
 mod sketch_graph;
-mod surface_extrusion;
 mod thicken;
 mod torus_sheet;
 
@@ -34,12 +35,8 @@ fn rse_compression_methods_reach_records_and_valid_sphere_geometry() {
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
             .expect("context");
         let compound = CompoundSnapshot::new(&ctx, root).expect("compound");
-        let inventory = RseInventory::build(
-            &ctx,
-            &compound,
-            &mut crate::container::streams::Streams::default(),
-        )
-        .expect("inventory");
+        let inventory =
+            RseInventory::build(&ctx, &compound, &mut StreamLedger::default()).expect("inventory");
         assert_eq!(inventory.segments.len(), 1);
         let SegmentBulkState::Framed(bulk) = &inventory.segments[0].bulk else {
             panic!("bulk must expand for {methods:?}")
@@ -63,8 +60,9 @@ fn rse_compression_methods_reach_records_and_valid_sphere_geometry() {
             panic!("fixture transfers a sphere")
         };
         assert!((sphere.radius().get() - 25.0).abs() <= 25.0 * f64::EPSILON);
-        let mut check = cadmpeg_ir::validate::validate_neutral_with_source_fidelity(&ir, &fidelity)
-            .expect("neutral and source-fidelity validation");
+        let mut check =
+            cadmpeg_check::validate::validate_neutral_with_source_fidelity(&ir, &fidelity)
+                .expect("neutral and source-fidelity validation");
         check.findings.extend(
             InventorCodec
                 .validate_native(&ctx, &ir, None)
@@ -78,5 +76,3 @@ fn rse_compression_methods_reach_records_and_valid_sphere_geometry() {
         assert!(errors.is_empty(), "{methods:?}: {errors:?}");
     }
 }
-
-mod coil;

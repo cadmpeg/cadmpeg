@@ -1,7 +1,11 @@
+use cadmpeg_test_support::bytes::push_fields;
 use cadmpeg_test_support::wire;
 
 mod association;
 mod local_frame;
+mod named_envelopes;
+mod plane_charts;
+mod spline_rows;
 
 use crate::test_support::visible_surface;
 use std::io::Cursor;
@@ -15,96 +19,21 @@ use crate::CreoCodec;
 const EPS_PROTOTYPE_RADIUS_MM: f64 = 1.0e-8;
 
 #[test]
-fn prototype_loss_joins_rejected_records() {
-    let records = ["first".to_owned(), "second".to_owned()];
-    let mut losses = Vec::new();
-    super::push_prototype_loss(
-        &mut losses,
-        crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred,
-        format_args!("Prototype rejected: {}", super::JoinedLaneRecords(&records)),
-    );
-    assert_eq!(losses[0].message, "Prototype rejected: first; second");
-}
-
-#[test]
-fn legacy_carrier_counts_group_repeated_carriers() {
-    let counts = super::legacy_carrier_counts([42, 42]);
-    assert_eq!(counts.get(&42), Some(&2));
-    assert_eq!(counts.len(), 1);
-}
-
-#[test]
-fn positional_replay_section_rows_keep_relative_row() {
-    let data = [0u8];
-    let section = crate::container::Section::scan("VisibGeom".to_string(), 0, 1, None, &data)
-        .expect("bounded section");
-    let row = crate::surface::SurfaceRow {
-        id: 7,
-        kind: crate::surface::SurfaceKind::Spline,
-        feature_id: 4,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code01,
-        next_surface: 0,
-        offset: 0,
-    };
-    let rows = super::relative_surface_rows(std::slice::from_ref(&row), &section.section);
-    assert_eq!(rows.len(), 1);
-}
-
-#[test]
-fn prototype_vector_array_reads_triples() {
-    let mut array =
-        crate::surface::arrays::DimensionedScalars::empty(1, 3).expect("one test triple");
-    array
-        .fill_values(vec![Some(1.0), Some(2.0), Some(3.0)])
-        .expect("complete triple");
-    let record = one_parameter_record(
-        crate::surface::SurfacePrototypeFamily::Spline(crate::surface::SplineLabel::Splsrf),
-        "i_points",
-        crate::surface::SurfaceNamedValue::ScalarArray(array),
-    );
-    assert_eq!(
-        super::prototype_vector_array(&record, "i_points"),
-        Some(vec![[1.0, 2.0, 3.0]])
-    );
-}
-
-#[test]
-fn prototype_parameter_array_reads_values() {
-    let mut array = crate::surface::arrays::CountedScalars::empty(2).expect("two test values");
-    array
-        .fill_values(vec![Some(0.0), Some(1.0)])
-        .expect("complete parameters");
-    let record = one_parameter_record(
-        crate::surface::SurfacePrototypeFamily::Spline(crate::surface::SplineLabel::Splsrf),
-        "u_params",
-        crate::surface::SurfaceNamedValue::CountedScalarArray(array),
-    );
-    assert_eq!(
-        super::prototype_parameter_array(&record, "u_params"),
-        Some(vec![0.0, 1.0])
-    );
-}
-
-#[test]
 fn first_instance_cone_prototype_transfers_its_complete_model_space_frame() {
     const EPS_CONE_FRAME: f64 = f64::EPSILON * 8192.0;
 
-    let body = [
-        197, 251, 126, 24, 209, 212, 112, 107, 81, 235, 133, 30, 184, 70, 125, 251, 126, 24, 209,
-        212, 112, 123, 0, 68, 204, 99, 17, 228, 72, 66, 64, 192, 170, 175, 125, 232, 45, 177, 195,
-        0, 68, 204, 99, 17, 220, 70, 66, 1, 69, 135, 177, 98, 82, 120, 170, 175, 125, 232, 45, 187,
-        65, 200, 122, 225, 71, 174, 20, 128, 227, 24, 228, 15, 24, 15, 24, 16, 24, 228, 70, 66,
-        129, 71, 174, 20, 122, 225, 25, 194, 145, 29, 33, 143, 32, 210, 52, 233, 0, 116, 33, 251,
-        84, 68, 45, 5,
+    // Directions (0, 0, -1), (0, 1, 0), (1, 0, 0) by column, and the apex (20, 20, 20).
+    let local_system = [
+        0x18, 0xe4, 0x0f, 0x18, 0x0f, 0x18, 0x10, 0x18, 0xe4, 0x2f, 0x34, 0x00, 0x2f, 0x34, 0x00,
+        0x2f, 0x34, 0x00,
     ];
-    let (local_system, half_angle) = body.split_at(body.len() - 7);
+    let half_angle = [0x74, 0x21, 0xfb, 0x54, 0x44, 0x2d, 0x05];
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
     payload.extend_from_slice(&[7, 0x25, 4, 0x01, 0, 0]);
     payload.extend_from_slice(b"srf_prim_ptr(cone)\0\xe0\x02local_sys\0\xf9\x04\x03");
-    payload.extend_from_slice(local_system);
+    payload.extend_from_slice(&local_system);
     payload.extend_from_slice(b"\xe0\x01half_angle\0");
-    payload.extend_from_slice(half_angle);
+    payload.extend_from_slice(&half_angle);
     payload.extend_from_slice(b"\xe0\x00parent_feats\0\xf8\x01\x04");
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
@@ -142,10 +71,10 @@ fn first_instance_cone_prototype_transfers_its_complete_model_space_frame() {
         let half_angle = cone_surface.half_angle().get();
                     (cone_surface.radius().get() == 0.0)
                         && (cone_surface.ratio().get() == 1.0)
-                        && ((origin.x - 37.01).abs() < EPS_CONE_FRAME
-                            && origin.y.abs() < EPS_CONE_FRAME
-                            && origin.z.abs() < EPS_CONE_FRAME
-                            && *axis == cadmpeg_ir::math::Vector3::new(-1.0, 0.0, 0.0)
+                        && ((origin.x - 20.0).abs() < EPS_CONE_FRAME
+                            && (origin.y - 20.0).abs() < EPS_CONE_FRAME
+                            && (origin.z - 20.0).abs() < EPS_CONE_FRAME
+                            && *axis == cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
                             && *ref_direction == cadmpeg_ir::math::Vector3::new(0.0, 0.0, -1.0)
                             && (half_angle - std::f64::consts::FRAC_PI_4).abs() < EPS_CONE_FRAME)
                 })
@@ -188,19 +117,11 @@ fn later_positional_spline_replay_transfers_as_a_nurbs_surface() {
         payload.extend_from_slice(name.as_bytes());
         payload.extend_from_slice(b"\0\xf8\x02\x0f\xe4");
     }
-    payload.push(0xe3);
-    payload.extend_from_slice(&[8, 0x28, 4, 0x01, 0, 0, 0xe3, 0x03, 0xe4]);
-    payload.extend_from_slice(&[
-        0x0f, 0x0f, 0x0f, 0x0f, 0xe4, 0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0xe4, 0x0f,
-    ]);
-    payload.extend_from_slice(&[
-        0xe4, 0x0f, 0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0x0f, 0x0f,
-    ]);
-    payload.extend_from_slice(&[
-        0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0x0f,
-    ]);
-    payload.extend_from_slice(&[0x0f; 12]);
-    payload.extend_from_slice(&[0x0f, 0xe4, 0x0f, 0xe4, 0xe3]);
+    push_fields(
+        &mut payload,
+        "e3 08 28 04 01 00 00 e3 03 e4 0f 0f 0f 0f e4 0f e4 0f 0f e4 e4 0f e4 0f 0f e4 0f 0f \
+             e4 0f 0f e4 0f 0f 0f e4 0f 0f e4 0f 0f e4 0f 0f e4 0f 0f*12 0f e4 0f e4 e3",
+    );
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
     let data = build_prt("spline-replay", &[("ND:0:VisibGeom:0", payload)]);
@@ -223,11 +144,10 @@ fn later_positional_spline_replay_transfers_as_a_nurbs_surface() {
 #[test]
 fn first_instance_type26_radius_override_replaces_prototype_radii() {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
-    payload.extend_from_slice(&[7, 0x26, 4, 0x01, 0, 0]);
-    payload.extend_from_slice(&[
-        0x18, 0x0d, 0x41, 0xcf, 0xff, 0xff, 0xff, 0xe5, 0x79, 0x7b, 0x0e, 0x29, 0xdf, 0xff,
-    ]);
-    payload.push(0xe3);
+    push_fields(
+        &mut payload,
+        "07 26 04 01 00 00 18 0d 41 cf ff ff ff e5 79 7b 0e 29 df ff e3",
+    );
     push_named_analytic_prototype(&mut payload, "torus", &[("radius1", 1.0), ("radius2", 2.0)]);
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
@@ -250,13 +170,43 @@ fn first_instance_type26_radius_override_replaces_prototype_radii() {
 }
 
 #[test]
+fn first_instance_cone_takes_the_signs_that_its_row_envelope_proves() {
+    let envelope = [
+        24, 40, 189, 243, 182, 69, 161, 202, 165, 17, 80, 208, 229, 96, 65, 137, 40, 223, 150, 135,
+        43, 2, 12, 74, 40, 182, 240, 6, 141, 184, 186, 203, 47, 10, 0, 222, 105, 120, 212, 253,
+        243, 182, 40, 190, 158, 27, 8, 154, 2, 118, 150, 45, 14, 86, 4, 24, 148,
+    ];
+    let local_system = [
+        16, 24, 230, 15, 24, 15, 24, 72, 17, 0, 65, 156, 14, 190, 223, 164, 63, 104, 47, 10, 0,
+    ];
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x25, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(&envelope);
+    payload.push(0xe3);
+    payload.extend_from_slice(b"srf_prim_ptr(cone)\0\xe0\x02local_sys\0\xf9\x04\x03");
+    payload.extend_from_slice(&local_system);
+    payload.extend_from_slice(b"\xe0\x01half_angle\0");
+    payload.extend_from_slice(&[116, 33, 251, 84, 68, 45, 40]);
+    payload.extend_from_slice(b"\xe0\x00parent_feats\0\xf8\x01\x04");
+    payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
+
+    let result = crate::test_support::decode_prt(&build_prt("c", &[("ND:0:VisibGeom:0", payload)]));
+    let surface = visible_surface(&result.ir().geometry.surfaces, 7);
+    let Some(SolvedSurfaceGeometry::Cone(cone)) = surface.geometry.solved() else {
+        panic!("first cone instance: {:?}", surface.geometry);
+    };
+    let origin = cone.origin().get();
+    assert_eq!([origin.x, origin.z], [-4.25, 3.25]);
+    assert!((origin.y + 0.0274).abs() < 1.0e-9, "{}", origin.y);
+}
+
+#[test]
 fn first_instance_torus_radii_are_in_millimeters_at_ir_admission() {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
-    payload.extend_from_slice(&[7, 0x26, 4, 0x01, 0, 0]);
-    payload.extend_from_slice(&[
-        0x18, 0x0d, 0x41, 0xcf, 0xff, 0xff, 0xff, 0xe5, 0x79, 0x7b, 0x0e, 0x29, 0xdf, 0xff,
-    ]);
-    payload.push(0xe3);
+    push_fields(
+        &mut payload,
+        "07 26 04 01 00 00 18 0d 41 cf ff ff ff e5 79 7b 0e 29 df ff e3",
+    );
     push_named_analytic_prototype(&mut payload, "torus", &[("radius1", 1.0), ("radius2", 2.0)]);
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
     let mut scan = crate::container::scan_bytes_ok(build_prt(
@@ -295,7 +245,6 @@ fn first_instance_torus_radii_are_in_millimeters_at_ir_admission() {
     assert!((torus.minor_radius().get() - 6.35).abs() <= EPS_PROTOTYPE_RADIUS_MM);
 }
 
-/// A prototype whose one parameter `name` holds `value`.
 fn one_parameter_record(
     family: crate::surface::SurfacePrototypeFamily,
     name: &str,
@@ -314,7 +263,6 @@ fn one_parameter_record(
     }
 }
 
-/// A 4 x 3 local system that holds `values`.
 fn local_sys_value(values: Vec<Option<f64>>) -> crate::surface::SurfaceNamedValue {
     let mut array =
         crate::surface::arrays::DimensionedScalars::empty(4, 3).expect("valid scalar array");
@@ -322,63 +270,6 @@ fn local_sys_value(values: Vec<Option<f64>>) -> crate::surface::SurfaceNamedValu
     crate::surface::SurfaceNamedValue::ScalarArray(array)
 }
 
-/// A torus prototype whose 4 x 3 local system refuses `values`, one of which is
-/// not finite, and so holds no scalar.
-fn torus_with_refused_local_sys(values: [f64; 12]) -> crate::surface::SurfacePrototypeRecord {
-    let mut array =
-        crate::surface::arrays::DimensionedScalars::empty(4, 3).expect("valid scalar array");
-    assert_eq!(
-        array.fill_values(values.into_iter().map(Some).collect()),
-        None
-    );
-    one_parameter_record(
-        crate::surface::SurfacePrototypeFamily::Torus(crate::surface::TorusLabel::Torus),
-        "local_sys",
-        crate::surface::SurfaceNamedValue::ScalarArray(array),
-    )
-}
-
-#[test]
-fn prototype_local_frame_rejects_nonfinite_origin() {
-    let record = torus_with_refused_local_sys([
-        1.0,
-        0.0,
-        0.0,
-        0.0,
-        1.0,
-        0.0,
-        0.0,
-        0.0,
-        1.0,
-        f64::NAN,
-        0.0,
-        0.0,
-    ]);
-
-    assert_eq!(super::prototype_local_frame(&record), None);
-}
-
-#[test]
-fn prototype_local_frame_rejects_nonfinite_unused_support_values() {
-    let record = torus_with_refused_local_sys([
-        1.0,
-        0.0,
-        0.0,
-        f64::NAN,
-        1.0,
-        0.0,
-        0.0,
-        0.0,
-        1.0,
-        0.0,
-        0.0,
-        0.0,
-    ]);
-
-    assert_eq!(super::prototype_local_frame(&record), None);
-}
-
-/// A legacy ASCII part whose one surface row is described by `body`.
 fn legacy_surface_part(body: &str) -> String {
     format!(
         r"#UGC:2 PART 1
@@ -667,25 +558,6 @@ ${}
     );
 }
 
-#[test]
-fn in_range_section_extent_states_its_declared_end() {
-    let section =
-        crate::container::Section::scan("ND:0:VisibGeom:0".to_owned(), 32, 48, None, &[0u8; 48])
-            .expect("section extent")
-            .section;
-
-    assert_eq!(section.end(), 48);
-    assert_eq!(
-        super::frame_bound(&section, 8).expect("resolve the absolute frame address"),
-        40
-    );
-    let error = super::frame_bound(&section, usize::MAX).expect_err("overrun bound is refused");
-    assert!(error.to_string().contains("VisibGeom"));
-}
-
-/// A legacy ASCII part whose one spline carrier states an `n` by `n`
-/// interpolation grid with unit-spaced parameters. The `x` coordinates are
-/// `x_step` apart, and `x_tangent` is their derivative at the `u` boundaries.
 fn legacy_spline_grid_part(n: u32, x_step: f64, x_tangent: f64) -> Vec<u8> {
     let real_array = |values: &[f64]| {
         values
@@ -804,4 +676,58 @@ fn a_legacy_spline_carrier_whose_poles_overflow_stays_native_and_charges_its_cod
         .collect();
     assert_eq!(charged.len(), 1);
     assert!(charged[0].message.contains("42"));
+}
+
+#[test]
+fn legacy_carriers_of_the_two_sections_may_share_an_id() {
+    use crate::legacy_geometry::{
+        LegacySurfaceCarrier, LegacySurfaceGeometry, LegacySurfaceNamespace,
+    };
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.framing.layout = crate::test_support::legacy_layout();
+    let row = crate::test_support::surface_row(5, crate::surface::SurfaceKind::Plane, 1, 0);
+    scan.surfaces.rows.push(row.clone());
+    scan.surfaces.nonvisible_rows.push(row);
+    let carrier = |namespace, height| LegacySurfaceCarrier {
+        namespace,
+        surface_id: 5,
+        geometry: LegacySurfaceGeometry::Plane {
+            frame: *crate::test_support::positional_cylinder_frame(
+                [0.0, 0.0, height],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                1.0,
+                None,
+            )
+            .frame(),
+        },
+        offset: 0,
+    };
+    scan.surfaces.legacy_carriers.extend([
+        carrier(LegacySurfaceNamespace::Visible, 1.0),
+        carrier(LegacySurfaceNamespace::NonVisible, 2.0),
+    ]);
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        super::transfer_legacy_ascii_surface_carriers(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut losses,
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
+    .expect("transfer legacy carriers");
+    let ids: Vec<_> = ir
+        .geometry
+        .surfaces
+        .iter()
+        .map(|surface| surface.id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        ["creo:visibgeom:surface#5", "creo:novisgeom:surface#5"]
+    );
 }

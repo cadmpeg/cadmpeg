@@ -4,48 +4,34 @@
 
 use std::collections::BTreeMap;
 
-use super::fixtures::{lit, named, point, text};
+use super::fixtures::{named, point, text};
 use crate::design::construction::{
     kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, FrameAxis, FrameValue,
     InputReference, InputRole, PlaneValue, Relation, Subject,
 };
 use crate::design::names::{NameKind, TopoName};
-use crate::design::ops::shared::{
-    InstanceOrientation, PathAxisControl, PathReference, PathRollControl,
-};
+use crate::design::ops::shared::{InstanceOrientation, PathReference};
 use crate::design::selection::{MemberOrder, PickTarget, Picked, Selection};
-use crate::units::UnitVector3;
+use crate::scalar::UnitVector3;
 
 fn picked(kind: NameKind, key: u32) -> Picked {
-    Picked {
-        target: PickTarget::Entity(TopoName::Generated {
-            kind,
-            feature: super::fixtures::id("feature", key),
-            role: None,
-            generator: None,
-            index: None,
-        }),
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
+    Picked::new(PickTarget::Entity(TopoName::Generated {
+        kind,
+        feature: super::fixtures::id("feature", key),
+        role: None,
+        generator: None,
+        index: None,
+    }))
 }
 
-/// A named selection of one generated face.
 pub(in crate::design::ops) fn face_selection<O: MemberOrder>(key: u32) -> Selection<O> {
     named(picked(NameKind::Face, key))
 }
 
-/// A named selection of one generated edge.
 pub(in crate::design::ops) fn edge_selection<O: MemberOrder>(key: u32) -> Selection<O> {
     named(picked(NameKind::Edge, key))
 }
 
-/// A construction with one `Coincident` input, a generated entity of `input`,
-/// and no step after it.
 pub(in crate::design::ops) fn construction<K: ConstructionKind>(
     input: NameKind,
     resolved: Option<K::Value>,
@@ -57,8 +43,7 @@ pub(in crate::design::ops) fn construction<K: ConstructionKind>(
                 relation: Relation::Coincident,
             }),
             reference: Some(InputReference::Picks(named(picked(input, 90)))),
-            value: None,
-            reversed: None,
+            ..ConstructionInput::new()
         }],
         after: Vec::new(),
         solution: None,
@@ -72,7 +57,6 @@ pub(in crate::design::ops) fn point_construction(input: NameKind) -> Constructio
     construction(input, Some(point(1.0, 2.0, 3.0)))
 }
 
-/// Each instance orientation; `native` names the one this crate does not read.
 pub(in crate::design::ops) fn instance_orientations(native: &str) -> Vec<InstanceOrientation> {
     vec![
         InstanceOrientation::Fixed,
@@ -129,31 +113,4 @@ pub(in crate::design::ops) fn frame_construction(input: NameKind) -> Constructio
             z_axis: UnitVector3::Z_AXIS,
         }),
     )
-}
-
-pub(in crate::design::ops) fn path_axis_controls() -> Vec<PathAxisControl> {
-    vec![
-        PathAxisControl::Free,
-        PathAxisControl::FollowPath {
-            axis: FrameAxis::X,
-            flip: Some(lit(false)),
-        },
-        PathAxisControl::FollowPath {
-            axis: FrameAxis::Y,
-            flip: None,
-        },
-    ]
-}
-
-pub(in crate::design::ops) fn path_roll_controls() -> Vec<PathRollControl> {
-    let up = |axis, flip| PathRollControl::UpVector {
-        vector: Box::new(direction_construction(NameKind::Face)),
-        axis,
-        flip,
-    };
-    vec![
-        PathRollControl::Free,
-        up(FrameAxis::Z, Some(lit(true))),
-        up(FrameAxis::Y, None),
-    ]
 }

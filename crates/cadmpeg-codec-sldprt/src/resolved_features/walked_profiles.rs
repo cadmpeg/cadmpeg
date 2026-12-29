@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
+use crate::sole::sole_in;
 
-use super::scalars::FeatureObjectNames;
+use super::scalars::named_lanes;
 use crate::records::{FeatureHistory, FeatureInputLane};
 
 pub(crate) fn bind(
     histories: &mut [FeatureHistory],
     lanes: &[FeatureInputLane],
-    inputs: &HashMap<String, Vec<(String, String)>>,
+    exact: &super::profiles::ExactProfiles,
 ) {
-    let mut name_counts = HashMap::<String, usize>::new();
-    for feature in histories.iter().flat_map(|history| &history.features) {
-        *name_counts.entry(feature.name.clone()).or_default() += 1;
-    }
+    let unique_names = cadmpeg_core::decode::unique_keys(
+        histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .map(|feature| feature.name.clone()),
+    );
+    let named = named_lanes(lanes);
     for history in histories {
         let mut bindings = Vec::new();
         for owner in &history.features {
@@ -21,14 +24,14 @@ pub(crate) fn bind(
                 || !owner.input_class.as_deref().is_some_and(|class| {
                     crate::carchive::rules::feature::PROFILE_OWNERS.contains(&class)
                 })
-                || name_counts.get(&owner.name) != Some(&1)
+                || !unique_names.contains(&owner.name)
             {
                 continue;
             }
             let mut profile = None;
             let mut valid = true;
-            for lane in lanes {
-                if FeatureObjectNames::new(&lane.names).of(owner).is_none() {
+            for &(lane, ref object_names) in &named {
+                if object_names.of(owner).is_none() {
                     continue;
                 }
                 if lane
@@ -41,16 +44,14 @@ pub(crate) fn bind(
                     valid = false;
                     break;
                 }
-                let mut candidates = inputs
-                    .get(&lane.id)
-                    .into_iter()
-                    .flatten()
-                    .filter(|(name, _)| name == &owner.name);
-                let Some((_, name)) = candidates.next() else {
+                let read = exact.walks.get(&lane.id).and_then(|walk| {
+                    crate::sole::sole_in(&walk.profile_inputs, |(name, _)| *name == owner.name)
+                });
+                let Some((_, name)) = read else {
                     valid = false;
                     break;
                 };
-                if candidates.next().is_some() || profile.is_some_and(|previous| previous != name) {
+                if profile.is_some_and(|previous| previous != name) {
                     valid = false;
                     break;
                 }
@@ -62,22 +63,16 @@ pub(crate) fn bind(
             let Some(name) = profile else {
                 continue;
             };
-            if name_counts.get(name) != Some(&1) {
+            if !unique_names.contains(name) {
                 continue;
             }
-            let mut sketches = history
-                .features
-                .iter()
-                .filter(|feature| &feature.name == name);
-            let Some(sketch) = sketches.next() else {
+            let Some(sketch) = sole_in(&history.features, |feature| &feature.name == name) else {
                 continue;
             };
             let Some(source) = sketch.source_value() else {
                 continue;
             };
-            if sketches.next().is_none()
-                && sketch.input_class.as_deref() == Some("moProfileFeature_c")
-            {
+            if sketch.input_class.as_deref() == Some("moProfileFeature_c") {
                 bindings.push((owner.id.clone(), source));
             }
         }

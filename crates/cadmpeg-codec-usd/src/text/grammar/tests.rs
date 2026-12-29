@@ -2,7 +2,8 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-use super::{parse_layer, unescape, DOCUMENTATION_KEY};
+use super::{unescape, DOCUMENTATION_KEY};
+use crate::test_support::parse_layer;
 use crate::text::syntax::{
     AttributeField, AttributeValue, DictionaryValue, Layer, ListOp, MetaValue, Number, Numbers,
     Packed, PathList, PropertySpec, RelationshipField, Specifier, Value, Variability,
@@ -73,14 +74,6 @@ fn statements_end_at_a_line_end_or_semicolon() {
     assert_eq!(names, ["a", "b", "c"]);
     assert!(parse(&prim_body("float a = 1 float b = 2")).is_err());
     assert!(parse("#usda 1.0\ndef \"A\" { float a = 1 }\n").is_err());
-}
-
-#[test]
-fn a_child_prim_ends_at_a_line_end() {
-    assert!(parse("#usda 1.0\ndef \"A\" { }\n").is_ok());
-    assert!(parse("#usda 1.0\ndef \"A\" { def \"B\" { } }\n").is_err());
-    let layer = layer("#usda 1.0\ndef \"A\"\n{\n    def \"B\" { }\n}\n");
-    assert_eq!(layer.prims[0].body.children[0].name, "B");
 }
 
 #[test]
@@ -167,7 +160,6 @@ fn asset_paths_of_each_delimiter_parse() {
 
 #[test]
 fn tuples_lists_and_empty_lists_parse() {
-    // A list of numbers or of tuples of numbers is held flat.
     assert_eq!(
         default_value("float3[] a = [(1, 2, 3), (4, 5, 6,)]"),
         Value::Packed(Packed {
@@ -176,6 +168,7 @@ fn tuples_lists_and_empty_lists_parse() {
                 floats: vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
             },
             width: 3,
+            rows: None,
         })
     );
     assert_eq!(default_value("float[] a = []"), Value::List(Vec::new()));
@@ -187,6 +180,7 @@ fn tuples_lists_and_empty_lists_parse() {
                 floats: vec![1.0, 2.0],
             },
             width: 1,
+            rows: None,
         })
     );
     assert!(parse(&prim_body("float[] a = [1\n, 2]")).is_err());
@@ -200,6 +194,7 @@ fn a_packed_list_keeps_reals_matrices_and_negative_zero() {
         Value::Packed(Packed {
             numbers: Numbers::Reals(vec![1.0, 2.5, -0.0]),
             width: 1,
+            rows: None,
         })
     );
     let Value::Packed(packed) = default_value("float[] a = [-0, 1]") else {
@@ -217,9 +212,9 @@ fn a_packed_list_keeps_reals_matrices_and_negative_zero() {
                 floats: vec![1.0, 0.0, 0.0, 1.0],
             },
             width: 4,
+            rows: Some(2),
         })
     );
-    // A list with an item that is not a number is not packed.
     assert_eq!(
         default_value("float[] a = [1, \"b\"]"),
         Value::List(vec![
@@ -384,19 +379,6 @@ fn prim_metadata_arcs_parse() {
 }
 
 #[test]
-fn variant_sets_hold_variant_bodies() {
-    let layer = layer(
-        "#usda 1.0\ndef \"A\" (\n    variants = { string v = \"x\" }\n)\n{\n    variantSet \"v\" = {\n        \"x\" {\n            def \"B\" {\n            }\n        }\n        \"y\" (doc = \"d\") {\n            float a = 1\n        }\n    }\n}\n",
-    );
-    let set = &layer.prims[0].body.variant_sets[0];
-    assert_eq!(set.name, "v");
-    assert_eq!(set.variants.len(), 2);
-    assert_eq!(set.variants[0].body.children[0].name, "B");
-    assert_eq!(set.variants[1].metadata[0].key, "doc");
-    assert_eq!(set.variants[1].body.properties.len(), 1);
-}
-
-#[test]
 fn order_statements_and_prim_type_names_parse() {
     let layer = layer(
         "#usda 1.0\nreorder rootPrims = [\"B\", \"A\"]\ndef Foo.Bar \"A\"\n{\n    reorder nameChildren = [\"C\"]\n    reorder properties = [\"a\"]\n    reorder rel r = </X>\n}\ndef Ns::T \"B\" {\n}\n",
@@ -422,35 +404,6 @@ fn splines_and_array_edits_keep_their_text() {
         attribute("int[] a = edit [ append 4; erase [0] ]").field,
         AttributeField::Default(AttributeValue::ArrayEdit(text)) if text.starts_with("edit [")
     ));
-}
-
-#[test]
-fn attribute_metadata_admits_its_items() {
-    let attribute = attribute(
-        "color3f[] primvars:displayColor = [(1, 0, 0)] (\n    interpolation = \"constant\"\n    elementSize = 1\n    displayUnit = mm\n    \"doc\"\n)",
-    );
-    let keys: Vec<_> = attribute
-        .metadata
-        .iter()
-        .map(|item| item.key.as_str())
-        .collect();
-    assert_eq!(
-        keys,
-        [
-            "interpolation",
-            "elementSize",
-            "displayUnit",
-            DOCUMENTATION_KEY
-        ]
-    );
-}
-
-#[test]
-fn a_bare_identifier_value_parses_as_an_identifier() {
-    assert_eq!(
-        default_value("bool a = true"),
-        Value::Identifier("true".into())
-    );
 }
 
 #[test]

@@ -35,13 +35,11 @@ fn cone(builder: &mut Builder) -> cadmpeg_ir::ids::SurfaceId {
     builder.cone(Frame::z_up([0.0, 0.0, 10.0]), 5.0, 0.5_f64.atan())
 }
 
-/// A closed edge with a degenerate curve at the apex.
 fn apex_edge(builder: &mut Builder) -> EdgeId {
     let apex: VertexId = builder.vertex([0.0, 0.0, 0.0]);
     builder.degenerate_edge(&apex)
 }
 
-/// The lateral area between the apex and the circle of radius `rho`.
 fn tip_area(rho: f64) -> f64 {
     PI * rho * rho * 5.0_f64.sqrt()
 }
@@ -97,8 +95,6 @@ fn an_edge_with_no_curve_at_the_apex_is_an_apex_ring() {
     assert_measured(only_face(&report).measures().area(), tip_area(10.0), 400.0);
 }
 
-/// A spike: the tip below `z = 20`, a cylinder to `z = 40`, and a cap. The apex
-/// ring lies beside ordinary loops in one closed body.
 pub(super) fn spike() -> CadIr {
     let mut builder = Builder::new();
     let rim = closed_section(&mut builder, 20.0);
@@ -149,7 +145,6 @@ fn an_apex_ring_beside_ordinary_loops_closes_the_body() {
 
 #[test]
 fn an_apex_ring_needs_exactly_one_loop_around_the_axis() {
-    // A band: the apex is not on the face.
     let mut builder = Builder::new();
     let upper = closed_section(&mut builder, 20.0);
     let lower = closed_section(&mut builder, 10.0);
@@ -172,7 +167,6 @@ fn an_apex_ring_needs_exactly_one_loop_around_the_axis() {
         UnavailableReason::BoundaryNestingInvalid
     );
 
-    // Alone: nothing bounds the face.
     let mut builder = Builder::new();
     let apex = apex_edge(&mut builder);
     let surface = cone(&mut builder);
@@ -192,7 +186,6 @@ fn an_apex_ring_needs_exactly_one_loop_around_the_axis() {
 
 #[test]
 fn a_degenerate_ring_off_the_apex_or_off_a_cone_stays_unresolved() {
-    // On the cone, away from the apex.
     let mut builder = Builder::new();
     let rim = closed_section(&mut builder, 20.0);
     let off_apex = builder.vertex([5.0, 0.0, 10.0]);
@@ -211,7 +204,6 @@ fn a_degenerate_ring_off_the_apex_or_off_a_cone_stays_unresolved() {
     let report = measure(&ir, &faces());
     assert!(only_face(&report).measures().area().unavailable().is_some());
 
-    // At a sphere pole, where one ring around the axis leaves two regions.
     let mut builder = Builder::new();
     let rim_vertex = builder.vertex([5.0, 0.0, 0.0]);
     let rim = builder.circle(

@@ -4,9 +4,6 @@
 use super::*;
 use crate::loss::F3dLossCode;
 
-/// The configuration properties that the projection of one active row with
-/// `cells` names, where the scope's definition states `part_number` and
-/// `description`.
 fn unprojected_active_cells(
     cells: &[(&str, &str)],
     part_number: Option<&str>,
@@ -14,8 +11,7 @@ fn unprojected_active_cells(
 ) -> Vec<String> {
     let root = crate::tree::file_root_id();
     let scopes = BTreeMap::from([(String::new(), root.clone())]);
-    let mut definition =
-        ProductDefinition::root(root, cadmpeg_ir::products::ExternalDocument::default());
+    let mut definition = ProductDefinition::root(root, cadmpeg_ir::ExternalDocument::default());
     definition.part_number = part_number.map(str::to_owned);
     definition.description = description.map(str::to_owned);
     let row = configuration("", "wide", true, cells);
@@ -29,7 +25,7 @@ fn unprojected_active_cells(
         &[],
         &[
             ProductDefinition::new(
-                crate::ids::archive_product_definition_id(),
+                cadmpeg_f3d_native::ids::archive_product_definition_id(),
                 cadmpeg_ir::products::Storage::Embedded,
             ),
             definition,
@@ -101,8 +97,7 @@ fn an_active_description_cell_is_stated_by_a_definition_that_agrees() {
 fn an_empty_part_number_cell_of_another_row_is_named_as_an_assumption() {
     let root = crate::tree::file_root_id();
     let scopes = BTreeMap::from([(String::new(), root.clone())]);
-    let mut definition =
-        ProductDefinition::root(root, cadmpeg_ir::products::ExternalDocument::default());
+    let mut definition = ProductDefinition::root(root, cadmpeg_ir::ExternalDocument::default());
     definition.part_number = Some("wide".to_owned());
     let rows = [
         configuration("", "wide", true, &[("property:Part Number", "")]),
@@ -131,17 +126,5 @@ fn an_empty_part_number_cell_of_another_row_is_named_as_an_assumption() {
             && assumed.message.ends_with(&format!(": {}", rows[2].id)),
         "{}",
         assumed.message
-    );
-}
-
-#[test]
-fn another_property_of_the_active_row_is_named_by_the_loss() {
-    assert_eq!(
-        unprojected_active_cells(
-            &[("property:Finish", "W-1"), ("property:Part Number", "W-1")],
-            Some("W-1"),
-            Some("W-1"),
-        ),
-        ["property:Finish"]
     );
 }

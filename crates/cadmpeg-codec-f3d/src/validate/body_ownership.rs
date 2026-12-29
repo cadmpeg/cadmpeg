@@ -2,62 +2,35 @@
 
 use std::collections::BTreeMap;
 
-use crate::records::bodies::DesignBodyBinding;
-use crate::records::entity_header::SegmentTypeData;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
 
-pub(super) struct OwnerTypes<'a> {
-    registered: BTreeMap<(&'a str, u64), Option<&'a SegmentTypeData>>,
-    /// The records between a Body container and its component definition.
-    joined: BTreeMap<(&'a str, u64), Option<&'a SegmentTypeData>>,
-}
+use crate::design::decode::component_bodies::{charge_type_index, valid_owner};
+
+pub(super) struct OwnerTypes<'a>(BTreeMap<&'a str, FastMap<u64, &'a SegmentTypeData>>);
 
 impl<'a> OwnerTypes<'a> {
     pub(super) fn new(
-        native: &'a crate::native::F3dNative,
+        native: &'a cadmpeg_f3d_native::native::F3dNative,
         decode: &cadmpeg_core::decode::DecodeContext<'_>,
     ) -> Result<Self, cadmpeg_core::CodecError> {
-        let mut registered: BTreeMap<(&str, u64), Option<&SegmentTypeData>> = BTreeMap::new();
-        for data in native
-            .design_types
-            .iter()
-            .filter(|data| crate::design::decode::component_bodies::ownership_type(data))
-        {
-            let Some(segment) = crate::ids::design_segment(data.id()) else {
-                continue;
-            };
-            for entity in data.entities.values() {
-                if !registered.contains_key(&(segment, *entity)) {
-                    decode.retain_bytes(
-                        cadmpeg_core::decode::u64_from_index(std::mem::size_of::<(
-                            (&str, u64),
-                            Option<&SegmentTypeData>,
-                        )>()),
-                        "validate Fusion component ownership type index",
-                    )?;
-                }
-                registered
-                    .entry((segment, *entity))
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some(data));
+        let mut rows = BTreeMap::<&str, Vec<&SegmentTypeData>>::new();
+        for data in &native.design_types {
+            if let Some(segment) = cadmpeg_f3d_native::ids::design_segment(data.id()) {
+                rows.entry(segment).or_default().push(data);
             }
         }
-        let mut joined: BTreeMap<(&str, u64), Option<&SegmentTypeData>> = BTreeMap::new();
-        for data in native
-            .design_types
-            .iter()
-            .filter(|data| crate::design::decode::component_bodies::roster_type(data))
-        {
-            let Some(segment) = crate::ids::design_segment(data.id()) else {
-                continue;
-            };
-            for entity in data.entities.values() {
-                joined
-                    .entry((segment, *entity))
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some(data));
-            }
-        }
-        Ok(Self { registered, joined })
+        charge_type_index(
+            decode,
+            rows.values().flatten().copied(),
+            "validate Fusion component ownership type index",
+        )?;
+        Ok(Self(
+            rows.into_iter()
+                .map(|(segment, rows)| (segment, crate::metastream::sole_types(rows)))
+                .collect(),
+        ))
     }
 
     pub(super) fn matches(&self, binding: &DesignBodyBinding) -> bool {
@@ -67,16 +40,11 @@ impl<'a> OwnerTypes<'a> {
         if binding.component_owner_unresolved {
             return false;
         }
-        let Some(segment) = crate::ids::design_segment(binding.id()) else {
+        let Some(segment) = cadmpeg_f3d_native::ids::design_segment(binding.id()) else {
             return false;
         };
-        let lookup = |entity| {
-            self.registered
-                .get(&(segment, entity))
-                .or_else(|| self.joined.get(&(segment, entity)))
-                .copied()
-                .flatten()
-        };
-        crate::design::decode::component_bodies::valid_owner(owner, binding.entity_suffix, lookup)
+        let registered = self.0.get(segment);
+        let lookup = |entity| registered?.get(&entity).copied();
+        valid_owner(owner, binding.entity_suffix, lookup)
     }
 }

@@ -5,7 +5,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::CodecError;
 
 use crate::ids::Identity;
 
@@ -17,6 +19,7 @@ crate::ids::id_type!(
 /// Nonempty embedded asset bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct AssetData(#[serde(with = "crate::bytes")] Vec<u8>);
 
 #[cfg(feature = "schema")]
@@ -65,6 +68,7 @@ impl<'de> Deserialize<'de> for AssetData {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum AssetContent {
     /// Content embedded in the decoded document.
     Embedded {
@@ -80,9 +84,10 @@ pub enum AssetContent {
 }
 
 /// A document resource referenced by model, drawing, or presentation entities.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "AssetWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Asset {
     /// Stable asset identity.
     pub id: AssetId,
@@ -102,6 +107,8 @@ pub struct Asset {
     )]
     pub native_ref: Option<Identity>,
 }
+
+entity_schema!(Asset, Asset);
 
 fn deserialize_uri<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
@@ -131,7 +138,91 @@ struct AssetWire {
     native_ref: Option<Identity>,
 }
 
+/// Leading signature of a PNG image payload.
+pub const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, 0x0a];
+
+/// Leading signature of a JPEG image payload.
+pub const JPEG_MAGIC: [u8; 3] = [0xff, 0xd8, 0xff];
+
+/// The IANA media type matching the leading signature bytes of a PNG, JPEG,
+/// BMP, WebP, GIF, or TIFF image payload.
+#[must_use]
+pub fn image_media_type_from_bytes(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&PNG_MAGIC) {
+        Some("image/png")
+    } else if bytes.starts_with(&JPEG_MAGIC) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"BM") {
+        Some("image/bmp")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+        Some("image/tiff")
+    } else {
+        None
+    }
+}
+
+/// The media type that the extension of the image file `name` states.
+#[must_use]
+pub fn image_media_type(name: &str) -> Option<&'static str> {
+    let (_, extension) = name.rsplit_once('.')?;
+    [
+        ("png", "image/png"),
+        ("jpg", "image/jpeg"),
+        ("jpeg", "image/jpeg"),
+        ("gif", "image/gif"),
+        ("bmp", "image/bmp"),
+        ("tif", "image/tiff"),
+        ("tiff", "image/tiff"),
+        ("svg", "image/svg+xml"),
+        ("webp", "image/webp"),
+        ("tga", "image/x-tga"),
+        ("exr", "image/x-exr"),
+        ("hdr", "image/vnd.radiance"),
+        ("dds", "image/vnd-ms.dds"),
+        ("ktx2", "image/ktx2"),
+    ]
+    .into_iter()
+    .find_map(|(known, media_type)| extension.eq_ignore_ascii_case(known).then_some(media_type))
+}
+
 impl Asset {
+    /// The asset that holds a copy of `bytes`, or `None` for empty bytes. The
+    /// copy counts against the retained bytes of `ctx` as `operation`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a copy above the limit of `ctx`, and a blank `name` or
+    /// `media_type`.
+    pub fn embed(
+        ctx: &DecodeContext<'_>,
+        operation: &'static str,
+        id: AssetId,
+        name: Option<&str>,
+        media_type: Option<&str>,
+        bytes: &[u8],
+    ) -> Result<Option<Self>, CodecError> {
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+        ctx.retain_bytes(u64_from_index(bytes.len()), operation)?;
+        let Some(data) = AssetData::new(bytes.to_vec()) else {
+            return Ok(None);
+        };
+        Self::try_new(
+            id,
+            name.map(str::to_owned),
+            media_type.map(str::to_owned),
+            AssetContent::Embedded { data },
+            None,
+        )
+        .map(Some)
+        .map_err(CodecError::Malformed)
+    }
+
     /// Construct an asset with nonempty optional metadata.
     pub fn try_new(
         id: AssetId,
@@ -213,6 +304,48 @@ mod tests {
     }
 
     #[test]
+    fn an_embedded_copy_is_charged_and_empty_bytes_give_no_asset() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
+
+        let id = || AssetId::mint("test:assets:asset#embedded").unwrap();
+        for (limit, admitted) in [(3, true), (2, false)] {
+            let arena = DecodeArena::new();
+            let mut policy = DecodePolicy::service();
+            policy.limits.max_retained_bytes = limit;
+            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+            assert_eq!(
+                Asset::embed(&ctx, "retain a test image", id(), None, None, b"").unwrap(),
+                None
+            );
+            let copy = Asset::embed(
+                &ctx,
+                "retain a test image",
+                id(),
+                Some("a.PNG"),
+                super::image_media_type("a.PNG"),
+                b"PNG",
+            );
+            if admitted {
+                let asset = copy.unwrap().unwrap();
+                assert_eq!(asset.media_type.unwrap().as_str(), "image/png");
+                assert_eq!(
+                    asset.content,
+                    AssetContent::Embedded {
+                        data: AssetData::new(b"PNG".to_vec()).unwrap()
+                    }
+                );
+            } else {
+                assert!(matches!(
+                    copy,
+                    Err(cadmpeg_core::CodecError::ResourceLimit(limit))
+                        if limit.dimension == ResourceDimension::RetainedBytes
+                            && limit.operation == "retain a test image"
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn asset_admission_rejects_empty_content_and_metadata() {
         assert!(AssetData::new(Vec::new()).is_none());
         for (field, content) in [
@@ -259,11 +392,41 @@ mod tests {
             assert_eq!(json::to_value(asset).expect("serialize asset"), value);
         }
     }
+
+    #[test]
+    fn sniffs_supported_image_signatures() {
+        use super::{image_media_type_from_bytes, PNG_MAGIC};
+        assert_eq!(image_media_type_from_bytes(&PNG_MAGIC), Some("image/png"));
+        assert_eq!(
+            image_media_type_from_bytes(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some("image/jpeg")
+        );
+        assert_eq!(
+            image_media_type_from_bytes(b"BM\x00\x00"),
+            Some("image/bmp")
+        );
+        assert_eq!(
+            image_media_type_from_bytes(b"RIFF\x10\x00\x00\x00WEBP"),
+            Some("image/webp")
+        );
+        assert_eq!(image_media_type_from_bytes(b"GIF89a"), Some("image/gif"));
+        assert_eq!(image_media_type_from_bytes(b"GIF87a"), Some("image/gif"));
+        assert_eq!(
+            image_media_type_from_bytes(b"II*\0\x08\x00\x00\x00"),
+            Some("image/tiff")
+        );
+        assert_eq!(
+            image_media_type_from_bytes(b"MM\0*\x00\x00\x00\x08"),
+            Some("image/tiff")
+        );
+        assert_eq!(
+            image_media_type_from_bytes(b"RIFF\x10\x00\x00\x00WAVE"),
+            None
+        );
+        assert_eq!(image_media_type_from_bytes(b"NOT_AN_IMAGE"), None);
+    }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_asset_wire_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_asset_wire_media_type, String, "media_type");
-
-mod identity_rewrite;

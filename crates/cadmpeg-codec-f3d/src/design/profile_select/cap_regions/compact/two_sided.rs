@@ -2,22 +2,18 @@
 //! Certify the two end sections and changed faces of a two-sided blind Join.
 
 use super::super::{
-    changed_planes, face_cap_indexed, oriented_loops_indexed, outlines_agree,
-    parallel_plane_indexed, sample_regions, unique_state, Agreement, Cap, HistoricalTopologyIndex,
-    ParallelPlane, PlaneFrame, PlaneSides, Sampled, SIDE_OFFSET,
+    changed_planes, face_cap, face_is_unchanged, parallel_plane, sample_regions,
+    HistoricalTopologyIndex, ParallelPlane, PlaneFrame, PlaneSides, Step,
 };
-use super::{deleted_sides, inserted_sides_agree, split_piece};
+use super::{changed_outline, deleted_sides, inserted_sides_agree};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::Sketch;
-#[cfg(test)]
-use crate::history_records::AsmHistoricalTopology;
-use crate::history_records::AsmHistoricalTransition;
-use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::Point2;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 
 fn travel(sweep: &ExtrudeTravel, planes: &[PlaneSides], tolerance: f64) -> Option<(f64, f64)> {
     if !matches!(
@@ -26,178 +22,30 @@ fn travel(sweep: &ExtrudeTravel, planes: &[PlaneSides], tolerance: f64) -> Optio
     ) {
         return None;
     }
-    if matches!(sweep.start, TravelStart::Offset(_)) {
-        let (low, high) = super::extent_interval(sweep)?;
-        return (high - low > tolerance
+    let on_planes = |(low, high): &(f64, f64)| {
+        high - low > tolerance
             && [low, high].into_iter().all(|height| {
                 planes
                     .iter()
                     .any(|plane| (plane.offset - height).abs() <= tolerance)
-            }))
-        .then_some((low, high));
-    }
-    if sweep.start != TravelStart::ProfilePlane {
-        return None;
+            })
+    };
+    if matches!(sweep.start, TravelStart::Offset(_)) {
+        return super::extent_interval(sweep).filter(on_planes);
     }
     let TravelSides::Two(first, second) = &sweep.sides else {
         return None;
     };
-    let (first, second) = (first.blind()?, second.blind()?);
-    if first <= 0.0 || second <= 0.0 {
+    if first.blind()? <= 0.0 || second.blind()? <= 0.0 {
         return None;
     }
-    let sign = sweep.sign()?;
-    let first = sign * first;
-    let mut matching = [-sign * second, sign * second]
+    let [first, second] = sweep.heights()?;
+    let mut matching = [second, -second]
         .into_iter()
         .map(|second| (first.min(second), first.max(second)))
-        .filter(|(low, high)| {
-            high - low > tolerance
-                && [low, high].into_iter().all(|height| {
-                    planes
-                        .iter()
-                        .any(|plane| (plane.offset - height).abs() <= tolerance)
-                })
-        });
+        .filter(on_planes);
     let interval = matching.next()?;
     matching.next().is_none().then_some(interval)
-}
-
-fn difference(plane: &PlaneSides, point: Point2) -> bool {
-    plane.before.iter().any(|cap| cap.contains(point))
-        != plane.after.iter().any(|cap| cap.contains(point))
-}
-
-fn difference_cap(plane: &PlaneSides, tolerance: f64) -> Option<Cap> {
-    let mut pieces = Vec::new();
-    let sources = || plane.before.iter().chain(&plane.after);
-    let endpoints: Vec<_> = sources()
-        .flat_map(|source| &source.pieces)
-        .flat_map(|piece| {
-            let [start, _, end] = piece.points();
-            [start, end]
-        })
-        .collect();
-    for source in sources() {
-        if source.assumed() {
-            return None;
-        }
-        for piece in &source.pieces {
-            for fragment in split_piece(piece, &endpoints, tolerance) {
-                let (left, right) = fragment.sides_of_middle(SIDE_OFFSET * tolerance)?;
-                if difference(plane, left) != difference(plane, right) {
-                    pieces.push(fragment);
-                }
-            }
-        }
-    }
-    Some(Cap::new(Vec::new(), pieces, Vec::new(), 0.0, Vec::new()))
-}
-
-fn changed_regions(plane: &PlaneSides, sampled: &[Sampled<'_>]) -> Vec<usize> {
-    sampled
-        .iter()
-        .enumerate()
-        .filter(|(_, region)| difference(plane, region.point))
-        .map(|(index, _)| index)
-        .collect()
-}
-
-#[cfg(test)]
-fn unchanged_face(
-    before: &AsmHistoricalTopology,
-    after: &AsmHistoricalTopology,
-    transition: &AsmHistoricalTransition,
-    face: i64,
-) -> bool {
-    let indexes = [
-        HistoricalTopologyIndex::new(before),
-        HistoricalTopologyIndex::new(after),
-    ];
-    unchanged_face_indexed(
-        &indexes,
-        &transition.records.updated.iter().copied().collect(),
-        transition,
-        face,
-    )
-}
-
-fn unchanged_face_indexed(
-    indexes: &[HistoricalTopologyIndex<'_>; 2],
-    updated: &std::collections::HashSet<i64>,
-    transition: &AsmHistoricalTransition,
-    face: i64,
-) -> bool {
-    let same = || -> Option<()> {
-        for family in [
-            &transition.topology.surfaces,
-            &transition.topology.curves,
-            &transition.topology.points,
-        ] {
-            if !family.updated.is_empty() || !family.deleted.is_empty() {
-                return None;
-            }
-        }
-        let old_loops = oriented_loops_indexed(&indexes[0], face)?;
-        let new_loops = oriented_loops_indexed(&indexes[1], face)?;
-        if old_loops != new_loops {
-            return None;
-        }
-        let [left, right] = indexes;
-        let surface = left.face_surface(face).ok()??;
-        let plane = left.surface_plane(surface).ok()?;
-        let cylinders = left.surface_cylinders(surface);
-        if updated.contains(&surface)
-            || right.face_surface(face).ok()?? != surface
-            || !matches!(
-                (plane, cylinders.as_ref().map(Vec::len)),
-                (Some(_), None) | (None, Some(1))
-            )
-            || plane != right.surface_plane(surface).ok()?
-            || cylinders != right.surface_cylinders(surface)
-        {
-            return None;
-        }
-        let old = left.face_loops(face).ok()??;
-        let new = right.face_loops(face).ok()??;
-        if old != new || old.is_empty() {
-            return None;
-        }
-        for loop_ in old {
-            if updated.contains(loop_) {
-                return None;
-            }
-            let old = left.loop_coedges(*loop_).ok()??;
-            let new = right.loop_coedges(*loop_).ok()??;
-            if old != new || old.is_empty() {
-                return None;
-            }
-            for coedge in old {
-                let old = left.coedge_by_id(*coedge).ok()??;
-                let new = right.coedge_by_id(*coedge).ok()??;
-                if old.edge != new.edge || updated.contains(&old.edge) {
-                    return None;
-                }
-                let edge = old.edge;
-                let old = left.edge_curve(edge).ok()??.carrier;
-                let new = right.edge_curve(edge).ok()??.carrier;
-                if old != new {
-                    return None;
-                }
-                let curve = old?;
-                if updated.contains(&curve) {
-                    return None;
-                }
-                let old = left.curve_axis(curve).ok()??;
-                let new = right.curve_axis(curve).ok()??;
-                if old != new {
-                    return None;
-                }
-            }
-        }
-        Some(())
-    };
-    same().is_some()
 }
 
 pub(super) fn added_candidate(
@@ -206,21 +54,13 @@ pub(super) fn added_candidate(
     state_ids: (i64, i64),
     sweep: &ExtrudeTravel,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
-    let Some((after, state)) = unique_state(resolution.histories, state_ids.0) else {
+    let Some(step) = Step::of(resolution.histories, state_ids) else {
         return Ok(None);
     };
-    let after = &*after;
-    let Some(transition) = state
-        .transition
-        .as_ref()
-        .filter(|transition| transition.previous_state_id == Some(state_ids.1))
-    else {
+    let Some(before) = step.before() else {
         return Ok(None);
     };
-    let Some((before, _)) = unique_state(resolution.histories, state_ids.1) else {
-        return Ok(None);
-    };
-    let before = &*before;
+    let (before, after, transition) = (&*before, &*step.after, step.transition);
     let frame = PlaneFrame::of_sketch(sketch);
     let mut faces = transition.topology.faces.clone();
     let indexes = [
@@ -230,7 +70,7 @@ pub(super) fn added_candidate(
     let updated = transition.records.updated.iter().copied().collect();
     faces
         .updated
-        .retain(|face| !unchanged_face_indexed(&indexes, &updated, transition, *face));
+        .retain(|face| !face_is_unchanged(&indexes, &updated, *face));
     let old: Vec<_> = faces
         .deleted
         .iter()
@@ -244,34 +84,26 @@ pub(super) fn added_candidate(
         .copied()
         .collect();
     let tolerance = resolution.linear_tolerance;
-    for (topology, index, changed) in [(before, &indexes[0], &old), (after, &indexes[1], &new)] {
+    for (index, changed) in [(&indexes[0], &old), (&indexes[1], &new)] {
         for face in changed {
-            match parallel_plane_indexed(index, *face, frame.normal) {
+            match parallel_plane(index, *face, frame.normal) {
                 ParallelPlane::At(_) => {
-                    if face_cap_indexed(&frame, index, *face, tolerance).is_none() {
+                    if face_cap(&frame, index, *face, tolerance).is_none() {
                         return Ok(None);
                     }
                 }
                 ParallelPlane::Unreadable => return Ok(None),
                 ParallelPlane::Elsewhere => {
-                    let Some(binding) = topology
-                        .face_surfaces
-                        .iter()
-                        .find(|row| row.entity == *face)
-                    else {
+                    let Ok(Some(surface)) = index.face_surface(*face) else {
                         return Ok(None);
                     };
-                    let planes = topology
-                        .surface_planes
-                        .iter()
-                        .filter(|row| row.surface == binding.carrier)
-                        .count();
-                    let cylinders = topology
-                        .surface_cylinders
-                        .iter()
-                        .filter(|row| row.surface == binding.carrier)
-                        .count();
-                    if !matches!((planes, cylinders), (1, 0) | (0, 1)) {
+                    if !matches!(
+                        (
+                            index.surface_plane(surface),
+                            index.surface_cylinders.at_most_one(surface)
+                        ),
+                        (Ok(Some(_)), Ok(None)) | (Ok(None), Ok(Some(_)))
+                    ) {
                         return Ok(None);
                     }
                 }
@@ -295,69 +127,47 @@ pub(super) fn added_candidate(
     else {
         return Ok(None);
     };
-    if work.assumed_flags().into_iter().any(|assumed| assumed) {
+    if work.assumed() != ProfileNotes::NONE {
         return Ok(None);
     }
-    let Some(sampled) = sample_regions(&regions, tolerance, resolution.profile_work) else {
-        return Ok(None);
-    };
+    let sampled = sample_regions(&regions, tolerance, resolution.profile_work);
     let Some(end) = planes
         .iter()
         .find(|plane| (plane.offset - travel.1).abs() <= tolerance)
     else {
         return Ok(None);
     };
-    let selected = changed_regions(end, &sampled);
+    let selected = end.changed_regions(&sampled);
     if selected.is_empty() {
         return Ok(None);
     }
     let mut ends = [false; 2];
     let mut outline = Vec::new();
     for plane in &planes {
-        let covered = changed_regions(plane, &sampled);
-        let Some(cap) = difference_cap(plane, tolerance) else {
+        let covered = plane.changed_regions(&sampled);
+        let Some(pieces) = changed_outline(plane, &sampled, &covered, resolution, tolerance)?
+        else {
             return Ok(None);
         };
-        if (!cap.pieces.is_empty() || !covered.is_empty())
-            && !matches!(
-                outlines_agree(
-                    &cap,
-                    &sampled,
-                    &covered,
-                    resolution.entities,
-                    tolerance,
-                    resolution.ctx,
-                )?,
-                Agreement::Exact
-            )
-        {
-            return Ok(None);
-        }
         let endpoint = [travel.0, travel.1]
             .iter()
             .position(|height| (plane.offset - height).abs() <= tolerance);
         if let Some(endpoint) = endpoint {
             if covered != selected
-                || selected.iter().any(|index| {
-                    plane
-                        .before
-                        .iter()
-                        .any(|cap| cap.contains(sampled[*index].point))
-                })
+                || selected
+                    .iter()
+                    .any(|index| sampled[*index].lies_where(|point| plane.held(point)))
             {
                 return Ok(None);
             }
             ends[endpoint] = true;
-            outline.extend(cap.pieces);
+            outline.extend(pieces);
         } else if !covered.is_empty()
             && (plane.offset < travel.0 - tolerance
                 || plane.offset > travel.1 + tolerance
                 || covered.iter().any(|index| {
                     !selected.contains(index)
-                        || plane
-                            .after
-                            .iter()
-                            .any(|cap| cap.contains(sampled[*index].point))
+                        || sampled[*index].lies_where(|point| plane.holds(point))
                 }))
         {
             return Ok(None);
@@ -375,7 +185,7 @@ pub(super) fn added_candidate(
         .copied()
         .filter(|face| {
             matches!(
-                parallel_plane_indexed(&indexes[0], *face, frame.normal),
+                parallel_plane(&indexes[0], *face, frame.normal),
                 ParallelPlane::Elsewhere
             )
         })

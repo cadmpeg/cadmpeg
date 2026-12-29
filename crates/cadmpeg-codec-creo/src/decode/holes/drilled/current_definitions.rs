@@ -12,8 +12,8 @@ use crate::psb;
 use cadmpeg_core::decode::View;
 
 use super::super::super::feature_history::dimensions::feature_dimension_table_complete;
-use super::super::super::uniqueness::exactly_one;
 use super::SimpleDrilledDimensionFamily;
+use crate::uniqueness::exactly_one;
 
 const ARRAY: &[u8] = b"\xe0\x00feat_defs_911\0";
 const NEXT_ARRAY: &[u8] = b"\xe0\x00feat_defs_";
@@ -21,12 +21,12 @@ const ENTRY_END: &[u8] = b"\xe3\x00\x00\xe2\x00\x18\xe5\xe2\x18\x18\x18";
 
 fn first_entry(data: &[u8], at: usize) -> Option<(usize, u32, usize)> {
     (data.get(at..at + 3) == Some(&[0xf4, 0x06, 0xf8])).then_some(())?;
-    let (_, after_count) = psb::complete_compact_int(data, at + 3)?;
+    let (_, after_count) = psb::compact_int(data, at + 3)?;
     (data.get(after_count) == Some(&0xf7)).then_some(())?;
     let (_, after_class) = psb::reference_id(data, after_count + 1).ok()?;
     (data.get(after_class..after_class + 4) == Some(&[0xfb, 0xe3, 0xf7, 0x03])).then_some(())?;
     let key_at = after_class + 4;
-    let (key, end) = psb::complete_compact_int(data, key_at)?;
+    let (key, end) = psb::compact_int(data, key_at)?;
     (data.get(end..end + 2) == Some(&[0xf6, 0x02])).then_some((key_at, key, end + 2))
 }
 
@@ -42,7 +42,7 @@ fn entry_range(data: &[u8], key: u32, entry_limit: usize) -> Option<Range<usize>
         if data.get(at) != Some(&0xe3) {
             continue;
         }
-        let Some((candidate, after)) = psb::complete_compact_int(data, at + 1) else {
+        let Some((candidate, after)) = psb::compact_int(data, at + 1) else {
             continue;
         };
         if data.get(after..after + 2) != Some(&[0xf6, 0x02]) {
@@ -96,6 +96,22 @@ fn dimension_core_is_bounded(
         && view.u8().map(u32::from) == Some(row.external_id)
 }
 
+pub(in crate::decode::holes) fn current_entry_range(
+    scan: &ContainerScan<'_>,
+    feature_id: u32,
+) -> Option<Range<usize>> {
+    let definitions = exactly_one(
+        scan.framing
+            .sections
+            .iter()
+            .filter(|section| section.name() == "FeatDefs"),
+    )?;
+    let source = scan.framing.data.as_ref();
+    let section = source.get(definitions.offset()..definitions.end())?;
+    let local = entry_range(section, feature_id, scan.features.rows.len())?;
+    Some(definitions.offset() + local.start..definitions.offset() + local.end)
+}
+
 pub(super) fn current_dimension_table<'a>(
     scan: &'a ContainerScan<'_>,
     recipe: &FeatureEntityTable,
@@ -107,12 +123,6 @@ pub(super) fn current_dimension_table<'a>(
             .iter()
             .filter(|section| section.name() == "AllFeatur"),
     )?;
-    let definitions = exactly_one(
-        scan.framing
-            .sections
-            .iter()
-            .filter(|section| section.name() == "FeatDefs"),
-    )?;
     let row = exactly_one(scan.features.rows.iter().filter(|row| {
         row.feature_id == recipe.feature_id
             && row.root_schema_class == Some(SchemaClass::Hole)
@@ -123,9 +133,7 @@ pub(super) fn current_dimension_table<'a>(
         && recipe.offset < row.body_offset.checked_add(row.body.len())?)
     .then_some(())?;
     let source = scan.framing.data.as_ref();
-    let section = source.get(definitions.offset()..definitions.end())?;
-    let local = entry_range(section, recipe.feature_id, scan.features.rows.len())?;
-    let range = definitions.offset() + local.start..definitions.offset() + local.end;
+    let range = current_entry_range(scan, recipe.feature_id)?;
     let depth = family.depth_external_id();
     let mut tables = BTreeMap::new();
     for definition in &scan.features.definitions {
@@ -171,6 +179,3 @@ pub(super) fn current_dimension_table<'a>(
     }
     exactly_one(tables.into_values())
 }
-
-#[cfg(test)]
-mod tests;

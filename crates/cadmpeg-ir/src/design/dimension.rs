@@ -2,15 +2,24 @@
 //! Dimensions: values that a parameter can drive, and references to
 //! parameters.
 
+use std::num::NonZeroU32;
+
 use cadmpeg_core::text::NonBlankString;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::ids::ProcessParameterId;
 use super::selection::OccurrencePath;
 use crate::design::ids::ParameterId;
+use crate::design::options::Hand;
+use crate::design::units::{Area, PositiveArea, Quantity, ValueKind};
 use crate::ids::ProductDefinitionId;
+use crate::scalar::{
+    Angle, FiniteReal, Fraction, InteriorAngle, Length, NonNegativeLength, NonZeroLength,
+    NonZeroReal, PositiveLength, PositiveReal, SlopeAngle,
+};
 
 /// A value that a parameter can drive: a literal, or a binding to a
 /// parameter. A bound dimension stores no value.
@@ -36,13 +45,72 @@ pub enum Dimension<T, P = ParameterId> {
 }
 
 impl<T: Copy, P> Dimension<T, P> {
-    /// The value, where the dimension states one.
-    pub(crate) fn literal(&self) -> Option<T> {
+    #[doc(hidden)]
+    pub fn literal(&self) -> Option<T> {
         match self {
             Self::Literal(value) => Some(*value),
             Self::Parameter(_) | Self::Negated(_) => None,
         }
     }
+}
+
+impl<T, P> Dimension<T, P> {
+    /// The dimension of the opposite sign, or the complement where `T` is
+    /// `bool`. `value` gives the opposite of a literal.
+    #[must_use]
+    pub fn opposite(self, value: impl FnOnce(T) -> T) -> Self {
+        match self {
+            Self::Literal(literal) => Self::Literal(value(literal)),
+            Self::Parameter(parameter) => Self::Negated(parameter),
+            Self::Negated(parameter) => Self::Parameter(parameter),
+        }
+    }
+}
+
+/// The value type of a dimension: the kind a parameter it binds has, whether
+/// `Negated` applies to it, and the values it admits.
+pub trait Bound: DeserializeOwned {
+    /// The value type's name in a finding.
+    const NAME: &'static str;
+    /// Whether the value type is a quantity, a Boolean, or an integer, which
+    /// `Negated` may bind.
+    const NEGATABLE: bool;
+    /// The kind a bound parameter has.
+    fn kind() -> ValueKind;
+}
+
+macro_rules! bound {
+    ($($type:ty => $name:literal, $negatable:literal, $kind:expr;)*) => {$(
+        impl Bound for $type {
+            const NAME: &'static str = $name;
+            const NEGATABLE: bool = $negatable;
+            fn kind() -> ValueKind {
+                $kind
+            }
+        }
+    )*};
+}
+
+bound! {
+    Length => "length", true, ValueKind::Quantity(Quantity::LENGTH);
+    NonZeroLength => "nonzero length", true, ValueKind::Quantity(Quantity::LENGTH);
+    PositiveLength => "positive length", true, ValueKind::Quantity(Quantity::LENGTH);
+    NonNegativeLength => "nonnegative length", true, ValueKind::Quantity(Quantity::LENGTH);
+    Angle => "angle", true, ValueKind::Quantity(Quantity::ANGLE);
+    SlopeAngle => "slope angle", true, ValueKind::Quantity(Quantity::ANGLE);
+    InteriorAngle => "interior angle", true, ValueKind::Quantity(Quantity::ANGLE);
+    FiniteReal => "real", true, ValueKind::Quantity(Quantity::REAL);
+    NonZeroReal => "nonzero real", true, ValueKind::Quantity(Quantity::REAL);
+    PositiveReal => "positive real", true, ValueKind::Quantity(Quantity::REAL);
+    Fraction => "fraction", true, ValueKind::Quantity(Quantity::REAL);
+    Area => "area", true, ValueKind::Quantity(Quantity::AREA);
+    PositiveArea => "positive area", true, ValueKind::Quantity(Quantity::AREA);
+    bool => "Boolean", true, ValueKind::Boolean;
+    i64 => "integer", true, ValueKind::Integer;
+    u32 => "count", false, ValueKind::Integer;
+    NonZeroU32 => "nonzero count", false, ValueKind::Integer;
+    NonBlankString => "text", false, ValueKind::Text;
+    Hand => "hand", false, ValueKind::Text;
 }
 
 /// A value that a parameter can drive: a literal, or a binding to a
@@ -70,14 +138,22 @@ pub enum DimensionSchema<T, P> {
 impl<T: JsonSchema, P: JsonSchema> JsonSchema for Dimension<T, P> {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         let value = T::schema_name();
-        let quantity = match value.as_ref() {
-            "boolean" => "Boolean",
-            "int64" => "Integer",
-            "uint32" => "Count",
-            "NonBlankString" => "Text",
-            other => other,
-        };
-        format!("Dimension_{quantity}_{}", P::schema_name()).into()
+        let parameter = P::schema_name();
+        crate::schema_name_mapped(
+            "Dimension",
+            &[
+                (
+                    value.as_ref(),
+                    &[
+                        ("boolean", "Boolean"),
+                        ("int64", "Integer"),
+                        ("uint32", "Count"),
+                        ("NonBlankString", "Text"),
+                    ],
+                ),
+                (parameter.as_ref(), &[]),
+            ],
+        )
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -86,9 +162,10 @@ impl<T: JsonSchema, P: JsonSchema> JsonSchema for Dimension<T, P> {
 }
 
 /// A reference to a design parameter of any scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ParameterRef {
     /// The parameter.
     pub target: RefTarget,
@@ -102,6 +179,18 @@ pub struct ParameterRef {
     pub through: Option<OccurrencePath>,
 }
 
+impl ParameterRef {
+    /// The parameter of this document that the reference names, read through
+    /// no occurrence.
+    #[must_use]
+    pub const fn local(&self) -> Option<&ParameterId> {
+        match (&self.target, &self.through) {
+            (RefTarget::Parameter(id), None) => Some(id),
+            _ => None,
+        }
+    }
+}
+
 /// The parameter that a [`ParameterRef`] names.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -111,6 +200,7 @@ pub struct ParameterRef {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum RefTarget {
     /// A parameter of this document.
     Parameter(ParameterId),

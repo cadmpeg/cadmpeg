@@ -9,8 +9,6 @@ use cadmpeg_measure::value::Quantity;
 
 use crate::test_support::decode;
 
-/// Allowance of a measured value beyond its numeric error, per unit of the
-/// expected magnitude.
 const RELATIVE_FLOOR: f64 = 1e-9;
 
 fn fixture() -> String {
@@ -28,8 +26,6 @@ fn value(quantity: Option<&Quantity<cadmpeg_measure::value::Scalar>>) -> (f64, f
     (measured.value().value.get(), measured.numeric_error().get())
 }
 
-/// Volume and area in cubic and square millimetres; the layer is in
-/// centimetres.
 fn expected() -> Vec<(&'static str, Option<f64>, f64)> {
     let cone_slant = (20.0_f64 * 20.0 + 30.0 * 30.0).sqrt();
     let frustum_slant = (10.0_f64 * 10.0 + 30.0 * 30.0).sqrt();

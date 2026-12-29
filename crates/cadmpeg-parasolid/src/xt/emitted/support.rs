@@ -8,18 +8,14 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::decode;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
 
 use crate::xt::emitted::carrier::Support;
-use crate::xt::emitted::evaluate;
+use crate::xt::emitted::evaluate::finite;
 
-/// The model-space point of `pcurve` at `t` on `support`.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn support_point(
     ctx: &DecodeContext<'_>,
     support: Support<'_>,
@@ -28,15 +24,42 @@ pub(crate) fn support_point(
 ) -> Result<Option<Point3>, CodecError> {
     match support {
         Support::Surface(surface) => point_at(ctx, surface, pcurve, t),
+        Support::LinearSweep {
+            directrix,
+            direction,
+        } => {
+            let Some(uv) = finite(decode::pcurve_uv(ctx, pcurve, t))? else {
+                return Ok(None);
+            };
+            let uv = uv.get();
+            let Some(u) = on_directrix(directrix, uv.u) else {
+                return Ok(None);
+            };
+            let foot = finite(decode::curve_point(ctx, directrix, u))?;
+            Ok(foot
+                .map(|foot| foot.get().translated(direction, uv.v))
+                .filter(Point3::is_finite))
+        }
     }
 }
 
-/// Whether a fit's span from `low` to `high` on `support` is short enough for
-/// its samples to judge it.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
+/// Rounding of a parameter at an end of a knot domain, as a share of its width.
+const DOMAIN_ROUNDING: f64 = 1.0e-9;
+
+/// `u` on `directrix`. A B-spline that is not periodic has no section point past
+/// its ends, where the polynomials of its end spans would go on.
+fn on_directrix(directrix: &SolvedCurveGeometry, u: f64) -> Option<f64> {
+    let SolvedCurveGeometry::Nurbs(nurbs) = directrix else {
+        return Some(u);
+    };
+    if nurbs.periodic() {
+        return Some(u);
+    }
+    let [low, high] = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?.endpoints();
+    let inside = u.clamp(low, high);
+    ((u - inside).abs() <= DOMAIN_ROUNDING * (high - low)).then_some(inside)
+}
+
 pub(crate) fn support_resolves(
     ctx: &DecodeContext<'_>,
     support: Support<'_>,
@@ -46,53 +69,61 @@ pub(crate) fn support_resolves(
 ) -> Result<bool, CodecError> {
     match support {
         Support::Surface(surface) => crosses_one_knot_line(ctx, surface, pcurve, low, high),
-    }
-}
-
-/// The count of distinct knots at or below `value`: the piece it is in.
-fn distinct_knots_at_or_below(knots: &[f64], value: f64) -> usize {
-    let mut pieces = 0_usize;
-    let mut previous = None;
-    for knot in knots {
-        if previous != Some(*knot) && *knot <= value {
-            pieces += 1;
+        Support::LinearSweep { directrix, .. } => {
+            let SolvedCurveGeometry::Nurbs(nurbs) = directrix else {
+                return Ok(true);
+            };
+            let at = uv_at_ends_and_middle(ctx, pcurve, low, high)?;
+            let turn = nurbs
+                .periodic()
+                .then(|| cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs))
+                .flatten()
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints);
+            Ok(at.is_none_or(|at| {
+                let u = at.map(|uv| uv.u);
+                match turn {
+                    Some(turn) => within_two_pieces_of_turns(nurbs.knots(), turn, u),
+                    None => within_two_pieces(nurbs.knots(), u),
+                }
+            }))
         }
-        previous = Some(*knot);
     }
-    pieces
 }
 
-/// The model-space point of `pcurve` at `t` on `surface`.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
+/// The count of distinct `knots` above `after` and up to `upto`, where 2 stands
+/// for any larger count. The knots do not decrease.
+fn knots_passed(knots: &[f64], after: f64, upto: f64) -> usize {
+    let from = knots.partition_point(|knot| *knot <= after);
+    let to = knots.partition_point(|knot| *knot <= upto);
+    match knots.get(from..to) {
+        Some([]) => 0,
+        Some([first, .., last]) if first != last => 2,
+        Some(_) => 1,
+        None => 2,
+    }
+}
+
 pub(crate) fn point_at(
     ctx: &DecodeContext<'_>,
     surface: &SurfaceGeometry,
     pcurve: &PcurveGeometry,
     t: f64,
 ) -> Result<Option<Point3>, CodecError> {
-    let Some(uv) = evaluate::pcurve_uv(ctx, pcurve, t)? else {
+    let Some(uv) = finite(decode::pcurve_uv(ctx, pcurve, t))? else {
         return Ok(None);
     };
     let uv = uv.get();
     let point = match surface {
-        // A B-surface support is evaluated directly, for its point alone.
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-            evaluate::nurbs_surface_point(ctx, nurbs, uv.u, uv.v)?
+            finite(decode::nurbs_surface_point(ctx, nurbs, uv.u, uv.v))?
         }
-        _ => evaluate::surface_point(ctx, surface, uv.u, uv.v)?,
+        _ => finite(decode::surface_point(ctx, surface, uv.u, uv.v))?,
     };
-    Ok(point.map(cadmpeg_ir::units::FinitePoint3::get))
+    Ok(point.map(cadmpeg_ir::scalar::FinitePoint3::get))
 }
 
 /// Whether `pcurve` over `[low, high]` crosses at most one knot line of a
 /// B-surface in each direction (spec §7.6).
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn crosses_one_knot_line(
     ctx: &DecodeContext<'_>,
     surface: &SurfaceGeometry,
@@ -103,24 +134,54 @@ pub(crate) fn crosses_one_knot_line(
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) = surface else {
         return Ok(true);
     };
+    let at = uv_at_ends_and_middle(ctx, pcurve, low, high)?;
+    Ok(at.is_none_or(|at| {
+        within_two_pieces(nurbs.u_knots(), at.map(|uv| uv.u))
+            && within_two_pieces(nurbs.v_knots(), at.map(|uv| uv.v))
+    }))
+}
+
+/// The points of `pcurve` at both ends and the middle of `[low, high]`.
+fn uv_at_ends_and_middle(
+    ctx: &DecodeContext<'_>,
+    pcurve: &PcurveGeometry,
+    low: f64,
+    high: f64,
+) -> Result<Option<[Point2; 3]>, CodecError> {
     let mut at = [Point2::new(0.0, 0.0); 3];
     for (slot, t) in at.iter_mut().zip([low, 0.5 * (low + high), high]) {
-        let Some(uv) = evaluate::pcurve_uv(ctx, pcurve, t)? else {
-            return Ok(true);
+        let Some(uv) = finite(decode::pcurve_uv(ctx, pcurve, t))? else {
+            return Ok(None);
         };
         *slot = uv.get();
     }
-    // The count of distinct knots at or below a parameter is its piece.
-    let piece = distinct_knots_at_or_below;
-    let within_two = |pieces: [usize; 3]| {
-        let most = pieces.iter().max().copied().map_or(0, |most| most);
-        let least = pieces.iter().min().copied().map_or(0, |least| least);
-        most - least <= 1
-    };
-    Ok(
-        within_two([0, 1, 2].map(|i| piece(nurbs.u_knots(), at[i].u)))
-            && within_two([0, 1, 2].map(|i| piece(nurbs.v_knots(), at[i].v))),
-    )
+    Ok(Some(at))
+}
+
+/// [`within_two_pieces`] of `values` on a periodic curve, whose `knots` come
+/// again after each turn of its domain `[low, high]`.
+fn within_two_pieces_of_turns(knots: &[f64], [low, high]: [f64; 2], values: [f64; 3]) -> bool {
+    let turn = |value: f64| ((value - low) / (high - low)).floor();
+    let [least, most] = ends(values);
+    let [first, last] = [turn(least), turn(most)];
+    let [least, most] = [least - first * (high - low), most - last * (high - low)];
+    if first == last {
+        return knots_passed(knots, least, most) <= 1;
+    }
+    last - first <= 1.0 && knots_passed(knots, least, high) + knots_passed(knots, low, most) <= 1
+}
+
+/// Whether the values lie in one piece between `knots` or in two adjacent ones.
+fn within_two_pieces(knots: &[f64], values: [f64; 3]) -> bool {
+    let [least, most] = ends(values);
+    knots_passed(knots, least, most) <= 1
+}
+
+fn ends(values: [f64; 3]) -> [f64; 2] {
+    [
+        values.into_iter().fold(f64::INFINITY, f64::min),
+        values.into_iter().fold(f64::NEG_INFINITY, f64::max),
+    ]
 }
 
 #[cfg(test)]

@@ -5,11 +5,11 @@ use proptest::{prop_assert_eq, proptest};
 use super::Homogeneous;
 use crate::eval::admission::{EvaluationAdmission, EvaluationRefusal};
 use crate::eval::decode::Scratch;
-use crate::units::FinitePoint3;
+use crate::scalar::FinitePoint3;
 
 mod separate_traversals;
 
-fn weight_sum(weight: Option<crate::math::sum::ScaledValue>) -> Homogeneous {
+fn weight_sum(weight: Option<crate::scalar::sum::ScaledValue>) -> Homogeneous {
     Homogeneous {
         values: [None, None, None, weight],
         constant: [None; 3],
@@ -20,7 +20,7 @@ fn weight_sum(weight: Option<crate::math::sum::ScaledValue>) -> Homogeneous {
 fn homogeneous_weights_preserve_early_missing_and_empty_input() {
     let missing = [
         weight_sum(None),
-        weight_sum(crate::math::sum::scaled_finite(1.0)),
+        weight_sum(crate::scalar::sum::scaled_finite(1.0)),
     ];
     for (values, expected) in [(&missing[..], None), (&[][..], Some(Vec::<f64>::new()))] {
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -34,7 +34,7 @@ fn homogeneous_weights_preserve_early_missing_and_empty_input() {
 fn homogeneous_sum_projects_unit_weight_poles_and_keeps_exact_cancellation() {
     use super::finite_lanes;
     use crate::math::Point3;
-    use crate::units::FinitePoint3;
+    use crate::scalar::FinitePoint3;
     for (points, expected) in [
         (
             [
@@ -76,7 +76,7 @@ fn homogeneous_sum_projects_unit_weight_poles_and_keeps_exact_cancellation() {
 
 #[test]
 fn homogeneous_weights_rescale_the_net_when_a_weight_leaves_the_normal_range() {
-    use crate::math::sum::scaled_finite;
+    use crate::scalar::sum::scaled_finite;
     let normal = [
         weight_sum(scaled_finite(1.0)),
         weight_sum(scaled_finite(2.0)),
@@ -109,8 +109,6 @@ fn homogeneous_weights_rescale_the_net_when_a_weight_leaves_the_normal_range() {
 
 type Term = Option<([f64; 2], f64, FinitePoint3)>;
 
-/// Each lane as its exponent and signed mantissa, and each constant
-/// coordinate, bit for bit.
 type Lanes = ([Option<(i32, u64)>; 4], [Option<u64>; 3]);
 
 fn lanes(sum: Homogeneous) -> Lanes {
@@ -144,9 +142,6 @@ where
     sum.map(|sum| sum.map(lanes))
 }
 
-/// The terms in one of three traversal shapes: exact-sized, by rows whose
-/// count is unknown until the last row, and of unknown size throughout,
-/// which draws once more at the end.
 fn shaped_sum(
     scratch: &Scratch<'_, '_>,
     terms: &[Term],
@@ -172,8 +167,6 @@ fn shaped_sum(
     }
 }
 
-/// The sum under a work slice of `budget` steps, and the budget it leaves:
-/// its remainder, or `None` once exhausted.
 fn budgeted_sum(
     terms: &[Term],
     shape: u8,
@@ -283,7 +276,7 @@ proptest! {
 
 #[test]
 fn project_with_subtract_matches_exact_across_normal_and_cancelling_inputs() {
-    use crate::math::sum::{scaled_finite, ExactSignedSum};
+    use crate::scalar::sum::{scaled_finite, ExactSignedSum};
     use crate::scalar::FiniteReal;
 
     let real = |v: f64| FiniteReal::new(v).expect("finite");
@@ -298,7 +291,6 @@ fn project_with_subtract_matches_exact_across_normal_and_cancelling_inputs() {
     };
 
     let cases = [
-        // Normal non-cancelling derivative subtraction (hits fast path).
         (
             make_h([12.5, -3.25, 7.0], 2.0),
             make_h([4.0, 2.0, -1.0], 1.5),
@@ -307,7 +299,6 @@ fn project_with_subtract_matches_exact_across_normal_and_cancelling_inputs() {
                 [real(2.0), real(-1.0), real(3.0)],
             )],
         ),
-        // Exact cancellation (falls back to ExactSignedSum).
         (
             make_h([6.0, -4.0, 10.0], 2.0),
             make_h([1.0, 1.0, 1.0], 2.0),
@@ -316,7 +307,6 @@ fn project_with_subtract_matches_exact_across_normal_and_cancelling_inputs() {
                 [real(3.0), real(-2.0), real(5.0)],
             )],
         ),
-        // Near-cancellation within 1e-12 (falls back to ExactSignedSum).
         (
             make_h([1.0 + 1e-12, 2.0, 0.0], 1.0),
             make_h([1.0, 1.0, 1.0], 1.0),
@@ -325,7 +315,6 @@ fn project_with_subtract_matches_exact_across_normal_and_cancelling_inputs() {
                 [real(1.0), real(2.0), real(0.0)],
             )],
         ),
-        // Extreme scale outside normal product range (falls back to ExactSignedSum).
         (
             make_h([1e200, 1e-200, 0.0], 1e200),
             make_h([1.0, 1.0, 1.0], 1e200),
@@ -369,8 +358,6 @@ fn project_with_subtract_matches_exact_across_normal_and_cancelling_inputs() {
     }
 }
 
-/// The sum under a work slice of `budget` steps, and the budget it leaves:
-/// its remainder, or `None` once exhausted.
 fn budgeted(
     budget: usize,
     sum: impl Fn(&Scratch<'_, '_>) -> Result<Option<Lanes>, EvaluationRefusal>,
@@ -386,7 +373,6 @@ fn budgeted(
     (result, (!parent.exhausted()).then(|| parent.remaining()))
 }
 
-/// A degree-one surface over a three by four pole grid.
 fn grid_surface(
     coordinates: &[f64],
     weights: Option<&[f64]>,

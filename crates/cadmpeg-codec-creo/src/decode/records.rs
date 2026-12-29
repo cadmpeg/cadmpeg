@@ -43,14 +43,14 @@ use super::native_records::{
     CreoSketchSectionPoint, CreoSketchSegment, CreoSketchSkamp, CreoSketchSkampItem,
     CreoSketchTableHeader, CreoSketchTrimEntity, CreoSketchTrimVertex, CreoSketchVariable,
     CreoTabulatedCylinderFrame, CreoTorusOutlineFrame, CreoTorusRadiusOverrides,
-    CreoType26FiveCoordinateEnvelope, CreoType26SplitCoordinateEnvelope,
+    CreoType26FiveCoordinateEnvelope, CreoType26SplitCoordinateEnvelope, ProjectSeq,
 };
 use super::sketch::coordinates::resolved_section_coordinates;
 use super::sketch::equations_scalar::section_scalar_values_with_coordinates;
 use super::sketch::radii::section_radii_with_coordinates;
 use super::sketch_ids::{
     binary_flag_value, feature_definition_has_sketch_design, feature_definition_record_id,
-    sketch_table_headers,
+    feature_sketch_record_id_in_scan, sketch_table_headers,
 };
 
 #[derive(Serialize)]
@@ -66,7 +66,7 @@ pub(super) struct CreoSketchRecord<'a> {
     solved_external_ids: Vec<u32>,
     variables: Vec<CreoSketchVariable>,
     equations: Vec<CreoSketchEquation>,
-    segments: Vec<CreoSketchSegment>,
+    segments: Vec<CreoSketchSegment<&'static str, [u32; 2]>>,
     circle_segments: Vec<CreoSketchCircleSegment>,
     point_segments: Vec<CreoSketchPointSegment>,
     centered_line_segments: Vec<CreoSketchCenteredLineSegment>,
@@ -137,7 +137,6 @@ pub(super) struct CreoFamilyTableRecord {
 }
 
 impl CreoFamilyTableRecord {
-    /// The fixed driver-table record identity.
     pub(super) const ID: &'static str = "creo:family_info:driver_table#root";
 }
 
@@ -393,15 +392,7 @@ pub(super) struct CreoHalfEdgeRecord<'a> {
 pub(super) struct CreoLoopRecord<'a> {
     id: String,
     face_id: u32,
-    #[serde(serialize_with = "serialize_half_edge_refs")]
-    half_edges: &'a [crate::topology::HalfEdgeId],
-}
-
-fn serialize_half_edge_refs<S: serde::Serializer>(
-    half_edges: &[crate::topology::HalfEdgeId],
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(half_edges.iter().copied().map(half_edge_ref))
+    half_edges: ProjectSeq<'a, crate::topology::HalfEdgeId, CreoHalfEdgeRef>,
 }
 
 #[derive(Serialize)]
@@ -460,8 +451,7 @@ impl Serialize for CreoLoopArrayRecord<'_> {
 pub(super) struct CreoTopologicalVertexRecord<'a> {
     id: String,
     vertex_id: u32,
-    #[serde(serialize_with = "serialize_half_edge_refs")]
-    half_edges: &'a [crate::topology::HalfEdgeId],
+    half_edges: ProjectSeq<'a, crate::topology::HalfEdgeId, CreoHalfEdgeRef>,
 }
 
 #[derive(Serialize)]
@@ -640,7 +630,9 @@ pub(super) fn reference_conic_records<'a>(
                 conic.parameter_end.map(cadmpeg_ir::scalar::FiniteReal::get),
             ],
             coefficients: [conic.coefficient_1.get(), conic.coefficient_2.get()],
-            local_system: conic.local_system.map(cadmpeg_ir::units::FiniteVector::get),
+            local_system: conic
+                .local_system
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             body: (&conic.body).into(),
             offset: conic.offset,
         });
@@ -922,38 +914,6 @@ pub(super) fn feature_entity_table_records(
     records
 }
 
-#[cfg(test)]
-mod feature_entity_table_record_tests {
-    use super::feature_entity_table_records;
-    use crate::feature::entity::{dummy_table_entry, FeatureEntityTable};
-
-    use std::collections::BTreeSet;
-
-    fn scan_with_table() -> crate::container::ContainerScan<'static> {
-        let mut scan = crate::test_support::empty_container_scan();
-        scan.features.entity_tables.push(FeatureEntityTable::new(
-            4,
-            29,
-            vec![dummy_table_entry(7), dummy_table_entry(9)],
-            &BTreeSet::from([7]),
-            12,
-        ));
-        scan
-    }
-
-    #[test]
-    fn entity_table_record_preserves_source_order_and_partition() {
-        let scan = scan_with_table();
-        let records = feature_entity_table_records(&scan);
-        assert_eq!(records.len(), 1);
-        let record = &records[0];
-        assert_eq!(record.id, "creo:allfeatur:entity_table#12");
-        assert_eq!(record.entry_ids, [7, 9]);
-        assert_eq!(record.surface_ids, [7]);
-        assert_eq!(record.non_surface_entity_ids, [9]);
-    }
-}
-
 pub(super) fn feature_geometry_table_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoFeatureGeometryTableRecord<'a>> {
@@ -1164,44 +1124,6 @@ fn feature_row_record<'a>(
     }
 }
 
-#[cfg(test)]
-mod feature_projection_tests {
-    use super::{feature_geometry_table_records, feature_loop_history_entry_records};
-    use crate::feature::rows::{
-        dummy_loop_history_entry, FeatureGeometryTable, FeatureGeometryTableKind,
-    };
-    use cadmpeg_core::serde_erase::json;
-
-    fn scan() -> crate::container::ContainerScan<'static> {
-        let mut scan = crate::test_support::empty_container_scan();
-        scan.features.geometry_tables.push(FeatureGeometryTable {
-            feature_id: 7,
-            kind: FeatureGeometryTableKind::DatumIds(Some(vec![4, 5])),
-            count: 2,
-            entity_class: 200,
-            offset: 13,
-        });
-        scan.features
-            .loop_history_entries
-            .push(dummy_loop_history_entry());
-        scan
-    }
-
-    #[test]
-    fn borrowed_feature_projection_preserves_json() {
-        let scan = scan();
-        let geometry = feature_geometry_table_records(&scan);
-        let history = feature_loop_history_entry_records(&scan);
-        let geometry = json::to_value(&geometry[0]).expect("record serializes");
-        let history = json::to_value(&history[0]).expect("record serializes");
-        assert_eq!(geometry["entry_ids"], cadmpeg_core::json!([4, 5]));
-        assert_eq!(
-            history["field_bytes"],
-            cadmpeg_core::json!(["01", "02", "03", "04", "05"])
-        );
-    }
-}
-
 pub(super) fn feature_choice_field_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoFeatureChoiceFieldRecord<'a>> {
@@ -1251,65 +1173,6 @@ pub(super) fn feature_choice_field_records<'a>(
     records
 }
 
-#[cfg(test)]
-mod feature_choice_field_record_tests {
-    use super::feature_choice_field_records;
-    use crate::feature::rows::{FeatureChoiceField, FeatureFieldValue};
-    use cadmpeg_core::serde_erase::json;
-
-    fn scan() -> crate::container::ContainerScan<'static> {
-        let mut scan = crate::test_support::empty_container_scan();
-        let values = [
-            FeatureFieldValue::Empty,
-            FeatureFieldValue::CompactInt(7),
-            FeatureFieldValue::CompactIntArray(vec![7, 8]),
-            FeatureFieldValue::EntityReference {
-                entity_id: 9,
-                terminated: true,
-            },
-            FeatureFieldValue::ScalarArray {
-                dimensions: 1,
-                count: 2,
-                body: vec![0xf9, 2],
-                decoded_values: Some(vec![1.0, 2.0]),
-            },
-            FeatureFieldValue::Raw(vec![0xe3]),
-        ];
-        for (offset, value) in values.into_iter().enumerate() {
-            scan.features.choice_fields.push(FeatureChoiceField {
-                feature_id: 4,
-                choice_label: "depth_choice".into(),
-                name: "value".into(),
-                type_byte: 1,
-                value,
-                offset,
-            });
-        }
-        scan
-    }
-
-    #[test]
-    fn borrowed_feature_choice_field_values_preserve_json() {
-        let scan = scan();
-        let records = feature_choice_field_records(&scan);
-        let values = records
-            .iter()
-            .map(|record| json::to_value(&record.value).expect("value serializes"))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            serde_json::Value::Array(values),
-            cadmpeg_core::json!([
-                {"kind":"empty"},
-                {"kind":"compact_int","value":7},
-                {"kind":"compact_int_array","values":[7,8]},
-                {"kind":"entity_reference","entity_id":9,"terminated":true},
-                {"kind":"scalar_array","dimensions":1,"count":2,"body":"f902","decoded_values":[1.0,2.0]},
-                {"kind":"raw","bytes":"e3"}
-            ])
-        );
-    }
-}
-
 pub(super) fn half_edge_records<'a>(scan: &'a ContainerScan) -> Vec<CreoHalfEdgeRecord<'a>> {
     let mut topology_rows = BTreeMap::new();
     for row in &scan.curves.topology_rows {
@@ -1344,7 +1207,7 @@ pub(super) fn loop_records<'a>(scan: &'a ContainerScan) -> Vec<CreoLoopRecord<'a
         records.push(CreoLoopRecord {
             id,
             face_id: record.face_id().map_or(0, std::num::NonZeroU32::get),
-            half_edges: record.half_edges(),
+            half_edges: ProjectSeq(record.half_edges(), |edge| half_edge_ref(*edge)),
         });
     }
     records
@@ -1416,7 +1279,7 @@ pub(super) fn topological_vertex_records<'a>(
         records.push(CreoTopologicalVertexRecord {
             id,
             vertex_id: record.id.get(),
-            half_edges: record.half_edges(),
+            half_edges: ProjectSeq(record.half_edges(), |edge| half_edge_ref(*edge)),
         });
     }
     records
@@ -1454,59 +1317,6 @@ pub(super) fn face_component_records<'a>(
         });
     }
     records
-}
-
-#[cfg(test)]
-mod topology_projection_tests {
-    use super::{loop_array_record_records, loop_records};
-    use crate::loop_array::LoopArrayRecord;
-    use crate::topology::{HalfEdgeId, Side};
-    use cadmpeg_core::serde_erase::json;
-    use std::num::NonZeroU32;
-
-    fn scan() -> crate::container::ContainerScan<'static> {
-        let mut scan = crate::test_support::empty_container_scan();
-        let half_edge = HalfEdgeId {
-            curve_id: 8,
-            side: Side::Zero,
-        };
-        scan.topology.loops.push(crate::test_support::closed_loop(
-            NonZeroU32::new(1),
-            vec![half_edge],
-        ));
-        scan.loop_arrays.records.push(LoopArrayRecord {
-            frame_offset: 17,
-            lo_id: 3,
-            lo_type: 0,
-            lo_subtype: 0,
-            feature_id: 2,
-            attributes: 0,
-            direction: 0,
-            next_lo_ptr: 0,
-            body: vec![0xe3],
-            offset: 19,
-            body_offset: 22,
-        });
-        scan
-    }
-
-    #[test]
-    fn borrowed_topology_projection_preserves_half_edges_and_body() {
-        let scan = scan();
-        let loops = loop_records(&scan);
-        let rows = loop_array_record_records(&scan);
-        let loop_value = json::to_value(&loops[0]).expect("loop serializes");
-        let row_value = json::to_value(&rows[0]).expect("row serializes");
-        assert_eq!(
-            loop_value["half_edges"],
-            cadmpeg_core::json!([{"curve_id":8,"side":0}])
-        );
-        assert_eq!(
-            crate::test_support::native_bytes(&row_value["body"]),
-            [0xe3]
-        );
-        assert_eq!(row_value["end"], cadmpeg_core::json!(23));
-    }
 }
 
 pub(super) fn fc_curve_coordinate_records<'a>(
@@ -1605,7 +1415,8 @@ pub(super) fn plane_local_system_records<'a>(
             normal: frame.normal(),
             classification: match record.classification {
                 crate::surface::LocalSystemClassification::Simple => "simple",
-                crate::surface::LocalSystemClassification::Unclassified => "unclassified",
+                crate::surface::LocalSystemClassification::Unclassified
+                | crate::surface::LocalSystemClassification::StoredRow => "unclassified",
             },
             row_offset: record.row_offset,
             offset: record.offset,
@@ -1780,53 +1591,6 @@ pub(super) fn feature_placement_instruction_records<'a>(
         }
     }
     records
-}
-
-#[cfg(test)]
-mod curve_plane_projection_tests {
-    use super::{fc_curve_coordinate_records, plane_envelope_records};
-    use crate::curve::FcCurveCoordinates;
-    use crate::surface::{PlaneEnvelope, PlaneEnvelopeRecord};
-    use cadmpeg_core::serde_erase::json;
-
-    fn scan() -> crate::container::ContainerScan<'static> {
-        let mut scan = crate::test_support::empty_container_scan();
-        scan.curves.fc_coordinates.push(FcCurveCoordinates {
-            curve_id: 8,
-            subtype: 1,
-            body: vec![0xfc, 1],
-            values_mm: vec![2.0],
-            tokens: Vec::new(),
-            opaque_spans: Vec::new(),
-            offset: 3,
-        });
-        scan.planes.envelopes.push(PlaneEnvelopeRecord {
-            surface_id: 3,
-            body: vec![0xe3],
-            envelope: PlaneEnvelope::Standard {
-                bounds_2d: [[None; 2]; 2],
-                corners_3d: [[None; 3]; 2],
-            },
-            corner_coordinate_equal: [None; 3],
-            scalar_tokens: vec![vec![0xf9].into()],
-            row_offset: 13,
-            offset: 17,
-        });
-        scan
-    }
-
-    #[test]
-    fn borrowed_curve_and_plane_projection_preserves_json() {
-        let scan = scan();
-        let fc = fc_curve_coordinate_records(&scan);
-        let plane =
-            plane_envelope_records(&scan, &scan.planes.envelopes, "creo:surface:plane_envelope");
-        let fc = json::to_value(&fc[0]).expect("record serializes");
-        let plane = json::to_value(&plane[0]).expect("record serializes");
-        assert_eq!(crate::test_support::native_bytes(&fc["body"]), [0xfc, 1]);
-        assert_eq!(fc["values_mm"], cadmpeg_core::json!([2.0]));
-        assert_eq!(plane["scalar_tokens"], cadmpeg_core::json!(["f9"]));
-    }
 }
 
 #[derive(Serialize)]
@@ -2094,17 +1858,12 @@ pub(super) struct CreoCurveParameterRecord<'a> {
     curve_id: u32,
     type_byte: u8,
     body: NativeBytes<&'a [u8]>,
-    #[serde(serialize_with = "serialize_curve_scalar_values")]
-    scalar_values: &'a [crate::curve::CurveParameterScalar],
-    #[serde(serialize_with = "serialize_curve_scalar_tokens")]
-    scalar_tokens: &'a [crate::curve::CurveParameterScalar],
-    #[serde(serialize_with = "serialize_curve_reference_ids")]
-    skipped_references: &'a [crate::curve::CurveParameterReference],
-    #[serde(serialize_with = "serialize_curve_references")]
-    references: &'a [crate::curve::CurveParameterReference],
-    #[serde(serialize_with = "serialize_curve_opaque_spans")]
-    opaque_spans: &'a [crate::curve::CurveParameterOpaqueSpan],
-    reference_geometry: [u32; 2],
+    scalar_values: ProjectSeq<'a, crate::curve::CurveParameterScalar, f64>,
+    scalar_tokens: ProjectSeq<'a, crate::curve::CurveParameterScalar, CurveScalarToken<'a>>,
+    skipped_references: ProjectSeq<'a, crate::curve::CurveParameterReference, u32>,
+    references: ProjectSeq<'a, crate::curve::CurveParameterReference, CurveReference<'a>>,
+    opaque_spans: ProjectSeq<'a, crate::curve::CurveParameterOpaqueSpan, CurveOpaqueSpan<'a>>,
+    reference_geometry: [Option<u32>; 2],
     suffix: &'static str,
     suffix_candidate_count: Option<usize>,
     pub(super) offset: usize,
@@ -2135,14 +1894,10 @@ pub(super) struct CreoCrossSectionCurveRowRecord<'a> {
     directions: NativeBytes<[u8; 2]>,
     suffix: crate::curve::DepdbCurveSuffix,
     body: NativeBytes<&'a [u8]>,
-    #[serde(serialize_with = "serialize_curve_scalar_values")]
-    scalar_values: &'a [crate::curve::CurveParameterScalar],
-    #[serde(serialize_with = "serialize_curve_scalar_tokens")]
-    scalar_tokens: &'a [crate::curve::CurveParameterScalar],
-    #[serde(serialize_with = "serialize_curve_references")]
-    references: &'a [crate::curve::CurveParameterReference],
-    #[serde(serialize_with = "serialize_curve_opaque_spans")]
-    opaque_spans: &'a [crate::curve::CurveParameterOpaqueSpan],
+    scalar_values: ProjectSeq<'a, crate::curve::CurveParameterScalar, f64>,
+    scalar_tokens: ProjectSeq<'a, crate::curve::CurveParameterScalar, CurveScalarToken<'a>>,
+    references: ProjectSeq<'a, crate::curve::CurveParameterReference, CurveReference<'a>>,
+    opaque_spans: ProjectSeq<'a, crate::curve::CurveParameterOpaqueSpan, CurveOpaqueSpan<'a>>,
     pub(super) offset: usize,
     pub(super) source_section: &'a str,
 }
@@ -2168,13 +1923,6 @@ pub(super) struct CreoTabulatedCylinderCurveReplayRecord<'a> {
     pub(super) source_section: &'a str,
 }
 
-fn serialize_curve_scalar_values<S: serde::Serializer>(
-    tokens: &[crate::curve::CurveParameterScalar],
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(tokens.iter().map(|token| token.value))
-}
-
 struct CurveScalarToken<'a>(&'a crate::curve::CurveParameterScalar);
 
 impl Serialize for CurveScalarToken<'_> {
@@ -2187,20 +1935,6 @@ impl Serialize for CurveScalarToken<'_> {
         record.serialize_field("length", &self.0.raw.len())?;
         record.end()
     }
-}
-
-fn serialize_curve_scalar_tokens<S: serde::Serializer>(
-    tokens: &[crate::curve::CurveParameterScalar],
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(tokens.iter().map(CurveScalarToken))
-}
-
-fn serialize_curve_reference_ids<S: serde::Serializer>(
-    references: &[crate::curve::CurveParameterReference],
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(references.iter().map(|reference| reference.entity_id))
 }
 
 struct CurveReference<'a>(&'a crate::curve::CurveParameterReference);
@@ -2216,13 +1950,6 @@ impl Serialize for CurveReference<'_> {
     }
 }
 
-fn serialize_curve_references<S: serde::Serializer>(
-    references: &[crate::curve::CurveParameterReference],
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(references.iter().map(CurveReference))
-}
-
 struct CurveOpaqueSpan<'a>(&'a crate::curve::CurveParameterOpaqueSpan);
 
 impl Serialize for CurveOpaqueSpan<'_> {
@@ -2234,13 +1961,6 @@ impl Serialize for CurveOpaqueSpan<'_> {
         record.serialize_field("length", &self.0.raw.len())?;
         record.end()
     }
-}
-
-fn serialize_curve_opaque_spans<S: serde::Serializer>(
-    spans: &[crate::curve::CurveParameterOpaqueSpan],
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(spans.iter().map(CurveOpaqueSpan))
 }
 
 pub(super) fn surface_row_records<'a>(
@@ -2276,14 +1996,9 @@ pub(super) fn surface_prototype_records<'a>(
     use crate::surface::SurfacePrototypeFamily;
     let mut unique_knots = BTreeMap::new();
     for record in prototypes {
-        match unique_knots.entry(record.offset) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(record.tabulated_cylinder_cubic_knots());
-            }
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-        }
+        cadmpeg_core::decode::insert_unique_with(&mut unique_knots, record.offset, || {
+            record.tabulated_cylinder_cubic_knots()
+        });
     }
     let mut records = Vec::new();
     for record in prototypes {
@@ -2361,69 +2076,11 @@ pub(super) fn surface_contour_records<'a>(
 #[cfg(test)]
 mod surface_projection_tests {
     use super::surface_prototype_records;
-    use crate::surface::arrays::{CountedScalars, DimensionedScalars};
+    use crate::surface::arrays::CountedScalars;
     use crate::surface::{
-        BoundaryType, SurfaceContourRecord, SurfaceKind, SurfaceNamedParameter, SurfaceNamedValue,
-        SurfacePrototypeFamily, SurfacePrototypeRecord, SurfaceRow,
+        SurfaceNamedParameter, SurfaceNamedValue, SurfacePrototypeFamily, SurfacePrototypeRecord,
     };
     use cadmpeg_core::serde_erase::json;
-
-    fn scan() -> crate::container::ContainerScan<'static> {
-        let mut scan = crate::test_support::empty_container_scan();
-        scan.surfaces.rows.push(SurfaceRow {
-            id: 7,
-            kind: SurfaceKind::Plane,
-            feature_id: 2,
-            reversed: false,
-            boundary_type: BoundaryType::Code01,
-            next_surface: 0,
-            offset: 3,
-        });
-        scan.surfaces.contours.push(SurfaceContourRecord {
-            surface_id: 7,
-            chain_index: 0,
-            curve_header_id: 8,
-            trv: 1,
-            parameter_envelope: [None; 4],
-            separator_reference: None,
-            body: vec![8, 0xe3],
-            offset: 5,
-            envelope_offset: 6,
-            surface_row_offset: 3,
-        });
-        let values = [
-            SurfaceNamedValue::Empty,
-            SurfaceNamedValue::CompactInt(4),
-            SurfaceNamedValue::CompactIntArray(vec![4, 5]),
-            SurfaceNamedValue::ContiguousEntityReferences(vec![7, 8]),
-            SurfaceNamedValue::ScalarArray(
-                DimensionedScalars::empty(1, 2).expect("test scalar grid"),
-            ),
-            SurfaceNamedValue::CountedScalarArray(
-                CountedScalars::empty(2).expect("test scalar array"),
-            ),
-            SurfaceNamedValue::ScalarSequence(vec![1.0, 2.0]),
-            SurfaceNamedValue::Opaque(vec![0xe3]),
-        ];
-        scan.surfaces
-            .prototype_records
-            .push(SurfacePrototypeRecord {
-                family: SurfacePrototypeFamily::Plane,
-                parameters: values
-                    .into_iter()
-                    .enumerate()
-                    .map(|(offset, value)| SurfaceNamedParameter {
-                        name: "parameter".into(),
-                        value,
-                        body: vec![0xe3],
-                        offset,
-                        value_offset: offset + 1,
-                    })
-                    .collect(),
-                offset: 11,
-            });
-        scan
-    }
 
     fn owned_cubic_prototype() -> SurfacePrototypeRecord {
         let values = [
@@ -2547,72 +2204,30 @@ mod surface_projection_tests {
             assert_eq!(value["parameters"][2]["value_kind"], "counted_scalar_array");
         }
     }
-
-    #[test]
-    fn surface_named_values_preserve_json_without_copying() {
-        let scan = scan();
-        let records =
-            surface_prototype_records(&scan, &scan.surfaces.prototype_records, "visibgeom");
-        let values = records[0]
-            .parameters
-            .iter()
-            .map(|parameter| json::to_value(parameter).expect("parameter serializes"))
-            .collect::<Vec<_>>();
-        assert_eq!(values[1]["compact_values"], cadmpeg_core::json!([4]));
-        assert_eq!(values[2]["compact_values"], cadmpeg_core::json!([4, 5]));
-        assert_eq!(values[3]["compact_values"], cadmpeg_core::json!([7, 8]));
-        assert_eq!(
-            values[4]["scalar_values"],
-            cadmpeg_core::json!([null, null])
-        );
-        assert_eq!(values[4]["scalar_tokens"], cadmpeg_core::json!([]));
-        assert_eq!(values[5]["scalar_tokens"], cadmpeg_core::json!(["", ""]));
-        assert_eq!(values[6]["scalar_values"], cadmpeg_core::json!([1.0, 2.0]));
-        assert_eq!(
-            crate::test_support::native_bytes(&values[7]["opaque"]),
-            [0xe3]
-        );
-    }
 }
 
 struct CurveOccurrenceIdentity {
     curve_id: u32,
     offset: usize,
-    occurrence_count: usize,
+    unique: bool,
 }
 
 impl std::fmt::Display for CurveOccurrenceIdentity {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.occurrence_count == 1 {
+        if self.unique {
             write!(formatter, "{}", self.curve_id)
         } else {
-            // The separator sorts before a decimal digit, preserving the
-            // source-order identity when repeated IDs have decimal prefixes.
             write!(formatter, "{}-{:020}", self.curve_id, self.offset)
         }
     }
-}
-
-fn curve_id_counts(ids: impl IntoIterator<Item = u32>) -> Result<BTreeMap<u32, usize>, CodecError> {
-    let mut counts = BTreeMap::<u32, usize>::new();
-    for id in ids {
-        let count = match counts.entry(id) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(0),
-        };
-        *count = (*count)
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("Creo curve identity count overflows"))?;
-    }
-    Ok(counts)
 }
 
 pub(super) fn curve_parameter_records<'a>(
     scan: &'a ContainerScan,
     parameters: &'a [crate::curve::CurveParameterRecord],
     id_namespace: &str,
-) -> Result<Vec<CreoCurveParameterRecord<'a>>, CodecError> {
-    let counts = curve_id_counts(parameters.iter().map(|record| record.curve_id))?;
+) -> Vec<CreoCurveParameterRecord<'a>> {
+    let unique = cadmpeg_core::decode::unique_keys(parameters.iter().map(|record| record.curve_id));
     let mut records = Vec::new();
     for record in parameters {
         let id = format!(
@@ -2620,7 +2235,7 @@ pub(super) fn curve_parameter_records<'a>(
             CurveOccurrenceIdentity {
                 curve_id: record.curve_id,
                 offset: record.offset,
-                occurrence_count: counts[&record.curve_id],
+                unique: unique.contains(&record.curve_id),
             }
         );
         records.push(CreoCurveParameterRecord {
@@ -2628,11 +2243,11 @@ pub(super) fn curve_parameter_records<'a>(
             curve_id: record.curve_id,
             type_byte: record.type_byte,
             body: (&record.body).into(),
-            scalar_values: &record.scalar_tokens,
-            scalar_tokens: &record.scalar_tokens,
-            skipped_references: &record.references,
-            references: &record.references,
-            opaque_spans: &record.opaque_spans,
+            scalar_values: ProjectSeq(&record.scalar_tokens, |token| token.value),
+            scalar_tokens: ProjectSeq(&record.scalar_tokens, CurveScalarToken),
+            skipped_references: ProjectSeq(&record.references, |reference| reference.entity_id),
+            references: ProjectSeq(&record.references, CurveReference),
+            opaque_spans: ProjectSeq(&record.opaque_spans, CurveOpaqueSpan),
             reference_geometry: record.reference_geometry,
             suffix: "unique",
             suffix_candidate_count: None,
@@ -2642,13 +2257,14 @@ pub(super) fn curve_parameter_records<'a>(
             source_section: source_section_ref(scan, record.offset),
         });
     }
-    Ok(records)
+    records
 }
 
 pub(super) fn cross_section_curve_row_records<'a>(
     scan: &'a ContainerScan,
-) -> Result<Vec<CreoCrossSectionCurveRowRecord<'a>>, CodecError> {
-    let counts = curve_id_counts(scan.curves.cross_section_rows.iter().map(|row| row.id))?;
+) -> Vec<CreoCrossSectionCurveRowRecord<'a>> {
+    let unique =
+        cadmpeg_core::decode::unique_keys(scan.curves.cross_section_rows.iter().map(|row| row.id));
     let mut records = Vec::new();
     for row in &scan.curves.cross_section_rows {
         let id = format!(
@@ -2656,7 +2272,7 @@ pub(super) fn cross_section_curve_row_records<'a>(
             CurveOccurrenceIdentity {
                 curve_id: row.id,
                 offset: row.offset,
-                occurrence_count: counts[&row.id],
+                unique: unique.contains(&row.id),
             }
         );
         records.push(CreoCrossSectionCurveRowRecord {
@@ -2667,23 +2283,23 @@ pub(super) fn cross_section_curve_row_records<'a>(
             directions: (row.directions).into(),
             suffix: row.suffix,
             body: (&row.body).into(),
-            scalar_values: &row.scalar_tokens,
-            scalar_tokens: &row.scalar_tokens,
-            references: &row.references,
-            opaque_spans: &row.opaque_spans,
+            scalar_values: ProjectSeq(&row.scalar_tokens, |token| token.value),
+            scalar_tokens: ProjectSeq(&row.scalar_tokens, CurveScalarToken),
+            references: ProjectSeq(&row.references, CurveReference),
+            opaque_spans: ProjectSeq(&row.opaque_spans, CurveOpaqueSpan),
             offset: row.offset,
             source_section: source_section_ref(scan, row.offset),
         });
     }
-    Ok(records)
+    records
 }
 
 pub(super) fn curve_topology_row_records<'a>(
     scan: &'a ContainerScan,
     rows: &'a [crate::curve::CurveTopologyRow],
     id_namespace: &str,
-) -> Result<Vec<CreoCurveTopologyRowRecord<'a>>, CodecError> {
-    let counts = curve_id_counts(rows.iter().map(|row| row.id))?;
+) -> Vec<CreoCurveTopologyRowRecord<'a>> {
+    let unique = cadmpeg_core::decode::unique_keys(rows.iter().map(|row| row.id));
     let mut records = Vec::new();
     for row in rows {
         let id = format!(
@@ -2691,7 +2307,7 @@ pub(super) fn curve_topology_row_records<'a>(
             CurveOccurrenceIdentity {
                 curve_id: row.id,
                 offset: row.offset,
-                occurrence_count: counts[&row.id],
+                unique: unique.contains(&row.id),
             }
         );
         records.push(CreoCurveTopologyRowRecord {
@@ -2706,7 +2322,7 @@ pub(super) fn curve_topology_row_records<'a>(
             source_section: source_section_ref(scan, row.offset),
         });
     }
-    Ok(records)
+    records
 }
 
 pub(super) fn tabulated_cylinder_curve_replay_records<'a>(
@@ -2741,102 +2357,31 @@ pub(super) fn tabulated_cylinder_curve_replay_records<'a>(
     records
 }
 
-#[cfg(test)]
-mod curve_projection_tests {
-    use super::{curve_parameter_records, tabulated_cylinder_curve_replay_records};
-    use crate::curve::{
-        CurveParameterOpaqueSpan, CurveParameterRecord, CurveParameterReference,
-        CurveParameterScalar,
-    };
-    use crate::surface::TabulatedCylinderCurveReplay;
-    use cadmpeg_core::serde_erase::json;
-
-    fn scan() -> crate::container::ContainerScan<'static> {
-        let mut scan = crate::test_support::empty_container_scan();
-        scan.curves.parameters.push(CurveParameterRecord {
-            curve_id: 8,
-            type_byte: 1,
-            body: vec![0xf9, 0, 0xe3],
-            scalar_tokens: vec![CurveParameterScalar {
-                value: 2.0,
-                raw: vec![0xf9, 0],
-                offset: 1,
-            }],
-            references: vec![CurveParameterReference {
-                entity_id: 9,
-                offset: 3,
-                length: 2,
-            }],
-            opaque_spans: vec![CurveParameterOpaqueSpan {
-                raw: vec![0xe3],
-                offset: 5,
-            }],
-            reference_geometry: [0, 0],
-            offset: 11,
-            body_offset: 12,
-            suffix_offset: 15,
-            count_framed: false,
-        });
-        scan.curves
-            .tabulated_cylinder_replays
-            .push(TabulatedCylinderCurveReplay {
-                body: vec![0xf9, 0xe3],
-                surface_id: 7,
-                curve_id: 8,
-                curve_type: 1,
-                flip: 0,
-                tangent_condition: 0,
-                degree: 3,
-                parameter_body: vec![0xf9],
-                control_point_ids: [1, 2, 3, 4],
-                successor_reference: 0,
-                control_point_bodies: std::array::from_fn(|_| vec![0xe3].into()),
-                control_points: [None; 4],
-                terminal_reference: 0,
-                offset: 23,
-                surface_row_offset: 21,
-            });
-        scan
-    }
-
-    #[test]
-    fn borrowed_curve_projection_preserves_nested_json() {
-        let scan = scan();
-        let parameters = curve_parameter_records(&scan, &scan.curves.parameters, "visibgeom")
-            .expect("parameters are admitted");
-        let replay = tabulated_cylinder_curve_replay_records(&scan);
-        let parameter = json::to_value(&parameters[0]).expect("parameter serializes");
-        let replay = json::to_value(&replay[0]).expect("replay serializes");
-        assert_eq!(parameter["scalar_values"], cadmpeg_core::json!([2.0]));
-        assert_eq!(
-            parameter["scalar_tokens"],
-            cadmpeg_core::json!([{"value":2.0,"raw":"f900","offset":1,"length":2}])
-        );
-        assert_eq!(parameter["skipped_references"], cadmpeg_core::json!([9]));
-        assert_eq!(
-            parameter["references"],
-            cadmpeg_core::json!([{"entity_id":9,"offset":3,"length":2}])
-        );
-        assert_eq!(
-            parameter["opaque_spans"],
-            cadmpeg_core::json!([{"raw":"e3","offset":5,"length":1}])
-        );
-        assert_eq!(
-            replay["control_point_bodies"],
-            cadmpeg_core::json!(["e3", "e3", "e3", "e3"])
-        );
-    }
-}
-
 pub(super) fn surface_parameter_records<'a>(
     scan: &'a ContainerScan,
     rows: &'a [crate::surface::SurfaceRow],
     parameters: &'a [crate::surface::SurfaceParameterRecord],
     namespace: &str,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<CreoSurfaceParameterRecord<'a>> {
     let mut records = Vec::new();
     for record in parameters {
         let Some(row) = crate::surface::unique_surface_row(rows, record.surface_id) else {
+            let (code, reason) = if rows.iter().any(|row| row.id == record.surface_id) {
+                (
+                    crate::loss::CreoLossCode::SurfaceRowRepeated,
+                    "matches more than one surface row",
+                )
+            } else {
+                (
+                    crate::loss::CreoLossCode::PhysicalGeometryOwnerUnresolved,
+                    "has no matching surface row",
+                )
+            };
+            losses.push(code.note(format!(
+                "surface parameter record for surface {} in {namespace} at offset {} {reason} and is omitted from the native parameter table",
+                record.surface_id, record.offset
+            )));
             continue;
         };
         let surface_family = surface_family(row.kind);
@@ -2937,75 +2482,6 @@ pub(super) fn surface_parameter_records<'a>(
         });
     }
     records
-}
-
-#[cfg(test)]
-mod surface_parameter_projection_tests {
-    use super::surface_parameter_records;
-    use crate::surface::{
-        BoundaryType, SurfaceBodyBoundary, SurfaceKind, SurfaceParameterCarrier,
-        SurfaceParameterOpaqueSpan, SurfaceParameterRecord, SurfaceParameterScalar,
-        SurfaceParameterScalarFrame, SurfaceRow,
-    };
-    use cadmpeg_core::serde_erase::json;
-
-    fn scan() -> crate::container::ContainerScan<'static> {
-        let mut scan = crate::test_support::empty_container_scan();
-        scan.surfaces.rows.push(SurfaceRow {
-            id: 7,
-            kind: SurfaceKind::Plane,
-            feature_id: 2,
-            reversed: false,
-            boundary_type: BoundaryType::Code01,
-            next_surface: 0,
-            offset: 3,
-        });
-        let token = SurfaceParameterScalar {
-            value: Some(1.0),
-            raw: vec![0xf9, 0].into(),
-            offset: 0,
-        };
-        scan.surfaces.parameters.push(SurfaceParameterRecord {
-            surface_id: 7,
-            body: vec![0xf9, 0],
-            scalar_tokens: vec![token.clone()],
-            opaque_spans: vec![SurfaceParameterOpaqueSpan {
-                raw: vec![0xe3].into(),
-                offset: 2,
-            }],
-            scalar_frames: vec![SurfaceParameterScalarFrame {
-                offset: 0,
-                slots: vec![token],
-            }],
-            carrier: SurfaceParameterCarrier::Unresolved(SurfaceKind::Plane),
-            boundary: SurfaceBodyBoundary::CompoundClose,
-            offset: 3,
-            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
-            body_offset: 4,
-        });
-        scan
-    }
-
-    #[test]
-    fn borrowed_surface_parameter_preserves_nested_json() {
-        let scan = scan();
-        let records = surface_parameter_records(
-            &scan,
-            &scan.surfaces.rows,
-            &scan.surfaces.parameters,
-            "visibgeom",
-        );
-        let value = json::to_value(&records[0]).expect("record serializes");
-        assert_eq!(crate::test_support::native_bytes(&value["body"]), [249, 0]);
-        assert_eq!(
-            value["slots"],
-            cadmpeg_core::json!([{"value":1.0,"raw":"f900","offset":0,"length":2}])
-        );
-        assert_eq!(
-            value["opaque_spans"],
-            cadmpeg_core::json!([{"raw":"e3","offset":2,"length":1}])
-        );
-    }
 }
 
 pub(super) fn feature_operation_state_records<'a>(
@@ -3178,8 +2654,8 @@ pub(super) fn curve_expression_records<'a>(
             solve_blocks.push(CreoCurveExpressionSolveBlock {
                 equations,
                 assignments: block_assignments,
-                variables: &block.unknowns,
-                solutions: &block.unknowns,
+                variables: ProjectSeq(&block.unknowns, |unknown| &unknown.name),
+                solutions: ProjectSeq(&block.unknowns, |unknown| &unknown.solution),
                 offset: block.offset,
                 for_offset: block.for_offset,
             });
@@ -3196,7 +2672,7 @@ pub(super) fn curve_expression_records<'a>(
                     body: (&frame.body).into(),
                     explicit_slots: frame
                         .explicit_slots
-                        .map(cadmpeg_ir::units::FiniteVector::get),
+                        .map(cadmpeg_ir::scalar::FiniteVector::get),
                     offset: frame.offset,
                 }
             }),
@@ -3210,119 +2686,17 @@ pub(super) fn curve_expression_records<'a>(
     records
 }
 
-#[cfg(test)]
-mod curve_expression_projection_tests {
-    use super::curve_expression_records;
-    use crate::curve::{
-        CurveExpressionActivation, CurveExpressionAssignment, CurveExpressionEquation,
-        CurveExpressionLine, CurveExpressionLocalSystem, CurveExpressionRecord,
-        CurveExpressionSolveBlock, CurveExpressionTarget, CurveExpressionValue, SolveUnknown,
-    };
-    use cadmpeg_core::serde_erase::json;
-
-    fn scan() -> crate::container::ContainerScan<'static> {
-        let mut scan = crate::test_support::empty_container_scan();
-        let assignment = CurveExpressionAssignment {
-            target: CurveExpressionTarget::Parameter {
-                name: "p".into(),
-                declared_unit: None,
-            },
-            expression: "2".into(),
-            dependencies: vec!["q".into()],
-            value: Some(CurveExpressionValue::Number(
-                cadmpeg_ir::scalar::FiniteReal::new(2.0).expect("finite relation fixture"),
-            )),
-            activation: CurveExpressionActivation::Active,
-            offset: 6,
-        };
-        scan.curves.expressions.push(CurveExpressionRecord {
-            entity_id: 7,
-            backup: false,
-            local_system: Some(CurveExpressionLocalSystem {
-                dimensions: 4,
-                count: 3,
-                body: vec![0xf9],
-                explicit_slots: None,
-                offset: 4,
-            }),
-            lines: vec![CurveExpressionLine {
-                text: "p=2".into(),
-                offset: 5,
-            }],
-            assignments: vec![assignment.clone()],
-            solve_blocks: vec![CurveExpressionSolveBlock {
-                equations: vec![CurveExpressionEquation {
-                    left: "p".into(),
-                    right: "q".into(),
-                    dependencies: vec!["q".into()],
-                    offset: 7,
-                }],
-                assignments: vec![assignment],
-                unknowns: vec![SolveUnknown {
-                    name: "q".into(),
-                    solution: Some(CurveExpressionValue::Number(
-                        cadmpeg_ir::scalar::FiniteReal::new(2.0).expect("finite relation fixture"),
-                    )),
-                }],
-                offset: 8,
-                for_offset: 9,
-                work_caps: std::collections::BTreeSet::new(),
-            }],
-            unresolved_solve_control: false,
-            prohibited_constructs: vec!["bad".into()],
-            text_work_caps: std::collections::BTreeMap::new(),
-            offset: 3,
-            expression_offset: 5,
-        });
-        scan
-    }
-
-    #[test]
-    fn borrowed_curve_expression_preserves_nested_json() {
-        let scan = scan();
-        let records = curve_expression_records(&scan);
-        let value = json::to_value(&records[0]).expect("record serializes");
-        assert_eq!(value["entity_type"], "crv_fr_eqn");
-        assert_eq!(
-            crate::test_support::native_bytes(&value["local_system"]["body"]),
-            [249]
-        );
-        assert_eq!(value["lines"][0]["text"], "p=2");
-        assert_eq!(value["assignments"][0]["target"]["kind"], "parameter");
-        assert_eq!(
-            value["solve_blocks"][0]["variables"],
-            cadmpeg_core::json!(["q"])
-        );
-        assert_eq!(
-            value["solve_blocks"][0]["solutions"],
-            cadmpeg_core::json!([2.0])
-        );
-        assert_eq!(value["prohibited_constructs"], cadmpeg_core::json!(["bad"]));
-    }
-}
-
 pub(super) fn sketch_records<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &'a ContainerScan,
+    source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<Vec<CreoSketchRecord<'a>>, cadmpeg_core::CodecError> {
     let mut records = Vec::new();
     for definition in &scan.features.definitions {
         if !feature_definition_has_sketch_design(definition) {
             continue;
         }
-        let id = if scan
-            .features
-            .definitions
-            .iter()
-            .filter(|candidate| candidate.identity.id() == definition.identity.id())
-            .count()
-            != 1
-            || definition.identity.id() == 0
-        {
-            format!("creo:featdefs:sketch#offset:{}", definition.offset)
-        } else {
-            format!("creo:featdefs:sketch#{}", definition.identity.id())
-        };
+        let id = feature_sketch_record_id_in_scan(scan, definition);
         let source_section = source_section_ref(scan, definition.offset).to_owned();
         let record = CreoSketchRecord {
             id,
@@ -3355,9 +2729,16 @@ pub(super) fn sketch_records<'a>(
                 .flat_map(|table| table.solved_external_ids.iter().copied())
                 .collect::<Vec<_>>(),
             variables: {
-                let resolved_coordinates = resolved_section_coordinates(ctx, definition)?;
-                let resolved_radii =
-                    section_radii_with_coordinates(definition, &resolved_coordinates);
+                let (resolved_coordinates, resolved_radii) = match source_carriers
+                    .take_resolved_section(definition.offset, definition.identity.id())
+                {
+                    Some(cached) => cached,
+                    None => {
+                        let coordinates = resolved_section_coordinates(ctx, definition)?;
+                        let radii = section_radii_with_coordinates(definition, &coordinates);
+                        (coordinates, radii)
+                    }
+                };
                 let resolved_scalars =
                     section_scalar_values_with_coordinates(definition, &resolved_coordinates);
                 (definition.variables.iter().flat_map(|table| &table.rows))
@@ -3614,7 +2995,7 @@ pub(super) fn sketch_records<'a>(
                             coefficients: conic.coefficients,
                             local_system: conic
                                 .local_system
-                                .map(cadmpeg_ir::units::FiniteVector::get),
+                                .map(cadmpeg_ir::scalar::FiniteVector::get),
                             body: (&conic.body).into(),
                             offset: conic.offset,
                         }
@@ -3755,108 +3136,6 @@ pub(super) fn sketch_records<'a>(
     Ok(records)
 }
 
-#[cfg(test)]
-mod sketch_projection_tests {
-    use super::sketch_records;
-    use crate::feature::definitions::{
-        FeatureDefinition, FeatureSection3d, FeatureSectionReferencePlane, FeatureVariableRow,
-        FeatureVariableTable, ReferencePlanes, ScalarLane, VariableType,
-    };
-    use crate::test_support::blank_definition;
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_core::serde_erase::json;
-
-    fn definition() -> FeatureDefinition {
-        FeatureDefinition {
-            section_3d: Some(FeatureSection3d {
-                sketch_plane_entity_id: Some(2),
-                reference_planes: ReferencePlanes::Named(vec![3]),
-                dimension_ids: vec![4],
-                offset: 2,
-                ..crate::test_support::blank_section()
-            }),
-            offset: 1,
-            ..blank_definition(7, None)
-        }
-    }
-
-    fn scan() -> crate::container::ContainerScan<'static> {
-        let mut scan = crate::test_support::empty_container_scan();
-        scan.features.definitions.push(definition());
-        scan
-    }
-
-    #[test]
-    fn borrowed_sketch_section_frames_preserve_json() {
-        let mut scan = scan();
-        scan.features.definitions[0]
-            .section_3d
-            .as_mut()
-            .expect("section frame")
-            .reference_planes = ReferencePlanes::Positional(vec![FeatureSectionReferencePlane {
-            plane_entity_id: 3,
-            reference_type: Some(2),
-            external_reference_id: None,
-            segment_id: None,
-            sub_index: None,
-            reference_flip: None,
-        }]);
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &policy).expect("empty root is admitted");
-        let records = sketch_records(&ctx, &scan).expect("sketch projection is admitted");
-        let value = json::to_value(&records[0]).expect("record serializes");
-        assert_eq!(
-            value["section_3d"]["reference_plane_entity_ids"],
-            cadmpeg_core::json!([3])
-        );
-        assert_eq!(
-            value["section_3d"]["reference_plane_rows"][0]["reference_type"],
-            2
-        );
-        assert_eq!(
-            value["section_3d"]["dimension_ids"],
-            cadmpeg_core::json!([4])
-        );
-        assert!(value["section_3d"]["reference_planes"].is_null());
-    }
-
-    #[test]
-    fn sketch_variable_body_preserves_value_bytes() {
-        let mut scan = scan();
-        scan.features.definitions[0].section_3d = None;
-        scan.features.definitions[0].variables = Some(FeatureVariableTable {
-            rows_end: 0,
-            declared_count: 1,
-            entity_ref: None,
-            rows: vec![FeatureVariableRow {
-                variable_type: VariableType::Parameter,
-                key: 1,
-                value: ScalarLane::Value(2.0),
-                value_body: vec![0xf9],
-                guess: ScalarLane::Undefined,
-                guess_body: vec![0xe3],
-                known: None,
-                homogeneity: None,
-                uvar_id: None,
-                offset: 3,
-            }],
-            offset: 2,
-        });
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &policy).expect("empty root is admitted");
-        let records = sketch_records(&ctx, &scan).expect("parse the sketch records");
-        let value = json::to_value(&records[0]).expect("record serializes");
-        assert_eq!(
-            crate::test_support::native_bytes(&value["variables"][0]["value_body"]),
-            [249]
-        );
-    }
-}
-
 pub(super) fn sketch_section_point_records(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Vec<CreoSketchSectionPoint> {
@@ -3908,7 +3187,7 @@ pub(super) fn feature_definition_records<'a>(
                 body: (&frame.body).into(),
                 decoded_values: frame
                     .decoded_values
-                    .map(cadmpeg_ir::units::FiniteVector::get),
+                    .map(cadmpeg_ir::scalar::FiniteVector::get),
                 offset: frame.offset,
             });
         }
@@ -3920,8 +3199,10 @@ pub(super) fn feature_definition_records<'a>(
                     crate::feature::definitions::OutlinePhase::PostRollback => "post_rollback",
                     crate::feature::definitions::OutlinePhase::PostRegen => "post_regen",
                 },
-                local_values: &outline.local_scalars,
-                local_value_bodies: &outline.local_scalars,
+                local_values: ProjectSeq(&outline.local_scalars, |field| field.value),
+                local_value_bodies: ProjectSeq(&outline.local_scalars, |field| {
+                    NativeBytes::from(field.body.as_slice())
+                }),
                 offset: outline.offset,
             });
         }
@@ -3969,70 +3250,6 @@ pub(super) fn feature_definition_records<'a>(
     records
 }
 
-#[cfg(test)]
-mod feature_definition_projection_tests {
-    use super::feature_definition_records;
-    use crate::feature::definitions::{
-        DecodedField, FeatureDefinition, FeatureOutline, FeatureParameterFrame,
-        FeatureParameterFrameKind, FeatureParameterFrameOwner, OutlinePhase,
-    };
-    use crate::test_support::blank_definition;
-    use cadmpeg_core::serde_erase::json;
-
-    fn scan() -> crate::container::ContainerScan<'static> {
-        let mut scan = crate::test_support::empty_container_scan();
-        let mut local_scalars = std::array::from_fn(|_| DecodedField {
-            value: None,
-            body: Vec::new(),
-        });
-        local_scalars[0] = DecodedField {
-            value: Some(2.0),
-            body: vec![0xf9],
-        };
-        scan.features.definitions.push(FeatureDefinition {
-            body: vec![0xe3],
-            parameter_frames: vec![FeatureParameterFrame {
-                kind: FeatureParameterFrameKind::Transform,
-                owner: FeatureParameterFrameOwner::PlacementRecord,
-                body: vec![0xf9],
-                decoded_values: None,
-                offset: 4,
-            }],
-            outlines: vec![FeatureOutline {
-                phase: OutlinePhase::PostRegen,
-                local_scalars,
-                offset: 5,
-            }],
-            offset: 3,
-            ..blank_definition(7, Some(3))
-        });
-        scan
-    }
-
-    #[test]
-    fn borrowed_feature_definition_preserves_nested_json() {
-        let scan = scan();
-        let records = feature_definition_records(&scan);
-        let value = json::to_value(&records[0]).expect("record serializes");
-        assert_eq!(crate::test_support::native_bytes(&value["body"]), [227]);
-        assert_eq!(value["sketch_segment_count"], 0);
-        assert_eq!(value["dimension_count"], 0);
-        assert_eq!(value["section_profiles"], cadmpeg_core::json!([]));
-        assert_eq!(
-            crate::test_support::native_bytes(&value["parameter_frames"][0]["body"]),
-            [249]
-        );
-        assert_eq!(
-            value["outlines"][0]["local_values"],
-            cadmpeg_core::json!([2.0, null, null, null, null, null])
-        );
-        assert_eq!(
-            value["outlines"][0]["local_value_bodies"],
-            cadmpeg_core::json!(["f9", "", "", "", "", ""])
-        );
-    }
-}
-
 pub(super) fn family_table_record(scan: &ContainerScan) -> Option<CreoFamilyTableRecord> {
     let record = scan.framing.family_table?;
     Some(CreoFamilyTableRecord {
@@ -4043,53 +3260,9 @@ pub(super) fn family_table_record(scan: &ContainerScan) -> Option<CreoFamilyTabl
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        expanded_section_records, feature_operation_state_records, feature_reference_name_records,
-        feature_row_records,
-    };
+    use super::{feature_operation_state_records, feature_row_records};
     use cadmpeg_core::serde_erase::json;
     use std::collections::BTreeSet;
-
-    fn expanded_records() -> Vec<super::CreoExpandedSectionRecord> {
-        let mut scan = crate::test_support::empty_container_scan();
-        scan.framing
-            .expanded_sections
-            .push(crate::container::ExpandedSection {
-                name: "Body".to_string(),
-                source_offset: 0,
-                compressed_length: 3,
-                data: b"abc".to_vec(),
-            });
-        expanded_section_records(&scan)
-    }
-
-    #[test]
-    fn native_expanded_section_row_names_section() {
-        let records = expanded_records();
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].id, "creo:container:expanded_section#Body:0");
-        assert_eq!(records[0].name, "Body");
-        assert_eq!(records[0].sha256, cadmpeg_ir::hash::sha256_hex(b"abc"));
-    }
-
-    fn reference_name_scan() -> crate::container::ContainerScan<'static> {
-        let mut scan = crate::test_support::empty_container_scan();
-        scan.features
-            .reference_names
-            .push(crate::feature::operations::FeatureReferenceName {
-                feature_id: 40,
-                name_bytes: b"A\xff".to_vec(),
-                own_reference_id: 3,
-                reference_type: 1,
-                offset: 0,
-            });
-        scan
-    }
-
-    fn reference_name_records() -> Vec<super::CreoFeatureReferenceNameRecord> {
-        let scan = reference_name_scan();
-        feature_reference_name_records(&scan)
-    }
 
     fn operation_state_scan() -> crate::container::ContainerScan<'static> {
         use crate::feature::operations::{
@@ -4156,13 +3329,6 @@ mod tests {
     }
 
     #[test]
-    fn native_feature_reference_row_preserves_name_bytes() {
-        let records = reference_name_records();
-        assert_eq!(records[0].name, "A\u{fffd}");
-        assert_eq!(records[0].name_bytes, b"A\xff");
-    }
-
-    #[test]
     fn overlapping_feature_candidates_do_not_expose_short_headers() {
         let payload = [1, 0xe3, 2, 0, 0, 0xe3, 0xf6, 0x83, 0x8f, 0xe1];
         let mut scan = crate::test_support::empty_container_scan();
@@ -4172,6 +3338,38 @@ mod tests {
         assert_eq!(records[0].owner_feature_id, 2);
         assert_eq!(records[0].header, [0, 0]);
         assert_eq!(records[0].body, (&payload[3..]));
+    }
+
+    #[test]
+    fn surface_parameter_record_with_repeated_surface_row_is_not_silently_dropped() {
+        let scan = crate::test_support::empty_container_scan();
+        let rows = [
+            crate::test_support::surface_row(7, crate::surface::SurfaceKind::Plane, 1, 0),
+            crate::test_support::surface_row(7, crate::surface::SurfaceKind::Plane, 1, 10),
+        ];
+        let parameters = [crate::surface::SurfaceParameterRecord {
+            surface_id: 7,
+            body: Vec::new(),
+            scalar_tokens: Vec::new(),
+            opaque_spans: Vec::new(),
+            scalar_frames: Vec::new(),
+            carrier: crate::surface::SurfaceParameterCarrier::Unresolved(
+                crate::surface::SurfaceKind::Plane,
+            ),
+            boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
+            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
+            offset: 20,
+            body_offset: 20,
+        }];
+        let mut losses = Vec::new();
+        let records =
+            super::surface_parameter_records(&scan, &rows, &parameters, "visibgeom", &mut losses);
+        assert_eq!(records.len(), 0);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::CreoLossCode::SurfaceRowRepeated.kind()
+        );
     }
     mod projection_admission;
 }

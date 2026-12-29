@@ -8,8 +8,8 @@
 //! allocation and stays in the native name (§5.7).
 
 use cadmpeg_ir::geometry::InlineCurve;
-use cadmpeg_ir::geometry::InlineSurface;
-use std::collections::{BTreeMap, BTreeSet};
+use cadmpeg_ir::index::records::TopologyRecords;
+use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -22,6 +22,7 @@ use cadmpeg_ir::design::selection::{PickTarget, Picked, Witness};
 use cadmpeg_ir::document::CadIr;
 
 use crate::container::ContainerScan;
+use crate::decode::producer_index::ProducerIndex;
 
 pub(in crate::decode) const FACE: &str = "creo:visibgeom:face#";
 pub(in crate::decode) const SURFACE: &str = "creo:visibgeom:surface#";
@@ -35,47 +36,20 @@ pub(super) fn native(id: u32) -> NativeName {
     }
 }
 
-/// The producing feature of each geometry id that exactly one source row
-/// owns, and the timeline index of each feature the design holds.
 pub(in crate::decode) struct Names {
-    surfaces: BTreeMap<u32, u32>,
-    edges: BTreeMap<u32, u32>,
+    producers: ProducerIndex,
     order: BTreeMap<FeatureId, usize>,
     witnesses: BTreeMap<(NameKind, u32), Witness>,
 }
 
-fn unique(rows: impl Iterator<Item = (u32, u32)>) -> BTreeMap<u32, u32> {
-    let mut owners = BTreeMap::new();
-    let mut repeated = BTreeSet::new();
-    for (id, feature) in rows {
-        if owners.insert(id, feature).is_some() {
-            repeated.insert(id);
-        }
-    }
-    owners.retain(|id, _| !repeated.contains(id));
-    owners
-}
-
 impl Names {
-    /// `order` lists the design's features in timeline order.
     pub(super) fn new<'a>(
         scan: &ContainerScan,
         order: impl IntoIterator<Item = &'a FeatureId>,
     ) -> Self {
         Self {
             witnesses: BTreeMap::new(),
-            surfaces: unique(
-                scan.surfaces
-                    .rows
-                    .iter()
-                    .map(|row| (row.id, row.feature_id)),
-            ),
-            edges: unique(
-                scan.curves
-                    .topology_rows
-                    .iter()
-                    .map(|row| (row.id, row.feature_id)),
-            ),
+            producers: ProducerIndex::new(scan),
             order: order
                 .into_iter()
                 .enumerate()
@@ -84,7 +58,6 @@ impl Names {
         }
     }
 
-    /// Retains carrier geometry for picks without asserting input-state trims.
     pub(super) fn retain_witnesses(&mut self, ir: &CadIr) {
         for curve in &ir.geometry.curves {
             let Some(id) =
@@ -102,35 +75,32 @@ impl Names {
                 );
             }
         }
+        let records = TopologyRecords::new(&ir.geometry);
         for face in &ir.geometry.faces {
             let Some(id) = crate::identity::numbered_identity(face.id.as_str(), FACE) else {
                 continue;
             };
-            let Some(surface) = ir.geometry.surfaces.iter().find(|s| s.id == face.surface) else {
+            let Some(surface) = records
+                .surfaces(face.surface.as_str())
+                .map(|surface| &surface.geometry)
+            else {
                 continue;
             };
-            if let Some(carrier) = surface
-                .geometry
-                .solved()
-                .and_then(InlineSurface::from_solved)
-            {
-                self.witnesses.insert(
-                    (NameKind::Face, id),
-                    Witness {
-                        surface: Some(carrier),
-                        ..Witness::default()
-                    },
-                );
+            // The stored carrier does not establish a point of the face.
+            let witness = Witness {
+                point: None,
+                ..Witness::of_face(face, surface)
+            };
+            if witness != Witness::default() {
+                self.witnesses.insert((NameKind::Face, id), witness);
             }
         }
     }
 
-    /// Whether the timeline lists `feature`.
     pub(super) fn lists(&self, feature: &FeatureId) -> bool {
         self.order.contains_key(feature)
     }
 
-    /// Whether the timeline lists `feature` before `holder`.
     pub(super) fn precedes(&self, feature: &FeatureId, holder: &FeatureId) -> bool {
         self.order
             .get(feature)
@@ -139,11 +109,7 @@ impl Names {
     }
 
     pub(in crate::decode) fn producer(&self, kind: NameKind, id: u32) -> Option<FeatureId> {
-        let owner = match kind {
-            NameKind::Face | NameKind::Surface => self.surfaces.get(&id),
-            NameKind::Edge => self.edges.get(&id),
-            _ => None,
-        }?;
+        let owner = self.producers.producer(kind, id)?;
         FeatureId::mint(format!("{FEATURE}{owner}"))
             .ok()
             .filter(|feature| self.order.contains_key(feature))
@@ -165,12 +131,10 @@ impl Names {
                 .producer(kind, id)
                 .map(|feature| Self::name(kind, feature)),
             native: Some(native(id)),
+            ..NameEntry::new()
         }
     }
 
-    /// A pick, by the selecting feature's input state, of the entity with
-    /// geometry id `id`: by its name where its producer comes before the
-    /// selecting feature, and by its native name otherwise.
     pub(super) fn pick(&self, kind: NameKind, id: u32, holder: &FeatureId) -> Picked {
         let producer = self
             .producer(kind, id)
@@ -180,18 +144,12 @@ impl Names {
             None => PickTarget::Native { within: None },
         };
         Picked {
-            target,
-            context: None,
             native: Some(native(id)),
-            domain: None,
             witness: self.witnesses.get(&(kind, id)).cloned(),
-            resolved: None,
-            resolution: None,
+            ..Picked::new(target)
         }
     }
 
-    /// The name table of the current geometry: every face, surface, and edge
-    /// whose record id carries a geometry id.
     pub(super) fn table(
         &self,
         ctx: &DecodeContext<'_>,

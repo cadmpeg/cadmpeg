@@ -3,8 +3,6 @@
 //! graph builder passes to the shared chain.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::topology::BodyKind;
-use cadmpeg_ir::SourceObjectAssociation;
 use cadmpeg_ir::StreamName;
 
 use cadmpeg_parasolid::xt::identity::{
@@ -15,7 +13,6 @@ use cadmpeg_parasolid::xt::policy::{
     EmittedProjectionHost, XtExactness, XtKeySources, XtProjectionSite,
 };
 
-/// The host identity profile: one `sldprt:brep` scope for every role.
 pub(super) struct SldprtIdentityProfile;
 
 impl XtIdentityProfile for SldprtIdentityProfile {
@@ -89,7 +86,6 @@ impl XtIdentityProfile for SldprtIdentityProfile {
     }
 }
 
-/// The host annotation profile: the record tags the graph writer emits.
 pub(super) struct SldprtAnnotationProfile;
 
 impl XtAnnotationProfile for SldprtAnnotationProfile {
@@ -143,13 +139,10 @@ impl XtAnnotationProfile for SldprtAnnotationProfile {
     }
 }
 
-/// The host identity profile every projection mint reads.
 pub(super) static SLDPRT_IDENTITY: SldprtIdentityProfile = SldprtIdentityProfile;
 
-/// The host annotation profile every projection label reads.
 pub(super) static SLDPRT_ANNOTATION: SldprtAnnotationProfile = SldprtAnnotationProfile;
 
-/// The host emitted-projection policy.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct SldprtProjectionPolicy;
 
@@ -163,8 +156,6 @@ impl EmittedProjectionHost for SldprtProjectionPolicy {
         site: XtProjectionSite,
         candidate: &cadmpeg_parasolid::xt::policy::IdentityCandidate<'_>,
     ) -> XtKeySources {
-        // A site whose host-composed key text the projection supplies mints
-        // that text, whatever its default source.
         if candidate.composite.is_some() {
             return XtKeySources::Composite;
         }
@@ -196,54 +187,12 @@ impl EmittedProjectionHost for SldprtProjectionPolicy {
         site_key.map(|key| format!("@{key}"))
     }
 
-    fn emits(&self, site: XtProjectionSite) -> bool {
-        !matches!(
-            site,
-            XtProjectionSite::TolerantEdgeCurve
-                | XtProjectionSite::SweptConstruction
-                | XtProjectionSite::SpunConstruction
-                | XtProjectionSite::DerivedPointTopology
-                | XtProjectionSite::UnresolvedBody
-                | XtProjectionSite::UnresolvedRegion
-                | XtProjectionSite::NurbsSurface
-                | XtProjectionSite::NurbsCurve
-                | XtProjectionSite::Pcurve
-                | XtProjectionSite::MeshSurface
-                | XtProjectionSite::PolylineCurve
-                | XtProjectionSite::IntersectionConstruction
-                | XtProjectionSite::SurfaceFrame
-                | XtProjectionSite::SyntheticGrouping
-        )
-    }
-
     fn annotation_label(&self, site: XtProjectionSite) -> Option<&'static str> {
-        Some(match site {
-            XtProjectionSite::Body => "00_51_body",
-            XtProjectionSite::Region => "00_51_region",
-            XtProjectionSite::Shell => "00_51_shell",
-            XtProjectionSite::ShellComponent => "synthetic_grouping",
-            XtProjectionSite::Face => "00_0e",
-            XtProjectionSite::Loop => "00_0f",
-            XtProjectionSite::Coedge => "00_11",
-            XtProjectionSite::Edge => "00_10",
-            XtProjectionSite::Vertex => "00_12",
-            XtProjectionSite::Point => "00_1d",
-            XtProjectionSite::Surface | XtProjectionSite::NurbsSurface => "compact_surface",
-            XtProjectionSite::Curve | XtProjectionSite::NurbsCurve => "compact_curve",
-            XtProjectionSite::BlendSurface => "00_38",
-            XtProjectionSite::OffsetSurface => "00_3c",
-            XtProjectionSite::SweptSurface => "00_43",
-            XtProjectionSite::SpunSurface => "00_44",
-            XtProjectionSite::IntersectionCurve => "surface_intersection",
-            XtProjectionSite::IntersectionPcurve => "surface_intersection_uv",
-            XtProjectionSite::EdgeParametricCurve
-            | XtProjectionSite::EdgeParametricConstruction => "sp_curve",
-            XtProjectionSite::ClosedEdgePoint | XtProjectionSite::ClosedEdgeVertex => {
-                "derived_closed_circle_seam"
+        match site {
+            XtProjectionSite::ShellComponent | XtProjectionSite::SyntheticGrouping => {
+                Some("synthetic_grouping")
             }
-            XtProjectionSite::SyntheticGrouping => "synthetic_grouping",
-            XtProjectionSite::UnresolvedSurface => "unknown_surface",
-            XtProjectionSite::UnresolvedCurve => "unknown_curve",
+            XtProjectionSite::Point => Some("00_1d"),
             XtProjectionSite::BlendConstruction
             | XtProjectionSite::OffsetConstruction
             | XtProjectionSite::TolerantEdgeCurve
@@ -257,8 +206,11 @@ impl EmittedProjectionHost for SldprtProjectionPolicy {
             | XtProjectionSite::UnresolvedBody
             | XtProjectionSite::UnresolvedRegion
             | XtProjectionSite::DerivedPointTopology
-            | XtProjectionSite::RetainedStream => return None,
-        })
+            | XtProjectionSite::RetainedStream => None,
+            _ => site
+                .annotation_site()
+                .map(|ann| SLDPRT_ANNOTATION.label(ann)),
+        }
     }
 
     fn annotation_exactness(&self, site: XtProjectionSite) -> Option<XtExactness> {
@@ -288,45 +240,14 @@ impl EmittedProjectionHost for SldprtProjectionPolicy {
 
     fn annotation_fields(&self, site: XtProjectionSite) -> &'static [(&'static str, XtExactness)] {
         match site {
-            // The graph applies the frame field of the stored surface class.
             XtProjectionSite::Surface | XtProjectionSite::NurbsSurface => &[
                 ("geometry.u_axis", XtExactness::Derived),
                 ("geometry.ref_direction", XtExactness::Derived),
                 ("geometry.axis", XtExactness::Derived),
             ],
-            // Written when the edge range is not the stored carrier range.
             XtProjectionSite::Edge => &[("carrier.param_range", XtExactness::Derived)],
-            // Written when the blend cache is derived.
             XtProjectionSite::BlendSurface => &[("geometry.cache", XtExactness::Derived)],
             _ => &[],
         }
-    }
-
-    fn source_object(
-        &self,
-        _site: XtProjectionSite,
-        _association: Option<SourceObjectAssociation>,
-    ) -> Option<SourceObjectAssociation> {
-        None
-    }
-
-    fn retain_projected_stream(&self, _stream_index: usize) -> bool {
-        false
-    }
-
-    fn derived_point_topology(&self) -> bool {
-        false
-    }
-
-    fn annotate_surface_frame(&self) -> bool {
-        false
-    }
-
-    fn body_kind(&self, kind: BodyKind) -> BodyKind {
-        kind
-    }
-
-    fn admit_entity(&self, _site: XtProjectionSite) -> bool {
-        true
     }
 }

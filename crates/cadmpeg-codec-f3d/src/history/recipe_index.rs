@@ -1,38 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Index persistent recipe selectors once per immutable history snapshot.
 
-use crate::history_records::AsmHistoricalTopology;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use std::collections::{HashMap, HashSet};
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, FamilySlots};
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use std::sync::OnceLock;
 
 pub(super) struct ReferenceLaneFaces {
     pub(super) faces: Vec<cadmpeg_ir::ids::FaceId>,
     pub(super) disjoint_names: bool,
 }
 
-/// How the Design references of one persistent name combine into its faces.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum NameReferences {
-    /// Every face that one of the name's references joins.
     Union,
-    /// The faces that every reference of the name joins; the union when no
-    /// face carries all of them.
     Common,
 }
 
-/// The faces of one lane with the Design references of each name joined by
-/// [`NameReferences::Union`].
 pub(super) fn reference_lane_faces(
-    lane: &[crate::records::dimensions::DesignRecipeReference],
+    lane: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
 ) -> ReferenceLaneFaces {
     reference_lane_faces_by(lane, NameReferences::Union)
 }
 
 pub(super) fn reference_lane_faces_by(
-    lane: &[crate::records::dimensions::DesignRecipeReference],
+    lane: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
     combine: NameReferences,
 ) -> ReferenceLaneFaces {
     let mut references: std::collections::BTreeMap<_, Vec<_>> = std::collections::BTreeMap::new();
@@ -40,7 +32,7 @@ pub(super) fn reference_lane_faces_by(
         references
             .entry(reference.selector_offset)
             .or_default()
-            .push(super::face_resolution::effective_faces(reference));
+            .push(crate::design::face_resolve::effective_faces(reference));
     }
     let mut names = references
         .into_values()
@@ -63,8 +55,6 @@ pub(super) fn reference_lane_faces_by(
     }
 }
 
-/// The faces of one persistent name from the candidate faces of each of its
-/// Design references.
 fn name_faces(
     references: &[&[cadmpeg_ir::ids::FaceId]],
     combine: NameReferences,
@@ -90,37 +80,64 @@ fn name_faces(
     }
 }
 
-type TokenReferences<'a> = FastMap<&'a str, FastMap<u32, FastMap<i64, Vec<usize>>>>;
+type NameWords = (u32, u32);
+
+#[derive(Clone, Copy)]
+pub(super) enum ReferenceJoin<'r> {
+    Every,
+    Plain,
+    Named(&'r [cadmpeg_f3d_native::records::dimensions::DesignRecipeReference]),
+}
+
+fn discriminated_groups(
+    tags: &cadmpeg_f3d_native::history_records::SharedVec<
+        cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag,
+    >,
+) -> FastSet<usize> {
+    let mut groups = FastSet::default();
+    let mut start = 0;
+    for end in 1..=tags.len() {
+        let continues = tags.get(end).is_some_and(|tag| {
+            tag.ordinal != 0
+                && tag.entity_kind == tags[end - 1].entity_kind
+                && tag.entity_ref == tags[end - 1].entity_ref
+        });
+        if continues {
+            continue;
+        }
+        if (start..end).any(|idx| tags[idx].discriminator != 0) {
+            groups.extend(start..end);
+        }
+        start = end;
+    }
+    groups
+}
 
 pub(super) struct RecipeTopologyIndex<'a> {
     pub(super) topology: &'a AsmHistoricalTopology,
-    tokens: TokenReferences<'a>,
-    faces: Option<FastMap<i64, Vec<usize>>>,
+    by_reference: FastMap<i64, Vec<usize>>,
+    discriminated: OnceLock<FastSet<usize>>,
 }
 
 impl<'a> RecipeTopologyIndex<'a> {
     fn new(topology: &'a AsmHistoricalTopology) -> Self {
-        let live_faces = topology.faces.iter().copied().collect::<FastSet<_>>();
-        let live_edges = topology.edges.iter().copied().collect::<FastSet<_>>();
-        let mut tokens = TokenReferences::default();
+        let live_faces = FamilySlots::new(&topology.faces);
+        let live_edges = FamilySlots::new(&topology.edges);
+        let mut by_reference: FastMap<i64, Vec<usize>> = FastMap::default();
         for (index, tag) in topology.persistent_subentity_tags.iter().enumerate() {
-            let live = match tag.entity_kind {
-                AsmHistoricalEntityKind::Face => live_faces.contains(&tag.entity_ref),
-                AsmHistoricalEntityKind::Edge => live_edges.contains(&tag.entity_ref),
-                _ => false,
-            };
-            if !live || tag.design_references.is_empty() {
+            if tag.design_references.is_empty() {
                 continue;
             }
-            let references = tokens
-                .entry(tag.token.as_str())
-                .or_default()
-                .entry(tag.token_integer)
-                .or_default();
-            for reference in &tag.design_references {
-                let rows = references.entry(*reference).or_default();
-                // One tag can repeat its Design reference; the old membership query
-                // selected that tag once, so retain one row in each reference group.
+            let live = match tag.entity_kind {
+                AsmHistoricalEntityKind::Face => live_faces.contains(tag.entity_ref),
+                AsmHistoricalEntityKind::Edge => live_edges.contains(tag.entity_ref),
+                _ => false,
+            };
+            if !live {
+                continue;
+            }
+            for &reference in tag.design_references.as_ref() {
+                let rows = by_reference.entry(reference).or_default();
                 if rows.last() != Some(&index) {
                     rows.push(index);
                 }
@@ -128,27 +145,44 @@ impl<'a> RecipeTopologyIndex<'a> {
         }
         Self {
             topology,
-            tokens,
-            faces: None,
+            by_reference,
+            discriminated: OnceLock::new(),
         }
     }
 
-    pub(super) fn matching_tags(
-        &self,
-        token: &str,
-        token_integer: u32,
+    pub(super) fn is_discriminated(&self, tag_index: usize) -> bool {
+        self.discriminated
+            .get_or_init(|| discriminated_groups(&self.topology.persistent_subentity_tags))
+            .contains(&tag_index)
+    }
+
+    pub(super) fn matching_tags<'b>(
+        &'b self,
+        token: &'b str,
+        words: NameWords,
         reference: i64,
-    ) -> &[usize] {
-        self.tokens
-            .get(token)
-            .and_then(|integers| integers.get(&token_integer))
-            .and_then(|references| references.get(&reference))
-            .map_or(&[], Vec::as_slice)
+    ) -> impl Iterator<Item = usize> + 'b {
+        let tags = &self.topology.persistent_subentity_tags;
+        self.by_reference
+            .get(&reference)
+            .into_iter()
+            .flat_map(move |rows| {
+                rows.iter().copied().filter(move |&idx| {
+                    let tag = &tags[idx];
+                    tag.token_integer == words.0
+                        && tag.discriminator == words.1
+                        && tag.token.as_ref() == token
+                })
+            })
+    }
+
+    pub(super) fn has_matching_tag(&self, token: &str, words: NameWords, reference: i64) -> bool {
+        self.matching_tags(token, words, reference).next().is_some()
     }
 
     pub(super) fn unique_alternate_face(
         &self,
-        references: &[crate::records::dimensions::DesignRecipeReference],
+        references: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
         design_reference: i32,
         active_faces: &[cadmpeg_ir::ids::FaceId],
         history_source: Option<&str>,
@@ -158,7 +192,7 @@ impl<'a> RecipeTopologyIndex<'a> {
         };
         let source_matches = active.as_str().starts_with("f3d:brep:entity#")
             || history_source.is_some_and(|source| {
-                super::face_resolution::active_brep_face_matches_source(active, source)
+                super::brep_source::active_brep_face_matches_source(active, source)
             });
         if !source_matches {
             return None;
@@ -171,10 +205,10 @@ impl<'a> RecipeTopologyIndex<'a> {
         {
             for tag_index in self.matching_tags(
                 &reference.token,
-                reference.token_integer,
+                (reference.token_integer, reference.discriminator),
                 reference.design_reference,
             ) {
-                let tag = &self.topology.persistent_subentity_tags[*tag_index];
+                let tag = &self.topology.persistent_subentity_tags[tag_index];
                 if tag.entity_kind == AsmHistoricalEntityKind::Face
                     && tag.selector != reference.selector
                 {
@@ -188,29 +222,16 @@ impl<'a> RecipeTopologyIndex<'a> {
         selected.then_some(slot)
     }
 
-    pub(super) fn face_tags(&mut self, reference: i64) -> &[usize] {
-        let (topology, tokens) = (self.topology, &self.tokens);
-        self.faces
-            .get_or_insert_with(|| {
-                let mut faces: FastMap<_, Vec<_>> = FastMap::default();
-                for references in tokens.values().flat_map(|integers| integers.values()) {
-                    for (reference, tags) in references {
-                        for tag_index in tags {
-                            if topology.persistent_subentity_tags[*tag_index].entity_kind
-                                == AsmHistoricalEntityKind::Face
-                            {
-                                faces.entry(*reference).or_default().push(*tag_index);
-                            }
-                        }
-                    }
-                }
-                for tags in faces.values_mut() {
-                    tags.sort_unstable_by(Ord::cmp);
-                }
-                faces
-            })
+    pub(super) fn face_tags(&self, reference: i64) -> impl Iterator<Item = usize> + '_ {
+        let tags = &self.topology.persistent_subentity_tags;
+        self.by_reference
             .get(&reference)
-            .map_or(&[], Vec::as_slice)
+            .into_iter()
+            .flat_map(move |rows| {
+                rows.iter()
+                    .copied()
+                    .filter(move |&idx| tags[idx].entity_kind == AsmHistoricalEntityKind::Face)
+            })
     }
 }
 
@@ -233,8 +254,10 @@ impl<'a> RecipeTopologyCache<'a> {
 #[cfg(test)]
 mod tests {
     use crate::history::recipe_index::RecipeTopologyCache;
-    use crate::history_records::{AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology};
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use cadmpeg_f3d_native::history_records::{
+        AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology,
+    };
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     #[test]
     fn alternate_face_requires_one_matching_live_face_in_both_lanes() {
@@ -248,14 +271,15 @@ mod tests {
                 selector,
                 token: "7".into(),
                 token_integer,
-                design_references: vec![design_reference],
+                discriminator: 0,
+                design_references: vec![design_reference].into(),
                 ordinal: 0,
             }
         };
         let mut reference = recipe_operand_reference(0, "7", 300, &[]);
         reference.selector = 2;
         let base = AsmHistoricalTopology {
-            faces: vec![10, 20],
+            faces: vec![10, 20].into(),
             persistent_subentity_tags: vec![
                 tag(10, 1, 0, 300),
                 tag(20, 2, 0, 300),
@@ -321,7 +345,7 @@ mod tests {
             None
         );
         let mut absent = base.clone();
-        absent.faces = vec![20];
+        absent.faces = vec![20].into();
         assert_eq!(
             cache
                 .get(&absent)
@@ -332,7 +356,7 @@ mod tests {
 
     #[test]
     fn recipe_reference_aliases_union_references_and_intersect_live_names() {
-        use crate::records::dimensions::DesignRecipeReference;
+        use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
         use cadmpeg_ir::ids::FaceId;
         let face = |slot| FaceId::mint(format!("f3d:brep:entity#{slot}")).unwrap();
         let reference = |selector_offset, design_reference, slots: &[i64]| DesignRecipeReference {
@@ -340,6 +364,7 @@ mod tests {
             selector_offset,
             token: "2".into(),
             token_integer: 0,
+            discriminator: 0,
             token_offset: selector_offset + 8,
             design_reference,
             design_reference_offset: selector_offset + 17,
@@ -379,7 +404,7 @@ mod tests {
 
     #[test]
     fn persistent_name_selects_faces_that_carry_every_design_reference() {
-        use crate::records::dimensions::DesignRecipeReference;
+        use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
         use cadmpeg_ir::ids::FaceId;
         let face = |slot| FaceId::mint(format!("f3d:brep:entity#{slot}")).unwrap();
         let reference = |selector_offset, design_reference, slots: &[i64]| DesignRecipeReference {
@@ -387,6 +412,7 @@ mod tests {
             selector_offset,
             token: "1".into(),
             token_integer: 0,
+            discriminator: 0,
             token_offset: selector_offset + 8,
             design_reference,
             design_reference_offset: selector_offset + 17,
@@ -396,8 +422,6 @@ mod tests {
             alternate_selector_edges: Vec::new(),
             operand_offset: Some(0),
         };
-        // One name with two Design references: the reference that every
-        // fragment of the token carries does not widen the name.
         let name = [reference(0, 920, &[10]), reference(0, 934, &[10, 20, 30])];
         let lane = crate::history::recipe_index::reference_lane_faces_by(
             &name,
@@ -409,7 +433,6 @@ mod tests {
             crate::history::recipe_index::reference_lane_faces(&name).faces,
             [face(10), face(20), face(30)]
         );
-        // A second name of the same operand intersects the first name's faces.
         let operand = [
             name[0].clone(),
             name[1].clone(),
@@ -424,7 +447,6 @@ mod tests {
             .faces,
             [face(10)]
         );
-        // No face carries both references: the name keeps their union.
         let split = [reference(0, 920, &[10]), reference(0, 934, &[20, 30])];
         assert_eq!(
             crate::history::recipe_index::reference_lane_faces_by(
@@ -437,96 +459,118 @@ mod tests {
     }
 
     #[test]
-    fn recipe_queries_reuse_indexes_and_keep_snapshots_separate() {
-        let topology = |entity_ref| AsmHistoricalTopology {
-            faces: vec![entity_ref],
-            persistent_subentity_tags: vec![AsmHistoricalPersistentSubentityTag {
-                entity_kind: AsmHistoricalEntityKind::Face,
-                entity_ref,
-                selector: 0,
-                token: "rim".into(),
-                token_integer: 0,
-                design_references: vec![301, 301],
-                ordinal: 0,
-            }]
-            .into(),
-            ..AsmHistoricalTopology::default()
-        };
-        let mut first = topology(10);
-        let mut dead = first.persistent_subentity_tags[0].clone();
-        dead.entity_ref = 999;
-        dead.token = "dead".into();
-        first.persistent_subentity_tags.push(dead);
-        let mut other_integer = first.persistent_subentity_tags[0].clone();
-        other_integer.token_integer = 4012;
-        first.persistent_subentity_tags.push(other_integer);
-        let second = topology(20);
-        let mut cache = RecipeTopologyCache::default();
-        for _ in 0..1_000 {
-            for (topology, entity) in [(&first, 10), (&second, 20)] {
-                let index = cache.get(topology);
-                assert_eq!(index.matching_tags("rim", 0, 301), &[0]);
-                if entity == 10 {
-                    assert_eq!(index.matching_tags("rim", 4012, 301), &[2]);
-                }
-                assert!(index.matching_tags("rim", 4013, 301).is_empty());
-                assert_eq!(
-                    index.face_tags(301),
-                    if entity == 10 { &[0, 2][..] } else { &[0][..] }
-                );
-                assert_eq!(
-                    index.topology.persistent_subentity_tags[0].entity_ref,
-                    entity
-                );
-                assert!(index.matching_tags("rim", 0, 302).is_empty());
-                assert!(index.matching_tags("other", 0, 301).is_empty());
-                assert!(index.matching_tags("dead", 0, 301).is_empty());
-            }
-        }
-    }
-    #[test]
-    fn token_integer_recipe_queries_separate_entities_and_keep_fragments() {
-        let tag = |entity_ref, token_integer| AsmHistoricalPersistentSubentityTag {
+    fn a_join_by_reference_alone_takes_other_attributes_only_by_name() {
+        use crate::history::face_operand_history::{historical_face_id, historical_recipe_faces};
+        use crate::history::recipe_index::ReferenceJoin;
+        let tag = |entity_ref, ordinal, discriminator| AsmHistoricalPersistentSubentityTag {
             entity_kind: AsmHistoricalEntityKind::Face,
             entity_ref,
             selector: 1,
-            token: "10".into(),
-            token_integer,
-            design_references: vec![328],
-            ordinal: 0,
+            token: "2".into(),
+            token_integer: 0,
+            discriminator,
+            design_references: vec![309].into(),
+            ordinal,
         };
         let topology = AsmHistoricalTopology {
-            faces: vec![10, 20, 30],
-            persistent_subentity_tags: vec![tag(10, 0), tag(20, 4012), tag(30, 4012)].into(),
-            ..Default::default()
-        };
-        let mut cache = RecipeTopologyCache::default();
-        let index = cache.get(&topology);
-        assert_eq!(index.matching_tags("10", 0, 328), &[0]);
-        assert_eq!(index.matching_tags("10", 4012, 328), &[1, 2]);
-        assert!(index.matching_tags("10", 4013, 328).is_empty());
-        assert_eq!(index.face_tags(328), &[0, 1, 2]);
-    }
-
-    #[test]
-    fn token_only_recipe_queries_match_tags_without_a_face_index() {
-        let topology = AsmHistoricalTopology {
-            faces: vec![10],
-            persistent_subentity_tags: vec![AsmHistoricalPersistentSubentityTag {
-                entity_kind: AsmHistoricalEntityKind::Face,
-                entity_ref: 10,
-                selector: 0,
-                token: "rim".into(),
-                token_integer: 0,
-                design_references: vec![301],
-                ordinal: 0,
-            }]
+            faces: vec![10, 20, 30].into(),
+            persistent_subentity_tags: vec![
+                tag(10, 0, 0),
+                tag(20, 0, 0),
+                tag(20, 1, 0x0400_0200),
+                tag(30, 0, 0x0400_0200),
+                tag(30, 0, 0),
+            ]
             .into(),
             ..Default::default()
         };
         let mut cache = RecipeTopologyCache::default();
-        for _ in 0..1_000 {
-            assert_eq!(cache.get(&topology).matching_tags("rim", 0, 301), &[0]);
+        let mut slots = |join| {
+            historical_recipe_faces(309, &topology, &mut cache, join)
+                .unwrap()
+                .iter()
+                .filter_map(|face| crate::history::body_closures::stable_ref(face.as_str()))
+                .collect::<Vec<_>>()
+        };
+        let mut name = crate::test_support::history::recipe_operand_reference(0, "2", 309, &[]);
+        assert_eq!(slots(ReferenceJoin::Every), [10, 20, 30]);
+        assert_eq!(slots(ReferenceJoin::Plain), [10, 30]);
+        let unbound = [name.clone()];
+        assert_eq!(slots(ReferenceJoin::Named(&unbound)), [10, 30]);
+        name.candidate_faces = vec![historical_face_id(20).unwrap()];
+        let bound = [name];
+        assert_eq!(slots(ReferenceJoin::Named(&bound)), [10, 20, 30]);
+    }
+
+    #[test]
+    fn flat_recipe_topology_index_matches_linear_scan_in_sorted_and_unsorted_topologies() {
+        let tag = |kind, entity_ref, token: &str, words: (u32, u32), refs: &[i64], ordinal| {
+            AsmHistoricalPersistentSubentityTag {
+                entity_kind: kind,
+                entity_ref,
+                selector: 1,
+                token: token.into(),
+                token_integer: words.0,
+                discriminator: words.1,
+                design_references: refs.to_vec().into(),
+                ordinal,
+            }
+        };
+        let mut topology = AsmHistoricalTopology {
+            faces: vec![10, 20, 30].into(),
+            edges: vec![100, 200].into(),
+            persistent_subentity_tags: vec![
+                tag(
+                    AsmHistoricalEntityKind::Face,
+                    10,
+                    "a",
+                    (1, 0),
+                    &[500, 500, 501],
+                    0,
+                ),
+                tag(AsmHistoricalEntityKind::Face, 99, "a", (1, 0), &[500], 0), // dead face
+                tag(AsmHistoricalEntityKind::Edge, 100, "a", (1, 0), &[500], 0),
+                tag(AsmHistoricalEntityKind::Edge, 999, "a", (1, 0), &[500], 0), // dead edge
+                tag(
+                    AsmHistoricalEntityKind::Face,
+                    20,
+                    "b",
+                    (2, 7),
+                    &[500, 502],
+                    0,
+                ),
+                tag(AsmHistoricalEntityKind::Face, 20, "a", (1, 0), &[501], 1),
+                tag(AsmHistoricalEntityKind::Face, 30, "a", (1, 0), &[], 0), // empty refs
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let mut unsorted = topology.clone();
+        unsorted.faces.reverse();
+        unsorted.edges.reverse();
+
+        for topo in [&mut topology, &mut unsorted] {
+            let mut cache = RecipeTopologyCache::default();
+            let index = cache.get(topo);
+            assert_eq!(
+                index.matching_tags("a", (1, 0), 500).collect::<Vec<_>>(),
+                vec![0, 2]
+            );
+            assert_eq!(
+                index.matching_tags("b", (2, 7), 500).collect::<Vec<_>>(),
+                vec![4]
+            );
+            assert_eq!(
+                index.matching_tags("a", (1, 0), 501).collect::<Vec<_>>(),
+                vec![0, 5]
+            );
+            assert!(!index.has_matching_tag("a", (9, 0), 500));
+            assert!(index.has_matching_tag("b", (2, 7), 502));
+            assert_eq!(index.face_tags(500).collect::<Vec<_>>(), vec![0, 4]);
+            assert_eq!(index.face_tags(501).collect::<Vec<_>>(), vec![0, 5]);
+            assert!(!index.is_discriminated(0));
+            assert!(index.is_discriminated(4));
+            assert!(index.is_discriminated(5));
         }
     }
 }

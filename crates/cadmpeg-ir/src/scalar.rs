@@ -74,6 +74,29 @@
 //! assert_eq!(Angle::from_assigned_real(value).get(), -2.5);
 //! ```
 
+mod arithmetic;
+mod intervals;
+mod products;
+#[doc(hidden)]
+pub mod sum;
+mod vectors;
+
+pub use arithmetic::{
+    interpolate, multiply_divide, parameter_fraction, parameter_in_domain, power_of_two_bound,
+    product_quotient, reflect_parameter, reflected_knots, scale_power_of_two, scaled_sinh_cosh,
+    wrap_parameter,
+};
+pub use intervals::{
+    DirectedParameterRange, IncreasingParameterInterval, ParameterInterval, ParameterRangeError,
+};
+pub(crate) use vectors::checked_feature_geometry;
+pub use vectors::{
+    reference, DirectionAboveEpsilon, FinitePoint2, FinitePoint3, FiniteVector, FiniteVector3,
+    HypotDirection2, NondegenerateImageBounds, NonzeroPoint2, NonzeroVector, NonzeroVector3,
+    OrthogonalPlaneFrame, OrthonormalFrame3, PerpendicularUnitPlaneFrame,
+    RightHandedUnitCoordinateFrame, SumSquaresUnitVector3, UnitVector2, UnitVector3,
+};
+
 use crate::math::portable::Portable;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -83,7 +106,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
-pub struct FiniteBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero_f32")] f32);
+pub struct FiniteBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero")] f32);
 
 impl crate::one_zero::OneZero for FiniteBinary32 {
     fn one_zero(&mut self) {
@@ -135,7 +158,6 @@ impl From<FiniteBinary32> for f32 {
 }
 
 impl From<FiniteBinary32> for FiniteReal {
-    /// Widen an admitted finite binary32 value without another admission.
     fn from(value: FiniteBinary32) -> Self {
         Self(f64::from(value.get()))
     }
@@ -145,7 +167,7 @@ impl From<FiniteBinary32> for FiniteReal {
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
-pub struct UnitBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero_f32")] f32);
+pub struct UnitBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero")] f32);
 
 impl crate::one_zero::OneZero for UnitBinary32 {
     fn one_zero(&mut self) {
@@ -168,7 +190,6 @@ impl UnitBinary32 {
 }
 
 impl From<UnitBinary32> for Fraction {
-    /// Widen an admitted binary32 fraction without another admission.
     fn from(value: UnitBinary32) -> Self {
         Self(f64::from(value.get()))
     }
@@ -179,6 +200,12 @@ impl Fraction {
     #[must_use]
     pub fn from_byte(value: u8) -> Self {
         Self(f64::from(value) / 255.0)
+    }
+
+    /// The eight-bit channel value nearest to this fraction of 255.
+    #[must_use]
+    pub fn to_byte(self) -> u8 {
+        cadmpeg_core::convert::unit_f64_to_u8(self.0)
     }
 
     /// One minus this fraction.
@@ -227,6 +254,8 @@ impl From<UnitBinary32> for f32 {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "i64", into = "i64")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct PositiveI64(i64);
 
 one_zero_wrapper!(PositiveI64);
@@ -412,17 +441,6 @@ impl NonNegativeLength {
         } else {
             None
         }
-    }
-
-    /// The length times the magnitude of the sine of `angle`.
-    ///
-    /// The sine of a finite angle is finite, and a sine computed within one
-    /// unit in the last place has magnitude at most one. The product is
-    /// therefore finite, nonnegative and not above the length, so it is
-    /// admitted without a check.
-    #[must_use]
-    pub fn scaled_by_sine(self, angle: Angle) -> Self {
-        Self(self.0 * angle.0.portable_sin().abs())
     }
 
     /// Assign the length family to a dimensionless nonnegative value in
@@ -745,7 +763,6 @@ impl FiniteReal {
     pub const ZERO: Self = Self(0.0);
     /// One half.
     pub const HALF: Self = Self(0.5);
-    /// Two.
     pub(crate) const TWO: Self = Self(2.0);
 
     /// Reverse the sign.
@@ -780,28 +797,18 @@ impl FiniteReal {
         Self(self.0.portable_atan2(x.0))
     }
 
-    /// An index as a real, absent when its integer value is not exact in `f64`.
     #[must_use]
     pub(crate) fn from_index(index: usize) -> Option<Self> {
         cadmpeg_core::convert::f64_from_index(index).map(Self)
     }
 
-    /// An integer as a real, absent when its integer value is not exact in `f64`.
     #[must_use]
     pub(crate) fn from_integer(value: i64) -> Option<Self> {
         cadmpeg_core::convert::f64_from_i64(value).map(Self)
     }
 
-    /// Where `self` lies against the segment from `start` to `end`: outside
-    /// it, on a segment of zero width, or at the fraction `(self - start) /
-    /// (end - start)`, rounded once from the exact differences.
-    ///
-    /// A value within the segment lies no farther from `start` than `end`
-    /// does, and on the same side, so the fraction lies in `[0, 1]` and
-    /// nothing is checked. The route lives beside [`FiniteReal`] because only
-    /// this module constructs one.
     pub(crate) fn segment_position(self, start: Self, end: Self) -> SegmentPosition {
-        use crate::math::sum::ExactSignedSum;
+        use crate::scalar::sum::ExactSignedSum;
         if !((self >= start && self <= end) || (self <= start && self >= end)) {
             return SegmentPosition::Outside;
         }
@@ -821,113 +828,41 @@ impl FiniteReal {
         ))
     }
 
-    /// `exp(-|self|)` and `(1 + exp(-|self|)²)²`, the tail and the squared
-    /// denominator of the hyperbolic tangent's derivative. The tail lies in
-    /// `[0, 1]`, so the denominator lies in `[1, 4]` and nothing is checked.
-    /// The route lives beside [`FiniteReal`] because only this module
-    /// constructs a nonzero value.
     pub(crate) fn hyperbolic_tail(self) -> (f64, NonZeroReal) {
         let tail = (-self.0.abs()).portable_exp();
         (tail, NonZeroReal((1.0 + tail * tail).powi(2)))
     }
 
-    /// The hypotenuse of this finite value and one is finite and at least one.
     pub(crate) fn hypot_one_nonzero(self) -> NonZeroReal {
         NonZeroReal(self.0.portable_hypot(1.0))
     }
 
-    /// `exp(-|self|)` and `1 + exp(-|self|)^2`; the sum is in `[1, 2]`.
     pub(crate) fn hyperbolic_tail_unit_sum(self) -> (f64, NonZeroReal) {
         let tail = (-self.0.abs()).portable_exp();
         (tail, NonZeroReal(1.0 + tail * tail))
     }
 
-    /// The value as a magnitude above one, or none where its magnitude is at
-    /// most one.
     pub(crate) fn beyond_unit(self) -> Option<BeyondUnit> {
         (self.0.abs() > 1.0).then_some(BeyondUnit(self.0))
     }
 
-    /// Half the value. Half a finite value is finite.
+    #[inline]
     #[must_use]
     pub(crate) fn halved(self) -> Self {
         Self(self.0 * 0.5)
     }
 
-    /// The midpoint of `self` and `other`. The midpoint of two finite values
-    /// is finite.
     #[must_use]
     pub(crate) fn midpoint(self, other: Self) -> Self {
         Self(self.0.midpoint(other.0))
     }
 
-    /// Admit a normal value or a zero. Every normal value and every zero is
-    /// finite, so the one predicate states the whole admission.
     pub(crate) fn normal_or_zero(value: f64) -> Option<Self> {
         (value.is_normal() || value == 0.0).then_some(Self(value))
     }
 
-    /// Admit every value of each lane, or none of them.
-    pub(crate) fn lanes<const N: usize>(lanes: [Vec<f64>; N]) -> Option<[Vec<Self>; N]> {
-        lanes
-            .iter()
-            .flatten()
-            .all(|value| value.is_finite())
-            .then(|| lanes.map(|lane| lane.into_iter().map(Self).collect()))
-    }
-
-    /// Admit every present value, or none of them.
-    pub(crate) fn optional<const N: usize>(values: [Option<f64>; N]) -> Option<[Option<Self>; N]> {
-        values
-            .iter()
-            .flatten()
-            .all(|value| value.is_finite())
-            .then(|| values.map(|value| value.map(Self)))
-    }
-
-    /// Admit every value, or none of them.
-    pub(crate) fn array<const N: usize>(values: [f64; N]) -> Option<[Self; N]> {
-        values
-            .iter()
-            .all(|value| value.is_finite())
-            .then(|| values.map(Self))
-    }
-
-    /// Admit every value of the lane, or none of them.
-    pub(crate) fn lane(values: Vec<f64>) -> Option<Vec<Self>> {
-        values
-            .iter()
-            .all(|value| value.is_finite())
-            .then(|| values.into_iter().map(Self).collect())
-    }
-
-    /// Admit every value of each row, or none of them.
-    pub(crate) fn rows<const N: usize>(rows: Vec<[f64; N]>) -> Option<Vec<[Self; N]>> {
-        rows.iter()
-            .flatten()
-            .all(|value| value.is_finite())
-            .then(|| rows.into_iter().map(|row| row.map(Self)).collect())
-    }
-
-    /// Admit every value of the grid, or none of them.
-    pub(crate) fn grid<const N: usize, const M: usize>(
-        grid: [[f64; M]; N],
-    ) -> Option<[[Self; M]; N]> {
-        grid.iter()
-            .flatten()
-            .all(|value| value.is_finite())
-            .then(|| grid.map(|row| row.map(Self)))
-    }
-
-    /// Admit every present value of the grid, or none of them.
-    pub(crate) fn optional_grid<const N: usize, const M: usize>(
-        grid: [[Option<f64>; M]; N],
-    ) -> Option<[[Option<Self>; M]; N]> {
-        grid.iter()
-            .flatten()
-            .flatten()
-            .all(|value| value.is_finite())
-            .then(|| grid.map(|row| row.map(|value| value.map(Self))))
+    pub(crate) fn admit<T: FiniteContainer>(values: T) -> Option<T::Admitted> {
+        values.all_finite().then(|| values.wrap_finite())
     }
 
     /// The raw values of the array, for a reader that writes or edits them.
@@ -976,434 +911,142 @@ impl FiniteReal {
     }
 }
 
-impl crate::topology::IncreasingParameterInterval {
-    /// The affine scale and offset that map this interval to `target`, when
-    /// both coefficients have finite nonzero scale and finite offset. Scaled
-    /// spans retain a ratio even when either width exceeds binary64.
-    pub fn affine_coefficients_to(self, target: Self) -> Option<(FiniteReal, FiniteReal)> {
-        use crate::math::sum::ExactSignedSum;
-        let scale = target.scaled_span().quotient(self.scaled_span()).ok()?;
-        if scale == FiniteReal::ZERO {
-            return None;
-        }
-        let mut offset = ExactSignedSum::default();
-        offset.add_product(target.lower(), 1.0);
-        offset.add_product(self.lower(), -scale.get());
-        Some((scale, offset.finite_sum()?))
-    }
+pub(crate) trait FiniteContainer: Sized {
+    type Admitted;
+    fn all_finite(&self) -> bool;
+    fn wrap_finite(self) -> Self::Admitted;
+}
 
-    /// The positive width as a finite factor, doubled when the full width
-    /// exceeds binary64. Halving both large operands is exact before their
-    /// finite subtraction.
-    pub(crate) fn span_factors(self) -> (f64, bool) {
-        let [lower, upper] = self.endpoints();
-        let span = upper - lower;
-        if span.is_finite() {
-            (span, false)
-        } else {
-            (upper * 0.5 - lower * 0.5, true)
-        }
+impl FiniteContainer for f64 {
+    type Admitted = FiniteReal;
+    fn all_finite(&self) -> bool {
+        self.is_finite()
     }
-
-    /// The positive interval width in a scaled form. A finite subtraction is
-    /// nonzero because the endpoints are ordered.
-    pub(crate) fn scaled_span(self) -> crate::math::sum::ScaledValue {
-        use crate::math::sum::ScaledValue;
-        let (factor, doubled) = self.span_factors();
-        let span = ScaledValue::of_nonzero(NonZeroReal(factor));
-        if doubled {
-            span.doubled()
-        } else {
-            span
-        }
-    }
-
-    /// Map a finite parameter from `source` into this interval. The exact
-    /// product sum forms the affine numerator before division by the scaled
-    /// source width, so neither width needs to fit in binary64. `reversed`
-    /// maps the source start to this interval's upper endpoint.
-    pub fn map_from(
-        self,
-        source: Self,
-        parameter: FiniteReal,
-        reversed: bool,
-    ) -> Result<FiniteReal, f64> {
-        use crate::math::sum::ExactSignedSum;
-        let [source_start, source_end] = source.endpoints();
-        let [lower, upper] = self.endpoints();
-        let (target_start, target_end) = if reversed {
-            (upper, lower)
-        } else {
-            (lower, upper)
-        };
-        let parameter = parameter.get();
-        let mut numerator = ExactSignedSum::default();
-        numerator.add_product(parameter, target_end);
-        numerator.add_product(source_start, -target_end);
-        numerator.add_product(source_end, target_start);
-        numerator.add_product(parameter, -target_start);
-        match numerator.finish() {
-            Some(numerator) => numerator.quotient(source.scaled_span()),
-            None => Ok(FiniteReal::ZERO),
-        }
-    }
-
-    /// Return the endpoints as finite reals. The interval admits only finite
-    /// endpoints, so nothing is checked. The route lives beside
-    /// [`FiniteReal`] because only this module constructs one.
-    #[must_use]
-    pub const fn finite_endpoints(self) -> [FiniteReal; 2] {
-        let [lower, upper] = self.endpoints();
-        [FiniteReal(lower), FiniteReal(upper)]
+    fn wrap_finite(self) -> Self::Admitted {
+        FiniteReal(self)
     }
 }
 
-impl crate::topology::ParameterInterval {
-    /// Return the endpoints as finite reals. The interval admits only finite
-    /// endpoints, so nothing is checked. The route lives beside
-    /// [`FiniteReal`] because only this module constructs one.
-    #[must_use]
-    pub const fn finite_endpoints(self) -> [FiniteReal; 2] {
-        let [start, end] = self.endpoints();
-        [FiniteReal(start), FiniteReal(end)]
+impl<T: FiniteContainer> FiniteContainer for Option<T> {
+    type Admitted = Option<T::Admitted>;
+    fn all_finite(&self) -> bool {
+        self.as_ref().is_none_or(FiniteContainer::all_finite)
     }
-
-    /// The point of the interval nearest `value`: `value` itself inside the
-    /// interval, its nearer endpoint outside. The endpoints are finite and
-    /// ordered, so the nearest point is finite and nothing is checked. The
-    /// route lives beside [`FiniteReal`] because only this module constructs
-    /// one.
-    #[must_use]
-    pub(crate) fn project(self, value: ExtendedReal) -> FiniteReal {
-        let [start, end] = self.endpoints();
-        FiniteReal(value.0.clamp(start, end))
-    }
-
-    /// Map `value` into the interval: wrapping into `[start, end)` when
-    /// `periodic` is true and `value` is finite, otherwise clamping.
-    #[must_use]
-    pub(crate) fn project_axis(self, periodic: bool, value: ExtendedReal) -> FiniteReal {
-        if periodic {
-            let [start, end] = self.endpoints();
-            if let Some(wrapped) = crate::math::wrap_parameter(value.0, start, end) {
-                return wrapped;
-            }
-        }
-        self.project(value)
+    fn wrap_finite(self) -> Self::Admitted {
+        self.map(FiniteContainer::wrap_finite)
     }
 }
 
-impl<const N: usize> crate::units::FiniteVector<N> {
-    /// The components as finite reals. The vector admits only finite
-    /// components, so nothing is checked. The route lives beside
-    /// [`FiniteReal`] because only this module constructs one.
-    #[must_use]
-    pub fn finite_components(self) -> [FiniteReal; N] {
-        self.get().map(FiniteReal)
+impl<T: FiniteContainer> FiniteContainer for Vec<T> {
+    type Admitted = Vec<T::Admitted>;
+    fn all_finite(&self) -> bool {
+        self.iter().all(FiniteContainer::all_finite)
+    }
+    fn wrap_finite(self) -> Self::Admitted {
+        self.into_iter().map(FiniteContainer::wrap_finite).collect()
     }
 }
 
-impl crate::geometry::nurbs::KnotVector {
-    /// The knot at `index` as a finite real, absent past the last knot. The
-    /// vector admits only finite knots, so nothing is checked. The route
-    /// lives beside [`FiniteReal`] because only this module constructs one.
-    #[must_use]
-    pub fn finite_knot(&self, index: usize) -> Option<FiniteReal> {
-        self.as_slice().get(index).map(|knot| FiniteReal(*knot))
+impl<T: FiniteContainer, const N: usize> FiniteContainer for [T; N] {
+    type Admitted = [T::Admitted; N];
+    fn all_finite(&self) -> bool {
+        self.iter().all(FiniteContainer::all_finite)
     }
-
-    /// The knots as finite reals, in order. The vector admits only finite
-    /// knots, so nothing is checked. The route lives beside [`FiniteReal`]
-    /// because only this module constructs one.
-    pub fn finite_knots(
-        &self,
-    ) -> impl DoubleEndedIterator<Item = FiniteReal> + ExactSizeIterator + '_ {
-        self.as_slice().iter().map(|knot| FiniteReal(*knot))
+    fn wrap_finite(self) -> Self::Admitted {
+        self.map(FiniteContainer::wrap_finite)
     }
 }
 
-impl crate::geometry::procedural_curves::DirectedParameterRange {
-    /// Return the directed endpoints as finite reals. The range admits only
-    /// finite endpoints, so nothing is checked. The route lives beside
-    /// [`FiniteReal`] because only this module constructs one.
-    #[must_use]
-    pub const fn finite_endpoints(self) -> [FiniteReal; 2] {
-        let [start, end] = self.endpoints();
-        [FiniteReal(start), FiniteReal(end)]
-    }
-}
-
-impl crate::geometry::RecordBounds {
-    /// The present values as finite reals. The quartet admits only finite
-    /// values, so nothing is checked. The route lives beside [`FiniteReal`]
-    /// because only this module constructs one.
-    #[must_use]
-    pub(crate) fn finite_values(self) -> [Option<FiniteReal>; 4] {
-        self.get().map(|value| value.map(FiniteReal))
-    }
-}
-
-impl crate::units::FinitePoint3 {
-    /// Return the coordinates as finite reals. The point admits only finite
-    /// coordinates, so nothing is checked. The route lives beside
-    /// [`FiniteReal`] because only this module constructs one.
-    #[must_use]
-    pub const fn coordinates(self) -> [FiniteReal; 3] {
-        let point = self.get();
-        [
-            FiniteReal(point.x),
-            FiniteReal(point.y),
-            FiniteReal(point.z),
-        ]
-    }
-}
-
-impl crate::units::FiniteVector3 {
-    /// Return the components as finite reals. The vector admits only finite
-    /// components, so nothing is checked. The route lives beside
-    /// [`FiniteReal`] because only this module constructs one.
-    #[must_use]
-    pub const fn components(self) -> [FiniteReal; 3] {
-        let vector = self.get();
-        [
-            FiniteReal(vector.x),
-            FiniteReal(vector.y),
-            FiniteReal(vector.z),
-        ]
-    }
-
-    /// The components charted by the binade of the largest magnitude, and the
-    /// chart's exponent: each component times `2^-exponent`, where
-    /// `2^exponent` is the least power of two above the largest magnitude. A
-    /// zero vector has no chart.
-    ///
-    /// Every magnitude is at most the largest, which lies below `2^exponent`,
-    /// and a power-of-two scaling does not raise a magnitude past the
-    /// product's own bound, so each charted component lies in `(-1, 1)` and
-    /// nothing is checked. The route lives beside [`FiniteReal`] because only
-    /// this module constructs one.
-    #[must_use]
-    pub(crate) fn binade_chart(self) -> Option<([FiniteReal; 3], i32)> {
-        let vector = self.get();
-        let largest = vector.x.abs().max(vector.y.abs()).max(vector.z.abs());
-        let exponent = crate::math::power_of_two_bound(largest)?;
-        let chart = |value: f64| FiniteReal(crate::math::power_of_two_product(value, -exponent));
-        Some((
-            [chart(vector.x), chart(vector.y), chart(vector.z)],
-            exponent,
-        ))
-    }
-
-    /// Unit direction for every nonzero vector, including subnormals, and
-    /// none for the zero vector. Callers that impose a geometric length
-    /// threshold must check it separately.
-    ///
-    /// The vector is charted by the binade of its largest component
-    /// ([`Self::binade_chart`]), so the norm stays in range: the largest
-    /// charted magnitude is at least one half and none reaches one, so the
-    /// chart's norm lies in `[1/2, √3)`. Each unit component is a charted
-    /// component over that norm, at most one in magnitude. A charted component
-    /// below the normal range may already be rounded or zero; its quotient is
-    /// formed from the original component instead, rounded once. Nothing is
-    /// checked. The route lives beside [`FiniteReal`] because only this module
-    /// constructs the nonzero norm.
-    #[must_use]
-    pub fn unit_nonzero(self) -> Option<crate::math::Vector3> {
-        use crate::math::sum::ScaledValue;
-        let ([x, y, z], exponent) = self.binade_chart()?;
-        let length = crate::math::Vector3::new(x.0, y.0, z.0).norm();
-        let component = |value: f64, chart: FiniteReal| {
-            if chart.0.abs() < f64::MIN_POSITIVE {
-                if let Some(value) = NonZeroReal::new(value) {
-                    return ScaledValue::of_nonzero(value).quotient_shifted_product(
-                        ScaledValue::of_nonzero(NonZeroReal(length)),
-                        -exponent,
-                    );
-                }
-            }
-            chart.0 / length
-        };
-        let vector = self.get();
-        Some(crate::math::Vector3::new(
-            component(vector.x, x),
-            component(vector.y, y),
-            component(vector.z, z),
-        ))
-    }
-
-    /// The unit direction, and the factors `[scale, scale, scale, length³]`
-    /// of the cubed length, where `scale` is the largest component magnitude
-    /// and `length` the norm of the components over it; none for the zero
-    /// vector.
-    ///
-    /// The scale of a nonzero vector is nonzero and finite. Each component
-    /// over it lies in `[-1, 1]` and the largest is `±1` exactly, so `length`
-    /// lies in `[1, √3]` and its cube in `[1, 3√3]`: nothing is checked.
-    #[must_use]
-    pub(crate) fn unit_with_cubed_length(self) -> Option<(crate::math::Vector3, [NonZeroReal; 4])> {
-        let unit = self.unit_nonzero()?;
-        let vector = self.get();
-        let scale = vector.x.abs().max(vector.y.abs()).max(vector.z.abs());
-        let length = (vector.x / scale)
-            .portable_hypot(vector.y / scale)
-            .portable_hypot(vector.z / scale);
-        let scale = NonZeroReal(scale);
-        Some((
-            unit,
-            [scale, scale, scale, NonZeroReal(length * length * length)],
-        ))
-    }
-}
-
-impl crate::units::FinitePoint2 {
-    /// Return the coordinates as finite reals. The point admits only finite
-    /// coordinates, so nothing is checked. The route lives beside
-    /// [`FiniteReal`] because only this module constructs one.
-    #[must_use]
-    pub const fn coordinates(self) -> [FiniteReal; 2] {
-        let point = self.get();
-        [FiniteReal(point.u), FiniteReal(point.v)]
-    }
-}
-
-/// A real value or an infinity, never NaN.
-///
-/// The hypotenuse of two finite values, a finite value or an infinity over a
-/// nonzero finite length, and a finite length subtracted from one of these
-/// are all finite or infinite. The four-quadrant arctangent of two such values is
-/// finite, so it needs no check.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ExtendedReal(f64);
 
 impl ExtendedReal {
-    /// A finite value.
+    #[inline]
     pub(crate) const fn from_finite(value: FiniteReal) -> Self {
         Self(value.0)
     }
 
-    /// Admit a value that is not NaN.
     pub(crate) fn new(value: f64) -> Option<Self> {
         (!value.is_nan()).then_some(Self(value))
     }
 
-    /// `origin - scale * step`. The product of two finite values is finite
-    /// or infinite, and a finite value less it is finite or infinite.
+    #[inline]
+    pub(crate) fn finite(self) -> Option<FiniteReal> {
+        FiniteReal::new(self.0)
+    }
+
+    #[inline]
     pub(crate) fn stepped(origin: FiniteReal, scale: FiniteReal, step: FiniteReal) -> Self {
         Self(origin.0 - scale.0 * step.0)
     }
 
-    /// The hypotenuse `hypot(x, y)` of two finite values: finite or `+inf`.
     pub(crate) fn hypot(x: FiniteReal, y: FiniteReal) -> Self {
         Self(x.0.portable_hypot(y.0))
     }
 
-    /// `-self`.
     #[must_use]
     pub(crate) fn negated(self) -> Self {
         Self(-self.0)
     }
 
-    /// `self - value`: an infinity less a finite length keeps its infinity.
     #[must_use]
     pub(crate) fn minus(self, value: Length) -> Self {
         Self(self.0 - value.0)
     }
 
-    /// `self / divisor`: over a nonzero finite divisor, a finite value is
-    /// finite or infinite and an infinity keeps its infinity.
     #[must_use]
     pub(crate) fn over(self, divisor: NonZeroLength) -> Self {
         Self(self.0 / divisor.0)
     }
 
-    /// The four-quadrant arctangent of `self / x`, an angle in `[-π, π]`.
     pub(crate) fn atan2(self, x: Self) -> FiniteReal {
         FiniteReal(self.0.portable_atan2(x.0))
     }
 }
 
-/// Where a value lies against a segment of two finite bounds.
 pub(crate) enum SegmentPosition {
-    /// The value lies outside the segment.
     Outside,
-    /// The bounds are equal: the segment has zero width.
     Degenerate,
-    /// The value lies at this fraction of the segment, in `[0, 1]`.
     Within(FiniteReal),
 }
 
-/// The cosine of two admitted unit directions, rounded into its closed
-/// mathematical range.
 #[derive(Clone, Copy)]
 pub(crate) struct UnitCosine(f64);
 
 impl UnitCosine {
-    /// The dot product of unit directions. Each product and their sum are
-    /// finite; rounding at the boundary can put the result just outside
-    /// `[-1, 1]`, so the boundary itself is the admitted value.
-    pub(crate) fn between(
-        first: crate::units::UnitVector3,
-        second: crate::units::UnitVector3,
-    ) -> Self {
-        let dot = first.as_raw().dot(*second.as_raw());
-        Self(if dot.abs() > 1.0 { dot.signum() } else { dot })
-    }
-
     pub(crate) const fn get(self) -> f64 {
         self.0
     }
 }
 
-/// A finite value whose magnitude exceeds one.
 #[derive(Clone, Copy)]
 pub(crate) struct BeyondUnit(f64);
 
 impl BeyondUnit {
-    /// The nonzero magnitude of a value whose magnitude exceeds one.
     pub(crate) fn magnitude(self) -> NonZeroReal {
         NonZeroReal(self.0.abs())
     }
 
-    /// The positive square-root factor in the arcsecant derivative.
     pub(crate) fn arcsec_factor(self) -> NonZeroReal {
         let magnitude = self.0.abs();
         NonZeroReal((((magnitude - 1.0) / magnitude) * (1.0 + 1.0 / magnitude)).sqrt())
     }
 
-    /// `dividend / self`. The quotient's magnitude is below the dividend's,
-    /// so it is finite and nothing is checked.
     pub(crate) fn quotient(self, dividend: FiniteReal) -> FiniteReal {
         FiniteReal(dividend.0 / self.0)
     }
 
-    /// `((self - 1) / self) * ((self + 1) / self)`, which is `1 - 1/self²`.
-    ///
-    /// For `self` in `(1, 2]` the difference `self - 1` is exact and at least
-    /// `2^-52`, and beyond two it is at least one; the sum `self + 1` is at
-    /// least two. Each quotient lies in `(0, 2)`, and their product is
-    /// positive, finite and at least `2^-53`; the negative side is the mirror
-    /// image. Nothing is checked.
     pub(crate) fn square_complement(self) -> NonZeroReal {
         let x = self.0;
         NonZeroReal(((x - 1.0) / x) * ((x + 1.0) / x))
     }
 
-    /// The inverse hyperbolic cotangent, `atanh(1 / self)`. The reciprocal's
-    /// magnitude is below one, so the value is finite and nothing is checked.
     pub(crate) fn arcoth(self) -> FiniteReal {
         FiniteReal((1.0 / self.0).portable_atanh())
     }
 }
 
 impl PositiveReal {
-    /// `sqrt((1 - self) * (1 + self))` for a value below one, and none
-    /// otherwise.
-    ///
-    /// Below one each factor is at least `2^-53`: `1 - self` is exact from
-    /// one half on and at least one half before it. The product is normal and
-    /// at most one, so the root is positive and finite and nothing is
-    /// checked. The route lives beside [`FiniteReal`] because only this
-    /// module constructs one.
     pub(crate) fn unit_complement_root(self) -> Option<Self> {
         (self.0 < 1.0).then(|| Self(((1.0 - self.0) * (1.0 + self.0)).sqrt()))
     }
@@ -1425,7 +1068,6 @@ impl NonZeroReal {
     /// One over the square root of two.
     pub const FRAC_1_SQRT_2: Self = Self(std::f64::consts::FRAC_1_SQRT_2);
 
-    /// The positive magnitude of a nonzero finite value.
     pub(crate) fn magnitude(self) -> Self {
         Self(self.0.abs())
     }
@@ -1437,5 +1079,3 @@ impl NonZeroReal {
 }
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

@@ -2,10 +2,11 @@
 //! A8 sampled parameter correspondences between source-local curve representations.
 
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
 use serde::{Deserialize, Serialize};
 
+use crate::families::parameter_map::{paired_sites, within};
 use crate::wire::tokens::object_ref;
 
 const ROUNDING_ULPS: f64 = 64.0;
@@ -46,9 +47,8 @@ pub(crate) fn parse(payload: &[u8]) -> Option<SampledParameterMap> {
             parameters.push(value);
         }
     }
-    if !reference_parameters.windows(2).all(|p| p[0] < p[1])
-        || !(co_parameters.windows(2).all(|p| p[0] < p[1])
-            || co_parameters.windows(2).all(|p| p[0] > p[1]))
+    if !paired_sites(&reference_parameters, &co_parameters)
+        || reference_parameters[0] > reference_parameters[1]
     {
         return None;
     }
@@ -61,17 +61,9 @@ pub(crate) fn parse(payload: &[u8]) -> Option<SampledParameterMap> {
     let bound = fit_tolerance
         .get()
         .max(ROUNDING_ULPS * f64::EPSILON * scale);
-    for (parameters, domain) in [
-        (&reference_parameters, reference_domain),
-        (&co_parameters, co_domain),
-    ] {
-        if parameters
-            .iter()
-            .any(|p| p.get() < domain.lower() - bound || p.get() > domain.upper() + bound)
-        {
-            return None;
-        }
-    }
+    (within(&reference_parameters, reference_domain.endpoints(), bound)
+        && within(&co_parameters, co_domain.endpoints(), bound))
+    .then_some(())?;
     Some(SampledParameterMap {
         reference,
         co_curve,
@@ -107,6 +99,3 @@ fn layout(payload: &[u8]) -> Option<(u32, u32, [FiniteReal; 5], usize, usize)> {
     (end == payload.len() && payload.last() == Some(&0x01))
         .then_some((reference, co_curve, leading, count, position))
 }
-
-#[cfg(test)]
-mod tests;

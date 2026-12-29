@@ -57,6 +57,7 @@ class CommandSelection(unittest.TestCase):
         self.assertNotIn("python3 scripts/census-panic-calls.py --check", selected)
         self.assertNotIn("python3 scripts/check-source-policy.py --authoring-paths-only", selected)
         self.assertIn("python3 scripts/preflight_open_items.py", selected)
+        self.assertIn("python3 scripts/check-crate-package.py", selected)
         self.assertIn("python3 scripts/check-fmt.py", selected)
         self.assertIn("python3 scripts/check-build-reuse.py", selected)
 

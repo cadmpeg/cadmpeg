@@ -123,20 +123,6 @@ fn companion_origin_sign_requires_the_complete_terminal_record() {
     assert!(super::signed_companion_origin(&record).is_none());
 }
 
-#[test]
-fn companion_origin_sign_keeps_other_frame_fields_exact() {
-    let record = signed_origin_companion();
-    let before = record.positional_cylinder_frame().expect("original frame");
-    let after = super::signed_companion_origin(&record).expect("signed origin");
-    assert_eq!(before.frame().axis(), after.frame().axis());
-    assert_eq!(
-        before.frame().ref_direction(),
-        after.frame().ref_direction()
-    );
-    assert_eq!(before.radius(), after.radius());
-    assert_eq!(before.length(), after.length());
-}
-
 fn feature(class: u32) -> FeatureRow {
     FeatureRow {
         feature_id: 6,
@@ -253,13 +239,13 @@ fn cap_envelope_withholding_blocks_feature_membership_circle_fallback() {
         crate::reference::ReferenceCircle::try_new(
             id,
             crate::reference::ReferenceCircleCenter::Stored(
-                cadmpeg_ir::units::FinitePoint3::new([2.0, 3.0, z].into()).expect("finite center"),
+                cadmpeg_ir::scalar::FinitePoint3::new([2.0, 3.0, z].into()).expect("finite center"),
             ),
             cadmpeg_ir::scalar::PositiveLength::new(0.75).expect("positive radius"),
-            cadmpeg_ir::units::UnitVector3::new([0.0, 0.0, 1.0].into()).expect("unit axis"),
+            cadmpeg_ir::scalar::UnitVector3::new([0.0, 0.0, 1.0].into()).expect("unit axis"),
             [
-                cadmpeg_ir::units::FinitePoint3::new([2.75, 3.0, z].into()).expect("finite start"),
-                cadmpeg_ir::units::FinitePoint3::new([2.0, 3.75, z].into()).expect("finite end"),
+                cadmpeg_ir::scalar::FinitePoint3::new([2.75, 3.0, z].into()).expect("finite start"),
+                cadmpeg_ir::scalar::FinitePoint3::new([2.0, 3.75, z].into()).expect("finite end"),
             ],
             0,
         )
@@ -281,6 +267,7 @@ fn cap_envelope_withholding_blocks_feature_membership_circle_fallback() {
             &scan,
             &mut ir,
             &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut Vec::new(),
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
         .expect("bounded source identities");

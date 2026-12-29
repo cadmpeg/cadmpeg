@@ -5,17 +5,18 @@ use super::e5_lift_chart_point;
 use super::{
     affine_support, e5_boundary_curve, e5_loop_members, e5_pcurve_on_surface, finite_lane,
     finite_pair, fixture_carrier, plan_e5_boundary, positive, CurveGeometry, E5CurveSupportKind,
-    E5Edge, E5EdgeSupport, E5Face, E5Loop, E5OrientedMember, E5Pcurve, E5Surface, E5Topology,
-    NurbsSurface, Point3, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry, SurfaceId,
-    Vector3, EPS_E5_DECODE_EXACT_GEOMETRY,
+    E5Edge, E5EdgeSupport, E5Face, E5Loop, E5OrientedMember, E5Surface, E5Topology, NurbsSurface,
+    Point3, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry, SurfaceId, Vector3,
+    EPS_E5_DECODE_EXACT_GEOMETRY,
 };
-use crate::families::e5::decode::{e5_facet_accuracies, E5BoundaryPlan, E5RefusedFaces};
+use crate::families::e5::decode::{E5BoundaryPlan, E5RefusedFaces};
+use crate::families::e5::graph::{E5Pcurve, E5PcurveKind};
+use crate::test_support::test_geometry::{self, cylinder_surface};
 use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::scalar::NonNegativeLength;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::FRAC_PI_2;
 
-/// A surface of degree two on `[0, 4]` in u and degree one on `[0, 2]` in v.
 pub(super) fn curved_spline_surface() -> SurfaceGeometry {
     let row = |v: f64| {
         vec![
@@ -47,11 +48,13 @@ fn a_chart_line_along_a_spline_axis_lifts_to_the_exact_isoparametric_curve() {
         ([1.5, 0.0], [0.0, 1.0]),
         ([1.5, 2.0], [0.0, -1.0]),
     ] {
-        let native = E5Pcurve::Line {
+        let native = E5Pcurve {
             surface: 0,
-            origin: finite_pair(origin),
-            direction: finite_pair(direction),
             range: finite_pair([0.25, 1.75]),
+            kind: E5PcurveKind::Line {
+                origin: finite_pair(origin),
+                direction: finite_pair(direction),
+            },
         };
         crate::test_support::with_service_context(|ctx| {
             let mut refusal = crate::nurbs::LaneRefusals::new();
@@ -80,26 +83,14 @@ fn a_chart_line_along_a_spline_axis_lifts_to_the_exact_isoparametric_curve() {
     }
 }
 
-/// A quarter rim between a cylinder, whose facet comes first and states the
-/// rim as a chart spline, and a plane, whose facet states it as a circle.
 fn quarter_rim(map_accuracy: f64) -> (E5Topology, [E5Surface; 2]) {
-    let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("valid CylinderSurface fixture"),
-    ));
-    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
+    let cylinder = cylinder_surface(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    );
+    let plane = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
     let face = |record_id, surface, pcurve| E5Face {
         record_id,
         surface,
@@ -139,24 +130,30 @@ fn quarter_rim(map_accuracy: f64) -> (E5Topology, [E5Surface; 2]) {
         pcurves: BTreeMap::from([
             (
                 20,
-                E5Pcurve::Nurbs {
+                E5Pcurve {
                     surface: 100,
-                    degree: 1,
-                    knots: finite_lane(&[0.0, 0.0, FRAC_PI_2, FRAC_PI_2]),
-                    control_points: vec![finite_pair([0.0, 0.0]), finite_pair([FRAC_PI_2, 0.0])],
-                    weights: None,
                     range: finite_pair([0.0, FRAC_PI_2]),
+                    kind: E5PcurveKind::Nurbs {
+                        degree: 1,
+                        knots: finite_lane(&[0.0, 0.0, FRAC_PI_2, FRAC_PI_2]),
+                        control_points: vec![
+                            finite_pair([0.0, 0.0]),
+                            finite_pair([FRAC_PI_2, 0.0]),
+                        ],
+                        weights: None,
+                    },
                 },
             ),
             (
                 21,
-                E5Pcurve::Circle {
+                E5Pcurve {
                     surface: 101,
-                    center: finite_pair([0.0, 0.0]),
-                    arcs: [1, 1],
-                    radius: positive(1.0),
                     range: finite_pair([0.0, FRAC_PI_2]),
-                    tail: finite_pair([0.0, 0.0]),
+                    kind: E5PcurveKind::Circle {
+                        center: finite_pair([0.0, 0.0]),
+                        arcs: [1, 1],
+                        radius: positive(1.0),
+                    },
                 },
             ),
         ]),
@@ -235,11 +232,13 @@ fn a_first_facet_outside_the_result_supplies_its_exact_curve() {
     topology.faces.retain(|face| face.surface == 101);
     topology.pcurves.insert(
         20,
-        E5Pcurve::Line {
+        E5Pcurve {
             surface: 100,
-            origin: finite_pair([0.0, 0.0]),
-            direction: finite_pair([1.0, 0.0]),
             range: finite_pair([0.0, FRAC_PI_2]),
+            kind: E5PcurveKind::Line {
+                origin: finite_pair([0.0, 0.0]),
+                direction: finite_pair([1.0, 0.0]),
+            },
         },
     );
     planned_rim(&topology, &carriers, |plan| {
@@ -253,8 +252,6 @@ fn a_first_facet_outside_the_result_supplies_its_exact_curve() {
 
 #[test]
 fn one_of_two_co_facets_supplies_the_curve_of_a_first_facet_outside_the_result() {
-    // The first facet has no carrier. The cylinder states the rim as a chart
-    // spline, and the plane states it as a circle.
     for (map_accuracy, exact) in [(1.0e-3, true), (1.0e-2, false)] {
         let (mut topology, carriers) = quarter_rim(map_accuracy);
         let E5EdgeSupport::Read(support) = topology.curve_supports.get_mut(&300).expect("support")
@@ -267,11 +264,13 @@ fn one_of_two_co_facets_supplies_the_curve_of_a_first_facet_outside_the_result()
         curves[0] = 22;
         topology.pcurves.insert(
             22,
-            E5Pcurve::Line {
+            E5Pcurve {
                 surface: 102,
-                origin: finite_pair([0.0, 0.0]),
-                direction: finite_pair([1.0, 0.0]),
                 range: finite_pair([0.0, FRAC_PI_2]),
+                kind: E5PcurveKind::Line {
+                    origin: finite_pair([0.0, 0.0]),
+                    direction: finite_pair([1.0, 0.0]),
+                },
             },
         );
         planned_rim(&topology, &carriers, |plan| {
@@ -302,7 +301,7 @@ fn a_line_of_constant_angle_on_a_revolution_lifts_to_the_turned_profile() {
         KnotVector::new(vec![0.0, 0.0, 2.0, 2.0]).expect("knots"),
         NurbsPoles3::Polynomial {
             points: [Point3::new(4.0, 0.0, 0.0), Point3::new(6.0, 1.0, 3.0)]
-                .map(|point| cadmpeg_ir::units::FinitePoint3::new(point).expect("finite"))
+                .map(|point| cadmpeg_ir::scalar::FinitePoint3::new(point).expect("finite"))
                 .to_vec(),
         },
         false,
@@ -340,11 +339,13 @@ fn a_line_of_constant_angle_on_a_revolution_lifts_to_the_turned_profile() {
             ..E5Surface::unread(0)
         };
         for direction in [1.0, -1.0] {
-            let native = E5Pcurve::Line {
+            let native = E5Pcurve {
                 surface: 0,
-                origin: finite_pair([0.7, 1.0]),
-                direction: finite_pair([0.0, direction]),
                 range: finite_pair([0.0, 0.5]),
+                kind: E5PcurveKind::Line {
+                    origin: finite_pair([0.7, 1.0]),
+                    direction: finite_pair([0.0, direction]),
+                },
             };
             crate::test_support::with_service_context(|ctx| {
                 let mut refusal = crate::nurbs::LaneRefusals::new();
@@ -385,38 +386,8 @@ fn a_distant_co_facet_does_not_replace_the_first_facet() {
     });
 }
 
-#[test]
-fn a_facet_takes_the_widest_accuracy_of_its_supports() {
-    let (mut topology, _) = quarter_rim(1.0e-3);
-    let (other, _) = quarter_rim(4.0e-3);
-    let mut wider = other.curve_supports[&300].clone();
-    let E5EdgeSupport::Read(support) = &mut wider else {
-        panic!("read support");
-    };
-    let E5CurveSupportKind::Intersection { curves, .. } = &mut support.kind else {
-        panic!("intersection fixture");
-    };
-    *curves = [21, 300];
-    topology.curve_supports.insert(301, wider);
-    let accuracies = e5_facet_accuracies(&topology);
-    assert_eq!(accuracies[&20].get(), 4.0e-3);
-    assert_eq!(accuracies[&21].get(), 4.0e-3);
-    topology.curve_supports.remove(&301);
-    let accuracies = e5_facet_accuracies(&topology);
-    assert_eq!(accuracies[&20].get(), 1.0e-3);
-}
-
-/// The cylinder of the quarter rim, wider than the rim circle by `gap`.
 fn wide_cylinder(gap: f64) -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0 + gap,
-        )
-        .expect("valid CylinderSurface fixture"),
-    ))
+    SurfaceGeometry::Solved(cadmpeg_test_support::model::z_cylinder(1.0 + gap))
 }
 
 fn refused_faces(topology: &E5Topology, carriers: &[E5Surface]) -> HashSet<u32> {
@@ -431,21 +402,16 @@ fn one_pass_refuses_every_face_that_misses_its_vertices() {
     assert_eq!(refused_faces(&topology, &carriers), HashSet::new());
     carriers[0].geometry = wide_cylinder(5.0e-3);
     assert_eq!(refused_faces(&topology, &carriers), HashSet::from([1]));
-    carriers[1].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 1.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
+    carriers[1].geometry = test_geometry::xy_plane(Point3::new(0.0, 0.0, 1.0));
     assert_eq!(refused_faces(&topology, &carriers), HashSet::from([1, 3]));
 }
 
 #[test]
 fn a_refused_plan_states_each_refused_lane_once() {
     let (mut topology, carriers) = quarter_rim(1.0e-3);
-    let Some(E5Pcurve::Nurbs { knots, .. }) = topology.pcurves.get_mut(&20) else {
+    let Some(E5PcurveKind::Nurbs { knots, .. }) =
+        topology.pcurves.get_mut(&20).map(|pcurve| &mut pcurve.kind)
+    else {
         panic!("spline facet");
     };
     knots.reverse();
@@ -454,7 +420,6 @@ fn a_refused_plan_states_each_refused_lane_once() {
         assert_eq!(refused.faces, HashSet::from([1]));
         assert_eq!(refused.refusal.note_count(), 1);
     });
-    // The carrier of the face goes, and the rim of the plane places the edge.
     let bounds = |parameter, code| crate::families::e5::graph::E5Bounds {
         entries: vec![crate::families::e5::graph::E5BoundEntry {
             representation: 21,

@@ -3,14 +3,13 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::branch_reference::{check_references, take_branch_items, BranchReference};
 use super::{
     format_feature_history_id, try_visit_feature_history_operation_records,
     unique_offset_data_block_id,
 };
 use crate::container::Container;
-use crate::om::branch_items::BranchItems;
 use crate::om::discriminators::SurfaceBranchMode;
-use crate::om::reference_index::PayloadIndexToken;
 use crate::om::surface_branches::{
     surface_feature_payload_branches, SurfaceBranch, SurfaceFamily, SurfaceSuffix,
 };
@@ -38,20 +37,6 @@ impl FeatureSurfaceConstructionBranch {
 }
 
 #[derive(Serialize, Deserialize)]
-struct SurfaceReferenceWire {
-    ordinal: u32,
-    #[serde(flatten)]
-    token: PayloadIndexToken,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_data_block"
-    )]
-    data_block: Option<String>,
-    source_offset: u64,
-}
-
-#[derive(Serialize, Deserialize)]
 struct SurfaceBranchWire {
     id: String,
     operation_label: String,
@@ -61,8 +46,8 @@ struct SurfaceBranchWire {
     mode: SurfaceBranchMode,
     declared_count: u8,
     witnessed: bool,
-    members: Vec<SurfaceReferenceWire>,
-    terminal: SurfaceReferenceWire,
+    members: Vec<BranchReference>,
+    terminal: BranchReference,
     suffix: NativeBytes<Vec<u8>>,
     source_offset: u64,
 }
@@ -78,7 +63,7 @@ impl From<FeatureSurfaceConstructionBranch> for SurfaceBranchWire {
             .zip(branch.member_offsets())
             .enumerate()
             .map(
-                |(ordinal, ((token, data_block), source_offset))| SurfaceReferenceWire {
+                |(ordinal, ((token, data_block), source_offset))| BranchReference {
                     ordinal: u32::try_from(ordinal).expect("fixture value fits u32"),
                     token: *token,
                     data_block: data_block.clone(),
@@ -96,7 +81,7 @@ impl From<FeatureSurfaceConstructionBranch> for SurfaceBranchWire {
             declared_count: branch.members().declared_count(),
             witnessed: branch.witnessed(),
             members,
-            terminal: SurfaceReferenceWire {
+            terminal: BranchReference {
                 ordinal: u32::from(branch.members().declared_count() - 1),
                 token: branch.terminal().0,
                 data_block: branch.terminal().1.clone(),
@@ -111,52 +96,29 @@ impl From<FeatureSurfaceConstructionBranch> for SurfaceBranchWire {
 impl TryFrom<SurfaceBranchWire> for FeatureSurfaceConstructionBranch {
     type Error = String;
 
-    fn try_from(wire: SurfaceBranchWire) -> Result<Self, Self::Error> {
+    fn try_from(mut wire: SurfaceBranchWire) -> Result<Self, Self::Error> {
         let order = wire
             .ordinal
             .checked_add(1)
             .and_then(|order| u8::try_from(order).ok())
             .and_then(NonZeroU8::new)
             .ok_or("ordinal must be 0 through 254")?;
-        let members =
-            BranchItems::new(wire.members).map_err(|error| format!("members: {error}"))?;
-        if wire.declared_count != members.declared_count() {
-            return Err("declared_count must equal members length plus one".to_owned());
-        }
-        let positions = members
-            .as_slice()
-            .iter()
-            .map(|member| (member.ordinal, member.source_offset))
-            .collect::<Vec<_>>();
-        let terminal_position = (wire.terminal.ordinal, wire.terminal.source_offset);
-        let members = members.map_indexed(|_, member| (member.token, member.data_block));
+        let members = take_branch_items(&mut wire.members)?;
         let references = SurfaceBranch::new(
             wire.source_offset,
             wire.mode,
             wire.witnessed,
             members,
-            (wire.terminal.token, wire.terminal.data_block),
+            wire.terminal.take_target(),
             SurfaceSuffix::new(wire.suffix.into_inner())?,
         )?;
-        for ((ordinal, source_offset), (expected_ordinal, expected_offset)) in positions
-            .into_iter()
-            .zip(references.member_offsets().enumerate())
-        {
-            if ordinal
-                != u32::try_from(expected_ordinal).map_err(|_| "members: count exceeds u32")?
-            {
-                return Err("members.ordinal must follow serialized order".to_owned());
-            }
-            if source_offset != expected_offset {
-                return Err("members.source_offset must follow the branch frame".to_owned());
-            }
-        }
-        if terminal_position.0 != u32::from(references.members().declared_count() - 1) {
-            return Err("terminal.ordinal must equal members length".to_owned());
-        }
-        if terminal_position.1 != references.terminal_offset() {
-            return Err("terminal.source_offset must follow the branch frame".to_owned());
-        }
+        check_references(
+            wire.declared_count,
+            &wire.members,
+            ("terminal", &wire.terminal),
+            references.member_offsets(),
+            references.terminal_offset(),
+        )?;
         Ok(Self {
             id: wire.id,
             operation_label: wire.operation_label,
@@ -168,7 +130,6 @@ impl TryFrom<SurfaceBranchWire> for FeatureSurfaceConstructionBranch {
     }
 }
 
-/// Resolve branch references without assigning section or guide semantics.
 pub(in crate::native) fn feature_surface_construction_branches(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     container: &Container,
@@ -331,6 +292,3 @@ mod tests {
         }
     }
 }
-
-// Each optional key below names itself in whatever it refuses.
-cadmpeg_core::named_optional_field!(deserialize_data_block, String, "data_block");

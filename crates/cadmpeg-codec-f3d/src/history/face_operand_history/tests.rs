@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::is_profile_operand;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
+
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 
 fn group(role: u64, member: u32, scope: u32) -> DesignConstructionOperandGroup {
     json::from_value(cadmpeg_core::json!({
@@ -17,77 +16,63 @@ fn group(role: u64, member: u32, scope: u32) -> DesignConstructionOperandGroup {
     }))
     .unwrap()
 }
-
-#[test]
-fn a_profile_group_admits_its_exact_face_member() {
-    let scope = DesignParameterScope::empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10);
-    assert!(is_profile_operand(
-        &crate::test_support::history::face_operand_21(2, &[0, -1, 3]),
-        &scope,
-        &[group(0x41_0000_0000, 21, 10)]
-    ));
-}
-
-#[test]
-fn profile_members_require_the_role_scope_identity_and_unique_group() {
-    let scope = DesignParameterScope::empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10);
-    for groups in [
-        vec![],
-        vec![group(0x08_0000_0000, 21, 10)],
-        vec![group(0x41_0000_0000, 22, 10)],
-        vec![group(0x41_0000_0000, 21, 11)],
-        vec![group(0x41_0000_0000, 21, 10), group(0x41_0000_0000, 21, 10)],
-    ] {
-        assert!(!is_profile_operand(
-            &crate::test_support::history::face_operand_21(2, &[0, -1, 3]),
-            &scope,
-            &groups
-        ));
-    }
-}
-
-#[test]
-fn profile_groups_accept_each_scope_reference_ordinal() {
-    let scope = DesignParameterScope::empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10);
-    for ordinal in [0, 1, 2, 3] {
-        let mut operand = crate::test_support::history::face_operand_21(2, &[0, -1, 3]);
-        operand.scope_reference_ordinal = ordinal;
-        let mut group = group(0x41_0000_0000, 21, 10);
-        group.scope_reference_ordinal = ordinal;
-        assert!(is_profile_operand(&operand, &scope, &[group]));
-    }
-}
-
-#[test]
-fn a_direct_scope_operand_is_not_a_profile_member() {
-    let scope = DesignParameterScope::empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10);
-    let mut operand = crate::test_support::history::face_operand_21(2, &[0, -1, 3]);
-    operand.group = None;
-    assert!(!is_profile_operand(
-        &operand,
-        &scope,
-        &[group(0x41_0000_0000, 21, 10)]
-    ));
-}
-
+mod closing_table;
+mod deleted_group;
+mod drafted_face;
+mod edge_treatment_face;
+mod every_name;
+mod full_round_center;
+mod full_split_names;
 mod own_name;
 mod prior_feature;
+mod profile_copy;
+mod recipe_names;
+mod simple_recipe;
+mod tagged_face;
 
 #[test]
-fn a_feature_side_profile_selection_charges_its_assumption() {
+fn a_stale_reference_selection_charges_its_assumption() {
     let mut operand = crate::test_support::history::four_face_bounded_operand();
     let mut withdrawals = crate::history::fallback_face::Withdrawals::default();
     super::select_recipe_face(
         &mut operand,
         100,
-        super::RecipeReading::FeatureSide,
+        super::RecipeReading::StaleReference,
         &mut withdrawals,
     );
     assert_eq!(operand.resolved_face_slots, vec![100]);
-    assert_eq!(withdrawals.losses, vec![
-        crate::loss::F3dLossCode::FeatureFaceRecipeFeatureSideAssumed.note(format!(
-            "Face operand {} selects preceding face 100 by a complete counted boundary whose untagged prefix operands bind the faces of the feature they name.",
-            operand.id
-        ))
-    ]);
+    let [loss] = withdrawals.losses.as_slice() else {
+        panic!("one loss: {:?}", withdrawals.losses)
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::FeatureFaceRecipeDesignReferenceStaleAssumed.kind()
+    );
+    assert!(
+        loss.message.contains(&operand.id)
+            && loss.message.contains("preceding face 100")
+            && loss.message.contains("references are stale"),
+        "{}",
+        loss.message
+    );
+}
+
+#[test]
+fn a_face_read_beyond_its_rule_names_its_operand_and_face() {
+    use crate::loss::F3dLossCode;
+    let operand = "f3d:test:operand#20";
+    for (note, code) in [
+        (
+            super::thread_face_above_major_note(operand, 31),
+            F3dLossCode::ThreadFaceRadiusAboveMajorAssumed,
+        ),
+        (
+            super::changed_support_note(operand, 31),
+            F3dLossCode::FeatureExtrudeTerminationChangedSupportAssumed,
+        ),
+    ] {
+        assert_eq!(note.code, code.kind());
+        assert!(note.message.contains(operand), "{}", note.message);
+        assert!(note.message.contains("face 31"), "{}", note.message);
+    }
 }

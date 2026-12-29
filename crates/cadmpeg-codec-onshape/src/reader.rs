@@ -2,7 +2,6 @@
 //! Part Studio history and assembly projection.
 
 use crate::archive;
-use cadmpeg_core::serde_erase::json;
 mod assembly;
 mod derived;
 mod design;
@@ -22,7 +21,7 @@ mod regions;
 mod selection;
 pub(in crate::reader) mod sketch;
 mod snapshot;
-pub(super) mod solved;
+mod solved;
 mod sweep;
 mod thin;
 pub(super) mod topology;
@@ -33,17 +32,12 @@ use serde_json::Value;
 
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
-use archive::Bundle;
+use archive::{microversion, Bundle, ROWS};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_ir::codec::Decoded;
-use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::unknown::part::{record_given_up, Cause, GivenUpPart};
 
 type Mapping<T> = Result<T, String>;
-pub(super) const ROWS: usize = 10_000;
-/// Nesting limit of referenced Part Studios.
-// resource-cap: MAX_REFERENCE_DEPTH = 2
-pub(super) const MAX_REFERENCE_DEPTH: usize = 7;
 
 fn text<'a>(row: &'a Value, key: &str) -> Mapping<&'a str> {
     row.get(key)
@@ -82,20 +76,6 @@ fn optional_rows<'a>(row: &'a Value, key: &str) -> Mapping<&'a [Value]> {
     }
 }
 
-pub(super) fn microversion(row: &Value, key: &str, expected: &str) -> Mapping<()> {
-    if let Some(value) = row.get(key) {
-        let actual = value
-            .as_str()
-            .or_else(|| value.get("theId").and_then(Value::as_str));
-        if actual != Some(expected) {
-            return Err(format!(
-                "{key} does not match the pinned microversion; fetch a new bundle"
-            ));
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn id(kind: &str, native: &str) -> String {
     format!(
         "onshape:model:{kind}#{}",
@@ -106,11 +86,9 @@ pub(super) fn id(kind: &str, native: &str) -> String {
 fn mapping_loss_code(
     feature: &Value,
     region_budget_exhausted: bool,
-    valid_suppression: bool,
     cause: &refusal::Cause,
 ) -> OnshapeLossCode {
     if features::is_custom(feature) {
-        // A namespaced feature keeps its own reason whatever its feature type.
         OnshapeLossCode::HistoryNotSupported
     } else if feature.get("featureType").and_then(Value::as_str) == Some("extrude")
         && *cause == refusal::Cause::BodyFaceProfile
@@ -121,29 +99,10 @@ fn mapping_loss_code(
         && features::value(feature, "bodyType") == Some("THIN")
     {
         OnshapeLossCode::ThinNotSupported
-    } else if !region_budget_exhausted
-        && valid_suppression
-        && feature.get("featureType").and_then(Value::as_str) == Some("sweep")
-        && sweep::validate_record(feature).is_ok()
-        && *cause != refusal::Cause::PathBudget
-    {
-        OnshapeLossCode::SweepNotSupported
     } else if feature.get("featureType").and_then(Value::as_str) == Some("loft") {
         OnshapeLossCode::LoftNotSupported
     } else if feature.get("featureType").and_then(Value::as_str) == Some("cPlane") {
         planes::loss_code(feature, cause)
-    } else if valid_suppression
-        && feature.get("featureType").and_then(Value::as_str) == Some("shell")
-        && features::shell_record_valid(feature)
-        && matches!(
-            cause,
-            refusal::Cause::ShellForm
-                | refusal::Cause::Control(
-                    refusal::Control::HollowShell | refusal::Control::OutwardShell
-                )
-        )
-    {
-        OnshapeLossCode::ShellNotSupported
     } else {
         OnshapeLossCode::HistoryNotSupported
     }
@@ -162,44 +121,6 @@ fn loss(report: &mut Report, subject: &str, reason: &str, has_step: bool, code: 
             }
         ),
     );
-}
-
-// Keep the existing quote-delimited byte comparison, including across writes.
-// A token longer than every occurrence ID can be discarded immediately.
-struct OccurrenceCounts<'a> {
-    counts: std::collections::HashMap<&'a [u8], usize>,
-    longest: usize,
-    token: Vec<u8>,
-    skipped: bool,
-}
-
-impl std::io::Write for OccurrenceCounts<'_> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        for chunk in bytes.split_inclusive(|byte| *byte == b'"') {
-            let part = chunk.strip_suffix(b"\"");
-            let fragment = part.unwrap_or(chunk);
-            if fragment.len() > self.longest - self.token.len() {
-                self.skipped = true;
-            }
-            if !self.skipped {
-                self.token.extend_from_slice(fragment);
-            }
-            if part.is_some() {
-                if !self.skipped {
-                    if let Some(count) = self.counts.get_mut(self.token.as_slice()) {
-                        *count += 1;
-                    }
-                }
-                self.token.clear();
-                self.skipped = false;
-            }
-        }
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }
 
 pub(super) fn part_studio_bodies(model: &mut Model) {
@@ -246,9 +167,6 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
             .iter()
             .filter(|d| Some(&d.id) != owner_id.as_ref())
             .any(|d| {
-                // A part body is an embedded leaf definition, active, with no own
-                // occurrences, instance bodies or representations; anything else is a
-                // real insertion and keeps its occurrence.
                 !placed.contains(d.id.as_str())
                     || !matches!(d.storage, cadmpeg_ir::products::Storage::Embedded)
                     || !d.occurrences.is_empty()
@@ -257,26 +175,44 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
     {
         return;
     }
-    let counts: std::collections::HashMap<_, _> = rows
-        .occurrences
-        .iter()
-        .map(|o| (o.id.as_str().as_bytes(), 0usize))
-        .collect();
-    let mut counter = OccurrenceCounts {
-        longest: counts.keys().map(|key| key.len()).max().unwrap_or_default(),
-        counts,
-        token: Vec::new(),
-        skipped: false,
-    };
-    if json::to_writer(&mut counter, &model.ir).is_err() {
+    if model.ir.process != cadmpeg_ir::document::Process::default() {
         return;
     }
-    let named = |id: &str| counter.counts[id.as_bytes()];
-    if rows
-        .occurrences
-        .iter()
-        .any(|occurrence| named(occurrence.id.as_str()) != if owner_id.is_some() { 2 } else { 1 })
-    {
+    let keep = {
+        let mut counts: std::collections::HashMap<&str, usize> = rows
+            .occurrences
+            .iter()
+            .map(|o| (o.id.as_str(), 0usize))
+            .collect();
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let Ok((ctx, _)) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        ) else {
+            return;
+        };
+        let mut bump = |id: &str| {
+            if let Some(count) = counts.get_mut(id) {
+                *count += 1;
+            }
+            Ok(())
+        };
+        if model.ir.visit_identity_references(&ctx, &mut bump).is_err()
+            || model
+                .ir
+                .design
+                .visit_occurrence_references(&ctx, &mut bump)
+                .is_err()
+        {
+            return;
+        }
+        let expected = if owner_id.is_some() { 2 } else { 1 };
+        rows.occurrences
+            .iter()
+            .all(|occurrence| counts[occurrence.id.as_str()] == expected)
+    };
+    if !keep {
         return;
     }
     model.ir.model.occurrences.clear();
@@ -300,12 +236,7 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
             let [body] = definition.bodies.as_slice() else {
                 return None;
             };
-            let name = definition
-                .label
-                .as_ref()
-                .or(definition.source_name.as_ref())
-                .filter(|name| !name.trim().is_empty())?;
-            Some((body.as_str().to_owned(), name.clone()))
+            Some((body.as_str().to_owned(), definition.name()?.to_owned()))
         })
         .collect();
     for body in &mut model.ir.geometry.bodies {
@@ -314,8 +245,6 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
         }
     }
 }
-/// The creator at `ordinal` made the only part of the final rollback state. The rollback
-/// ids are stable, so a derived feature cannot have supplied that part.
 fn creator_made_final_body(
     ordinal: usize,
     final_state: usize,
@@ -341,13 +270,12 @@ pub(super) fn part_bodies(
     model: &Model,
     final_state: usize,
 ) -> std::collections::BTreeMap<usize, Vec<cadmpeg_ir::ids::BodyId>> {
-    let mut named: std::collections::BTreeMap<&str, Vec<&cadmpeg_ir::ids::BodyId>> =
-        std::collections::BTreeMap::new();
-    for body in &model.ir.geometry.bodies {
-        if let Some(name) = body.name.as_deref() {
-            named.entry(name).or_default().push(&body.id);
-        }
-    }
+    let bodies = &model.ir.geometry.bodies;
+    let named = cadmpeg_core::decode::unique_index(
+        bodies
+            .iter()
+            .filter_map(|body| Some((body.name.as_deref()?, &body.id))),
+    );
     let last = inputs.parts(final_state).ok();
     let mut claims = Vec::new();
     for &ordinal in creators {
@@ -363,7 +291,7 @@ pub(super) fn part_bodies(
             if state.values().filter(|n| n.as_ref() == Some(name)).count() != 1 {
                 continue;
             }
-            if let Some([body]) = named.get(name.as_str()).map(Vec::as_slice) {
+            if let Some(Some(body)) = named.get(name.as_str()) {
                 claims.push((ordinal, *body, evidence.is_some()));
             }
         }
@@ -394,12 +322,9 @@ fn boolean_field(row: &Value, key: &str) -> Mapping<bool> {
         Some(_) => Err(format!("{key} must be Boolean")),
     }
 }
-/// The stored rollback bar: the IDs of the features at and after the bar,
-/// in timeline order. Empty states the bar after the last feature.
 #[derive(Debug, Default)]
 pub(super) struct RollbackBar(pub(super) Vec<String>);
 
-/// Reads `rollbackIndex`, the count of features before the rollback bar.
 fn rollback_bar(
     response: &Value,
     features: &[Value],
@@ -443,7 +368,6 @@ fn rollback_bar(
 fn suppression(feature: &Value) -> Mapping<bool> {
     Ok(boolean_field(feature, "suppressed")? | boolean_field(feature, "parentSuppressed")?)
 }
-/// Whether `feature` holds a `suppressed` or `parentSuppressed` key.
 pub(super) fn suppression_stated(feature: &Value) -> bool {
     ["suppressed", "parentSuppressed"]
         .iter()
@@ -482,12 +406,12 @@ fn admit_history(ctx: &DecodeContext<'_>, feature: &Value) -> Result<(), Error> 
         cadmpeg_core::decode::u64_from_index(total),
         "Onshape history admission",
     )?;
+    query::admit(ctx, feature)?;
     Ok(())
 }
 
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
-    token: NativeToken,
     root: View<'_>,
     step_decoder: crate::StepDecoder,
     report: &mut Report,
@@ -513,7 +437,13 @@ pub(super) fn read(
     }
     if ctx.container_only() {
         let mut model = Model::from_decoded(empty(ctx, root));
-        report.commit_parts(ctx, &mut model.ir, &mut model.source_fidelity)?;
+        GivenUpPart::commit_all(
+            std::mem::take(&mut report.parts),
+            ctx,
+            &mut model.ir,
+            &mut model.source_fidelity,
+            &mut report.notes,
+        )?;
         return Ok(model);
     }
     let document = manifest.get("document").unwrap_or(&Value::Null);
@@ -522,16 +452,15 @@ pub(super) fn read(
     for key in ["sourceMicroversion", "microversionId"] {
         microversion(manifest, key, &mid).map_err(Error::Decode)?;
     }
-    bundle.admit_microversions(ctx, &mid, report)?;
-    bundle.admit_topology(ctx, report)?;
-    bundle.apply_solved_sketches(report);
+    bundle.admit_microversions(ctx, &mid, &mut report.notes, &mut report.parts)?;
+    bundle.admit_topology(ctx, &mut report.notes, &mut report.parts)?;
+    solved::apply_to_bundle(&mut bundle, report);
     let manifest = bundle.json("manifest.json")?;
     let elements = rows(manifest, "elements").map_err(Error::Decode)?;
     let studio = studio_root(manifest, elements)?;
     let mut model = if studio.is_some() {
         let mut session = Session {
             ctx,
-            token,
             bundle: &bundle,
             root,
             step_decoder,
@@ -539,12 +468,18 @@ pub(super) fn read(
         };
         read_studio(&mut session, manifest, "", 0, report)?
     } else {
-        assembly::read(ctx, token, step_decoder, report, &bundle, &mid, manifest)?
+        assembly::read(ctx, step_decoder, report, &bundle, &mid, manifest)?
     };
     report
         .notes
         .extend(bundle.retain_assets(ctx, &mut model.ir)?);
-    report.commit_parts(ctx, &mut model.ir, &mut model.source_fidelity)?;
+    GivenUpPart::commit_all(
+        std::mem::take(&mut report.parts),
+        ctx,
+        &mut model.ir,
+        &mut model.source_fidelity,
+        &mut report.notes,
+    )?;
     let element = studio.or_else(|| assembly::root_element(manifest, elements));
     let document = root_document(manifest, element);
     if let Some(root) = model.ir.state_root_definition(
@@ -565,25 +500,15 @@ pub(super) fn read(
     Ok(model)
 }
 
-/// The shared state of one decode across a host studio and its referenced studios.
 struct Session<'s, 'a> {
     ctx: &'s DecodeContext<'a>,
-    token: NativeToken,
     bundle: &'s Bundle<'a>,
     root: View<'a>,
     step_decoder: crate::StepDecoder,
-    /// The read of each referenced studio by its member folder. A studio that several
-    /// derived features name is read once.
     studios: std::collections::BTreeMap<String, Result<std::rc::Rc<Model>, String>>,
 }
 
-/// The identities the bundle records about its own document: its id, the
-/// version it captures (its microversion where it captures a workspace), and
-/// the root element.
-fn root_document(
-    manifest: &Value,
-    element: Option<&str>,
-) -> cadmpeg_ir::products::ExternalDocument {
+fn root_document(manifest: &Value, element: Option<&str>) -> cadmpeg_ir::ExternalDocument {
     use cadmpeg_core::text::NonBlankString;
     let field = |pointer: &str| manifest.pointer(pointer).and_then(Value::as_str);
     let version = if field("/document/workspace_or_version") == Some("v") {
@@ -591,7 +516,7 @@ fn root_document(
     } else {
         field("/document/microversion")
     };
-    cadmpeg_ir::products::ExternalDocument {
+    cadmpeg_ir::ExternalDocument {
         document_id: field("/document/id").and_then(NonBlankString::new),
         version: version.and_then(NonBlankString::new),
         object: element.and_then(NonBlankString::new),
@@ -599,9 +524,6 @@ fn root_document(
     }
 }
 
-/// The Part Studio element a manifest selects, or `None` when the manifest does not
-/// describe a Part Studio bundle. A manifest of several Part Studios names its own
-/// Part Studio in `root_element`.
 fn studio_root<'v>(manifest: &'v Value, elements: &'v [Value]) -> Result<Option<&'v str>, Error> {
     if elements.is_empty()
         || elements
@@ -635,8 +557,6 @@ fn studio_root<'v>(manifest: &'v Value, elements: &'v [Value]) -> Result<Option<
     text(element, "id").map(Some).map_err(Error::Decode)
 }
 
-/// Read one studio of a bundle. `folder` is the member folder of its manifest and
-/// `depth` counts the derived references above it.
 fn read_studio<'s>(
     session: &mut Session<'s, '_>,
     manifest: &'s Value,
@@ -736,17 +656,28 @@ fn studio_in(
             step_decoder(ctx, source)
         })?;
         match decoded {
-            Ok(decoded) => Some(Model::from_step(
-                decoded,
-                std::str::from_utf8(source.window()).ok().map(str::to_owned),
-            )),
+            Ok(mut decoded) => {
+                if depth > 0 {
+                    let label = assembly::component_label(&step_path);
+                    for loss in &mut decoded.body.losses {
+                        loss.message.insert_str(0, &label);
+                    }
+                }
+                Some(Model::from_step(
+                    decoded,
+                    std::str::from_utf8(source.window()).ok().map(str::to_owned),
+                ))
+            }
             Err(error) if features.is_empty() => return Err(error.into()),
             Err(error) => {
                 report.give_up(
                     ctx,
                     bundle,
                     &step_path,
-                    (archive::cause_of(&error), OnshapeLossCode::StepUnreadable),
+                    (
+                        Cause::Unreadable.of(&error),
+                        OnshapeLossCode::StepUnreadable,
+                    ),
                     format!("{error}; final geometry is missing"),
                 )?;
                 None
@@ -939,6 +870,22 @@ fn studio_in(
         };
         let mut ref_loss: Option<OnshapeLossCode> = None;
         let mut frozen_derived = None;
+        let skipped_replay = !features::is_custom(feature)
+            && matches!(
+                feature.get("featureType").and_then(Value::as_str),
+                Some(
+                    "loft"
+                        | "sheetMetalStart"
+                        | "sheetMetalFlange"
+                        | "sheetMetalHem"
+                        | "sheetMetalCornerBreak"
+                        | "offsetSurface"
+                        | "extendSurface"
+                        | "fill"
+                        | "boundarySurface"
+                        | "ruledSurface"
+                )
+            );
         let mapped = if let Err(reason) = &suppressed {
             Err(reason.clone().into())
         } else if variables::is_reference(feature) {
@@ -957,7 +904,7 @@ fn studio_in(
                 &mut variables::ReferenceState {
                     history: &mut history,
                     staged: &mut staged,
-                    ambiguous: &mut sources.ambiguous_variables,
+                    unbound: &mut sources.unbound_variables,
                     report,
                 },
             ) {
@@ -1012,6 +959,8 @@ fn studio_in(
             && feature.get("featureType").and_then(Value::as_str) == Some(derived::BOOLEAN_TYPE)
         {
             derived::boolean(feature, ordinal, &inputs, &history)
+        } else if skipped_replay {
+            Err(refusal::Refusal::form("projected without stored replay"))
         } else {
             features::map(
                 feature,
@@ -1047,8 +996,7 @@ fn studio_in(
         if dependencies.producers.is_empty() && dependencies.identities.is_empty() {
             let operation = match feature.get("featureType").and_then(Value::as_str) {
                 Some("sweep") if sweep::validate_record(feature).is_ok() => Some(Operation::Sweep),
-                Some("shell") if features::shell_record_valid(feature) => Some(Operation::Shell),
-                Some("split" | "splitPart") => Some(Operation::Sweep),
+                Some("split" | "splitPart") => Some(Operation::Native),
                 _ => None,
             };
             if let Some(operation) = operation {
@@ -1097,22 +1045,12 @@ fn studio_in(
                     .regions
                     .try_borrow()
                     .is_ok_and(|recovery| recovery.exhausted());
-                let code = ref_loss.unwrap_or_else(|| {
-                    mapping_loss_code(feature, region_budget_exhausted, suppressed.is_ok(), &cause)
-                });
-                loss(report, name, &reason, model.final_step, code);
-                if design::Source::independently_projected(feature) && suppressed.is_ok() {
-                    let note = report.notes.pop();
-                    if !matches!(
-                        feature.get("featureType").and_then(Value::as_str),
-                        Some(
-                            "offsetSurface"
-                                | "extendSurface"
-                                | "fill"
-                                | "boundarySurface"
-                                | "ruledSurface"
-                        )
-                    ) {
+                let code = ref_loss
+                    .unwrap_or_else(|| mapping_loss_code(feature, region_budget_exhausted, &cause));
+                if !(skipped_replay && suppressed.is_ok()) {
+                    loss(report, name, &reason, model.final_step, code);
+                    if design::Source::independently_projected(feature) && suppressed.is_ok() {
+                        let note = report.notes.pop();
                         legacy = note.map(|note| design::Legacy {
                             note,
                             reason,
@@ -1170,9 +1108,7 @@ fn studio_in(
             )
             && !variables::is_reference(feature)
         {
-            if let Err(reason) =
-                features::report_evaluated_variables(feature, &history, &source.parameters, report)
-            {
+            if let Err(reason) = source.report_evaluated_variables(&history, report) {
                 report.push_coded(name, OnshapeLossCode::RecordMalformed, reason);
             }
         }
@@ -1186,8 +1122,6 @@ fn studio_in(
             );
             source.derived = Some(captured);
         }
-        // Historical bodies can be consumed by a later Boolean and absent from final STEP.
-        // Keep their proven rollback identities; names without a current body are lost.
         if has_derived
             && creators.contains(&ordinal)
             && matches!(read, design::Read::Stated)
@@ -1256,7 +1190,7 @@ fn studio_in(
         .extend(inputs.sampling_report.into_inner().notes);
     annotate(&mut model, features, &history, &assumed_sides)?;
     if !model.ir.design.features.is_empty() {
-        retain_derived_studios(ctx, session.token, &mut model, &sources)?;
+        retain_derived_studios(ctx, &mut model, &sources)?;
     }
     if depth > 0 {
         model.ir.finalize();
@@ -1266,12 +1200,12 @@ fn studio_in(
 
 fn retain_derived_studios(
     ctx: &DecodeContext<'_>,
-    token: NativeToken,
     model: &mut Model,
     sources: &design::Sources<'_>,
 ) -> Result<(), Error> {
     use cadmpeg_core::text::NonBlankString;
-    use cadmpeg_ir::products::{ExternalDocument, Storage};
+    use cadmpeg_ir::products::Storage;
+    use cadmpeg_ir::ExternalDocument;
     let mut existing_definitions: std::collections::BTreeSet<_> = model
         .ir
         .model
@@ -1286,22 +1220,20 @@ fn retain_derived_studios(
         if !existing_definitions.insert(captured.definition.clone()) {
             continue;
         }
-        let rehome = assembly::Rehome::for_definition(&captured.studio.ir, &captured.definition)?;
-        let rescope = |text: &str| Ok(rehome.map(text));
-        let mut ir = assembly::rescope_cadir(ctx, &captured.studio.ir, &rehome)?;
-        let mut annotations = captured.studio.source_fidelity.annotations.clone();
-        annotations
-            .map_ids(rescope)?
-            .map_err(|e| Error::Decode(e.to_string()))?;
-        assembly::strip_existing_components(
-            token,
-            &mut ir,
-            &mut annotations,
-            &existing_definitions,
-        );
-        for definition in &mut ir.model.product_definitions {
+        let studio = &captured.studio;
+        let mut part = assembly::Rehome::for_definition(&studio.ir, &captured.definition)?.apply(
+            ctx,
+            Decoded {
+                ir: studio.ir.clone(),
+                body: studio.body.clone(),
+                source_fidelity: studio.source_fidelity.clone(),
+            },
+        )?;
+        assembly::strip_existing_components(&mut part, &existing_definitions);
+        for definition in &mut part.ir.model.product_definitions {
             if definition.id == captured.definition {
-                let source_meta = ir
+                let source_meta = part
+                    .ir
                     .source
                     .clone()
                     .or_else(|| model.ir.source.clone())
@@ -1323,29 +1255,17 @@ fn retain_derived_studios(
             }
         }
         existing_definitions.extend(
-            ir.model
+            part.ir
+                .model
                 .product_definitions
                 .iter()
                 .map(|definition| definition.id.clone()),
         );
-        model
-            .source_fidelity
-            .annotations
-            .append(annotations)
-            .map_err(|e| Error::Decode(e.to_string()))?;
-        assembly::merge_design(&mut model.ir.design, ir.design);
-        model
-            .ir
-            .try_append(ir.geometry, ir.model, ir.native, |_| {
-                Ok(Ok::<(), Error>(()))
-            })??;
+        model.append_component(part, Some(&captured.definition))?;
     }
     Ok(())
 }
 
-/// Project the design layer of the Part Studio `ir` as one part. A thin
-/// extrude whose design feature the projection refuses keeps its family, and
-/// its note names the refusal.
 fn project_design<'a>(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
@@ -1355,17 +1275,14 @@ fn project_design<'a>(
     history: &history::History,
     inputs: &topology::Inputs<'a>,
 ) -> Result<(), Error> {
-    let mut refused = Vec::new();
-    cadmpeg_ir::design::projection::project_layer(
+    let refused = cadmpeg_ir::changes::projection::project_layer(
         ctx,
-        "Onshape",
+        &cadmpeg_ir::codec_id!("onshape"),
         ir,
         &mut report.notes,
-        |ir, notes| {
-            refused = design::project(ctx, ir, notes, bar, sources, history, inputs)?;
-            Ok(())
-        },
-    )?;
+        |ir, notes| design::project(ctx, ir, notes, bar, sources, history, inputs),
+    )?
+    .unwrap_or_default();
     let stated = !ir.design.features.is_empty();
     for source in &sources.features {
         if !matches!(source.read, design::Read::Thin(_)) {
@@ -1395,18 +1312,14 @@ pub(super) struct Model {
     pub(super) ir: cadmpeg_ir::CadIr,
     pub(super) body: cadmpeg_ir::codec::DecodeBody,
     pub(super) source_fidelity: cadmpeg_ir::SourceFidelity,
-    /// The text of the decoded STEP export, where it is UTF-8.
     pub(super) source_step: Option<String>,
-    /// Whether the final geometry comes from a decoded STEP export.
     pub(super) final_step: bool,
 }
 
 #[derive(Default)]
 pub(super) struct Report {
     pub(super) notes: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// The members the decode gives up, in the order it gives them up.
     pub(super) parts: Vec<GivenUpPart>,
-    /// The manifest's schema string, as stored.
     pub(super) schema: Option<String>,
 }
 impl Report {
@@ -1414,9 +1327,6 @@ impl Report {
         self.notes
             .push(code.note(format!("{}; subject: {subject}", detail.into())));
     }
-    /// Gives up `record`, a member path of `bundle`, for `cause` as the
-    /// coded note states, as a part over its stored bytes. The member stays
-    /// an asset.
     fn give_up(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -1436,21 +1346,6 @@ impl Report {
             &mut self.parts,
         )
     }
-    /// Commits the given-up members to `ir` and `fidelity`, and pushes
-    /// their give-up losses.
-    fn commit_parts(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        ir: &mut cadmpeg_ir::CadIr,
-        fidelity: &mut cadmpeg_ir::SourceFidelity,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        for part in std::mem::take(&mut self.parts) {
-            self.notes.push(part.commit(ctx, ir, fidelity)?);
-        }
-        Ok(())
-    }
-    /// Gives up `record`, the source address of `subject`, for `cause` as
-    /// the coded note states.
     fn give_up_as(
         &mut self,
         record: &str,
@@ -1478,7 +1373,6 @@ fn empty(ctx: &DecodeContext<'_>, root: View<'_>) -> Decoded {
 }
 
 impl Model {
-    /// A model with no STEP geometry.
     pub(super) fn from_decoded(decoded: Decoded) -> Self {
         Self {
             ir: decoded.ir,
@@ -1488,13 +1382,24 @@ impl Model {
             final_step: false,
         }
     }
-    /// A model of a decoded STEP export with its source text.
     pub(super) fn from_step(decoded: Decoded, source_step: Option<String>) -> Self {
         Self {
             source_step,
             final_step: true,
             ..Self::from_decoded(decoded)
         }
+    }
+    pub(super) fn append_component(
+        &mut self,
+        component: Decoded,
+        file: Option<&cadmpeg_ir::ids::ProductDefinitionId>,
+    ) -> Result<(), Error> {
+        let mut body = component.append_to(&mut self.ir, &mut self.source_fidelity, file)?;
+        self.body.losses.append(&mut body.losses);
+        self.body.notes.append(&mut body.notes);
+        let ledger = &mut self.body.transfer_ledger.entries;
+        ledger.append(&mut body.transfer_ledger.entries);
+        Ok(())
     }
     pub(super) fn into_decoded(self) -> Decoded {
         Decoded {
@@ -1505,8 +1410,6 @@ impl Model {
     }
 }
 
-/// States the exactness of the decoded records. A thin design feature in
-/// `assumed_sides` takes its wall side from an unresolved convention.
 fn annotate(
     model: &mut Model,
     features: &[Value],

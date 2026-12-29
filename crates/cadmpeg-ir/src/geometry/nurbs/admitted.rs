@@ -1,57 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Raw-lane NURBS construction and pole scaling.
+//! Pole scaling shared by admitted NURBS curves and surfaces.
 
-use super::{
-    NurbsCurve, NurbsError, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
-    NurbsSurfaceLanes, PoleValue,
-};
-use crate::units::FinitePoint3;
+use super::{NurbsCurve, NurbsError, NurbsSurface, PoleStorage};
+use crate::scalar::FinitePoint3;
 
-impl NurbsCurve {
-    /// Pair raw pole and weight lanes, then build the curve.
-    pub fn from_lanes<P: PoleValue<FinitePoint3>, K: super::KnotValue>(
-        degree: u32,
-        knots: K,
-        control_points: Vec<P>,
-        weights: Option<Vec<f64>>,
-        periodic: bool,
-    ) -> Result<Self, NurbsError> {
-        let poles = super::pair_curve_lanes(control_points, weights, |index, weight| {
-            super::admit_weight("poles", index, weight)
-        })?;
-        Self::new(degree, knots, poles, periodic)
-    }
-}
-
-impl NurbsSurface {
-    /// Pair raw pole and weight grids, then build the surface.
-    pub fn from_lanes<P: PoleValue<FinitePoint3>, U: super::KnotValue, V: super::KnotValue>(
-        u: NurbsSurfaceAxis<U>,
-        v: NurbsSurfaceAxis<V>,
-        lanes: NurbsSurfaceLanes<P>,
-        normal_reversed: bool,
-    ) -> Result<Self, NurbsError> {
-        let NurbsSurfaceLanes {
-            control_points,
-            weights,
-        } = lanes;
-        let poles = super::pair_grid_lanes(control_points, weights, |index, weight| {
-            super::admit_weight("pole grid row", index, weight)
-        })?;
-        Self::new(u, v, poles, normal_reversed)
-    }
-}
-
-fn scale_points<'a>(
-    points: impl Iterator<Item = &'a mut FinitePoint3>,
+fn scale_pole_storage(
+    storage: &mut impl PoleStorage<FinitePoint3>,
     scale: crate::scalar::PositiveReal,
 ) -> Result<(), NurbsError> {
-    for point in points {
-        *point = point.scaled(scale).ok_or_else(|| {
+    let scaled = |point: FinitePoint3| {
+        point.scaled(scale).ok_or_else(|| {
             NurbsError::Structure("control_points contains a non-finite point".to_owned())
-        })?;
-    }
-    Ok(())
+        })
+    };
+    storage.for_each_point(|_, point| scaled(point).map(drop))?;
+    storage.for_each_point_mut(|_, point| {
+        *point = scaled(*point)?;
+        Ok(())
+    })
 }
 
 impl NurbsCurve {
@@ -59,12 +25,10 @@ impl NurbsCurve {
         &mut self,
         scale: crate::scalar::PositiveReal,
     ) -> Result<(), NurbsError> {
-        match &mut std::sync::Arc::make_mut(&mut self.inner).poles {
-            NurbsPoles3::Polynomial { points } => scale_points(points.iter_mut(), scale),
-            NurbsPoles3::Rational { points } => {
-                scale_points(points.iter_mut().map(|pole| &mut pole.point), scale)
-            }
-        }
+        scale_pole_storage(
+            &mut std::sync::Arc::make_mut(&mut self.0.inner).poles,
+            scale,
+        )
     }
 }
 
@@ -73,14 +37,6 @@ impl NurbsSurface {
         &mut self,
         scale: crate::scalar::PositiveReal,
     ) -> Result<(), NurbsError> {
-        match &mut std::sync::Arc::make_mut(&mut self.inner).poles {
-            NurbsPoleGrid::Polynomial { rows } => scale_points(rows.iter_mut().flatten(), scale),
-            NurbsPoleGrid::Rational { rows } => {
-                scale_points(rows.iter_mut().flatten().map(|pole| &mut pole.point), scale)
-            }
-        }
+        scale_pole_storage(&mut std::sync::Arc::make_mut(&mut self.inner).poles, scale)
     }
 }
-
-#[cfg(test)]
-mod tests;

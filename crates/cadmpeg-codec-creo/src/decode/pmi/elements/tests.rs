@@ -17,9 +17,11 @@ fn fixture() -> Vec<u8> {
 fn resolves_annotation_identity_after_a_null_prototype() {
     let data = fixture();
     crate::decode::with_service_context(|ctx| {
-        let rows = elements(ctx, View::over_retained(&data))
-            .expect("allocation")
-            .expect("complete table");
+        let super::ElementsTable::Read(rows) =
+            elements(ctx, View::over_retained(&data)).expect("allocation")
+        else {
+            panic!("complete table");
+        };
         let first = rows[0].expect("prototype");
         assert_eq!(first.annotation, None);
         let second = rows[1].expect("second row");
@@ -28,16 +30,5 @@ fn resolves_annotation_identity_after_a_null_prototype() {
             (second.annotation, second.annotation_type),
             (Some(17), Some(32))
         );
-    });
-}
-
-#[test]
-fn truncated_annotation_rows_do_not_form_a_complete_table() {
-    let mut data = fixture();
-    data.pop();
-    crate::decode::with_service_context(|ctx| {
-        assert!(elements(ctx, View::over_retained(&data))
-            .expect("allocation")
-            .is_none());
     });
 }

@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{apply, link_features, link_timeline_item, source_selection, Followed};
+use super::{apply, link_features, Followed};
 use crate::design::decode::external_derive::DesignExternalDerive;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ids::SketchId;
-use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::selection::{Anchor, PickContext, PickTarget, Picks};
+use cadmpeg_ir::design::selection::{PickContext, Picks};
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
-use cadmpeg_ir::products::ExternalDocument;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_test_support::design::bare_feature;
 
 const SCOPE: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#10";
@@ -90,80 +88,47 @@ fn derive_scope_links_only_its_base_stored_feature() {
     ));
 }
 
-#[test]
-fn derive_scope_without_a_scope_row_links_nothing() {
-    let mut features = vec![feature(0, stored(StoredOrigin::Base {}), Some(SCOPE))];
-    assert!(link_features(&mut features, &[], &definition(), None).is_empty());
-}
-
-#[test]
-fn derive_link_states_the_selected_source_elements_instead_of_the_document() {
-    let targets = [276, 275];
-    let selection = source_selection(&targets, &[], &definition()).unwrap();
-    assert_eq!(selection.at, Anchor::Current);
-    let Picks::Named(picks) = &selection.picks else {
-        panic!("the derive names its source elements");
-    };
-    assert_eq!(picks.as_slice().len(), 2);
-    for pick in picks.as_slice() {
-        assert_eq!(pick.target, PickTarget::Native { within: None });
-        let Some(PickContext::Definition(context)) = &pick.context else {
-            panic!("a derive pick resolves in the source definition");
-        };
-        assert_eq!(context.definition, definition());
-    }
-    assert!(source_selection(&[], &[], &definition()).is_none());
-    let repeated = source_selection(&[275, 275], &[], &definition()).unwrap();
-    let Picks::Named(repeated) = &repeated.picks else {
-        panic!("the derive names its source elements");
-    };
-    assert_eq!(repeated.as_slice().len(), 1);
-
-    let scope = SCOPE.to_owned();
-    let mut features = vec![feature(0, stored(StoredOrigin::Base {}), Some(SCOPE))];
-    link_features(&mut features, &[&scope], &definition(), Some(&selection));
-    let FeatureOperation::Stored {
-        origin: StoredOrigin::Linked(link),
-        ..
-    } = &features[0].definition.operation
-    else {
-        panic!("the base feature of the scope is linked");
-    };
-    assert_eq!(link.source.as_ref(), Some(&selection));
-    assert!(link.document.is_none());
-}
-
 #[derive(serde::Serialize)]
 struct ScopeRecord {
     id: String,
     record_index: u64,
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label: Option<Label>,
 }
 
-#[test]
-fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
-    let ctx = service_decode_context();
+#[derive(serde::Serialize)]
+struct Label {
+    value: &'static str,
+    offset: u64,
+}
+
+fn derived_document(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    label: Option<&'static str>,
+) -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.native
         .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(
-            &ctx,
+            ctx,
             "design_parameter_scopes",
-            &[
-                ScopeRecord {
-                    id: SCOPE.to_owned(),
-                    record_index: 10,
-                },
-                ScopeRecord {
-                    id: OTHER.to_owned(),
-                    record_index: 20,
-                },
-            ],
+            &[(SCOPE, 10, label), (OTHER, 20, None)].map(|(id, record_index, label)| ScopeRecord {
+                id: id.to_owned(),
+                record_index,
+                kind: "Derived Base Feature",
+                label: label.map(|value| Label { value, offset: 7 }),
+            }),
         )
         .unwrap();
     ir.design.features = vec![
         feature(0, stored(StoredOrigin::Base {}), Some(SCOPE)),
         feature(1, stored(StoredOrigin::Base {}), Some(OTHER)),
     ];
+    ir
+}
+
+fn followed(elements: Vec<u64>) -> Followed {
     let derive = DesignExternalDerive {
         record_index: 5,
         source_asset_guid: "11111111-2222-3333-4444-555555555555".into(),
@@ -171,7 +136,7 @@ fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
         derived_name: "Derived from source".into(),
         scope_records: vec![10],
         result_count: 1,
-        source_targets: vec![3, 275, 276],
+        source_targets: elements,
         body_targets: vec![275, 276],
         sketch_targets: Vec::new(),
     };
@@ -185,8 +150,16 @@ fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
     followed
         .identities
         .insert("Source.f3d".into(), ExternalDocument::default());
+    followed
+}
+
+#[test]
+fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
+    let ctx = service_decode_context();
+    let mut ir = derived_document(&ctx, None);
+    let followed = followed(vec![275, 276]);
     let mut losses = vec![F3dLossCode::FeatureDesignOperandOmitted
-        .note(format!("derived base {SCOPE} has no source"))];
+        .note("feature f3d:model:feature#0: the design operation does not state the source of the derived bodies.")];
     let mut notes = Vec::new();
     apply(
         &ctx,
@@ -225,75 +198,41 @@ fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
     assert!(losses.is_empty());
     assert_eq!(notes.len(), 1);
     assert!(notes[0].contains("1 stored feature(s) linked") && notes[0].contains("external"));
-}
-
-#[test]
-fn a_selection_names_source_sketches_beside_bodies() {
-    let sketch = SketchId::mint("f3d:derive-0@model:sketch#example@275").unwrap();
-    let selection = source_selection(&[300], std::slice::from_ref(&sketch), &definition()).unwrap();
-    let Picks::Named(picks) = &selection.picks else {
-        panic!("the derive names its source elements");
-    };
-    assert_eq!(picks.as_slice().len(), 2);
-    assert!(picks
-        .as_slice()
-        .iter()
-        .any(|pick| pick.target == PickTarget::Sketch(sketch.clone())));
-    assert!(source_selection(&[], std::slice::from_ref(&sketch), &definition()).is_some());
-    let repeated = source_selection(&[], &[sketch.clone(), sketch], &definition()).unwrap();
-    let Picks::Named(repeated) = &repeated.picks else {
-        panic!("the derive names its source elements");
-    };
-    assert_eq!(repeated.as_slice().len(), 1);
-}
-
-#[test]
-fn the_timeline_item_of_a_sketch_only_derive_becomes_its_link() {
-    let derive_kind = format!(
-        "f3d:{}",
-        crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE
+    assert_eq!(
+        ir.model.product_definitions[0].label.as_deref(),
+        Some("source")
     );
-    let native = |index: usize, kind: &str, suffix: &str| {
-        let mut feature = feature(
-            index,
-            FeatureOperation::Native {
-                kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).unwrap(),
-                marker: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            },
-            Some(SCOPE),
-        );
-        feature.id = FeatureId::mint(format!("f3d:design:timeline-item#{index}:{suffix}")).unwrap();
-        feature
+    assert_eq!(
+        ir.design.features[0].name.as_deref(),
+        Some("Derived from source")
+    );
+    assert_ne!(
+        ir.design.features[1].name.as_deref(),
+        Some("Derived from source")
+    );
+}
+
+#[test]
+fn a_derive_keeps_the_scope_label_and_reports_the_elements_that_its_link_leaves_out() {
+    let ctx = service_decode_context();
+    let mut ir = derived_document(&ctx, Some("My bracket"));
+    ir.design.features[0].name = Some("My bracket".into());
+    let mut losses = Vec::new();
+    apply(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &mut ir,
+        &followed(vec![275, 276, 300, 300]),
+        &mut losses,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(ir.design.features[0].name.as_deref(), Some("My bracket"));
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}");
     };
-    let name = derive_kind.strip_prefix("f3d:").unwrap().to_owned();
-    let mut features = vec![
-        native(0, "other-kind", "202"),
-        native(1, &name, "203"),
-        native(2, &name, "202"),
-    ];
-    let selection = source_selection(&[275], &[], &definition()).unwrap();
-    assert!(link_timeline_item(&mut features, 202, &selection));
-    assert!(matches!(
-        &features[0].definition.operation,
-        FeatureOperation::Native { .. }
-    ));
-    assert!(matches!(
-        &features[1].definition.operation,
-        FeatureOperation::Native { .. }
-    ));
-    let FeatureOperation::Stored {
-        bodies,
-        origin: StoredOrigin::Linked(link),
-        ..
-    } = &features[2].definition.operation
-    else {
-        panic!("the derive record's timeline item is linked");
-    };
-    assert!(bodies.is_none());
-    assert_eq!(link.source.as_ref(), Some(&selection));
-    assert!(!link_timeline_item(&mut features, 999, &selection));
+    assert_eq!(loss.code, F3dLossCode::FeatureDesignOperandOmitted.kind());
+    assert!(loss.message.contains("does not state 1 source element(s)"));
 }
 
 #[test]
@@ -337,9 +276,84 @@ fn a_derive_note_states_the_file_name_of_a_stored_path() {
 
     assert_eq!(notes.len(), 1);
     assert!(
-        notes[0].contains("of Host.f3d follows member Source.f3d ("),
+        notes[0].contains("of \"Host.f3d\" follows member \"Source.f3d\" ("),
         "{}",
         notes[0]
     );
     assert!(!notes[0].contains("invented-account"), "{}", notes[0]);
+}
+
+#[test]
+fn apply_removes_derived_source_when_another_operand_remains() {
+    let ctx = service_decode_context();
+    for (initial, expected) in [
+        (
+            "feature f3d:model:feature#0: the design operation does not state the source of the derived bodies, the bodies of the other components.",
+            "feature f3d:model:feature#0: the design operation does not state the bodies of the other components.",
+        ),
+        (
+            "feature f3d:model:feature#0: the design operation does not state the source and the frame of the derived bodies, the bodies of the other components.",
+            "feature f3d:model:feature#0: the design operation does not state the frame of the derived bodies, the bodies of the other components.",
+        ),
+    ] {
+        let mut ir = derived_document(&ctx, None);
+        let followed = followed(vec![275, 276]);
+        let mut losses = vec![F3dLossCode::FeatureDesignOperandOmitted.note(initial)];
+        apply(
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &mut ir,
+            &followed,
+            &mut losses,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let [loss] = losses.as_slice() else {
+            panic!("expected one remaining loss, got {losses:?}");
+        };
+        assert_eq!(loss.message, expected);
+    }
+}
+
+#[test]
+fn apply_prunes_unlinked_external_definitions() {
+    let ctx = service_decode_context();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let held_id = ProductDefinitionId::mint("f3d:model:product-definition#held").unwrap();
+    ir.model
+        .product_definitions
+        .push(cadmpeg_ir::products::ProductDefinition::new(
+            held_id.clone(),
+            cadmpeg_ir::products::Storage::External(ExternalDocument::default()),
+        ));
+    let mut followed = followed(vec![275, 276]);
+    followed
+        .identities
+        .insert("Unlinked.f3d".into(), ExternalDocument::default());
+    let mut losses = Vec::new();
+    apply(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &mut ir,
+        &followed,
+        &mut losses,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    let ids: Vec<&str> = ir
+        .model
+        .product_definitions
+        .iter()
+        .map(|d| d.id.as_str())
+        .collect();
+    assert_eq!(ids, vec![held_id.as_str()]);
+}
+
+#[test]
+fn unique_path_rejects_two_distinct_paths_and_accepts_duplicates() {
+    use super::unique_path;
+    assert_eq!(unique_path(["b.f3d"]), Some("b.f3d"));
+    assert_eq!(unique_path(["b.f3d", "b.f3d"]), Some("b.f3d"));
+    assert_eq!(unique_path(["a.f3d", "b.f3d"]), None);
+    assert_eq!(unique_path(std::iter::empty()), None);
 }

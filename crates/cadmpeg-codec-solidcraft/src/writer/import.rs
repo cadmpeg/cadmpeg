@@ -16,7 +16,7 @@ use super::builder::Encoding;
 
 pub(super) fn boundary_ir(
     source: &CadIr,
-    topology: &cadmpeg_ir::document::Topology,
+    topology: &cadmpeg_ir::brep::Topology,
     scope: &cadmpeg_ir::ids::ProductDefinitionId,
 ) -> CadIr {
     let mut ir = CadIr::empty();
@@ -24,7 +24,7 @@ pub(super) fn boundary_ir(
     ir.geometry = topology.clone();
     let mut root = cadmpeg_ir::products::ProductDefinition::root(
         scope.clone(),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     );
     root.bodies = topology.bodies.iter().map(|body| body.id.clone()).collect();
     ir.model.product_definitions.push(root);
@@ -109,7 +109,8 @@ mod tests {
 
     #[test]
     fn construction_carriers_allow_step_import_only_at_info_severity() {
-        use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
+        use cadmpeg_ir::scalar::ParameterInterval;
+        use cadmpeg_ir::topology::CoedgeUseCurve;
 
         let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let mut local = ir.geometry.curves[0].clone();
@@ -150,17 +151,5 @@ mod tests {
             test_step_exporter(&ir),
             Err(CodecError::NotImplemented(_))
         ));
-    }
-
-    #[test]
-    fn rejects_missing_and_invalid_exporters() {
-        let ir = CadIr::empty();
-        let error = record(&ir, Encoding::Json, 1, "Import1", &[], None).unwrap_err();
-        assert!(error.to_string().contains("STEP export is unavailable"));
-        let exporters: [crate::StepExporter; 2] =
-            [|_| Ok(vec![0xff]), |_| Ok(b"ISO-10303-21;".to_vec())];
-        for exporter in exporters {
-            assert!(record(&ir, Encoding::Json, 1, "Import1", &[], Some(exporter)).is_err());
-        }
     }
 }

@@ -4,13 +4,8 @@
 //! [`NativeModel::extract`] runs the extraction dependency DAG and groups
 //! record vectors into domain sub-structs. JT graph admission rejects
 //! inconsistent owners before attachment.
-//! Eager, best-effort extraction of the native NX object model.
-//!
-//! [`NativeModel::extract`] runs the extraction dependency DAG and groups
-//! record vectors into domain sub-structs. JT graph admission rejects
-//! inconsistent owners before attachment.
 
-use crate::jt::ArithmeticWorkBound;
+use cadmpeg_jt::packets::ArithmeticWorkBound;
 
 use super::parasolid::deltas_instance::{ParasolidDeltasInstance, ParasolidDeltasSchema};
 use super::parasolid::deltas_metadata::ParasolidDeltasMetadata;
@@ -71,16 +66,16 @@ use super::display_jt::{
     DisplayJtPartitionNode, DisplayJtPolygonMesh, DisplayJtRangeLodNode, DisplayJtShapeLodBinding,
     DisplayJtStringPropertyAtom, DisplayJtTextureCoordinateInputs, DisplayJtTopologyArrays,
     DisplayJtTopologyPacketSequence, DisplayJtTriStripLodHeader, DisplayJtTriStripShapeNode,
-    DisplayJtVertexColors, DisplayJtVertexCoordinateArrayHeader, DisplayJtVertexCoordinates,
-    DisplayJtVertexFlagInputs, DisplayJtVertexFlags, DisplayJtVertexNormals,
-    DisplayJtVertexTextureCoordinates,
+    DisplayJtUnreadReasons, DisplayJtVertexColors, DisplayJtVertexCoordinateArrayHeader,
+    DisplayJtVertexCoordinates, DisplayJtVertexFlagInputs, DisplayJtVertexFlags,
+    DisplayJtVertexNormals, DisplayJtVertexTextureCoordinates,
 };
 use super::features::construction_records::{
     data_block_object_frames, feature_block_construction_payloads,
     feature_block_construction_references, feature_block_constructions, feature_block_dimensions,
     feature_block_payload_named_records, feature_block_payload_names,
     feature_block_payload_point_groups, feature_block_payload_points,
-    feature_block_payload_scalars, feature_extrude_32_constructions,
+    feature_block_payload_scalars, feature_delete_stand_ins, feature_extrude_32_constructions,
     feature_extrude_construction_profiles, feature_extrude_payload_32_branches,
     feature_extrude_payload_headers, feature_extrude_profile_references,
     feature_operation_body_11_continuations, feature_operation_body_members,
@@ -156,35 +151,32 @@ use super::features::{
 };
 use super::om::{
     audit_trail_rows, class_definitions, configuration_attribute_uses, configurations,
-    data_block_column_index_tables, data_block_control_class_references, data_block_control_forms,
-    data_block_control_handle_pairs, data_block_control_index_values,
-    data_block_control_references, data_block_control_values, data_block_references, data_blocks,
-    expression_declarations, expressions, external_reference_empty_records,
-    external_reference_indexed_records, external_reference_record_children,
-    external_reference_record_string_uses, external_reference_records,
-    external_reference_tail_reference_pairs, external_references, field_definitions,
-    material_texture_catalog_entries, object_record_handle_pairs, object_records,
-    object_references, om_record_areas, operation_state_counters, operation_state_groups,
-    operation_state_journal_groups, operation_state_messages, operation_state_status_rows,
-    part_attributes, part_color_tables, persistent_handles, rmfastload_object_id_table,
-    store_headers, string_values, ClassDefinition, Configuration, ConfigurationAttributeUse,
-    DataBlock, DataBlockColumnIndexTable, DataBlockControlClassReference, DataBlockControlForm,
-    DataBlockControlHandlePair, DataBlockControlIndexValue, DataBlockControlReference,
-    DataBlockControlValue, DataBlockReference, ExpressionDeclaration, ExternalReference,
-    ExternalReferenceEmptyRecord, ExternalReferenceIndexedRecord, ExternalReferenceRecord,
-    ExternalReferenceRecordChild, ExternalReferenceRecordStringUse,
-    ExternalReferenceTailReferencePair, FieldDefinition, IdentityBoundedSection,
-    MaterialTextureCatalogEntry, ObjectRecord, ObjectRecordHandlePair, ObjectReference,
-    OmAuditTrailRow, OmOperationStateCounter, OmOperationStateMessage, OmRecordArea,
-    ParameterFormula, PartAttribute, PartColorDefinition, PartColorTable, PersistentHandle,
-    RmFastLoadObjectId, RmFastLoadObjectIdTable, StoreHeader, StringValue,
+    data_block_column_index_tables, data_block_control_handle_pairs, data_block_controls,
+    data_block_references, data_blocks, expression_declarations, expressions,
+    external_reference_empty_records, external_reference_indexed_records,
+    external_reference_record_children, external_reference_record_string_uses,
+    external_reference_records, external_reference_tail_reference_pairs, external_references,
+    field_definitions, material_texture_catalog_entries, object_record_handle_pairs,
+    object_records, object_references, om_record_areas, operation_state_counters,
+    operation_state_groups, operation_state_journal_groups, operation_state_messages,
+    operation_state_status_rows, part_attributes, part_color_tables, persistent_handles,
+    rmfastload_object_id_table, store_headers, string_values, ClassDefinition, Configuration,
+    ConfigurationAttributeUse, DataBlock, DataBlockColumnIndexTable,
+    DataBlockControlClassReference, DataBlockControlForm, DataBlockControlHandlePair,
+    DataBlockControlIndexValue, DataBlockControlReference, DataBlockControlValue,
+    DataBlockReference, ExpressionDeclaration, ExternalReference, ExternalReferenceEmptyRecord,
+    ExternalReferenceIndexedRecord, ExternalReferenceRecord, ExternalReferenceRecordChild,
+    ExternalReferenceRecordStringUse, ExternalReferenceTailReferencePair, FieldDefinition,
+    IdentityBoundedSection, MaterialTextureCatalogEntry, ObjectRecord, ObjectRecordHandlePair,
+    ObjectReference, OmAuditTrailRow, OmOperationStateCounter, OmOperationStateMessage,
+    OmRecordArea, ParameterFormula, PartAttribute, PartColorDefinition, PartColorTable,
+    PersistentHandle, RmFastLoadObjectId, RmFastLoadObjectIdTable, StoreHeader, StringValue,
 };
 use super::parasolid::{
-    parasolid_attribute_class_uses, parasolid_attribute_definitions,
+    parasolid_attribute_class_uses, parasolid_attribute_definitions, parasolid_attribute_facts,
     parasolid_attribute_field_names, parasolid_attribute_field_uses, parasolid_blend_bound_records,
-    parasolid_chart_records, parasolid_deltas_events_from_records,
-    parasolid_entity_51_numeric_uses, parasolid_entity_51_records, parasolid_entity_51_string_uses,
-    parasolid_entity_51_structured_uses, parasolid_entity_value_records_with_parsed,
+    parasolid_chart_records, parasolid_deltas_events_from_records, parasolid_entity_51_records,
+    parasolid_entity_51_value_uses, parasolid_entity_value_records_with_parsed,
     parasolid_field_names_records, parasolid_groups_with_parsed, parasolid_support_uv_records,
     parasolid_term_use_records, parasolid_topology_attribute_class_uses,
     parasolid_topology_attribute_list_references, per_parasolid_stream, resolve_group_members,
@@ -280,7 +272,6 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_parasolid::xt::graph::{pair_stream_indices, ParsedStreams};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Records extracted from the `display_jt` domain.
 pub(in crate::native) struct DisplayJtRecords {
     pub(super) graph: DisplayJtGraph,
     pub(super) indices: Vec<DisplayJtIndex>,
@@ -305,15 +296,14 @@ pub(in crate::native) struct DisplayJtRecords {
     pub(super) partition_nodes: Vec<DisplayJtPartitionNode>,
     pub(super) range_lod_nodes: Vec<DisplayJtRangeLodNode>,
     pub(super) tri_strip_shape_nodes: Vec<DisplayJtTriStripShapeNode>,
-    /// Whether an arithmetic-coded JT lane was left undecoded at
-    /// [`crate::jt::MAX_ARITHMETIC_WORK`].
     pub(super) arithmetic_lane_work_bounded: bool,
+    pub(super) unread_documents: DisplayJtUnreadReasons,
 }
 
-/// Records extracted from the `parasolid` domain.
 pub(in crate::native) struct ParasolidRecords {
     pub(super) group_records: Vec<ParasolidGroupRecord>,
     pub(super) group_members: Vec<ParasolidGroupMember>,
+    pub(super) broken_group_chains: Vec<super::parasolid::group_state::BrokenGroupChain>,
     pub(super) deltas_transmit_headers: Vec<ParasolidDeltasTransmitHeader>,
     pub(super) deltas_records: Vec<ParasolidDeltasRecord>,
     pub(super) deltas_instances: Vec<ParasolidDeltasInstance>,
@@ -348,9 +338,9 @@ pub(in crate::native) struct ParasolidRecords {
     pub(super) attribute_field_uses: Vec<ParasolidAttributeFieldUse>,
     pub(super) topology_attribute_list_references: Vec<ParasolidTopologyAttributeListReference>,
     pub(super) topology_attribute_class_uses: Vec<ParasolidTopologyAttributeClassUse>,
+    pub(crate) attribute_facts: Vec<(usize, cadmpeg_parasolid::xt::attribute::AttributeFacts)>,
 }
 
-/// Records extracted from the `segments` domain.
 pub(crate) struct SegmentRecords {
     pub(super) index_rows: Vec<SegmentIndexRow>,
     pub(super) om_links: Vec<SegmentOmLink>,
@@ -359,21 +349,20 @@ pub(crate) struct SegmentRecords {
     pub(crate) body_lineage_statuses: Vec<SegmentBodyLineageStatus>,
 }
 
-/// Records extracted from the fast-load `structure` domain.
 pub(in crate::native) struct StructureRecords {
     pub(super) prototypes: Vec<FastLoadComponentPrototype>,
     pub(super) uuids: Vec<FastLoadComponentUuid>,
     pub(super) occurrences: super::structure::occurrences::FastLoadOccurrences,
     pub(super) object_groups: Vec<FastLoadComponentObjectGroup>,
+    /// Set when `/Root/FastLoad/Structure` is present and cannot be read as one roster.
+    pub(super) roster_loss: Option<(cadmpeg_ir::unknown::part::Cause, &'static str)>,
 }
 
-/// Records extracted from the saved toggle-information stream.
 pub(in crate::native) struct ToggleRecords {
     pub(super) streams: Vec<SavedToggleStream>,
     pub(super) entries: Vec<SavedToggleEntry>,
 }
 
-/// Records extracted from the `features` domain.
 pub(in crate::native) struct FeatureRecords {
     pub(super) feature_operation_labels: Vec<FeatureOperationLabel>,
     pub(super) feature_operation_records: Vec<FeatureOperationRecord>,
@@ -460,15 +449,13 @@ pub(in crate::native) struct FeatureRecords {
     pub(super) feature_surface_construction_references: Vec<FeatureSurfaceConstructionReference>,
     pub(super) feature_studio_post_branch_references: Vec<FeatureSurfaceConstructionReference>,
     pub(super) feature_surface_construction_payloads: Vec<FeatureSurfaceConstructionPayload>,
+    pub(super) feature_surface_conflicting_labels: usize,
     pub(super) feature_surface_construction_scalar_pairs: Vec<FeaturePayloadScalarPair>,
     pub(super) feature_surface_construction_strings: Vec<FeatureSurfaceConstructionString>,
     pub(super) feature_surface_construction_branches: Vec<FeatureSurfaceConstructionBranch>,
-    /// The parameter-class name of each bounded `SKIN` record, by the
-    /// operation-label id of its operation.
+    pub(super) feature_delete_stand_ins: BTreeSet<String>,
     pub(super) feature_skin_parameter_classes: BTreeMap<String, String>,
     pub(super) feature_swp104_leading_branches: Vec<FeatureSwp104LeadingBranch>,
-    /// The parameter-class name of each `SWP104` leading branch, by the
-    /// operation-label id of its operation.
     pub(super) feature_swp104_parameter_classes: BTreeMap<String, String>,
     pub(super) feature_thru_curve_construction_branch_groups:
         Vec<FeatureThruCurveConstructionBranchGroup>,
@@ -615,9 +602,9 @@ impl FeatureRecords {
     }
 }
 
-/// Records extracted from the `om` domain.
 pub(in crate::native) struct OmRecords {
     pub(super) assembly_placements: Vec<AssemblyPlacement>,
+    pub(super) refused_assembly_placements: Vec<u64>,
     pub(super) assembly_children: AssemblyChildren,
     pub(super) om_record_areas: Vec<OmRecordArea>,
     pub(super) audit_trail_rows: Vec<OmAuditTrailRow>,
@@ -640,6 +627,8 @@ pub(in crate::native) struct OmRecords {
     pub(super) data_block_control_forms: Vec<DataBlockControlForm>,
     pub(super) data_block_control_values: Vec<DataBlockControlValue>,
     pub(super) data_block_control_class_references: Vec<DataBlockControlClassReference>,
+    pub(super) data_block_control_unproved_class_references: usize,
+    pub(super) data_block_control_bounded_class_references: usize,
     pub(super) data_block_control_index_values: Vec<DataBlockControlIndexValue>,
     pub(super) data_block_control_references: Vec<DataBlockControlReference>,
     pub(super) data_block_control_handle_pairs: Vec<DataBlockControlHandlePair>,
@@ -660,6 +649,7 @@ pub(in crate::native) struct OmRecords {
     pub(super) object_references: Vec<ObjectReference>,
     pub(super) object_record_handle_pairs: Vec<ObjectRecordHandlePair>,
     pub(super) configurations: Vec<Configuration>,
+    pub(super) arrangements_refusal: Option<&'static str>,
     pub(super) part_attributes: Vec<PartAttribute>,
     pub(super) configuration_attribute_uses: Vec<ConfigurationAttributeUse>,
     pub(super) external_references: Vec<ExternalReference>,
@@ -674,12 +664,10 @@ pub(in crate::native) struct OmRecords {
     pub(super) persistent_handles: Vec<PersistentHandle>,
 }
 
-/// The complete set of native records extracted from one scanned part, grouped
-/// by domain. A wide struct by necessity: the attachment tier needs per-family
-/// access to every record vector.
 pub(crate) struct NativeModel {
     pub(super) display_jt: DisplayJtRecords,
     pub(super) parasolid: ParasolidRecords,
+    pub(crate) main_lines: super::main_line::MainLines,
     pub(crate) segments: SegmentRecords,
     pub(super) structure: StructureRecords,
     pub(super) toggle: ToggleRecords,
@@ -687,9 +675,6 @@ pub(crate) struct NativeModel {
     pub(super) om: OmRecords,
 }
 
-/// The segment-history subset needed before geometry construction can decide
-/// which body images are current. The full native extraction reuses these
-/// inputs so history selection does not require a second container scan.
 pub(crate) struct SegmentLineage {
     pub(crate) bindings: Vec<SegmentBodyBinding>,
     labels: Vec<FeatureOperationLabel>,
@@ -697,6 +682,8 @@ pub(crate) struct SegmentLineage {
     data_blocks: Vec<DataBlock>,
     inputs: Vec<FeatureInputBlock>,
     body_data_block_uses: Vec<FeatureBodyDataBlockUse>,
+    data_block_object_frames: Vec<DataBlockObjectFrame>,
+    body_segment_uses: Vec<FeatureBodySegmentUse>,
     body_reference_occurrences: Vec<FeatureBodyReference>,
     members: Vec<FeatureOperationBodyMember>,
     operands: Vec<FeatureOperationBodyOperand>,
@@ -704,7 +691,6 @@ pub(crate) struct SegmentLineage {
     pub(crate) statuses: Vec<SegmentBodyLineageStatus>,
 }
 
-/// Extract the bounded feature-history inputs used by terminal body lineage.
 pub(crate) fn extract_segment_lineage(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -716,6 +702,15 @@ pub(crate) fn extract_segment_lineage(
     let blocks = data_blocks(container)?;
     let inputs = feature_input_blocks(container)?;
     let body_data_block_uses = feature_body_data_block_uses(&references, &inputs, &blocks);
+    let data_block_object_frames = data_block_object_frames(ctx, container)?;
+    let body_segment_uses = feature_body_segment_uses(
+        &references,
+        &body_data_block_uses,
+        &inputs,
+        &blocks,
+        &bindings,
+        &data_block_object_frames,
+    );
     let body_reference_occurrences = feature_body_reference_occurrences(container)?;
     let members = feature_operation_body_members(container)?;
     let operands = feature_operation_body_operands(
@@ -730,6 +725,7 @@ pub(crate) fn extract_segment_lineage(
         labels: &labels,
         references: &references,
         data_block_uses: &body_data_block_uses,
+        segment_uses: &body_segment_uses,
         data_blocks: &blocks,
         booleans: &booleans,
         operands: &operands,
@@ -744,6 +740,8 @@ pub(crate) fn extract_segment_lineage(
         data_blocks: blocks,
         inputs,
         body_data_block_uses,
+        data_block_object_frames,
+        body_segment_uses,
         body_reference_occurrences,
         members,
         operands,
@@ -752,9 +750,6 @@ pub(crate) fn extract_segment_lineage(
     })
 }
 
-/// Select emitted body images whose complete segment binding has a terminal
-/// status. The mapping must cover every emitted body image before selection is
-/// admitted; a partial mapping is not a body-selection proof.
 pub(crate) fn terminal_feature_body_ids(
     emitted: &BTreeSet<BodyId>,
     bindings: &[SegmentBodyBinding],
@@ -773,11 +768,10 @@ pub(crate) fn terminal_feature_body_ids(
     let mut selected = BTreeSet::new();
     for binding in bindings {
         let status = statuses_by_binding.remove(binding.id.as_str())?;
-        let prefix = format!("nx:s{}:", binding.stream_ordinal);
-        for body in emitted
-            .iter()
-            .filter(|body| body.as_str().starts_with(&prefix))
-        {
+        for body in emitted.iter().filter(|body| {
+            crate::parasolid::body_stream_index(body)
+                == Some(cadmpeg_core::decode::index_from_u32(binding.stream_ordinal))
+        }) {
             mapped.insert(body);
             if status.terminal && !selected.contains(body) {
                 let body_id = body.clone();
@@ -790,8 +784,6 @@ pub(crate) fn terminal_feature_body_ids(
 }
 
 impl NativeModel {
-    /// Runs the extraction dependency DAG. Ordering is load-bearing: later
-    /// families depend on earlier ones, and some record ids embed position.
     pub(crate) fn extract(
         ctx: &DecodeContext<'_>,
         container: &Container,
@@ -806,6 +798,8 @@ impl NativeModel {
             data_blocks,
             inputs: feature_input_blocks,
             body_data_block_uses: feature_body_data_block_uses,
+            data_block_object_frames,
+            body_segment_uses: feature_body_segment_uses,
             body_reference_occurrences: feature_body_reference_occurrences,
             members: feature_operation_body_members,
             operands: feature_operation_body_operands,
@@ -816,7 +810,6 @@ impl NativeModel {
             None => extract_segment_lineage(ctx, container, streams)?,
         };
         let operation_stores = OperationStores::new(&feature_input_blocks);
-        let data_block_object_frames = data_block_object_frames(ctx, container)?;
         let segment_index_rows = segment_index_rows(ctx, container)?;
         let om_index = super::om::OmLinkIndex::new(container)?;
         let segment_stream_links = segment_stream_links(ctx, container, streams)?;
@@ -835,8 +828,9 @@ impl NativeModel {
             &pairing_streams,
             (container.segment_stream_wrappers().next().is_some()).then_some(&linked_deltas),
         );
+        let main_lines = super::main_line::MainLines::read(streams, parsed, &delta_pairs)?;
         let deltas_events = parasolid_deltas_events_from_records(streams, parsed.take_deltas())?;
-        let (parasolid_group_records, mut parasolid_group_members) =
+        let (parasolid_group_records, mut parasolid_group_members, broken_group_chains) =
             parasolid_groups_with_parsed(streams, Some(parsed), &delta_pairs, &deltas_events)?;
         resolve_group_members(&mut parasolid_group_members, parsed);
         let parasolid_blend_surface_records =
@@ -853,9 +847,23 @@ impl NativeModel {
         let parasolid_term_use_records = parasolid_term_use_records(streams, parsed)?;
         let parasolid_support_uv_records = parasolid_support_uv_records(streams)?;
         let parasolid_chart_records = parasolid_chart_records(streams)?;
-        let parasolid_attribute_definitions = parasolid_attribute_definitions(streams, parsed)?;
+        let attribute_facts = parasolid_attribute_facts(streams, parsed)?;
+        let parasolid_attribute_definitions = parasolid_attribute_definitions(&attribute_facts)?;
         let parasolid_entity_51_records = parasolid_entity_51_records(streams, parsed)?;
         let value_records = parasolid_entity_value_records_with_parsed(streams, Some(parsed))?;
+        let parasolid_field_names_records = parasolid_field_names_records(streams, parsed)?;
+        let parasolid_attribute_field_names = parasolid_attribute_field_names(
+            &attribute_facts,
+            &parasolid_attribute_definitions,
+            &parasolid_field_names_records,
+            &value_records.strings,
+            &value_records.unicode,
+        )?;
+        let (
+            parasolid_entity_51_numeric_uses,
+            parasolid_entity_51_string_uses,
+            parasolid_entity_51_structured_uses,
+        ) = parasolid_entity_51_value_uses(&parasolid_entity_51_records, &value_records);
         let parasolid_entity_52_integer_records = value_records.integers;
         let parasolid_entity_53_double_records = value_records.doubles;
         let parasolid_entity_54_string_records = value_records.strings;
@@ -863,29 +871,6 @@ impl NativeModel {
         let parasolid_entity_57_axis_records = value_records.axes;
         let parasolid_entity_58_tag_records = value_records.tags;
         let parasolid_entity_62_unicode_records = value_records.unicode;
-        let parasolid_field_names_records = parasolid_field_names_records(streams, parsed)?;
-        let parasolid_attribute_field_names = parasolid_attribute_field_names(
-            &parasolid_attribute_definitions,
-            &parasolid_field_names_records,
-            &parasolid_entity_54_string_records,
-            &parasolid_entity_62_unicode_records,
-        )?;
-        let parasolid_entity_51_numeric_uses = parasolid_entity_51_numeric_uses(
-            &parasolid_entity_51_records,
-            &parasolid_entity_52_integer_records,
-            &parasolid_entity_53_double_records,
-        );
-        let parasolid_entity_51_string_uses = parasolid_entity_51_string_uses(
-            &parasolid_entity_51_records,
-            &parasolid_entity_54_string_records,
-        );
-        let parasolid_entity_51_structured_uses = parasolid_entity_51_structured_uses(
-            &parasolid_entity_51_records,
-            &parasolid_entity_vector_records,
-            &parasolid_entity_57_axis_records,
-            &parasolid_entity_58_tag_records,
-            &parasolid_entity_62_unicode_records,
-        );
         let parasolid_attribute_class_uses = parasolid_attribute_class_uses(
             &parasolid_entity_51_records,
             &parasolid_attribute_definitions,
@@ -992,31 +977,39 @@ impl NativeModel {
                 &feature_hole_package_construction_group_lanes,
                 &feature_simple_hole_construction_groups,
             );
-        let feature_body_segment_uses = feature_body_segment_uses(
-            &feature_body_references,
-            &feature_body_data_block_uses,
-            &feature_input_blocks,
-            &data_blocks,
-            &segment_body_bindings,
-            &data_block_object_frames,
-        );
         let feature_input_block_identity_groups =
             feature_input_block_identity_groups(&feature_input_blocks);
-        let display_jt_indices = display_jt_indices(ctx, container)?;
-        let display_jt_documents = display_jt_documents(ctx, container, &display_jt_indices)?;
+        let mut display_jt_unread = DisplayJtUnreadReasons::default();
+        let display_jt_indices = display_jt_indices(ctx, container, &mut display_jt_unread)?;
+        let display_jt_documents =
+            display_jt_documents(ctx, container, &display_jt_indices, &mut display_jt_unread)?;
         let mut jt_inflations = super::display_jt::DisplayJtInflations::default();
-        let display_jt_segments =
-            display_jt_segments(&mut jt_inflations, ctx, container, &display_jt_documents)?;
-        let display_jt_shape_lod_elements =
-            display_jt_shape_lod_elements(ctx, container, &display_jt_segments)?;
-        let display_jt_tri_strip_lod_headers =
-            display_jt_tri_strip_lod_headers(ctx, container, &display_jt_shape_lod_elements)?;
+        let display_jt_segments = display_jt_segments(
+            &mut jt_inflations,
+            ctx,
+            container,
+            &display_jt_documents,
+            &mut display_jt_unread,
+        )?;
+        let display_jt_shape_lod_elements = display_jt_shape_lod_elements(
+            ctx,
+            container,
+            &display_jt_segments,
+            &mut display_jt_unread,
+        )?;
+        let display_jt_tri_strip_lod_headers = display_jt_tri_strip_lod_headers(
+            ctx,
+            container,
+            &display_jt_shape_lod_elements,
+            &mut display_jt_unread,
+        )?;
         let jt_work_bound = ArithmeticWorkBound::default();
         let display_jt_initial_face_degree_symbols = display_jt_initial_face_degree_symbols(
             ctx,
             &jt_work_bound,
             container,
             &display_jt_shape_lod_elements,
+            &mut display_jt_unread,
         )?;
         let DisplayJtTopologyArrays {
             sequences: display_jt_topology_packet_sequences,
@@ -1028,12 +1021,14 @@ impl NativeModel {
             container,
             &display_jt_shape_lod_elements,
             &display_jt_initial_face_degree_symbols,
+            &mut display_jt_unread,
         )?;
         let display_jt_vertex_coordinates = display_jt_vertex_coordinates(
             ctx,
             &jt_work_bound,
             container,
             &display_jt_coordinate_array_headers,
+            &mut display_jt_unread,
         )?;
         let display_jt_vertex_normals = display_jt_vertex_normals(
             ctx,
@@ -1042,6 +1037,7 @@ impl NativeModel {
             &display_jt_vertex_records_headers,
             &display_jt_coordinate_array_headers,
             &display_jt_vertex_coordinates,
+            &mut display_jt_unread,
         )?;
         let display_jt_vertex_colors = display_jt_vertex_colors(
             ctx,
@@ -1050,7 +1046,7 @@ impl NativeModel {
             &display_jt_vertex_records_headers,
             &display_jt_coordinate_array_headers,
             &display_jt_vertex_coordinates,
-            &display_jt_vertex_normals,
+            (&display_jt_vertex_normals, &mut display_jt_unread),
         )?;
         let display_jt_vertex_texture_coordinates = display_jt_vertex_texture_coordinates(
             ctx,
@@ -1063,6 +1059,7 @@ impl NativeModel {
                 normals: &display_jt_vertex_normals,
                 colors: &display_jt_vertex_colors,
             },
+            &mut display_jt_unread,
         )?;
         let display_jt_vertex_flags = display_jt_vertex_flags(
             ctx,
@@ -1076,11 +1073,13 @@ impl NativeModel {
                 colors: &display_jt_vertex_colors,
                 texture_coordinates: &display_jt_vertex_texture_coordinates,
             },
+            &mut display_jt_unread,
         )?;
         let display_jt_polygon_meshes = display_jt_polygon_meshes(
             ctx,
             &display_jt_topology_packet_sequences,
             &display_jt_coordinate_array_headers,
+            &mut display_jt_unread,
         )?;
         let (display_jt_compressed_elements, display_jt_compressed_element_sequences) =
             display_jt_compressed_element_sequences(
@@ -1088,18 +1087,21 @@ impl NativeModel {
                 ctx,
                 container,
                 &display_jt_segments,
+                &mut display_jt_unread,
             )?;
         let display_jt_string_property_atoms = display_jt_string_property_atoms(
             &mut jt_inflations,
             ctx,
             container,
             &display_jt_segments,
+            &mut display_jt_unread,
         )?;
         let display_jt_shape_lod_bindings = display_jt_shape_lod_bindings(
             &mut jt_inflations,
             ctx,
             container,
             &display_jt_segments,
+            &mut display_jt_unread,
         )?;
         let display_jt_base_node_data = display_jt_base_node_data(
             &mut jt_inflations,
@@ -1107,6 +1109,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_group_node_data = display_jt_group_node_data(
             &mut jt_inflations,
@@ -1114,6 +1117,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_instance_nodes = display_jt_instance_nodes(
             &mut jt_inflations,
@@ -1121,6 +1125,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_geometric_transform_attributes = display_jt_geometric_transform_attributes(
             &mut jt_inflations,
@@ -1128,6 +1133,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_material_attributes = display_jt_material_attributes(
             &mut jt_inflations,
@@ -1135,6 +1141,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_partition_nodes = display_jt_partition_nodes(
             &mut jt_inflations,
@@ -1142,6 +1149,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_range_lod_nodes = display_jt_range_lod_nodes(
             &mut jt_inflations,
@@ -1149,6 +1157,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_tri_strip_shape_nodes = display_jt_tri_strip_shape_nodes(
             &mut jt_inflations,
@@ -1156,6 +1165,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         drop(jt_inflations);
         let feature_datum_csys_constructions =
@@ -1220,7 +1230,6 @@ impl NativeModel {
         )?;
         let feature_pattern_construction_binary64_lanes =
             feature_pattern_construction_binary64_lanes(
-                ctx,
                 container,
                 &feature_pattern_construction_payloads,
             )?;
@@ -1274,14 +1283,15 @@ impl NativeModel {
             feature_studio_post_branch_references(ctx, container)?;
         let feature_surface_construction_branches =
             feature_surface_construction_branches(ctx, container)?;
-        let feature_surface_construction_payloads = feature_surface_construction_payloads(
-            ctx,
-            container,
-            &feature_surface_construction_references,
-            &feature_operation_labels,
-            &feature_surface_construction_branches,
-            &feature_studio_post_branch_references,
-        )?;
+        let (feature_surface_construction_payloads, feature_surface_conflicting_labels) =
+            feature_surface_construction_payloads(
+                ctx,
+                container,
+                &feature_surface_construction_references,
+                &feature_operation_labels,
+                &feature_surface_construction_branches,
+                &feature_studio_post_branch_references,
+            )?;
         let feature_surface_construction_scalar_pairs = feature_surface_construction_scalar_pairs(
             container,
             &feature_surface_construction_payloads,
@@ -1290,6 +1300,7 @@ impl NativeModel {
             container,
             &feature_surface_construction_payloads,
         )?;
+        let feature_delete_stand_ins = feature_delete_stand_ins(container)?;
         let feature_skin_parameter_classes = feature_skin_parameter_classes(container)?;
         let feature_swp104_leading_branches = feature_swp104_leading_branches(container)?;
         let feature_swp104_parameter_classes = feature_swp104_parameter_classes(container)?;
@@ -1418,12 +1429,15 @@ impl NativeModel {
                 Some((table, object_ids)) => (vec![table], object_ids),
                 None => (Vec::new(), Vec::new()),
             };
-        let data_block_control_forms = data_block_control_forms(ctx, container)?;
-        let data_block_control_values = data_block_control_values(ctx, container)?;
-        let data_block_control_class_references =
-            data_block_control_class_references(ctx, container)?;
-        let data_block_control_index_values = data_block_control_index_values(ctx, container)?;
-        let data_block_control_references = data_block_control_references(ctx, container)?;
+        let super::om::DataBlockControls {
+            forms: data_block_control_forms,
+            values: data_block_control_values,
+            class_references: data_block_control_class_references,
+            unproved_class_references: data_block_control_unproved_class_references,
+            bounded_class_references: data_block_control_bounded_class_references,
+            index_values: data_block_control_index_values,
+            references: data_block_control_references,
+        } = data_block_controls(ctx, container)?;
         let data_block_control_handle_pairs =
             data_block_control_handle_pairs(ctx, &data_block_control_references)?;
         let data_block_references =
@@ -1479,7 +1493,10 @@ impl NativeModel {
         let object_uuid_values = object_uuid_values(container)?;
         let object_references = object_references(container)?;
         let object_record_handle_pairs = object_record_handle_pairs(&object_references);
-        let configurations = configurations(ctx, container)?;
+        let (configurations, arrangements_refusal) = match configurations(ctx, container)? {
+            Ok(configurations) => (configurations, None),
+            Err(refusal) => (Vec::new(), Some(refusal)),
+        };
         let part_attributes = part_attributes(ctx, container)?;
         let configuration_attribute_uses =
             configuration_attribute_uses(&configurations, &part_attributes);
@@ -1513,6 +1530,7 @@ impl NativeModel {
             fast_load_component_prototypes,
             fast_load_component_uuids,
             fast_load_component_occurrences,
+            fast_load_roster_loss,
         ) = fast_load_component_roster(container)?;
         let fast_load_component_object_groups = fast_load_component_object_groups(
             &fast_load_component_uuids,
@@ -1520,7 +1538,8 @@ impl NativeModel {
             &object_uuid_values,
         )?;
         let (saved_toggle_streams, saved_toggle_entries) = saved_toggle_records(container);
-        let mut assembly_placements = assembly_placements(container)?;
+        let (mut assembly_placements, refused_assembly_placements) =
+            assembly_placements(container)?;
         super::assembly_placement::bind_object_records(&mut assembly_placements, &object_records);
         let assembly_children = if assembly_placements.is_empty() {
             AssemblyChildren::default()
@@ -1568,10 +1587,13 @@ impl NativeModel {
                 range_lod_nodes: display_jt_range_lod_nodes,
                 tri_strip_shape_nodes: display_jt_tri_strip_shape_nodes,
                 arithmetic_lane_work_bounded: jt_work_bound.reached(),
+                unread_documents: display_jt_unread,
             },
+            main_lines,
             parasolid: ParasolidRecords {
                 group_records: parasolid_group_records,
                 group_members: parasolid_group_members,
+                broken_group_chains,
                 deltas_transmit_headers,
                 deltas_records,
                 deltas_instances,
@@ -1606,6 +1628,7 @@ impl NativeModel {
                 attribute_field_uses: parasolid_attribute_field_uses,
                 topology_attribute_list_references: parasolid_topology_attribute_list_references,
                 topology_attribute_class_uses: parasolid_topology_attribute_class_uses,
+                attribute_facts,
             },
             segments: SegmentRecords {
                 index_rows: segment_index_rows,
@@ -1619,6 +1642,7 @@ impl NativeModel {
                 uuids: fast_load_component_uuids,
                 occurrences: fast_load_component_occurrences,
                 object_groups: fast_load_component_object_groups,
+                roster_loss: fast_load_roster_loss,
             },
             toggle: ToggleRecords {
                 streams: saved_toggle_streams,
@@ -1702,9 +1726,11 @@ impl NativeModel {
                 feature_surface_construction_references,
                 feature_studio_post_branch_references,
                 feature_surface_construction_payloads,
+                feature_surface_conflicting_labels,
                 feature_surface_construction_scalar_pairs,
                 feature_surface_construction_strings,
                 feature_surface_construction_branches,
+                feature_delete_stand_ins,
                 feature_skin_parameter_classes,
                 feature_swp104_leading_branches,
                 feature_swp104_parameter_classes,
@@ -1756,6 +1782,7 @@ impl NativeModel {
             },
             om: OmRecords {
                 assembly_placements,
+                refused_assembly_placements,
                 assembly_children,
                 om_record_areas,
                 audit_trail_rows,
@@ -1778,6 +1805,8 @@ impl NativeModel {
                 data_block_control_forms,
                 data_block_control_values,
                 data_block_control_class_references,
+                data_block_control_unproved_class_references,
+                data_block_control_bounded_class_references,
                 data_block_control_index_values,
                 data_block_control_references,
                 data_block_control_handle_pairs,
@@ -1798,6 +1827,7 @@ impl NativeModel {
                 object_references,
                 object_record_handle_pairs,
                 configurations,
+                arrangements_refusal,
                 part_attributes,
                 configuration_attribute_uses,
                 external_references,
@@ -1814,10 +1844,12 @@ impl NativeModel {
         })
     }
 
-    /// Whether every emptiness-counting catalogue family is empty.
-    ///
-    /// Visits rows with `counts_toward_emptiness`. Does not cover
-    /// `object_sections`; the caller checks that separately.
+    pub(crate) fn take_attribute_facts(
+        &mut self,
+    ) -> Vec<(usize, cadmpeg_parasolid::xt::attribute::AttributeFacts)> {
+        std::mem::take(&mut self.parasolid.attribute_facts)
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         super::catalogue::NATIVE_CATALOGUE.is_empty(self)
     }

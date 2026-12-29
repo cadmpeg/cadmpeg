@@ -8,23 +8,21 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector, UnitVector3};
 
 use super::{
     bool_list, bool_value, object_placement, parse_placement_list, parse_vector_list,
-    product_cycle_nodes, product_kind, properties_by_owner, scale_property, single_link,
-    single_value, stored, ParentMap, Placed, ProductKind, ProductNodes, Stored,
-    MAX_LINK_ARRAY_ELEMENTS,
+    product_cycle_nodes, product_kind, scale_property, single_link, single_value, stored,
+    ParentMap, Placed, ProductKind, ProductNodes, Stored, MAX_LINK_ARRAY_ELEMENTS,
 };
 use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
 use crate::native::{
-    malformed, EntryRecord, LinkArray, LinkOccurrence, LinkTarget, ObjectRecord, ProductNode,
-    ProductNodeRecord, PropertyRecord,
+    malformed, parse_finite, EntryRecord, LinkArray, LinkOccurrence, LinkTarget, ObjectRecord,
+    ProductNode, ProductNodeRecord, PropertyRecord,
 };
 
-/// A `Part::Mirroring` stated as the reflection of the product `source`.
 pub(crate) struct ComponentMirror {
     pub(crate) object: String,
     pub(crate) source: String,
@@ -32,10 +30,8 @@ pub(crate) struct ComponentMirror {
     pub(crate) normal: UnitVector3,
 }
 
-/// Why the copies of an array are not stated.
-enum Refusal {
+pub(super) enum Refusal {
     Reason(String),
-    /// A failure that ends the decode.
     Stop(CodecError),
 }
 
@@ -57,14 +53,11 @@ impl From<&str> for Refusal {
     }
 }
 
-/// The objects of a document and what the copies are read from.
 struct Document<'a> {
     objects: HashMap<&'a str, &'a ObjectRecord>,
     properties: HashMap<&'a str, Vec<&'a PropertyRecord>>,
     entries: &'a BTreeMap<String, View<'a>>,
     shapes: &'a [EntryRecord<'a>],
-    /// Each object that another takes as an operand, with that object. A
-    /// container, a link, and an array place an object and do not take it.
     takers: HashMap<&'a str, &'a str>,
 }
 
@@ -73,7 +66,6 @@ impl<'a> Document<'a> {
         self.properties.get(object).map_or(&[][..], Vec::as_slice)
     }
 
-    /// The `Shape` of `object`, where the file stores one.
     fn shape(&self, object: &str) -> Option<&'a PropertyRecord> {
         self.owned(object).iter().copied().find(|property| {
             property.name == "Shape"
@@ -81,10 +73,40 @@ impl<'a> Document<'a> {
                 && !property.side_entries().is_empty()
         })
     }
+
+    fn placement(&self, ctx: &DecodeContext<'_>, object: &str) -> Result<Transform, Refusal> {
+        let Some(property) = self
+            .owned(object)
+            .iter()
+            .find(|property| property.name == "Placement")
+        else {
+            return Ok(Transform::identity());
+        };
+        if let Some(frame) = crate::placement::own_placement_matrix(property)? {
+            return Ok(frame.transform());
+        }
+        let Some(shape) = self
+            .owned(object)
+            .iter()
+            .find(|property| property.name == "Shape")
+        else {
+            return Ok(Transform::identity());
+        };
+        let payload = crate::brep::stored_payload(ctx, shape, self.shapes)?
+            .ok_or("its Base Shape has no readable payload for the transient placement")?;
+        let tables = cadmpeg_brep::Tables::from_shape(&payload)
+            .ok_or("its Base Shape is null and states no transient placement")?;
+        let [root] = tables.roots else {
+            return Err("its Base Shape has no single root for the transient placement".into());
+        };
+        let location = root.location.resolve(tables.locations)?;
+        if !location.is_proper_rigid() {
+            return Err("its Base Shape root location is not rigid".into());
+        }
+        Ok(location)
+    }
 }
 
-/// Whether `property` is the shape of an object of `records` that states its
-/// copies as occurrences, which the shape repeats.
 pub(crate) fn repeats_copies(property: &PropertyRecord, records: &[ProductNodeRecord]) -> bool {
     property.name == "Shape"
         && records.iter().any(|record| {
@@ -92,13 +114,6 @@ pub(crate) fn repeats_copies(property: &PropertyRecord, records: &[ProductNodeRe
         })
 }
 
-/// Adds to `nodes` the product record of each `Draft` array and each mirrored
-/// product of the document whose copies the file proves. An array it does not
-/// prove keeps its stored shape and is reported to `losses`.
-///
-/// # Errors
-///
-/// A resource refusal, or a failure that no single array accounts for.
 pub(crate) fn transfer<'a>(
     ctx: &DecodeContext<'_>,
     nodes: &mut ProductNodes,
@@ -108,7 +123,7 @@ pub(crate) fn transfer<'a>(
     shapes: &'a [EntryRecord<'a>],
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let (by_owner, _) = properties_by_owner(properties);
+    let by_owner = crate::native::properties_by_owner(properties);
     let arrays = objects
         .iter()
         .filter(|object| {
@@ -196,6 +211,29 @@ pub(crate) fn transfer<'a>(
             Placed::Unknown => {}
         }
     }
+    for record in &records {
+        if record.element_transforms().len() < 2 {
+            continue;
+        }
+        let owned = document.owned(&record.object);
+        let path_array = document
+            .objects
+            .get(record.object.as_str())
+            .is_some_and(|object| is_draft_path_array(object, owned));
+        let lookup = |target: &str| Some((*document.objects.get(target)?, document.owned(target)));
+        match super::array_layout::read(ctx, record, owned, path_array, lookup) {
+            Ok(pattern) => {
+                nodes.patterns.push(pattern);
+            }
+            Err(Refusal::Reason(reason)) => {
+                losses.push(FreecadLossCode::FeatureArrayLayoutUnstated.note(format!(
+                    "array {} is stated as placed copies and not as a pattern: {reason}",
+                    record.object
+                )));
+            }
+            Err(Refusal::Stop(error)) => return Err(error),
+        }
+    }
     nodes.records.extend(records);
     if mirrored {
         let (records, mirrors) = mirrors(&document, nodes, objects);
@@ -221,30 +259,26 @@ fn record(object: &ObjectRecord, link: LinkOccurrence) -> ProductNodeRecord {
     }
 }
 
-/// Whether `object` is a `Draft` array or point array: a
-/// `Part::FeaturePython` whose `Proxy` names one of the two classes.
-fn is_draft_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
+pub(crate) fn is_draft_path_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
     object.type_name == "Part::FeaturePython"
         && properties
             .iter()
-            .filter(|property| {
-                property.name == "Proxy" && property.type_name == "App::PropertyPythonObject"
-            })
-            .flat_map(|property| property.values())
-            .any(|value| {
-                matches!(
-                    (
-                        value.attributes.get("module").map(String::as_str),
-                        value.attributes.get("class").map(String::as_str),
-                    ),
-                    (Some("draftobjects.array"), Some("Array"))
-                        | (Some("draftobjects.pointarray"), Some("PointArray"))
-                )
-            })
+            .filter(|property| property.name == "Proxy")
+            .any(|proxy| proxy.is_python_class("draftobjects.patharray", "PathArray"))
 }
 
-/// The copies that array `object` states, with the placement of the array
-/// where its stored shape holds it.
+pub(crate) fn is_draft_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
+    (object.type_name == "Part::FeaturePython"
+        && properties
+            .iter()
+            .filter(|property| property.name == "Proxy")
+            .any(|proxy| {
+                proxy.is_python_class("draftobjects.array", "Array")
+                    || proxy.is_python_class("draftobjects.pointarray", "PointArray")
+            }))
+        || is_draft_path_array(object, properties)
+}
+
 fn array(
     ctx: &DecodeContext<'_>,
     document: &Document<'_>,
@@ -258,8 +292,17 @@ fn array(
     if flag(owned, "ExpandArray")? {
         return Err("ExpandArray keeps their placements in other objects".into());
     }
+    let path_array = document
+        .objects
+        .get(object)
+        .is_some_and(|record| is_draft_path_array(record, owned));
     let target = value(stored(owned, "Base", |property| {
-        Ok(single_link(property, "App::PropertyLink", "Link", "Base")?.cloned())
+        let expected = if path_array && property.type_name == "App::PropertyLinkGlobal" {
+            "App::PropertyLinkGlobal"
+        } else {
+            "App::PropertyLink"
+        };
+        Ok(single_link(property, expected, "Link", "Base")?.cloned())
     }))?
     .flatten();
     let base = target
@@ -274,7 +317,8 @@ fn array(
     if product_kind(&source.type_name) == Some(ProductKind::Occurrence) {
         return Err("Base is a link".into());
     }
-    if crate::design::is_datum_object(&source.type_name) || !parents.has_product_placement(base) {
+    if crate::type_names::is_datum_object(&source.type_name) || !parents.has_product_placement(base)
+    {
         return Err("Base is no part of its own".into());
     }
     let count = value(stored(owned, "Count", count))?.ok_or("it stores no Count")?;
@@ -282,23 +326,30 @@ fn array(
         parse_placement_list(property, document.entries)
     }))?
     .unwrap_or_default();
-    let (copies, root) = match (list.is_empty(), document.shape(object)) {
-        (false, None) => (list, None),
-        (true, Some(shape)) => {
+    let (copies, root) = match document.shape(object) {
+        None if list.is_empty() => {
+            return Err("it stores no PlacementList and no shape".into());
+        }
+        None => (list, None),
+        Some(shape) => {
             if let Some(taker) = document.takers.get(object) {
                 return Err(Refusal::Reason(format!("{taker} takes its shape")));
             }
-            let placement = match document
-                .owned(base)
-                .iter()
-                .find(|property| property.name == "Placement")
-            {
-                Some(placement) => crate::placement::placement_matrix_unreported(placement)
-                    .ok_or("the placement of its Base does not read")?
-                    .transform(),
-                None => Transform::identity(),
-            };
-            let stored = crate::brep::copies::read(ctx, shape, document.shapes, placement)?;
+            let placement = document.placement(ctx, base)?;
+            let base_orientation = document
+                .shape(base)
+                .map(|base_shape| {
+                    crate::brep::copies::root_orientation(ctx, base_shape, document.shapes)
+                })
+                .transpose()?
+                .unwrap_or(cadmpeg_brep::TextOrientation::Forward);
+            let stored = crate::brep::copies::read(
+                ctx,
+                shape,
+                document.shapes,
+                placement,
+                base_orientation,
+            )?;
             let frame = |transform: Transform| {
                 FiniteFrame::try_from(transform.rows())
                     .map_err(|_| Refusal::from("a stored copy is not placed by a rigid motion"))
@@ -308,10 +359,11 @@ fn array(
                 .into_iter()
                 .map(frame)
                 .collect::<Result<Vec<_>, _>>()?;
+            if !list.is_empty() && !same_copies(&list, &copies) {
+                return Err("its PlacementList and its shape place different copies".into());
+            }
             (copies, Some(frame(stored.root)?))
         }
-        (false, Some(_)) => return Err("it stores both a PlacementList and a shape".into()),
-        (true, None) => return Err("it stores no PlacementList and no shape".into()),
     };
     if u64_from_index(copies.len()) != count {
         return Err(Refusal::Reason(format!(
@@ -319,7 +371,6 @@ fn array(
             copies.len()
         )));
     }
-    // A stored compound locates each copy in full.
     let lists = root.is_none();
     let scale = value(scale_property(owned, true))?
         .flatten()
@@ -348,6 +399,14 @@ fn array(
     })
 }
 
+fn same_copies(list: &[FiniteFrame], shape: &[FiniteFrame]) -> bool {
+    list.len() == shape.len()
+        && list
+            .iter()
+            .zip(shape)
+            .all(|(left, right)| crate::brep::copies::agrees(left.transform(), right.transform()))
+}
+
 fn value<T>(value: Stored<'_, T>) -> Result<Option<T>, Refusal> {
     match value {
         Stored::Absent => Ok(None),
@@ -356,12 +415,10 @@ fn value<T>(value: Stored<'_, T>) -> Result<Option<T>, Refusal> {
     }
 }
 
-/// The Boolean property `name`, false where it is absent.
 fn flag(owned: &[&PropertyRecord], name: &str) -> Result<bool, Refusal> {
     Ok(value(stored(owned, name, |property| bool_value(property, name)))?.unwrap_or(false))
 }
 
-/// The number of copies an array stores.
 fn count(property: &PropertyRecord) -> Result<u64, CodecError> {
     let stored = single_value(property, "App::PropertyInteger", "Count", "Integer")?;
     stored
@@ -373,8 +430,6 @@ fn count(property: &PropertyRecord) -> Result<u64, CodecError> {
         .ok_or_else(|| malformed("Count is no admitted number of copies"))
 }
 
-/// Refuses each array of `records` whose chain of `Base` arrays returns to it,
-/// or whose `Base` is a refused array that stores no shape.
 fn refuse_unstated_bases<'a>(
     document: &Document<'a>,
     records: &mut Vec<ProductNodeRecord>,
@@ -417,8 +472,6 @@ fn refuse_unstated_bases<'a>(
     records.retain(|record| !dropped.contains(record.object.as_str()));
 }
 
-/// The record and the plane of each `Part::Mirroring` that reflects a product
-/// of its own container, where no operand takes the mirrored shape.
 fn mirrors(
     document: &Document<'_>,
     nodes: &ProductNodes,
@@ -455,9 +508,6 @@ fn mirrors(
     (records, mirrors)
 }
 
-/// The mirror that `object` stores by its `Source`, `Base`, and `Normal`, and
-/// its one copy. The reflection is a half turn about the normal line through
-/// the origin of the plane, after a scale of minus one.
 fn mirror(object: &str, owned: &[&PropertyRecord]) -> Option<(ComponentMirror, LinkOccurrence)> {
     let property = |name: &str| owned.iter().copied().find(|property| property.name == name);
     let [Some(source)] = property("Source")?.links() else {
@@ -474,7 +524,11 @@ fn mirror(object: &str, owned: &[&PropertyRecord]) -> Option<(ComponentMirror, L
             .any(|link| link.object().is_some())
     });
     let placement = match property("Placement") {
-        Some(placement) => crate::placement::placement_matrix_unreported(placement)?,
+        Some(placement) => match crate::placement::own_placement_matrix(placement).ok()? {
+            Some(frame) => frame,
+            None if property("Shape").is_none() => FiniteFrame::default(),
+            None => return None,
+        },
         None => FiniteFrame::default(),
     };
     if selects_plane || placement.transform() != Transform::identity() {
@@ -536,18 +590,11 @@ fn mirror(object: &str, owned: &[&PropertyRecord]) -> Option<(ComponentMirror, L
     ))
 }
 
-fn vector(property: &PropertyRecord) -> Option<Vector3> {
+pub(super) fn vector(property: &PropertyRecord) -> Option<Vector3> {
     let [value] = property.values() else {
         return None;
     };
-    let component = |name: &str| {
-        value
-            .attributes
-            .get(name)?
-            .parse::<f64>()
-            .ok()
-            .filter(|component| component.is_finite())
-    };
+    let component = |name: &str| parse_finite(value.attributes.get(name)?);
     (value.tag == "PropertyVector").then_some(Vector3::new(
         component("valueX")?,
         component("valueY")?,

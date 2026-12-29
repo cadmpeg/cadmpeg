@@ -1,36 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact dimension measurements from persisted reference geometry.
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
 use cadmpeg_ir::drawings::DrawingDefinition;
 use cadmpeg_ir::ids::Identity;
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
+use cadmpeg_ir::transform::Transform;
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::reference::{near, Projection, POINT_TOLERANCE};
 use super::{property, Properties};
-use crate::annotation::{dimension_type, enumeration_entry, enumeration_property, DimensionType};
-use crate::brep::{
-    parse_shape_payload, Tables, TextCurve, TextEdgeRepresentation, TextTShapeGeometry,
-};
+use crate::annotation::pmi::Measurement;
+use crate::annotation::{dimension_type, DimensionType};
+use crate::brep::parse_shape_payload;
+use crate::enumeration::Enumeration;
 use crate::facts::attribute;
 use crate::loss::FreecadLossCode;
 use crate::native::{AnnotationRuntimeType, ObjectRecord};
+use cadmpeg_brep::{Tables, TextCurve, TextEdgeRepresentation, TextTShapeGeometry};
 
-/// What a dimension's saved reference geometry states: the value the
-/// dimension measures, and its end anchors in the frame of its view.
-pub(crate) struct Measurement {
-    pub(crate) value: Option<FiniteReal>,
-    pub(crate) anchors: Vec<FiniteVector<2>>,
-}
-
-/// Measures the dimensions whose saved reference geometry is that of their
-/// view's current sources, by object id.
 pub(super) fn measure(
-    ctx: &DecodeContext<'_>,
     ir: &cadmpeg_ir::CadIr,
     objects: &[ObjectRecord],
     properties: &Properties<'_>,
@@ -48,7 +43,7 @@ pub(super) fn measure(
     if dimensions.is_empty() {
         return Ok(measurements);
     }
-    let measures = measure_views(ir, objects, properties)?;
+    let measures = measure_views(ir, objects, properties);
     let sources = super::reference::Sources::new(
         &ir.geometry.curves,
         &ir.geometry.edges,
@@ -63,7 +58,7 @@ pub(super) fn measure(
     );
     for object in dimensions {
         let owner = object.id().as_str();
-        if property(properties, owner, "SavedGeometry")?
+        if property(properties, owner, "SavedGeometry")
             .is_some_and(|saved| empty_cache(saved, entries))
         {
             continue;
@@ -77,8 +72,8 @@ pub(super) fn measure(
             continue;
         }
         let owned = properties.get(owner).map_or(&[][..], Vec::as_slice);
-        let kind = dimension_type(ctx, owned)?;
-        match exact_reference(ctx, &measures, properties, owner, entries, &kind, &sources) {
+        let kind = dimension_type(owned);
+        match exact_reference(&measures, properties, owner, entries, &kind, &sources) {
             Ok(Some(measurement)) => {
                 measurements.insert(owner.to_owned(), measurement);
             }
@@ -113,17 +108,138 @@ fn empty_cache(
 }
 
 struct MeasureView {
-    direction: cadmpeg_ir::units::NonzeroVector<3>,
-    x_direction: cadmpeg_ir::units::NonzeroVector<3>,
-    upright: bool,
+    direction: cadmpeg_ir::scalar::NonzeroVector<3>,
+    x_direction: cadmpeg_ir::scalar::NonzeroVector<3>,
+    rotation: Option<f64>,
 }
 
-/// The `TechDraw::DrawViewPart` views by object.
+impl MeasureView {
+    fn on_sheet(&self, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
+        let rotation = self.rotation?;
+        if rotation == 0.0 {
+            return Some([x, y]);
+        }
+        let (sin, cos) = rotation.to_radians().portable_sin_cos();
+        Some([x * cos + y * sin, y * cos - x * sin])
+    }
+}
+
+enum Saved<'a> {
+    Vertex([f64; 2]),
+    Line([[f64; 2]; 2]),
+    Edge(&'a TextCurve, [FiniteReal; 2]),
+}
+
+impl Saved<'_> {
+    fn is_named_by(&self, selector: &str) -> bool {
+        let family = match self {
+            Self::Vertex(_) => "Vertex",
+            Self::Line(_) | Self::Edge(..) => "Edge",
+        };
+        selector
+            .strip_prefix(family)
+            .is_some_and(|index| index.parse::<usize>().is_ok())
+    }
+
+    fn is_in(&self, projection: &Projection) -> bool {
+        match self {
+            Self::Vertex(point) => projection.has_point(*point),
+            Self::Line(ends) => projection.has_line(*ends),
+            Self::Edge(curve, range) => projection.contains(curve, *range),
+        }
+    }
+}
+
+fn placed(location: &Transform, point: Point3) -> Option<[f64; 2]> {
+    let point = location.apply_point(point)?.get();
+    (point.z == 0.0).then_some([point.x, point.y])
+}
+
+struct Connection {
+    points: [[f64; 2]; 2],
+    only: bool,
+}
+
+fn connection(first: &Saved<'_>, second: &Saved<'_>) -> Option<Connection> {
+    let pairs = match (first, second) {
+        (Saved::Vertex(first), Saved::Vertex(second)) => vec![[*first, *second]],
+        (Saved::Vertex(first), Saved::Line(second)) => {
+            vec![[*first, foot(*first, *second, false)?]]
+        }
+        (Saved::Line(first), Saved::Vertex(second)) => {
+            vec![[foot(*second, *first, false)?, *second]]
+        }
+        (Saved::Line(first), Saved::Line(second)) => {
+            if separates(*first, *second) && separates(*second, *first) {
+                return None;
+            }
+            let mut pairs = Vec::with_capacity(4);
+            for point in *first {
+                pairs.push([point, foot(point, *second, true)?]);
+            }
+            for point in *second {
+                pairs.push([foot(point, *first, true)?, point]);
+            }
+            pairs
+        }
+        _ => return None,
+    };
+    let length = |[first, second]: [[f64; 2]; 2]| {
+        let [x, y] = between(first, second);
+        x.hypot(y)
+    };
+    let points = pairs
+        .iter()
+        .copied()
+        .min_by(|first, second| length(*first).total_cmp(&length(*second)))?;
+    let only = pairs.iter().all(|pair| {
+        length(*pair) - length(points) > POINT_TOLERANCE
+            || near(pair[0], points[0]) && near(pair[1], points[1])
+    });
+    Some(Connection { points, only })
+}
+
+fn is_distance(kind: &DimensionType) -> bool {
+    matches!(
+        kind,
+        DimensionType::Distance | DimensionType::DistanceX | DimensionType::DistanceY
+    )
+}
+
+fn between(from: [f64; 2], to: [f64; 2]) -> [f64; 2] {
+    [to[0] - from[0], to[1] - from[1]]
+}
+
+fn foot(point: [f64; 2], segment: [[f64; 2]; 2], bounded: bool) -> Option<[f64; 2]> {
+    let [start, end] = segment;
+    let along = between(start, end);
+    let offset = between(start, point);
+    let at =
+        (offset[0] * along[0] + offset[1] * along[1]) / (along[0] * along[0] + along[1] * along[1]);
+    if !at.is_finite() {
+        return None;
+    }
+    Some(match at {
+        at if bounded && at <= 0.0 => start,
+        at if bounded && at >= 1.0 => end,
+        at => [start[0] + at * along[0], start[1] + at * along[1]],
+    })
+}
+
+fn separates(by: [[f64; 2]; 2], segment: [[f64; 2]; 2]) -> bool {
+    let along = between(by[0], by[1]);
+    let [first, second] = segment.map(|point| {
+        let offset = between(by[0], point);
+        along[0] * offset[1] - along[1] * offset[0]
+    });
+    first < 0.0 && second > 0.0 || first > 0.0 && second < 0.0
+}
+
 fn measure_views(
     ir: &cadmpeg_ir::CadIr,
     objects: &[ObjectRecord],
     properties: &Properties<'_>,
-) -> Result<BTreeMap<String, MeasureView>, CodecError> {
+) -> BTreeMap<String, MeasureView> {
     let parts = objects
         .iter()
         .filter(|object| object.type_name == "TechDraw::DrawViewPart")
@@ -143,7 +259,7 @@ fn measure_views(
         if !parts.contains(object) {
             continue;
         }
-        let rotation = property(properties, object, "Rotation")?
+        let rotation = property(properties, object, "Rotation")
             .and_then(|property| attribute(property, "Float"))
             .and_then(|text| text.parse::<f64>().ok());
         views.insert(
@@ -151,15 +267,14 @@ fn measure_views(
             MeasureView {
                 direction,
                 x_direction,
-                upright: rotation == Some(0.0),
+                rotation: rotation.filter(|rotation| rotation.is_finite()),
             },
         );
     }
-    Ok(views)
+    views
 }
 
 fn exact_reference(
-    ctx: &DecodeContext<'_>,
     measures: &BTreeMap<String, MeasureView>,
     properties: &Properties<'_>,
     owner: &str,
@@ -168,14 +283,18 @@ fn exact_reference(
     sources: &super::reference::Sources<'_>,
 ) -> Result<Option<Measurement>, CodecError> {
     let owned = properties.get(owner).map_or(&[][..], Vec::as_slice);
-    let measure = enumeration_property(ctx, owned, "MeasureType")?;
-    if enumeration_entry(measure.as_ref(), &["True", "Projected"]) != Some("Projected") {
+    let measure = Enumeration::named(owned, "MeasureType");
+    if measure.and_then(|measure| measure.entry(&["True", "Projected"])) != Some("Projected") {
         return Ok(None);
     }
-    let Some(reference) = property(properties, owner, "References2D")? else {
+    let Some(reference) = property(properties, owner, "References2D") else {
         return Ok(None);
     };
-    let required_references = if *kind == DimensionType::Angle { 2 } else { 1 };
+    let admitted_references = match kind {
+        DimensionType::Angle => 2..=2,
+        kind if is_distance(kind) => 1..=2,
+        _ => 1..=1,
+    };
     let Some(Some(link)) = reference.links().first() else {
         return Ok(None);
     };
@@ -188,19 +307,13 @@ fn exact_reference(
         if target.document().is_some() || target.object() != link.object() {
             return Ok(None);
         }
-        if target.subelements().iter().any(|name| {
-            name.strip_prefix("Edge")
-                .is_none_or(|index| index.parse::<usize>().is_err())
-        }) {
-            return Ok(None);
-        }
         let Some(total) = count.checked_add(target.subelements().len()) else {
             return Ok(None);
         };
         count = total;
         selectors.extend(target.subelements().iter().map(String::as_str));
     }
-    if reference.type_name != "App::PropertyLinkSubList" || count != required_references {
+    if reference.type_name != "App::PropertyLinkSubList" || !admitted_references.contains(&count) {
         return Ok(None);
     }
     let Some(object) = link.object() else {
@@ -209,10 +322,10 @@ fn exact_reference(
     let Some(view) = measures.get(object) else {
         return Ok(None);
     };
-    if !is_false(properties, object, "Perspective")? {
+    if !is_false(properties, object, "Perspective") {
         return Ok(None);
     }
-    let Some(saved) = property(properties, owner, "SavedGeometry")? else {
+    let Some(saved) = property(properties, owner, "SavedGeometry") else {
         return Ok(None);
     };
     if saved.type_name != "Part::PropertyTopoShapeList" {
@@ -225,7 +338,7 @@ fn exact_reference(
         };
         payloads.push(parse_shape_payload(name, view.window())?);
     }
-    let mut curves = Vec::new();
+    let mut elements = Vec::new();
     for payload in &payloads {
         let Some(tables) = Tables::from_shape(payload) else {
             return Ok(None);
@@ -233,12 +346,15 @@ fn exact_reference(
         let [root_use] = tables.roots else {
             return Ok(None);
         };
-        if root_use.location.resolve(tables.locations)?
-            != cadmpeg_ir::transform::Transform::identity()
-        {
-            return Ok(None);
-        }
+        let location = root_use.location.resolve(tables.locations)?;
         let root = tables.tshapes.resolve(root_use.shape)?;
+        if let TextTShapeGeometry::Vertex { point, .. } = &root.geometry {
+            let Some(point) = placed(&location, point.get()) else {
+                return Ok(None);
+            };
+            elements.push(Saved::Vertex(point));
+            continue;
+        }
         let TextTShapeGeometry::Edge {
             degenerated: false,
             representations,
@@ -261,9 +377,22 @@ fn exact_reference(
         else {
             return Ok(None);
         };
-        curves.push((curve, *parameter_range));
+        elements.push(match curve {
+            TextCurve::Line { origin, direction } if is_distance(kind) => {
+                let (origin, direction) = (origin.get(), direction.get());
+                let [Some(start), Some(end)] = parameter_range.map(|parameter| {
+                    let along = direction.scale(parameter.get());
+                    placed(&location, origin + along)
+                }) else {
+                    return Ok(None);
+                };
+                Saved::Line([start, end])
+            }
+            _ if location == Transform::identity() => Saved::Edge(curve, *parameter_range),
+            _ => return Ok(None),
+        });
     }
-    let Some(source) = property(properties, object, "Source")? else {
+    let Some(source) = property(properties, object, "Source") else {
         return Ok(None);
     };
     let Some(owners) = source
@@ -281,10 +410,11 @@ fn exact_reference(
     let Some(projection) = sources.project(&view.direction, &view.x_direction, &owners) else {
         return Ok(None);
     };
-    if curves.len() != selectors.len()
-        || curves
+    if elements.len() != selectors.len()
+        || !elements
             .iter()
-            .any(|(curve, range)| !projection.contains(curve, *range))
+            .zip(&selectors)
+            .all(|(element, selector)| element.is_named_by(selector) && element.is_in(&projection))
     {
         return Ok(None);
     }
@@ -295,37 +425,34 @@ fn exact_reference(
             .collect::<Option<Vec<_>>>()
             .unwrap_or_default()
     };
-    let measured = match (kind, curves.as_slice()) {
-        (
-            DimensionType::Distance | DimensionType::DistanceX | DimensionType::DistanceY,
-            [(TextCurve::Line { origin, direction }, range)],
-        ) => {
-            let origin = origin.get();
-            let direction = direction.get();
-            if origin.z != 0.0 || direction.z != 0.0 {
-                return Ok(None);
-            }
-            let points = range.map(|parameter| {
-                [
-                    origin.x + direction.x * parameter.get(),
-                    origin.y + direction.y * parameter.get(),
-                ]
-            });
-            let delta = [points[1][0] - points[0][0], points[1][1] - points[0][1]];
-            let value = match kind {
-                DimensionType::Distance => Some(delta[0].hypot(delta[1])),
-                DimensionType::DistanceX if view.upright => Some(delta[0].abs()),
-                DimensionType::DistanceY if view.upright => Some(delta[1].abs()),
-                _ => None,
-            };
-            Some(Measurement {
-                value: value.and_then(FiniteReal::new),
-                anchors: anchors(points),
+    let distance = |points: [[f64; 2]; 2]| {
+        let delta = between(points[0], points[1]);
+        let value = match kind {
+            DimensionType::Distance => Some(delta[0].hypot(delta[1])),
+            DimensionType::DistanceX => view.on_sheet(delta).map(|[x, _]| x.abs()),
+            DimensionType::DistanceY => view.on_sheet(delta).map(|[_, y]| y.abs()),
+            _ => None,
+        };
+        value.and_then(FiniteReal::new)
+    };
+    let measured = match (kind, elements.as_slice()) {
+        (_, [Saved::Line(points)]) => Some(Measurement {
+            value: distance(*points),
+            anchors: anchors(*points),
+        }),
+        (_, [first, second]) if is_distance(kind) => {
+            connection(first, second).map(|Connection { points, only }| Measurement {
+                value: distance(points),
+                anchors: if only && !near(points[0], points[1]) {
+                    anchors(points)
+                } else {
+                    Vec::new()
+                },
             })
         }
         (
             DimensionType::Radius | DimensionType::Diameter,
-            [(
+            [Saved::Edge(
                 TextCurve::Circle {
                     center,
                     axis,
@@ -372,12 +499,12 @@ fn exact_reference(
         }
         (
             DimensionType::Angle,
-            [(
+            [Saved::Edge(
                 TextCurve::Line {
                     direction: first, ..
                 },
                 _,
-            ), (
+            ), Saved::Edge(
                 TextCurve::Line {
                     direction: second, ..
                 },
@@ -401,25 +528,63 @@ fn exact_reference(
         }
         _ => None,
     };
-    Ok(measured)
+    Ok(measured.filter(|measured| measured.value.is_some() || !measured.anchors.is_empty()))
 }
 
-fn is_false(properties: &Properties<'_>, owner: &str, name: &str) -> Result<bool, CodecError> {
-    let Some(property) = property(properties, owner, name)? else {
-        return Ok(false);
+fn is_false(properties: &Properties<'_>, owner: &str, name: &str) -> bool {
+    let Some(property) = property(properties, owner, name) else {
+        return false;
     };
     let [value] = property.values() else {
-        return Ok(false);
+        return false;
     };
-    Ok(property.type_name == "App::PropertyBool"
+    property.type_name == "App::PropertyBool"
         && value.tag == "Bool"
         && value.attributes.len() == 1
         && value
             .attributes
             .get("value")
-            .is_some_and(|value| value == "false")
+            .and_then(|value| crate::native::parse_bool(value))
+            == Some(false)
         && value
             .text
             .as_ref()
-            .is_none_or(|text| text.trim().is_empty()))
+            .is_none_or(|text| text.trim().is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_false;
+    use crate::native::{PropertyBody, PropertyRecord, ValueRecord};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn is_false_accepts_zero_and_capitalized_false() {
+        for raw in ["0", "false", "False", "FALSE"] {
+            let prop = PropertyRecord {
+                id: "p".to_owned(),
+                owner: "o".to_owned(),
+                name: "Perspective".to_owned(),
+                type_name: "App::PropertyBool".to_owned(),
+                family: crate::native::PropertyFamily::Unknown,
+                status: None,
+                order: 0,
+                body: PropertyBody::Persisted {
+                    values: vec![ValueRecord {
+                        tag: "Bool".to_owned(),
+                        order: 0,
+                        attributes: BTreeMap::from([("value".to_owned(), raw.to_owned())]),
+                        text: None,
+                        raw_xml: String::new(),
+                    }],
+                    links: Vec::new(),
+                    side_entries: Vec::new(),
+                    dynamic: None,
+                },
+                xml: crate::native::RetainedXml::from_text("<Property/>".to_owned(), 0).unwrap(),
+            };
+            let props = [("o", vec![&prop])].into_iter().collect();
+            assert!(is_false(&props, "o", "Perspective"), "raw={raw:?}");
+        }
+    }
 }

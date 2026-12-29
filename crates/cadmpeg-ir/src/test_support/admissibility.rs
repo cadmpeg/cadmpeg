@@ -3,28 +3,24 @@
 
 use crate::ids::{IdentityError, PointId, RegionId, ShellId, VertexId};
 use crate::math::Point3;
+use crate::scalar::FinitePoint3;
 use crate::topology::{Point, Shell, Vertex};
-use crate::units::FinitePoint3;
 use crate::CadIr;
 
-/// Empty document: accepted by the full neutral validator.
-pub(crate) fn accepted_empty() -> CadIr {
+pub fn accepted_empty() -> CadIr {
     CadIr::empty()
 }
 
-/// Vertex → missing point: rejected (`ReferentialIntegrity`).
-pub(crate) fn rejected_missing_point(prefix: &str) -> Result<CadIr, IdentityError> {
+pub fn rejected_missing_point(prefix: &str) -> Result<CadIr, IdentityError> {
     let mut ir = CadIr::empty();
-    ir.geometry.vertices.push(Vertex {
-        id: VertexId::mint(format!("{prefix}:vertex#0"))?,
-        point: PointId::mint(format!("{prefix}:point#missing"))?,
-        tolerance: None,
-    });
+    ir.geometry.vertices.push(Vertex::new(
+        VertexId::mint(format!("{prefix}:vertex#0"))?,
+        PointId::mint(format!("{prefix}:point#missing"))?,
+    ));
     Ok(ir)
 }
 
-/// Shell → missing region: rejected (`ReferentialIntegrity` / topology).
-pub(crate) fn rejected_missing_region(prefix: &str) -> Result<CadIr, IdentityError> {
+pub fn rejected_missing_region(prefix: &str) -> Result<CadIr, IdentityError> {
     let mut ir = CadIr::empty();
     let point = PointId::mint(format!("{prefix}:point#0"))?;
     let vertex = VertexId::mint(format!("{prefix}:vertex#0"))?;
@@ -32,11 +28,9 @@ pub(crate) fn rejected_missing_region(prefix: &str) -> Result<CadIr, IdentityErr
     ir.geometry
         .points
         .push(Point::new(point.clone(), position, None));
-    ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point,
-        tolerance: None,
-    });
+    ir.geometry
+        .vertices
+        .push(Vertex::new(vertex.clone(), point));
     ir.geometry.shells.push(Shell::with_free_vertex(
         ShellId::mint(format!("{prefix}:shell#0"))?,
         RegionId::mint(format!("{prefix}:region#missing"))?,

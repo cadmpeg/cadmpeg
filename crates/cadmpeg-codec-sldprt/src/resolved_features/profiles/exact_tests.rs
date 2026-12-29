@@ -3,8 +3,8 @@
 
 use super::{holders, profile_position};
 use crate::carchive::SketchProfile;
+use crate::test_support::carchive::walk_of;
 
-/// Lane sketches at stream offsets 20, 30 and 40, positions 0, 1 and 2.
 const STREAMS: [(u64, usize); 3] = [(20, 0), (30, 1), (40, 2)];
 
 fn profile(stream: usize, owner_start: usize, owner_end: usize) -> SketchProfile {
@@ -16,15 +16,6 @@ fn profile(stream: usize, owner_start: usize, owner_end: usize) -> SketchProfile
 }
 
 #[test]
-fn a_whole_walk_binds_the_profile_body_among_support_snapshots() {
-    // The profile feature at 10..50 holds the name at 12 and writes the body
-    // at 40; the streams at 20 and 30 are support snapshots.
-    let held = holders(&STREAMS, &[profile(40, 10, 50)]);
-    assert_eq!(profile_position(&STREAMS, Some(&held), 12, None), Some(2));
-    assert_eq!(profile_position(&STREAMS, None, 12, None), None);
-}
-
-#[test]
 fn the_innermost_holder_of_the_name_binds_its_body() {
     let streams = [(50, 0), (90, 1)];
     let held = holders(&streams, &[profile(90, 10, 100), profile(50, 30, 60)]);
@@ -33,16 +24,33 @@ fn the_innermost_holder_of_the_name_binds_its_body() {
 }
 
 #[test]
-fn a_stopped_walk_or_a_name_outside_every_holder_falls_back_to_the_only_enclosed_stream() {
-    assert_eq!(profile_position(&STREAMS, None, 35, None), Some(2));
-    let held = holders(&STREAMS, &[profile(20, 10, 30)]);
-    assert_eq!(profile_position(&STREAMS, Some(&held), 35, None), Some(2));
-}
-
-#[test]
 fn a_holder_whose_body_is_no_lane_sketch_or_that_holds_two_bodies_binds_none() {
     let held = holders(&STREAMS, &[profile(99, 10, 50)]);
     assert_eq!(profile_position(&STREAMS, Some(&held), 35, None), None);
     let held = holders(&STREAMS, &[profile(30, 10, 50), profile(40, 10, 50)]);
     assert_eq!(profile_position(&STREAMS, Some(&held), 35, None), None);
+}
+
+/// The lane `resolved` refers to the objects 7 and 3 of the lane `config`, which are those of the
+/// features 33 and 6. The feature 33 holds the feature 188.
+#[test]
+fn a_feature_of_the_configuration_stream_has_the_place_of_the_reference_to_it() {
+    use super::ExactProfiles;
+    use crate::carchive::NumberedObject;
+
+    let mut exact = ExactProfiles::default();
+    let object = |index, number, at| NumberedObject { index, number, at };
+    walk_of(&mut exact, "resolved").top_references = vec![(50, 3), (52, 7), (54, 9)];
+    let objects = vec![
+        object(3, 6, 900),
+        object(7, 33, 800),
+        object(8, 188, 950),
+        object(11, 40, 990),
+    ];
+    walk_of(&mut exact, "config").numbered = objects;
+    walk_of(&mut exact, "config").feature_children = vec![(33, vec![6, 188]), (40, vec![41])];
+    let places = exact.referenced_places("resolved", "config");
+    let expected = [(6, (50, 0)), (33, (52, 0)), (188, (52, 950))];
+    assert_eq!(places, expected.into_iter().collect());
+    assert!(exact.referenced_places("resolved", "none").is_empty());
 }

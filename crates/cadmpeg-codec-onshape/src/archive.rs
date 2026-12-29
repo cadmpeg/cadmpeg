@@ -2,8 +2,7 @@
 //! Bounded ZIP admission and member views.
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
-use crate::reader::Report;
-use cadmpeg_container::{ArchiveSnapshot, EntryRecord, ZipCompression};
+use cadmpeg_container::{ArchiveSnapshot, EntryRecord, MemberPath, ZipCompression};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -13,19 +12,14 @@ use cadmpeg_ir::unknown::part::{
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub(super) const SCHEMAS: [&str; 2] = ["dutchman.onshape-bundle/1", "onshape-bundle/1"];
-
-pub(super) fn is_schema_1(value: &Value) -> bool {
-    value
-        .as_str()
-        .is_some_and(|schema| SCHEMAS.contains(&schema))
-}
 const MEMBERS: usize = 4096;
 const JSON_BYTES: u64 = 32 << 20;
 const EXPANDED_BYTES: u64 = 256 << 20;
 const DIRECTORY_BYTES: u64 = 16 << 20;
+pub(super) const ROWS: usize = 10_000;
+// resource-cap: MAX_REFERENCE_DEPTH = 2
+pub(super) const MAX_REFERENCE_DEPTH: usize = 7;
 
-/// The part an archive entry is when the bundle omits it.
 const ARCHIVE_ENTRY_PART: &str = "archive-entry";
 
 pub(super) struct Bundle<'a> {
@@ -34,7 +28,6 @@ pub(super) struct Bundle<'a> {
     members: BTreeMap<String, View<'a>>,
     json: BTreeMap<String, Value>,
     pub(super) losses: Vec<LossNote>,
-    /// The entries the bundle omits, in the order it omits them.
     pub(super) given_up: Vec<GivenUpPart>,
 }
 fn failure(detail: impl std::fmt::Display) -> Error {
@@ -75,7 +68,7 @@ impl<'a> Bundle<'a> {
         let mut prefixes: Vec<String> = manifest
             .get("elements")
             .and_then(Value::as_array)
-            .filter(|elements| elements.len() <= super::reader::ROWS)
+            .filter(|elements| elements.len() <= ROWS)
             .into_iter()
             .flatten()
             .filter_map(|element| element.get("id").and_then(Value::as_str))
@@ -86,33 +79,25 @@ impl<'a> Bundle<'a> {
                 prefixes.push(root);
             }
         }
-        prefixes.extend(
-            crate::reader::external::entries(&manifest).map(|(_, prefix)| format!("{prefix}/")),
-        );
+        prefixes.extend(external_entries(&manifest).map(|(_, prefix)| format!("{prefix}/")));
         let mut members = BTreeMap::new();
         let mut json = BTreeMap::from([("manifest.json".to_owned(), manifest)]);
         let mut remaining = EXPANDED_BYTES;
         let mut losses = Vec::new();
         let mut given_up = Vec::new();
-        let mut first_stored = BTreeMap::<&str, Option<(ZipCompression, &[u8])>>::new();
-        // Captured manifests come first so that each one names the responses it owns.
+        let mut first_entry = BTreeMap::<&str, &EntryRecord>::new();
         let mut entries: Vec<_> = snapshot.entries().iter().collect();
         entries.sort_by_key(|entry| !reference_manifest(&entry.name));
-        for entry in entries {
+        for entry in entries.into_iter().filter(|entry| !entry.is_folder()) {
             let name = &entry.name;
-            let stored = entry_view(root, entry).map(|view| (entry.compression, view.window()));
-            // `Some(true)` marks a later copy whose stored bytes agree with the first copy.
-            let repeated = match first_stored.get(name.as_str()) {
-                Some(first) => Some(first.is_some() && *first == stored),
+            let repeated = match first_entry.get(name.as_str()) {
+                Some(first) => Some(first.same_member_as(entry, root)),
                 None => {
-                    first_stored.insert(name.as_str(), stored);
+                    first_entry.insert(name.as_str(), entry);
                     None
                 }
             };
-            let invalid_name = name.contains('\\')
-                || name
-                    .split('/')
-                    .any(|p| p.is_empty() || p == "." || p == ".." || p.contains(':'));
+            let invalid_name = MemberPath::of(name) != MemberPath::File || name.contains(':');
             if repeated.is_some()
                 || invalid_name
                 || entry.encrypted
@@ -201,7 +186,7 @@ impl<'a> Bundle<'a> {
                             .iter()
                             .any(|prefix| name.strip_prefix(prefix) == Some("export.step")) =>
                     {
-                        let cause = cause_of(&error);
+                        let cause = Cause::Unreadable.of(&error);
                         let why = coded(
                             &OnshapeLossCode::StepUnreadable
                                 .note(format!("{name}: {error}; final geometry is missing")),
@@ -218,7 +203,7 @@ impl<'a> Bundle<'a> {
                         continue;
                     }
                     Err(error) => {
-                        let cause = cause_of(&error);
+                        let cause = Cause::Unreadable.of(&error);
                         let why = coded(
                             &OnshapeLossCode::MemberUnreadable
                                 .note(format!("{name}: {error}; omitted the member")),
@@ -259,7 +244,6 @@ impl<'a> Bundle<'a> {
                 || (name.starts_with("assemblies/")
                     && (name.ends_with("/definition.json") || name.ends_with("/features.json")))
             {
-                // An error carries the cause of the stopped parse.
                 let parsed = match std::str::from_utf8(data.window()) {
                     Ok(text) => {
                         match ctx.run_part(|| ctx.parse_json_value(text, "Onshape JSON member"))? {
@@ -272,7 +256,7 @@ impl<'a> Bundle<'a> {
                             Err(error @ CodecError::ResourceLimit(_)) => {
                                 Err((error.to_string(), Cause::Undecoded))
                             }
-                            Err(error) => Err((error.to_string(), cause_of(&error))),
+                            Err(error) => Err((error.to_string(), Cause::Unreadable.of(&error))),
                         }
                     }
                     Err(error) => Err((error.to_string(), Cause::Unreadable)),
@@ -323,9 +307,6 @@ impl<'a> Bundle<'a> {
     pub(super) fn contains(&self, path: &str) -> bool {
         self.members.contains_key(path)
     }
-    /// Whether the archive holds an entry `path` and the bundle admits no
-    /// member for it: the bundle gave the entry up, and that give-up names
-    /// each fact the member held.
     pub(super) fn omitted(&self, path: &str) -> bool {
         self.snapshot.entry(path).is_some() && !self.members.contains_key(path)
     }
@@ -338,10 +319,9 @@ impl<'a> Bundle<'a> {
         &mut self,
         ctx: &DecodeContext<'_>,
         expected: &str,
-        report: &mut Report,
+        losses: &mut Vec<LossNote>,
+        given_up: &mut Vec<GivenUpPart>,
     ) -> Result<(), Error> {
-        // A captured studio has its own pin. The nearest enclosing manifest owns each
-        // member; a referenced response is never checked against the host pin.
         let pins: BTreeMap<String, String> = self
             .json
             .iter()
@@ -351,9 +331,6 @@ impl<'a> Bundle<'a> {
                 Some((folder.to_owned(), mid.to_owned()))
             })
             .collect();
-        // The owning folder is the one whose studio prefix `{folder}partstudios/{id}/`
-        // is the longest prefix of the member path. An element id can itself end in
-        // `partstudios`, so the path is never split at the last `partstudios/`.
         let studios: Vec<(String, &str)> = self
             .json
             .iter()
@@ -367,16 +344,17 @@ impl<'a> Bundle<'a> {
             if path.strip_suffix("manifest.json").is_some() {
                 continue;
             }
-            let external_pin = self.json.get("manifest.json").and_then(|manifest| {
-                crate::reader::external::entries(manifest).find_map(|(entry, prefix)| {
+            let external_pin = match self.json.get("manifest.json").and_then(|manifest| {
+                external_entries(manifest).find_map(|(entry, prefix)| {
                     path.strip_prefix(prefix)
                         .filter(|tail| tail.starts_with('/'))
                         .map(|_| entry.get("microversionId").and_then(Value::as_str))
                 })
-            });
-            if external_pin == Some(None) {
-                continue;
-            }
+            }) {
+                Some(Some(pin)) => Some(pin),
+                Some(None) => continue,
+                None => None,
+            };
             let owner = studios
                 .iter()
                 .filter(|(prefix, _)| path.starts_with(prefix.as_str()))
@@ -389,7 +367,7 @@ impl<'a> Bundle<'a> {
                         .map(String::as_str)
                 });
             let expected = match owner {
-                Some("") | None => external_pin.flatten().unwrap_or(expected),
+                Some("") | None => external_pin.unwrap_or(expected),
                 Some(folder) => match pins.get(folder) {
                     Some(mid) => mid.as_str(),
                     None => {
@@ -401,8 +379,8 @@ impl<'a> Bundle<'a> {
                             path,
                             (Cause::Unreadable, why),
                             false,
-                            &mut report.notes,
-                            &mut report.parts,
+                            losses,
+                            given_up,
                         )?;
                         omitted.push(path.clone());
                         continue;
@@ -410,7 +388,7 @@ impl<'a> Bundle<'a> {
                 },
             };
             for key in ["sourceMicroversion", "microversionId"] {
-                if let Err(reason) = super::reader::microversion(value, key, expected) {
+                if let Err(reason) = microversion(value, key, expected) {
                     let why = coded(
                         &OnshapeLossCode::MemberUnreadable
                             .note(format!("{path}: {reason}; omitted the member")),
@@ -420,8 +398,8 @@ impl<'a> Bundle<'a> {
                         path,
                         (Cause::Unreadable, why),
                         false,
-                        &mut report.notes,
-                        &mut report.parts,
+                        losses,
+                        given_up,
                     )?;
                     omitted.push(path.clone());
                     break;
@@ -434,10 +412,6 @@ impl<'a> Bundle<'a> {
         }
         Ok(())
     }
-    /// Gives up member `path` for `cause` as `why` states, as a part over
-    /// its stored bytes. With `kept`, the member stays an asset, and the part
-    /// keeps only the digest when the member is stored uncompressed, because
-    /// the asset holds the same bytes.
     pub(super) fn give_up_member(
         &self,
         ctx: &DecodeContext<'_>,
@@ -462,33 +436,14 @@ impl<'a> Bundle<'a> {
             given_up,
         )
     }
-    /// Gives each captured sketch the geometry that its studio's
-    /// `sketches.json` states for the solved sketch.
-    pub(super) fn apply_solved_sketches(&mut self, report: &mut Report) {
-        let studios: Vec<(String, String)> = self
-            .json
-            .keys()
-            .filter_map(|path| {
-                let solved = format!("{}sketches.json", path.strip_suffix("features.json")?);
-                self.json
-                    .contains_key(&solved)
-                    .then(|| (path.clone(), solved))
-            })
-            .collect();
-        for (path, solved) in studios {
-            let Some(mut history) = self.json.remove(&path) else {
-                continue;
-            };
-            if let Some(response) = self.json.get(&solved) {
-                crate::reader::solved::apply(&mut history, response, report);
-            }
-            self.json.insert(path, history);
-        }
+    pub(super) fn json_mut(&mut self) -> &mut BTreeMap<String, Value> {
+        &mut self.json
     }
     pub(super) fn admit_topology(
         &mut self,
         ctx: &DecodeContext<'_>,
-        report: &mut Report,
+        losses: &mut Vec<LossNote>,
+        given_up: &mut Vec<GivenUpPart>,
     ) -> Result<(), Error> {
         let mut count = 0usize;
         let mut omitted = Vec::new();
@@ -502,7 +457,7 @@ impl<'a> Bundle<'a> {
             let rows = (|| {
                 let mut count = 0usize;
                 let mut add = |length: usize| -> Option<()> {
-                    if length > super::reader::ROWS {
+                    if length > ROWS {
                         return None;
                     }
                     count = count.checked_add(length)?;
@@ -543,14 +498,7 @@ impl<'a> Bundle<'a> {
         for path in omitted {
             self.json.remove(&path);
             let why = format!("{path}: topology exceeds the row limit; omitted the topology table");
-            self.give_up_member(
-                ctx,
-                &path,
-                (Cause::Undecoded, why),
-                true,
-                &mut report.notes,
-                &mut report.parts,
-            )?;
+            self.give_up_member(ctx, &path, (Cause::Undecoded, why), true, losses, given_up)?;
         }
         Ok(ctx.charge_entities(
             cadmpeg_core::decode::u64_from_index(count),
@@ -562,47 +510,38 @@ impl<'a> Bundle<'a> {
         ctx: &DecodeContext<'_>,
         ir: &mut cadmpeg_ir::CadIr,
     ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
-        use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+        use cadmpeg_ir::assets::{Asset, AssetId};
         let mut losses = Vec::new();
         for (path, data) in &self.members {
-            if data.is_empty() {
+            let key = cadmpeg_ir::ids::IdentityKey::encode_key_text(path);
+            let asset = Asset::embed(
+                ctx,
+                "retain Onshape member",
+                AssetId::mint(format!("onshape:document:asset#{key}"))
+                    .map_err(|e| CodecError::malformed(e.to_string()))?,
+                Some(path.as_str()).filter(|path| !path.trim().is_empty()),
+                Some(if has_extension(path, "json") {
+                    "application/json"
+                } else if has_extension(path, "step") {
+                    "application/step"
+                } else {
+                    "application/octet-stream"
+                }),
+                data.window(),
+            )?;
+            let Some(asset) = asset else {
                 losses.push(
                     crate::loss::OnshapeLossCode::EmptyMember
                         .note(format!("empty bundle member {path:?}")),
                 );
                 continue;
-            }
-            ctx.retain_bytes(
-                cadmpeg_core::decode::u64_from_index(data.window().len()),
-                "retain Onshape member",
-            )?;
+            };
             ctx.charge_entities(1, "Onshape asset")?;
-            let key = cadmpeg_ir::ids::IdentityKey::encode_key_text(path);
-            ir.model.assets.push(Asset {
-                id: AssetId::mint(format!("onshape:document:asset#{key}"))
-                    .map_err(|e| CodecError::malformed(e.to_string()))?,
-                name: cadmpeg_core::text::NonBlankString::new(path.clone()),
-                media_type: cadmpeg_core::text::NonBlankString::new(
-                    if has_extension(path, "json") {
-                        "application/json"
-                    } else if has_extension(path, "step") {
-                        "application/step"
-                    } else {
-                        "application/octet-stream"
-                    },
-                ),
-                content: AssetContent::Embedded {
-                    data: AssetData::new(data.window().to_vec())
-                        .ok_or_else(|| CodecError::malformed("empty Onshape asset"))?,
-                },
-                native_ref: None,
-            });
+            ir.model.assets.push(asset);
         }
         Ok(losses)
     }
 }
-/// The record that names the bundle source `address`, a member path or a
-/// JSON pointer into one, which the document holds as no record.
 pub(crate) fn source_record(address: &str) -> cadmpeg_ir::ids::Identity {
     cadmpeg_ir::ids::Identity::compose(
         &cadmpeg_ir::identity_namespace!("onshape", "bundle", "source"),
@@ -610,28 +549,40 @@ pub(crate) fn source_record(address: &str) -> cadmpeg_ir::ids::Identity {
     )
 }
 
-/// The text of a give-up for the codec loss `note`: its code and message.
+pub(super) fn microversion(row: &Value, key: &str, expected: &str) -> Result<(), String> {
+    if let Some(value) = row.get(key) {
+        let actual = value
+            .as_str()
+            .or_else(|| value.get("theId").and_then(Value::as_str));
+        if actual != Some(expected) {
+            return Err(format!(
+                "{key} does not match the pinned microversion; fetch a new bundle"
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn external_entries(manifest: &Value) -> impl Iterator<Item = (&Value, &str)> {
+    manifest
+        .get("external")
+        .and_then(Value::as_array)
+        .filter(|rows| {
+            rows.len() <= ROWS && manifest.get("external_format").and_then(Value::as_u64) == Some(1)
+        })
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(index, row)| {
+            let prefix = row.get("fetched")?.as_str()?;
+            (prefix == format!("external/{index}")).then_some((row, prefix))
+        })
+}
+
 fn coded(note: &LossNote) -> String {
     format!("{}: {}", note.code, note.message)
 }
 
-/// The cause of a member or nested decode that fails with `error`: bytes
-/// that break their format, or that hold another format, are unreadable, and
-/// another failure leaves the member undecoded.
-pub(crate) fn cause_of(error: &CodecError) -> Cause {
-    match error {
-        CodecError::Malformed(_) | CodecError::Truncated { .. } | CodecError::WrongFormat(_) => {
-            Cause::Unreadable
-        }
-        _ => Cause::Undecoded,
-    }
-}
-
-/// Gives up `entry`, which the bundle omits for `cause` as `why` states, as
-/// a part over its stored bytes, or over its directory record where its
-/// stored bytes have no bounded span. `digest_only` keeps only the digest of
-/// the bytes. The part goes to `given_up`. A second directory record of a
-/// stored span that a part already holds is dropped with that part.
 fn give_up_entry(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
@@ -641,7 +592,7 @@ fn give_up_entry(
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<(), CodecError> {
-    let Some(view) = entry_view(root, entry) else {
+    let Some(view) = entry.evidence(root) else {
         losses.push(GivenUpRecord::new(source_record(&entry.name), cause, why).loss());
         return Ok(());
     };
@@ -655,7 +606,6 @@ fn give_up_entry(
     if digest_only {
         part = part.digest_only();
     }
-    // Two directory records that name one stored span are one part.
     let id = part.id()?;
     if given_up.iter().any(|held| *held.id() == id) {
         losses.push(dropped_with(
@@ -663,25 +613,9 @@ fn give_up_entry(
             cadmpeg_ir::ids::Identity::from(id),
         ));
     } else {
-        let error = match cause {
-            Cause::Unreadable => CodecError::Malformed(why),
-            Cause::Undecoded => CodecError::NotImplemented(why),
-        };
-        given_up.push(ctx.give_up_part(part, cause, error)?);
+        given_up.push(ctx.give_up_part(part, cause, cause.error(why))?);
     }
     Ok(())
-}
-
-/// The stored bytes of `entry` in `root`, or its directory record where the
-/// stored bytes have no bounded span.
-fn entry_view<'a>(root: View<'a>, entry: &EntryRecord) -> Option<View<'a>> {
-    let range = entry
-        .stored_range()
-        .unwrap_or_else(|_| entry.declaration_range());
-    root.child(
-        usize::try_from(range.start).ok()?,
-        usize::try_from(range.end).ok()?,
-    )
 }
 
 pub(super) fn directory(root: View<'_>) -> Option<()> {
@@ -722,7 +656,6 @@ pub(super) fn manifest(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Value,
     Ok(ctx.parse_json_value(text, "Onshape manifest")?)
 }
 
-/// The member folder of the responses a manifest selects.
 fn studio_prefix(folder: &str, manifest: &Value) -> Option<String> {
     let element = manifest
         .get("root_element")
@@ -735,11 +668,9 @@ fn studio_prefix(folder: &str, manifest: &Value) -> Option<String> {
     .then(|| format!("{folder}partstudios/{element}/"))
 }
 
-/// A captured referenced studio manifest at `references/<document>/<version>/<element>/`,
-/// nested at most seven levels deep.
 fn reference_manifest(name: &str) -> bool {
     let mut remaining = name;
-    for _ in 0..crate::reader::MAX_REFERENCE_DEPTH {
+    for _ in 0..MAX_REFERENCE_DEPTH {
         let Some(path) = remaining.strip_prefix("references/") else {
             return false;
         };

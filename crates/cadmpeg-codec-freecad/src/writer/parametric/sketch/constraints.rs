@@ -11,7 +11,7 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::PrincipalEntity;
-use cadmpeg_ir::math::planar::orientation;
+use cadmpeg_ir::numeric::planar::orientation;
 
 use super::super::local_settings;
 use super::super::parameters::{LengthValue, Parameters};
@@ -136,9 +136,11 @@ impl Constraint {
     }
 
     pub(super) fn expression(&self) -> Option<&String> {
-        self.value.as_ref()?.expression.as_ref()
+        let value = self.value.as_ref()?;
+        value.expression.as_ref().filter(|_| !value.driven)
     }
     pub(super) fn xml(&self) -> FcstdPropertyValue {
+        let driven = self.value.as_ref().is_some_and(|value| value.driven);
         let values = vec![
             ("Name", self.name.clone()),
             ("MetaData", String::new()),
@@ -152,7 +154,7 @@ impl Constraint {
             ),
             ("LabelDistance", self.label_distance.to_string()),
             ("LabelPosition", self.label_position.to_string()),
-            ("IsDriving", "1".into()),
+            ("IsDriving", u8::from(!driven).to_string()),
             ("IsInVirtualSpace", u8::from(self.virtual_space).to_string()),
             ("IsVisible", u8::from(self.visible).to_string()),
             ("IsActive", u8::from(self.active).to_string()),

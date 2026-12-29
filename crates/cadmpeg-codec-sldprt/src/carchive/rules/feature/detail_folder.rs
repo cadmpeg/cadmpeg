@@ -1,16 +1,15 @@
 //! The author record of a detail folder (`moDetailFolder_c`).
 
 use super::super::super::reader::{Reader, Res, V};
-use super::{block, objat, FFFEFF};
+use super::{block, objat};
+use crate::framed_string::MARKER as STRING_MARKER;
 
 /// The bytes after a detail folder's block before its author record, zero but for an f64 `1`.
 const AUTHOR_LEAD: usize = 104;
 /// The most nonzero bytes among those bytes: the f64 `1`.
 const AUTHOR_LEAD_SET: usize = 8;
-/// The bytes of the u32 before the author's name.
 const AUTHOR_WORD: usize = 4;
 
-/// The class whose rule reads the author record of the detail folder it holds.
 const AUTHOR_OWNER: &str = "moInkMarkupView_c";
 
 /// The author record that can follow the block of a detail folder outside an [`AUTHOR_OWNER`]:
@@ -31,7 +30,7 @@ pub(super) fn author_record(r: &mut Reader<'_>, class: &str) -> Res<Option<(V, V
         .iter()
         .filter(|&&byte| byte != 0)
         .count();
-    if lead_set > AUTHOR_LEAD_SET || !r.eq(r.p + AUTHOR_LEAD + AUTHOR_WORD, &FFFEFF) {
+    if lead_set > AUTHOR_LEAD_SET || !r.eq(r.p + AUTHOR_LEAD + AUTHOR_WORD, &STRING_MARKER) {
         return Ok(None);
     }
     r.skip(AUTHOR_LEAD);
@@ -45,6 +44,3 @@ pub(super) fn author_record(r: &mut Reader<'_>, class: &str) -> Res<Option<(V, V
     }
     Ok(Some((V::Str(author), kids)))
 }
-
-#[cfg(test)]
-mod tests;

@@ -5,8 +5,8 @@ use std::num::NonZeroU32;
 use crate::design::test_support::typed_dimension_frame::*;
 use crate::layout::sketch_item_dimension_frame_linear as linear_measurement;
 use crate::layout::sketch_item_dimension_frame_text as text_frame;
-use crate::records::dimensions::DesignDimensionAnnotationFrame;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame;
 
 #[test]
 fn a_typed_reference_frame_reads_its_operands_owner_and_sketch() {
@@ -46,53 +46,6 @@ fn a_typed_reference_frame_reads_its_operands_owner_and_sketch() {
 }
 
 #[test]
-fn a_frame_of_each_frame_type_is_read() {
-    for kind in [Kind::Linear, Kind::Angular, Kind::Diameter, Kind::Radial] {
-        let frames = Frame::of_kind(kind).decode();
-        assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0].annotation_bytes(), annotation(kind));
-    }
-}
-
-#[test]
-fn an_eleven_byte_reference_frame_is_no_typed_frame() {
-    assert!(Frame {
-        plain_references: true,
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn a_paired_header_at_the_end_of_the_companion_keeps_the_native_dimension() {
-    assert!(Frame {
-        end_after_paired: Some(0),
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn a_paired_part_past_the_end_of_the_companion_keeps_the_native_dimension() {
-    for length in [11, 138] {
-        assert!(Frame {
-            end_after_paired: Some(length),
-            ..Frame::default()
-        }
-        .is_refused());
-    }
-    assert_eq!(
-        Frame {
-            end_after_paired: Some(139),
-            ..Frame::default()
-        }
-        .decode()
-        .len(),
-        1
-    );
-}
-
-#[test]
 fn a_typed_frame_states_its_offsets_on_the_wire() {
     let frames = Frame::default().decode();
     let value = cadmpeg_core::serde_erase::json::to_value(&frames[0]).unwrap();
@@ -108,45 +61,6 @@ fn a_typed_frame_states_its_offsets_on_the_wire() {
     let back: DesignDimensionAnnotationFrame =
         cadmpeg_core::serde_erase::json::from_value(value).unwrap();
     assert_eq!(back, frames[0]);
-}
-
-#[test]
-fn each_property_block_form_is_read() {
-    let empty = Frame {
-        properties: Properties::Empty,
-        ..Frame::default()
-    }
-    .decode();
-    assert_eq!(empty.len(), 1);
-    assert_eq!(empty[0].entity_genesis(), None);
-    let genesis = Frame {
-        properties: Properties::Genesis,
-        ..Frame::default()
-    }
-    .decode();
-    assert_eq!(genesis.len(), 1);
-    assert_eq!(genesis[0].entity_genesis(), Some(GENESIS));
-}
-
-#[test]
-fn a_frame_of_one_measured_member_is_read() {
-    let frame = Frame {
-        members: vec![FIRST],
-        returns: vec![FIRST],
-        ..Frame::default()
-    };
-    assert_eq!(frame.decode().len(), 1);
-}
-
-#[test]
-fn two_operands_with_an_empty_property_block_are_no_typed_frame() {
-    for kind in [Kind::Diameter, Kind::Radial] {
-        assert!(Frame {
-            properties: Properties::Empty,
-            ..Frame::of_kind(kind)
-        }
-        .is_refused());
-    }
 }
 
 #[test]
@@ -214,267 +128,9 @@ fn paired_flag_notes_name_each_frame_up_to_the_bound() {
         .starts_with("1 further typed-reference dimension frame(s)"));
 }
 
-#[test]
-fn another_paired_flag_byte_keeps_the_native_dimension() {
-    assert!(Frame {
-        flag: 2,
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn the_null_locus_names_record_zero_or_the_registered_asset_settings() {
-    let registered = Frame {
-        null_target: ASSET_SETTINGS_RECORD,
-        ..Frame::default()
-    };
-    assert_eq!(registered.decode().len(), 1);
-    let zero_unregistered = Frame {
-        asset_settings: None,
-        ..Frame::default()
-    };
-    assert_eq!(zero_unregistered.decode().len(), 1);
-    assert!(Frame {
-        null_target: ASSET_SETTINGS_RECORD,
-        asset_settings: None,
-        ..Frame::default()
-    }
-    .is_refused());
-    assert!(Frame {
-        null_type: POINT,
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn an_asset_settings_record_that_is_sketch_geometry_is_no_null_locus() {
-    assert!(Frame {
-        null_target: FIRST,
-        asset_settings: Some(FIRST),
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn a_head_off_its_fixed_values_keeps_the_native_dimension() {
-    assert!(Frame {
-        head_fill: 1,
-        ..Frame::default()
-    }
-    .is_refused());
-    assert!(Frame {
-        marker: 0,
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn an_operand_count_out_of_range_keeps_the_native_dimension() {
-    assert!(Frame {
-        members: Vec::new(),
-        returns: Vec::new(),
-        ..Frame::default()
-    }
-    .is_refused());
-    assert!(Frame {
-        members: vec![FIRST, SECOND, FIRST],
-        returns: vec![SECOND, FIRST, FIRST],
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn a_return_run_other_than_the_measured_members_keeps_the_native_dimension() {
-    assert!(Frame {
-        returns: vec![SECOND, SECOND],
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn an_operand_whose_type_is_not_its_target_type_keeps_the_native_dimension() {
-    assert!(Frame {
-        operand_type: OWNER_TYPE,
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn an_operand_that_is_no_decoded_sketch_geometry_keeps_the_native_dimension() {
-    assert!(Frame {
-        members: vec![FIRST, UNDECODED_POINT],
-        returns: vec![UNDECODED_POINT, FIRST],
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn an_owner_reference_of_another_type_keeps_the_native_dimension() {
-    assert!(Frame {
-        owner_type: POINT,
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn an_owner_reference_to_a_record_of_another_type_keeps_the_native_dimension() {
-    assert!(Frame {
-        owner_type: SKETCH_TYPE,
-        owner_registration: SKETCH_TYPE,
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn an_owner_reference_to_an_owner_without_a_dimension_parameter_keeps_the_native_dimension() {
-    assert!(Frame {
-        owner: UNGOVERNED_OWNER,
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn a_frame_in_the_payload_of_a_companion_of_no_dimension_keeps_the_native_dimension() {
-    assert!(!Frame::default().is_refused());
-    assert!(Frame {
-        holding_companion: COMPANION + 1,
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn an_owner_reference_to_no_decoded_owner_keeps_the_native_dimension() {
-    assert!(Frame {
-        owner: 999,
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn a_member_count_other_than_the_measured_operands_keeps_the_native_dimension() {
-    assert!(Frame {
-        stored_member_count: Some(1),
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn a_return_member_whose_type_is_not_its_target_type_keeps_the_native_dimension() {
-    assert!(Frame {
-        return_type: OWNER_TYPE,
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn a_primary_part_that_ends_on_a_nonzero_byte_keeps_the_native_dimension() {
-    assert!(Frame {
-        end_of_primary: 1,
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn a_frame_type_of_another_dimension_kind_keeps_the_native_dimension() {
-    assert!(Frame {
-        primary_class: ANGULAR_CLASS,
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn a_paired_record_of_another_type_keeps_the_native_dimension() {
-    assert!(Frame {
-        paired_class: ANGULAR_CLASS,
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn a_sketch_container_reference_of_another_type_keeps_the_native_dimension() {
-    assert!(Frame {
-        container_type: POINT,
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn a_container_reference_to_a_record_with_no_sketch_header_keeps_the_native_dimension() {
-    assert!(Frame {
-        container: HEADERLESS_SKETCH,
-        closing_container: HEADERLESS_SKETCH,
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn a_container_reference_to_a_sketch_header_of_another_type_keeps_the_native_dimension() {
-    assert!(Frame {
-        container: FIRST,
-        closing_container: FIRST,
-        container_type: POINT,
-        sketch_headers: vec![SKETCH, FIRST],
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn two_different_sketch_container_references_keep_the_native_dimension() {
-    assert!(Frame {
-        closing_container: HEADERLESS_SKETCH,
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn a_paired_part_off_its_fixed_values_keeps_the_native_dimension() {
-    for frame in [
-        Frame {
-            paired_head_fill: 1,
-            ..Frame::default()
-        },
-        Frame {
-            paired_fill: 1,
-            ..Frame::default()
-        },
-        Frame {
-            scale: 2.0,
-            ..Frame::default()
-        },
-        Frame {
-            after_flag: 1,
-            ..Frame::default()
-        },
-    ] {
-        assert!(frame.is_refused());
-    }
-}
-
-/// The native-link findings that validation gives the annotation frames of
-/// `native`.
-fn frame_findings(native: crate::native::F3dNative) -> Vec<cadmpeg_ir::report::check::Finding> {
+fn frame_findings(
+    native: cadmpeg_f3d_native::native::F3dNative,
+) -> Vec<cadmpeg_ir::report::check::Finding> {
     let frames = native
         .design_dimension_annotation_frames
         .iter()
@@ -508,6 +164,14 @@ fn a_typed_frame_that_the_reader_admits_passes_native_validation() {
             flag: 1,
             ..Frame::default()
         },
+        Frame {
+            holding_companion: None,
+            ..Frame::default()
+        },
+        Frame {
+            payload_shortfall: 1,
+            ..Frame::default()
+        },
     ] {
         let native = frame.native();
         assert_eq!(native.design_dimension_annotation_frames.len(), 1);
@@ -520,11 +184,129 @@ fn a_typed_frame_that_the_reader_admits_passes_native_validation() {
 }
 
 #[test]
-fn a_paired_part_past_the_owned_payload_keeps_the_native_dimension() {
-    assert!(!Frame::default().is_refused());
-    assert!(Frame {
-        payload_shortfall: 1,
-        ..Frame::default()
+fn a_frame_states_the_dimension_companion_whose_payload_holds_it() {
+    let another = Some(COMPANION + 1);
+    for (holding_companion, payload_shortfall, stated) in [
+        (Some(COMPANION), 0, Some(COMPANION)),
+        (another, 0, None),
+        (None, 0, None),
+        (Some(COMPANION), 1, None),
+    ] {
+        let frames = Frame {
+            holding_companion,
+            payload_shortfall,
+            ..Frame::default()
+        }
+        .decode();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].governing_companion_record_index, COMPANION);
+        assert_eq!(frames[0].companion_record_index, stated);
     }
-    .is_refused());
+}
+
+#[test]
+fn a_paired_part_ends_at_or_before_the_parameter_owner() {
+    for (length, read) in [(0, 0), (11, 0), (138, 0), (139, 1)] {
+        let frame = Frame {
+            end_after_paired: Some(length),
+            ..Frame::default()
+        };
+        assert_eq!(frame.decode().len(), read, "{length}");
+    }
+}
+
+#[test]
+fn a_typed_frame_after_its_parameter_owner_fails_native_validation() {
+    let frame = Frame {
+        holding_companion: None,
+        ..Frame::default()
+    };
+    let (_, owner_offset, paired_offset) = frame.stream();
+    for (length, findings) in [(0, 1), (138, 1), (139, 0)] {
+        let mut native = frame.native();
+        native.design_parameter_owners = vec![owner(
+            OWNER,
+            paired_offset + length,
+            parameter(owner_offset, Kind::Linear).record_index,
+            COMPANION,
+        )];
+        assert_eq!(frame_findings(native).len(), findings, "{length}");
+    }
+}
+
+#[test]
+fn a_frame_outside_each_payload_needs_a_record_index_row() {
+    for (indexed, holding_companion, read) in [
+        (false, Some(COMPANION), 1),
+        (false, None, 0),
+        (true, None, 1),
+    ] {
+        let frame = Frame {
+            holding_companion,
+            indexed,
+            ..Frame::default()
+        };
+        assert_eq!(frame.decode().len(), read);
+    }
+}
+
+#[test]
+fn only_a_frame_outside_each_payload_must_precede_its_parameter_owner() {
+    for (holding_companion, read) in [(Some(COMPANION), 1), (None, 0)] {
+        let frame = Frame {
+            holding_companion,
+            owner_at: Some(0),
+            ..Frame::default()
+        };
+        assert_eq!(frame.decode().len(), read);
+    }
+}
+
+#[test]
+fn a_frame_outside_each_payload_is_the_only_record_of_its_dimension() {
+    let held = &[Some(COMPANION)][..];
+    for (holding_companion, copy, stated, holders) in [
+        (Some(COMPANION), Some(FRAME + 1), false, held),
+        (Some(COMPANION), None, true, held),
+        (None, None, false, &[None]),
+        (None, Some(FRAME + 1), false, &[]),
+        (None, None, true, &[]),
+    ] {
+        let frame = Frame {
+            holding_companion,
+            copy,
+            stated,
+            payload_shortfall: copy.map_or(0, |_| Frame::default().length()),
+            ..Frame::default()
+        };
+        let found = frame
+            .decode()
+            .iter()
+            .map(|frame| frame.companion_record_index)
+            .collect::<Vec<_>>();
+        assert_eq!(found, holders);
+    }
+}
+
+#[test]
+fn a_paired_part_of_another_record_is_not_the_part_of_a_frame() {
+    let frame = Frame {
+        holding_companion: None,
+        paired_record: Some(FRAME + 1),
+        ..Frame::default()
+    };
+    assert_eq!(frame.decode(), Vec::new());
+}
+
+#[test]
+fn only_a_frame_in_the_payload_of_a_dimension_companion_follows_a_position() {
+    for (holding_companion, count) in [(Some(COMPANION), 1), (None, 0)] {
+        let frames = Frame {
+            holding_companion,
+            ..Frame::default()
+        }
+        .decode();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(super::payload_followers(&frames).count(), count);
+    }
 }

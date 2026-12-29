@@ -8,14 +8,13 @@ use cadmpeg_ir::design::ops::body::{
 };
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::ops::surface::Knit;
-use cadmpeg_ir::design::options::{BooleanOp, NativeOptions};
+use cadmpeg_ir::design::options::BooleanOp;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection, SetSelection};
 
 use super::{pick, selected, sheet_output, unread, Operands, Stated};
 use crate::native::features::FeatureBooleanKind;
 use crate::native::operation::BodyOperand;
 
-/// The bodies of `operand`, one pick for each body object it names.
 pub(super) fn selection<O: MemberOrder>(operand: &BodyOperand) -> Selection<O> {
     match operand {
         BodyOperand::Unread => unread(),
@@ -29,8 +28,6 @@ pub(super) fn selection<O: MemberOrder>(operand: &BodyOperand) -> Selection<O> {
     }
 }
 
-/// A Boolean of bodies. A tool in the current geometry was not consumed by
-/// the operation, and the record states no disposition of its own.
 pub(super) fn combine(
     kind: FeatureBooleanKind,
     target: &BodyOperand,
@@ -47,38 +44,30 @@ pub(super) fn combine(
     Stated::new(
         FeatureOperation::Combine(Box::new(Combine {
             target: Some(selection(target)),
-            tools: selection(tools),
             op: Some(match kind {
                 FeatureBooleanKind::Unite => BooleanOp::Join,
                 FeatureBooleanKind::Subtract => BooleanOp::Cut,
                 FeatureBooleanKind::Intersect => BooleanOp::Intersect,
             }),
             tools_after: (!current).then_some(ToolDisposition::Consumed),
-            new_component: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Combine::new(selection(tools))
         })),
         operands,
     )
 }
 
 pub(super) fn split(targets: SetSelection, tools: SetSelection) -> FeatureOperation {
-    FeatureOperation::Split(Box::new(Split {
-        mode: SplitMode::ByTools {
-            targets: Some(targets),
-            tools: SplitTool::Geometry {
-                tools,
-                extend: None,
-            },
-            method: None,
-            kept: None::<cadmpeg_ir::design::ops::body::Kept<Dimension<bool>>>,
+    FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+        targets: Some(targets),
+        tools: SplitTool::Geometry {
+            tools,
+            extend: None,
         },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+        method: None,
+        kept: None::<cadmpeg_ir::design::ops::body::Kept<Dimension<bool>>>,
+    })))
 }
 
-/// `operation`, whose one operand is `operand`.
 pub(super) fn of(operand: &BodyOperand, operation: FeatureOperation) -> Stated {
     if operand.known().is_none() {
         Stated::input_unread(operation)
@@ -89,31 +78,15 @@ pub(super) fn of(operand: &BodyOperand, operation: FeatureOperation) -> Stated {
 
 pub(super) fn delete(bodies: &BodyOperand) -> FeatureOperation {
     FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-        bodies: selection(bodies),
         retain: Some(Retention::DeleteSelected),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..DeleteBodies::new(selection(bodies))
     }))
 }
 
 pub(super) fn extract(source: SetSelection) -> FeatureOperation {
-    FeatureOperation::Extract(Box::new(Extract {
-        source,
-        reversed: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Extract(Box::new(Extract::new(source)))
 }
 
 pub(super) fn knit(bodies: &BodyOperand) -> FeatureOperation {
-    FeatureOperation::Knit(Box::new(Knit {
-        elements: selection(bodies),
-        tolerance: None,
-        simplify: None,
-        healing: None,
-        federation: None,
-        output: sheet_output(),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Knit(Box::new(Knit::new(selection(bodies), sheet_output())))
 }

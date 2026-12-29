@@ -3,39 +3,6 @@
 use cadmpeg_ir::{AnnotationBuilder, CadIr};
 
 #[test]
-fn material_asset_attachment_preserves_tiff() {
-    let texture = [b'I', b'I', 42, 0, 8, 0, 0, 0, 0, 0];
-    let file = crate::test_support::test_prt::prt_with_named_payloads(&[(
-        "/Root/materialsTif/Material",
-        texture.to_vec(),
-    )]);
-    let container = crate::container::scan_bytes(file.as_slice()).unwrap();
-    let textures =
-        crate::native::om::material_texture::material_texture_assets(&container).unwrap();
-    assert_eq!(textures.len(), 1);
-    let scan = crate::decode::Scan {
-        container,
-        streams: Vec::new(),
-        untyped: std::cell::RefCell::default(),
-    };
-
-    let ir = crate::test_support::with_decode_context(|ctx| {
-        let mut ir = CadIr::empty();
-        let mut annotations = AnnotationBuilder::new();
-        super::super::attach_material_texture_assets(
-            ctx,
-            &mut ir,
-            &textures,
-            &scan,
-            &mut annotations,
-        )
-        .unwrap();
-        ir
-    });
-    assert_eq!(ir.model.assets.len(), 1);
-}
-
-#[test]
 fn material_asset_attachment_retains_the_tiff_copy() {
     let texture = [b'I', b'I', 42, 0, 8, 0, 0, 0, 0, 0];
     let file = crate::test_support::test_prt::prt_with_named_payloads(&[(
@@ -45,10 +12,10 @@ fn material_asset_attachment_retains_the_tiff_copy() {
     let container = crate::container::scan_bytes(file.as_slice()).unwrap();
     let textures =
         crate::native::om::material_texture::material_texture_assets(&container).unwrap();
-    let scan = crate::decode::Scan {
+    let scan = crate::scan::Scan {
         container,
         streams: Vec::new(),
-        untyped: std::cell::RefCell::default(),
+        losses: Vec::new(),
     };
     let copy = cadmpeg_core::decode::u64_from_index(texture.len());
     for (limit, admitted) in [(copy, true), (copy - 1, false)] {
@@ -74,4 +41,30 @@ fn material_asset_attachment_retains_the_tiff_copy() {
             },
         );
     }
+}
+
+#[test]
+fn malformed_preview_jpeg_charges_a_loss() {
+    let file = crate::test_support::test_prt::prt_with_named_payloads(&[
+        (
+            "/Root/UG_PART/UG_PART",
+            crate::test_support::test_bytes::zlib_compress(
+                &crate::test_support::test_streams::partition_stream(),
+            ),
+        ),
+        (
+            "/Root/images/preview",
+            vec![0xff, 0xd8, 0xff, 0xc0, 0x00, 0x01],
+        ),
+    ]);
+    let result = crate::test_support::decode_prt(file);
+    assert!(result.ir().model.assets.is_empty());
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.message.to_ascii_lowercase().contains("jpeg")
+                || loss.message.to_ascii_lowercase().contains("preview")
+        }),
+        "expected a loss for malformed preview JPEG, got: {:?}",
+        result.report().losses
+    );
 }

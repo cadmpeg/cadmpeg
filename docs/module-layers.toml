@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: Apache-2.0
+# The layers of the top-level production modules of each crate, read by the
+# `module_layers` rule of scripts/check-source-policy.py (docs/source-policy.md).
+#
+# `order` lists modules from the lowest layer to the highest: a module uses only
+# its own layer and lower ones. A module that `order` does not name may be used
+# from anywhere, but takes part in no cycle.
+#
+# `backward` lists, for a module, the modules that it still uses against that
+# direction. Remove an entry when the last reference is gone; the rule fails on an
+# entry that no longer closes a cycle. Do not add one. To list the references:
+#     python3 scripts/module_layers.py CRATE
+
+[cadmpeg-check]
+order = [
+    ["checkpoint"],
+    ["validate"],
+    ["draft", "edit"],
+]
+
+[cadmpeg-codec-f3d]
+order = [
+    ["archive_pool", "clock", "dialect", "layout", "loss", "manifest", "metastream", "paramesh", "record_ids", "zip_write"],
+    ["container"],
+    ["design"],
+    ["history"],
+    ["design_v11"],
+    ["decode"],
+    ["f3z"],
+    ["writer"],
+]
+
+[cadmpeg-f3d-native]
+order = [
+    ["layout"],
+    ["bytes", "scoped"],
+    ["ids"],
+    ["records"],
+    ["history_records"],
+    ["native"],
+]
+
+[cadmpeg-ir]
+order = [
+    ["arena_records", "bounds", "bytes", "compare", "disjoint_set", "hash", "identity_hash", "json_text", "members", "reference_walk", "structural_order", "up_axis"],
+    ["ids", "math", "numeric", "one_zero", "scalar", "transform", "units"],
+    ["arenas", "assets", "identity_rewrite", "provenance", "schema"],
+    ["brep", "geometry", "point_cloud", "subd", "topology"],
+    ["design"],
+    ["declared_measures", "process", "references", "report", "tessellation"],
+    ["appearance", "attributes", "container", "drawings", "native", "physics", "pmi", "presentation", "products"],
+    ["document"],
+    ["annotations", "display", "document_digest", "index", "native_refs", "past_bounds", "string_values"],
+    ["eval", "normalize", "queries", "source_fidelity", "unknown"],
+    ["changes", "give_up", "part21"],
+    ["codec", "diff", "examples", "read", "repro"],
+]

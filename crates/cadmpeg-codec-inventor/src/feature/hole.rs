@@ -4,16 +4,18 @@
 use std::collections::HashSet;
 
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::operation::operands::HoleEnd;
 use super::{
-    references, slot_property, target_plane, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel,
+    references, slot_property, target_plane, PmDcFeature, PmDcFeatureEnumFamily,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex, EXTENT_DISTANCE,
     EXTENT_THROUGH_ALL, EXTENT_TO, EXTENT_TO_NEXT,
 };
+use crate::label::PmDcFeatureLabel;
 use crate::sketch::{PmDcSketchEntityKind, PmDcTransform};
+use crate::units::MM_PER_CM;
 
 pub(super) const CENTERS_TYPE: [u8; 16] = [
     0xb1, 0x22, 0x65, 0x93, 0xd2, 0x11, 0x53, 0x59, 0xa0, 0x00, 0x21, 0x80, 0x36, 0x03, 0xc8, 0xc9,
@@ -73,7 +75,6 @@ pub(super) fn termination(
     }
 }
 
-/// The centers of the hole in model space.
 pub(super) fn centers(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
@@ -155,11 +156,8 @@ pub(super) fn centers(
         .into_iter()
         .map(|[u, v]| {
             let coordinate =
-                |row: usize| (rows[row][0] * u + rows[row][1] * v + rows[row][3]) * 10.0;
+                |row: usize| (rows[row][0] * u + rows[row][1] * v + rows[row][3]) * MM_PER_CM;
             FinitePoint3::new(Point3::new(coordinate(0), coordinate(1), coordinate(2)))
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests;

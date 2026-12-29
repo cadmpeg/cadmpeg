@@ -13,10 +13,11 @@ mod table;
 
 use std::collections::BTreeSet;
 
-use crate::schema::{attribute, Issues};
-use crate::stage::Prim;
+use crate::schema::physics::JointType;
+use crate::schema::{attribute, one, Issues};
+use crate::stage::{Prim, Stage};
+use crate::text::value::Typed;
 
-/// The kind of prim that a schema applies to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Holder {
     Scene,
@@ -27,7 +28,6 @@ pub(crate) enum Holder {
     Joint,
 }
 
-/// The value kind of an attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Value {
     Bool,
@@ -39,8 +39,6 @@ pub(crate) enum Value {
     Targets,
 }
 
-/// The exponents of length, mass, angle, and time of a unit, and whether
-/// its angle unit is the degree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Dim {
     pub(crate) length: i8,
@@ -63,7 +61,6 @@ impl Dim {
 
     const NONE: Self = Self::new(0, 0, 0, 0, false);
 
-    /// The unit of a quotient of two units.
     const fn over(self, other: Self) -> Self {
         Self::new(
             self.length - other.length,
@@ -74,33 +71,25 @@ impl Dim {
         )
     }
 
-    /// The exponents as an IR quantity.
     pub(crate) fn dimension(self) -> cadmpeg_ir::design::units::Quantity {
         cadmpeg_ir::design::units::Quantity::of(self.length, self.mass, self.angle, self.time)
     }
 }
 
-/// The unit of an attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unit {
-    /// Not a real value.
     None,
     Fixed(Dim),
-    /// By the joint degree of freedom.
     Joint {
         linear: Dim,
         angular: Dim,
     },
-    /// The unit of the mimic joint's degree of freedom over that of its
-    /// reference axis.
     MimicGearing,
-    /// By a boolean attribute of the schema.
     Switched {
         switch: &'static str,
         off: Dim,
         on: Dim,
     },
-    /// By `physxForce:mode`.
     Mode {
         force: Dim,
         acceleration: Dim,
@@ -108,7 +97,6 @@ pub(crate) enum Unit {
 }
 
 impl Unit {
-    /// The units this unit can resolve to.
     pub(crate) fn candidates(self) -> Vec<Dim> {
         match self {
             Self::None => Vec::new(),
@@ -126,12 +114,14 @@ impl Unit {
 
 const DISTANCE: Dim = Dim::new(1, 0, 0, 0, false);
 const DEGREES: Dim = Dim::new(0, 0, 1, 0, true);
+const MASS: Dim = Dim::new(0, 1, 0, 0, false);
+const INERTIA: Dim = Dim::new(2, 1, 0, 0, false);
+const FORCE: Dim = Dim::new(1, 1, 0, -2, false);
+const TORQUE: Dim = Dim::new(2, 1, 0, -2, false);
 
-/// One carried attribute.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Attribute {
     pub(crate) schema: &'static str,
-    /// The name, with `{}` for the instance name of a multiple-apply schema.
     pub(crate) name: &'static str,
     pub(crate) usd_type: &'static str,
     pub(crate) uniform: bool,
@@ -140,7 +130,52 @@ pub(crate) struct Attribute {
 }
 
 impl Attribute {
-    /// The name for instance `instance`.
+    /// An attribute with no unit.
+    const fn new(
+        schema: &'static str,
+        name: &'static str,
+        usd_type: &'static str,
+        uniform: bool,
+        value: Value,
+    ) -> Self {
+        Self {
+            schema,
+            name,
+            usd_type,
+            uniform,
+            value,
+            unit: Unit::None,
+        }
+    }
+
+    const fn measured(self, unit: Unit) -> Self {
+        Self { unit, ..self }
+    }
+
+    /// A real whose unit depends on the joint degree of freedom.
+    const fn joint(
+        schema: &'static str,
+        name: &'static str,
+        usd_type: &'static str,
+        uniform: bool,
+        [linear, angular]: [Dim; 2],
+    ) -> Self {
+        Self::new(schema, name, usd_type, uniform, Value::Real)
+            .measured(Unit::Joint { linear, angular })
+    }
+
+    /// Whether `name` is the name of the attribute for `instance`.
+    pub(crate) fn is_named(&self, instance: Option<&str>, name: &str) -> bool {
+        match (instance, self.name.split_once("{}")) {
+            (Some(instance), Some((before, after))) => {
+                name.strip_prefix(before)
+                    .and_then(|rest| rest.strip_prefix(instance))
+                    == Some(after)
+            }
+            _ => self.name == name,
+        }
+    }
+
     pub(crate) fn instance_name(&self, instance: Option<&str>) -> String {
         match instance {
             Some(instance) => self.name.replace("{}", instance),
@@ -149,14 +184,12 @@ impl Attribute {
     }
 }
 
-/// The schemas and attributes of one solver.
 struct Solver {
     name: &'static str,
     holders: &'static [(&'static str, Holder)],
     attributes: &'static [Attribute],
 }
 
-/// The solvers whose schemas the codec carries.
 const SOLVERS: &[Solver] = &[
     Solver {
         name: "physx",
@@ -175,15 +208,12 @@ const SOLVERS: &[Solver] = &[
     },
 ];
 
-/// Carried schemas and the API schema that each applies as a built-in.
 const BUILT_IN: &[(&str, &str)] = &[
     ("MjcEqualityJointAPI", "NewtonMimicAPI"),
     ("MjcJointAPI", "NewtonJointAPI"),
     ("NewtonArticulationRootAPI", "PhysicsArticulationRootAPI"),
 ];
 
-/// The API schemas applied to `prim`: the authored ones and the built-in
-/// schemas of the carried ones.
 pub(crate) fn applied<'l>(prim: &Prim<'l>) -> BTreeSet<&'l str> {
     let mut schemas = prim.api_schemas();
     let built_in: Vec<&'static str> = BUILT_IN
@@ -195,8 +225,6 @@ pub(crate) fn applied<'l>(prim: &Prim<'l>) -> BTreeSet<&'l str> {
     schemas
 }
 
-/// The solver and the holder of carried schema `schema`, without its
-/// instance name.
 fn carried(schema: &str) -> Option<(&'static str, Holder)> {
     SOLVERS.iter().find_map(|solver| {
         solver
@@ -207,18 +235,14 @@ fn carried(schema: &str) -> Option<(&'static str, Holder)> {
     })
 }
 
-/// The holder of carried schema `schema`, without its instance name.
 pub(crate) fn holder(schema: &str) -> Option<Holder> {
     carried(schema).map(|(_, holder)| holder)
 }
 
-/// The solver of carried schema `schema`, without its instance name, such
-/// as `physx`.
 pub(crate) fn solver(schema: &str) -> Option<&'static str> {
     carried(schema).map(|(solver, _)| solver)
 }
 
-/// The attributes of carried schema `schema`.
 pub(crate) fn attributes(schema: &str) -> impl Iterator<Item = &'static Attribute> + '_ {
     SOLVERS
         .iter()
@@ -226,12 +250,25 @@ pub(crate) fn attributes(schema: &str) -> impl Iterator<Item = &'static Attribut
         .filter(move |attribute| attribute.schema == schema)
 }
 
-/// The attribute of schema `schema` whose name for `instance` is `name`.
-pub(crate) fn find(schema: &str, instance: Option<&str>, name: &str) -> Option<&'static Attribute> {
-    attributes(schema).find(|attribute| attribute.instance_name(instance) == name)
+/// The attributes that the codec carries for the applied schemas of a prim.
+pub(crate) struct Carried<'n>(Vec<(&'static Attribute, Option<&'n str>)>);
+
+impl<'n> Carried<'n> {
+    pub(crate) fn by(schemas: &BTreeSet<&'n str>) -> Self {
+        let carried = schemas.iter().flat_map(|schema| {
+            let (base, instance) = split(schema);
+            attributes(base).map(move |attribute| (attribute, instance))
+        });
+        Self(carried.collect())
+    }
+
+    pub(crate) fn holds(&self, name: &str) -> bool {
+        self.0
+            .iter()
+            .any(|(attribute, instance)| attribute.is_named(*instance, name))
+    }
 }
 
-/// A schema name split into its base name and its instance name.
 pub(crate) fn split(schema: &str) -> (&str, Option<&str>) {
     match schema.split_once(':') {
         Some((base, instance)) => (base, Some(instance)),
@@ -239,8 +276,6 @@ pub(crate) fn split(schema: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// The property-name prefix of carried schema `base` with instance name
-/// `instance`, such as `physxLimit:angular:`.
 pub(crate) fn namespace(base: &str, instance: Option<&str>) -> Option<String> {
     let namespace = attributes(base)
         .next()
@@ -251,35 +286,26 @@ pub(crate) fn namespace(base: &str, instance: Option<&str>) -> Option<String> {
     })
 }
 
-/// The authored properties of `prim` in the namespace of applied schema
-/// `schema` that no carried schema applied to `prim` carries.
-pub(crate) fn uncarried(prim: &Prim<'_>, schema: &str) -> Vec<String> {
+/// The properties of `prim` in the namespace of `schema` that no applied
+/// schema carries.
+pub(crate) fn uncarried(prim: &Prim<'_>, schema: &str, carried: &Carried<'_>) -> Vec<String> {
     let (base, instance) = split(schema);
     let Some(prefix) = namespace(base, instance) else {
         return Vec::new();
     };
-    let applied = applied(prim);
     prim.property_names()
         .into_iter()
-        .filter(|name| name.starts_with(&prefix))
-        .filter(|name| {
-            !applied.iter().any(|applied| {
-                let (base, instance) = split(applied);
-                find(base, instance, name).is_some()
-            })
-        })
+        .filter(|name| name.starts_with(&prefix) && !carried.holds(name))
         .map(str::to_owned)
         .collect()
 }
 
-/// A joint degree of freedom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Freedom {
     Linear,
     Angular,
 }
 
-/// The degree of freedom an axis token names, such as `rotX` or `linear`.
 pub(crate) fn axis_freedom(axis: &str) -> Option<Freedom> {
     if axis.starts_with("rot") || axis == "angular" {
         Some(Freedom::Angular)
@@ -290,7 +316,6 @@ pub(crate) fn axis_freedom(axis: &str) -> Option<Freedom> {
     }
 }
 
-/// A value read from a layer, in scene units.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Read {
     Bool(bool),
@@ -302,10 +327,8 @@ pub(crate) enum Read {
     Targets(Vec<String>),
 }
 
-/// The carried attributes of applied schema `schema` on `prim`, with their
-/// names. `freedom` is the degree of freedom of a joint that the schema
-/// applies to.
 pub(crate) fn read(
+    stage: &Stage<'_>,
     prim: &Prim<'_>,
     schema: &str,
     freedom: Option<Freedom>,
@@ -320,6 +343,8 @@ pub(crate) fn read(
             let targets = prim.relationship_targets(&name);
             if !targets.is_empty() {
                 out.push((name, Read::Targets(targets)));
+            } else if !prim.authored_relationship_targets(&name).is_empty() {
+                out.push((name, Read::Targets(Vec::new())));
             }
             continue;
         }
@@ -330,31 +355,24 @@ pub(crate) fn read(
             continue;
         };
         let unit = if matches!(spec.value, Value::Real | Value::Reals) {
-            resolve(spec.unit, prim, instance, freedom, issues)
+            resolve(spec.unit, stage, prim, instance, freedom, issues)
         } else {
             Some(Dim::NONE)
         };
         let read = match spec.value {
-            Value::Bool => value
-                .bools()
-                .and_then(|values| values.first().copied())
-                .map(Read::Bool),
-            Value::Integer => value
-                .integers()
-                .and_then(|values| values.first().copied())
+            Value::Bool => one(&value, Typed::bools).map(Read::Bool),
+            Value::Integer => one(&value, Typed::integers)
                 .and_then(|value| i64::try_from(value).ok())
                 .map(Read::Integer),
             Value::Real => value
                 .numbers()
+                .filter(|values| !value.array && values.len() == 1)
                 .and_then(|values| values.first().copied())
                 .and_then(|number| unit.map(|dim| Read::Real(number, dim))),
             Value::Reals => value
                 .numbers()
                 .and_then(|values| unit.map(|dim| Read::Reals(values, dim))),
-            Value::Token => value
-                .texts()
-                .and_then(|values| values.first().cloned())
-                .map(Read::Token),
+            Value::Token => one(&value, Typed::texts).map(Read::Token),
             Value::Tokens => value.texts().map(|values| Read::Tokens(values.to_vec())),
             Value::Targets => None,
         };
@@ -366,9 +384,9 @@ pub(crate) fn read(
     out
 }
 
-/// The unit of an attribute on `prim`, or `None` when it does not resolve.
 fn resolve(
     unit: Unit,
+    stage: &Stage<'_>,
     prim: &Prim<'_>,
     instance: Option<&str>,
     freedom: Option<Freedom>,
@@ -387,11 +405,21 @@ fn resolve(
         },
         Unit::MimicGearing => {
             let follower = freedom?;
-            let axis_name = format!("physxMimicJoint:{}:referenceJointAxis", instance?);
-            let reference = crate::schema::token(prim, &axis_name, issues)
-                .as_deref()
-                .and_then(axis_freedom)
-                .unwrap_or(Freedom::Angular);
+            let reference = match instance {
+                Some(instance) => {
+                    let axis = format!("physxMimicJoint:{instance}:referenceJointAxis");
+                    crate::schema::token(prim, &axis, issues)
+                        .as_deref()
+                        .and_then(axis_freedom)
+                        .unwrap_or(Freedom::Angular)
+                }
+                None => prim
+                    .relationship_targets("newton:mimicJoint")
+                    .first()
+                    .and_then(|leader| stage.find(leader)?.type_name())
+                    .and_then(JointType::of)
+                    .map_or(follower, JointType::freedom),
+            };
             of(follower).over(of(reference))
         }
         Unit::Switched { switch, off, on } => {

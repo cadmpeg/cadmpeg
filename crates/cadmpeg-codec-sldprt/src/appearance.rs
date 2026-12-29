@@ -9,15 +9,16 @@ use cadmpeg_ir::StreamName;
 
 use crate::brep::feature_source::FeatureSourceId;
 use crate::container::{ContainerScan, Section};
+use crate::framed_string::text_range;
 use crate::layout::display_lists_inline_visual_properties_prefix as inline_visual;
 use crate::layout::visual_states_feature_appearance_prefix as feature_visual;
+use crate::sole::sole;
 use crate::tessellation::DisplayFace;
 
 pub(crate) mod visual_states;
 
 const VISUAL_PROPERTIES_CLASS: &[u8] = b"moVisualProperties_c";
 
-/// One decoded visual-property definition. Ownership is stored separately.
 #[derive(Debug, Clone)]
 pub(crate) struct AppearanceDefinition {
     pub(crate) name: String,
@@ -50,11 +51,6 @@ pub(crate) struct FeatureAppearanceAssignment {
     record_offset: usize,
 }
 
-/// One appearance binding the decoder does not resolve to a neutral target.
-///
-/// The record carries the owner class, the source identity, the appearance
-/// index, the reason it stays unresolved, and the source offset, so the
-/// diagnostic names the exact record instead of dropping it silently.
 #[derive(Debug, Clone)]
 pub(crate) struct UnresolvedAppearanceBinding {
     pub(crate) owner_class: String,
@@ -110,7 +106,7 @@ pub(crate) fn definitions(
 }
 
 fn definition_at(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     section: Section<'_>,
     packed_offset: usize,
     record_offset: usize,
@@ -120,21 +116,11 @@ fn definition_at(
         return Ok(None);
     };
     let name_header = packed_offset + 16;
-    if bytes.get(name_header..name_header + 3) != Some(&[0xff, 0xfe, 0xff]) {
-        return Ok(None);
-    }
-    let Some(count) = bytes.get(name_header + 3).map(|count| usize::from(*count)) else {
+    let Some(raw_name) = text_range(bytes, name_header).and_then(|text| bytes.get(text)) else {
         return Ok(None);
     };
-    let start = name_header + 4;
-    let Some(raw_name) = count
-        .checked_mul(2)
-        .and_then(|length| start.checked_add(length))
-        .and_then(|end| bytes.get(start..end))
-    else {
-        return Ok(None);
-    };
-    let decoded = match ctx.utf16le_text(raw_name, count, false, "decode SLDPRT appearance name") {
+    let count = raw_name.len() / 2;
+    let decoded = match cadmpeg_core::decode::utf16le_text(raw_name, count, false) {
         Ok(text) => text,
         Err(cadmpeg_core::CodecError::Malformed(_)) => return Ok(None),
         Err(error) => return Err(error),
@@ -183,7 +169,6 @@ fn inline_definitions(
     Ok(definitions)
 }
 
-/// Decode body/default and face-local assignments from `DisplayLists`.
 fn display_assignments(
     ctx: &DecodeContext<'_>,
     section: Section<'_>,
@@ -208,10 +193,7 @@ fn display_assignments(
             face.metadata.start(),
             face.metadata.end().min(class.content.end()),
         )?;
-        if definitions.len() == 1 {
-            let Some(definition) = definitions.into_iter().next() else {
-                continue;
-            };
+        if let Some(definition) = sole(definitions) {
             assignments.push(DisplayAppearanceAssignment {
                 target: DisplayAppearanceTarget::Face(table_index),
                 definition,
@@ -252,7 +234,6 @@ fn display_assignments(
     Ok(assignments)
 }
 
-/// Decode feature-source assignments from `ThirdPtyStore/VisualStates`.
 pub(crate) fn feature_assignments(scan: &ContainerScan) -> Vec<FeatureAppearanceAssignment> {
     let mut assignments = Vec::new();
     for section in scan.sections().filter(|section| {
@@ -303,7 +284,7 @@ pub(crate) fn feature_assignments(scan: &ContainerScan) -> Vec<FeatureAppearance
             };
             let Some(feature_timestamp) =
                 View::u32_le_at(record, feature_visual::FEATURE_TIMESTAMP)
-                    .filter(|value| *value != 0 && *value != u32::MAX)
+                    .filter(|value| FeatureSourceId::try_from(*value).is_ok())
             else {
                 continue;
             };
@@ -327,7 +308,6 @@ pub(crate) fn feature_assignments(scan: &ContainerScan) -> Vec<FeatureAppearance
     assignments
 }
 
-/// Resolve the verified `DisplayLists` precedence: body, feature, then face.
 pub(crate) fn resolve_display_appearances(
     ctx: &DecodeContext<'_>,
     features: &[FeatureAppearanceAssignment],

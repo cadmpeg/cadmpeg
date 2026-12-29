@@ -11,13 +11,17 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::curve_cells::{is_identity, marker_locus, Locus};
+use super::endpoints::sorted_markers;
 use super::sketch_lists::{curve_list_header, curve_side_tail, CurveSideTail, SketchRecordLists};
 use crate::layout::profile_line_side_words as side_words;
+use crate::word::CLASS_TAG_BIT;
 use cadmpeg_core::decode::View;
 
 use crate::design_read::nodes::{Profile, Role};
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::design_read::DesignRead;
+use crate::sole::sole;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
@@ -26,8 +30,6 @@ use crate::records::{
     LineSides, SketchInputEntity, SketchInputKind,
 };
 
-/// Distance within which two profile endpoints are one corner, in the units
-/// of the sketch.
 const EPS_SAME_CORNER: f64 = 1.0e-6;
 
 /// Classes of the `*SurfIdRep_c` family whose first object of a lane is
@@ -39,47 +41,24 @@ const INLINE_IDENTITY_GAP: u64 = 2;
 const SIDE_CLASSES: [&str; 2] = ["moFromSktEntSurfIdRep_c", "moFromSktEnt3IntSurfIdRep_c"];
 const END_CLASSES: [&str; 2] = ["moEndFaceSurfIdRep_c", "moEndFace3IntSurfIdRep_c"];
 
-/// Bit 15 of a class tag word (§2.2).
-const CLASS_TAG_BIT: u16 = 0x8000;
-
 /// The class each identity-hop tag of a lane names, by the tag's map index
 /// (bit 15 clear), by lane id ([`crate::resolved_features::hops::SelectionHops`]).
 pub(crate) type LaneTagClasses = HashMap<String, HashMap<u16, String>>;
 
-/// The classes of the instance cells of a lane's generated-surface
-/// identities: whether each cell's class is a side-face class, and the
-/// offsets of the side-face identities declared inline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SurfaceClasses {
-    /// Each classified cell, `true` where its class is a side-face class.
     cells: BTreeMap<u16, bool>,
-    /// The offsets of the side-face identities declared inline.
     side_inline: BTreeSet<u64>,
     pub(crate) assumed: bool,
 }
 
 impl SurfaceClasses {
-    /// The classes of the instance cells of `lane`.
-    ///
-    /// Each class of the surface-identity family whose first identity the
-    /// lane declares inline takes, in stream order, the next instance cell in
-    /// ascending order among the cells the lane's identities carry, where
-    /// that cell is first used after the inline identity. A class declared
-    /// after the first use of every cell takes none. Where the classes and
-    /// cells do not pair one to one, `tags`, the classes that the lane's
-    /// identity hops give their tags, name the cells. A lane that holds no
-    /// side-face cell states none.
     pub(crate) fn of(lane: &FeatureInputLane, tags: Option<&HashMap<u16, String>>) -> Option<Self> {
         Self::inline_classes(lane)
             .or_else(|| Self::anchored_classes(lane))
             .or_else(|| Self::tagged_classes(lane, tags?))
     }
 
-    /// The classes `tags` gives the cells of the lane's identities. A cell
-    /// whose tag `tags` does not name stays unclassified. Where the lane
-    /// declares a side-face class, the identity declared inline after the
-    /// declaration is a side face; a lane whose declaration has no such
-    /// identity states none.
     fn tagged_classes(lane: &FeatureInputLane, tags: &HashMap<u16, String>) -> Option<Self> {
         let mut cells = BTreeMap::new();
         for cell in lane
@@ -215,13 +194,7 @@ impl SurfaceClasses {
         }
         let last_first_use = first_use.values().copied().max()?;
         inline.retain(|(_, first, _)| *first < last_first_use);
-        // A class declared after the first use of every cell names none of
-        // them: each cell is first used after its class's declaration.
         declared.retain(|(_, first, _)| *first < last_first_use);
-        // Where the inline identities do not pair with the cells but the
-        // declared classes do, every declared class takes a cell: a class
-        // whose first identity the lane does not hold inline still takes the
-        // next cell in its turn.
         if inline.len() != cells.len() {
             if declared.len() != cells.len() {
                 return None;
@@ -250,8 +223,6 @@ impl SurfaceClasses {
         })
     }
 
-    /// Whether `identity` is a side-face identity of a lane with these
-    /// classes, `None` where its cell has no class.
     fn is_side(&self, identity: &FeatureInputGeneratedSurfaceIdentity) -> Option<bool> {
         match last_instance(identity) {
             Some(cell) => self.cells.get(&cell).copied(),
@@ -259,8 +230,6 @@ impl SurfaceClasses {
         }
     }
 
-    /// Whether `cell` is classified as a side-face cell, `None` where it has
-    /// no class.
     #[cfg(test)]
     pub(crate) fn side_cell(&self, cell: u16) -> Option<bool> {
         self.cells.get(&cell).copied()
@@ -284,18 +253,12 @@ fn last_instance(identity: &FeatureInputGeneratedSurfaceIdentity) -> Option<u16>
         .and_then(|component| component.instance)
 }
 
-/// One 92-byte line record of an extruded polygon.
 #[derive(Debug, Clone)]
 struct Record {
     sides: LineSides,
-    /// The two ends of the record's line where the decoder reads its
-    /// geometry, with the entity that carries it.
     read: Option<([f64; 2], [f64; 2], SketchEntityId)>,
 }
 
-/// The local identifier of the side face each record sweeps, where the rule
-/// settles it. `records` is in stream order, `sides` the side identifiers of
-/// the extrusion.
 fn join(records: &[Record], sides: &BTreeSet<u32>) -> Vec<Option<u32>> {
     let none = vec![None; records.len()];
     let Some((last, others)) = records.split_last() else {
@@ -304,55 +267,85 @@ fn join(records: &[Record], sides: &BTreeSet<u32>) -> Vec<Option<u32>> {
     if last.sides.state == 0 && last.sides.next_side.is_some_and(|face| face != 0) {
         return none;
     }
-    let mut faces = vec![None; records.len()];
-    let mut named = BTreeSet::new();
-    for (index, record) in others.iter().enumerate() {
-        if record.sides.state != 0 {
-            continue;
-        }
-        let face = match record.sides.next_side {
-            Some(face) => face,
-            // The word `1` beside an identity reads as the direct-form
-            // selector of §2. It is the identifier of side face 1 where the
-            // extrusion has that side face and no other record names it.
-            None if sides.contains(&DIRECT_FORM_FACE) && !names_direct_form_face(others) => {
-                DIRECT_FORM_FACE
-            }
-            None => continue,
-        };
-        if !sides.contains(&face) || !named.insert(face) {
-            return none;
-        }
-        faces[index + 1] = Some(face);
+    let stated = std::iter::once(None)
+        .chain(others.iter().map(|record| stated_face(record.sides)))
+        .collect::<Vec<_>>();
+    let mut named = NamedFaces::read(&stated, sides);
+    if !named.sound {
+        return none;
     }
-    let unnamed = faces.iter().filter(|face| face.is_none()).count();
-    let mut remaining = sides.difference(&named);
-    if let (1, Some(&face), None) = (unnamed, remaining.next(), remaining.next()) {
-        faces[0] = Some(face);
+    if let Some((record, face)) = named.last(sides) {
+        named.faces[record] = Some(face);
     }
-    faces
+    named.faces
 }
 
-/// The side identifier that a `+84` word of `1` beside an identity states.
 const DIRECT_FORM_FACE: u32 = 1;
 
-/// Whether a record of `records` names side face 1 by a word that is not the
-/// direct-form selector.
-fn names_direct_form_face(records: &[Record]) -> bool {
-    records
-        .iter()
-        .any(|record| record.sides.state == 0 && record.sides.next_side == Some(DIRECT_FORM_FACE))
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StatedFace {
+    Explicit(u32),
+    /// The word `1` beside an identity, which reads as the direct-form
+    /// selector of §2. It is the identifier of side face 1 where the extrusion
+    /// has that side face and no other record names it.
+    DirectFormOne,
 }
 
-/// Whether the read lines of consecutive records share a corner, the last
-/// record with the first.
+fn stated_face(sides: LineSides) -> Option<StatedFace> {
+    (sides.state == 0).then(|| {
+        sides
+            .next_side
+            .map_or(StatedFace::DirectFormOne, StatedFace::Explicit)
+    })
+}
+
+struct NamedFaces {
+    faces: Vec<Option<u32>>,
+    sound: bool,
+}
+
+impl NamedFaces {
+    fn read(stated: &[Option<StatedFace>], sides: &BTreeSet<u32>) -> Self {
+        let direct = sides.contains(&DIRECT_FORM_FACE)
+            && !stated.contains(&Some(StatedFace::Explicit(DIRECT_FORM_FACE)));
+        let mut named = BTreeSet::new();
+        let mut sound = true;
+        let faces = stated
+            .iter()
+            .map(|stated| {
+                let face = match (*stated)? {
+                    StatedFace::Explicit(face) => face,
+                    StatedFace::DirectFormOne if direct => DIRECT_FORM_FACE,
+                    StatedFace::DirectFormOne => return None,
+                };
+                let own = sides.contains(&face);
+                sound &= own && named.insert(face);
+                own.then_some(face)
+            })
+            .collect();
+        Self { faces, sound }
+    }
+
+    fn last(&self, sides: &BTreeSet<u32>) -> Option<(usize, u32)> {
+        if !self.sound {
+            return None;
+        }
+        let named = self.faces.iter().flatten().copied().collect();
+        let records = self.faces.iter().enumerate();
+        let record = sole(records.filter_map(|(record, face)| face.is_none().then_some(record)))?;
+        Some((record, sole(sides.difference(&named).copied())?))
+    }
+}
+
+fn same_corner(a: [f64; 2], b: [f64; 2]) -> bool {
+    (a[0] - b[0]).abs() <= EPS_SAME_CORNER && (a[1] - b[1]).abs() <= EPS_SAME_CORNER
+}
+
+/// Whether no two neighbouring records with a place lie apart.
 fn contour_closes(records: &[Record]) -> bool {
-    let same = |a: [f64; 2], b: [f64; 2]| {
-        (a[0] - b[0]).abs() <= EPS_SAME_CORNER && (a[1] - b[1]).abs() <= EPS_SAME_CORNER
-    };
     let shares = |left: &Record, right: &Record| match (&left.read, &right.read) {
         (Some((a, b, _)), Some((c, d, _))) => {
-            same(*a, *c) || same(*a, *d) || same(*b, *c) || same(*b, *d)
+            same_corner(*a, *c) || same_corner(*a, *d) || same_corner(*b, *c) || same_corner(*b, *d)
         }
         _ => true,
     };
@@ -363,13 +356,16 @@ fn contour_closes(records: &[Record]) -> bool {
             .all(|(left, right)| shares(left, right))
 }
 
-/// The faces of `records` where they form a closed polygon, else none.
 fn polygon_faces(records: &[Record], sides: &BTreeSet<u32>) -> Vec<Option<u32>> {
-    if contour_closes(records) {
-        join(records, sides)
-    } else {
-        vec![None; records.len()]
+    if !contour_closes(records) {
+        return vec![None; records.len()];
     }
+    let mut faces = join(records, sides);
+    if records.iter().any(|record| record.read.is_none()) {
+        // The first record takes the unnamed face only of a contour known to close.
+        faces[0] = None;
+    }
+    faces
 }
 
 /// The next-side word an object-linked list reads for a record. A direct-form
@@ -396,14 +392,11 @@ fn linked_polygon_faces(
     let (start, end, _) = records.first()?.read.as_ref()?;
     let mut end = *end;
     visited[0] = true;
-    let same = |a: [f64; 2], b: [f64; 2]| {
-        (a[0] - b[0]).abs() <= EPS_SAME_CORNER && (a[1] - b[1]).abs() <= EPS_SAME_CORNER
-    };
     for _ in 1..records.len() {
         let mut next = None;
         for (index, record) in records.iter().enumerate().filter(|(i, _)| !visited[*i]) {
             let (a, b, _) = record.read.as_ref()?;
-            let other = match (same(end, *a), same(end, *b)) {
+            let other = match (same_corner(end, *a), same_corner(end, *b)) {
                 (true, false) => *b,
                 (false, true) => *a,
                 (false, false) => continue,
@@ -417,7 +410,7 @@ fn linked_polygon_faces(
         visited[index] = true;
         end = other;
     }
-    if !same(end, *start)
+    if !same_corner(end, *start)
         || links.iter().any(|(id, _)| *id == 0)
         || links
             .iter()
@@ -435,53 +428,20 @@ fn linked_polygon_faces(
     faces.iter().all(Option::is_some).then_some(faces)
 }
 
-/// Two endpoints of a line or bounded arc in sketch coordinates.
 fn curve_endpoints(
     geometry: &crate::design_read::sketches::SketchGeometry,
 ) -> Option<([f64; 2], [f64; 2])> {
-    match geometry.definition() {
-        SketchGeometryDefinition::Line { start, end } => {
-            let (start, end) = (start.get(), end.get());
-            Some(([start.u, start.v], [end.u, end.v]))
-        }
-        SketchGeometryDefinition::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => {
-            let center = center.get();
-            let radius = radius.get();
-            let point = |angle: f64| {
-                let (sin, cos) = angle.sin_cos();
-                [center.u + radius * cos, center.v + radius * sin]
-            };
-            Some((point(start_angle.get()), point(end_angle.get())))
-        }
-        _ => None,
-    }
+    Some(geometry.ends()?.map(<[f64; 2]>::from).into())
 }
 
-/// Converts a raw `CurveSideTail` into `LineSides` for the marker-stream join.
 fn tail_line_sides(tail: CurveSideTail) -> LineSides {
-    let direct_form =
-        tail.next_side == DIRECT_FORM_FACE && tail.identity != 0 && tail.identity != u32::MAX;
+    let direct_form = tail.next_side == DIRECT_FORM_FACE && is_identity(tail.identity);
     LineSides {
         state: tail.state,
         next_side: (!direct_form).then_some(tail.next_side),
     }
 }
 
-/// Candidate side-face resolution for a curve record in a sketch list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FaceCandidate {
-    /// Side face explicitly stated by `prev.next_side` or a 14-byte list header.
-    Explicit(u32),
-    /// Side word `1` alongside a nonzero, non-null identity word.
-    DirectFormOne,
-}
-
-/// Extracts `(lane_key, record_offset)` from a `:record:{offset}` entity id.
 fn record_id_lane_and_offset(id: &SketchEntityId) -> Option<(&str, usize)> {
     let rest = id
         .as_str()
@@ -491,7 +451,6 @@ fn record_id_lane_and_offset(id: &SketchEntityId) -> Option<(&str, usize)> {
     Some((lane_key, offset.parse().ok()?))
 }
 
-/// Finds the lane whose `:record:{offset}` id suffix matches `entities`.
 fn record_lane<'l>(
     entities: &[&SketchEntity],
     lanes: &'l [FeatureInputLane],
@@ -500,17 +459,14 @@ fn record_lane<'l>(
         .iter()
         .find_map(|entity| record_id_lane_and_offset(entity.id()))?;
     lanes.iter().find(|lane| {
-        let key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, tail)| tail);
+        let key = lane.key();
         key == want_key
     })
 }
 
 fn zero_tail_geometry_line(payload: &[u8], offset: usize) -> bool {
     super::markers::marker_native_code(payload, offset) == Some(1)
-        && super::markers::marker_is_geometry_locus(payload, offset)
+        && marker_locus(payload, offset) == Some(Locus::Geometry)
         && [
             side_words::LINE_STATE,
             side_words::NEXT_SIDE,
@@ -525,7 +481,6 @@ fn zero_tail_geometry_line(payload: &[u8], offset: usize) -> bool {
         })
 }
 
-/// The sketch whose profile each record of `read` names.
 fn profile_sketches(read: &DesignRead) -> HashMap<&str, &SketchId> {
     let nodes = read
         .nodes
@@ -556,16 +511,12 @@ fn profile_sketches(read: &DesignRead) -> HashMap<&str, &SketchId> {
     found
 }
 
-/// The sketch entity that generates each side face the join settles, by the
-/// source identifier of the extruding feature and the face's local
-/// identifier.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SideGenerators {
     by_face: HashMap<(u32, u32), Vec<SketchEntityId>>,
 }
 
 impl SideGenerators {
-    /// The generators of the extrusions of the nodes of `read`.
     pub(crate) fn derive(
         read: &DesignRead,
         histories: &[FeatureHistory],
@@ -642,9 +593,6 @@ impl SideGenerators {
         let Some(classes) = SurfaceClasses::of(lane, tags.get(&lane.id)) else {
             return;
         };
-        // Every identity of the extrusion needs a class: a side face of a
-        // cell left unclassified would be missing from the sides the join
-        // settles the first record by.
         let mut sides = BTreeSet::new();
         for identity in &lane.generated_surface_identities {
             if identity.feature_source_id.value() != source {
@@ -673,35 +621,28 @@ impl SideGenerators {
             .iter()
             .filter_map(|entity| Some((entity.native_ref.as_deref()?, *entity)))
             .collect::<HashMap<_, _>>();
-        let mut stream = lane
-            .sketch_entities
-            .iter()
-            .filter(|marker| {
-                marker.feature_ref.as_deref() == Some(owner)
-                    && matches!(
-                        marker.kind(),
-                        SketchInputKind::LineOrCircle | SketchInputKind::Arc
-                    )
-                    && (marker.line_sides().is_some()
-                        || usize::try_from(marker.offset()).ok().is_some_and(|offset| {
-                            super::endpoints::current_extended_zero_tail_92_profile_curve(
-                                &lane.native_payload,
-                                offset,
-                            ) || curve_side_tail(&lane.native_payload, offset).is_some()
-                        })
-                        || by_marker.get(marker.id()).is_some_and(|entity| {
-                            matches!(
-                                entity.geometry.definition(),
-                                SketchGeometryDefinition::Line { .. }
-                                    | SketchGeometryDefinition::Arc { .. }
-                            ) && usize::try_from(marker.offset()).ok().is_some_and(|offset| {
-                                zero_tail_geometry_line(&lane.native_payload, offset)
-                            })
-                        }))
-                    && !by_marker.get(marker.id()).is_some_and(&excluded)
-            })
-            .collect::<Vec<_>>();
-        stream.sort_unstable_by_key(|marker| marker.offset());
+        let stream = sorted_markers(&lane.sketch_entities, Some(owner), |marker| {
+            matches!(
+                marker.kind(),
+                SketchInputKind::LineOrCircle | SketchInputKind::Arc
+            ) && (marker.line_sides().is_some()
+                || usize::try_from(marker.offset()).ok().is_some_and(|offset| {
+                    super::endpoints::current_extended_zero_tail_92_profile_curve(
+                        &lane.native_payload,
+                        offset,
+                    ) || curve_side_tail(&lane.native_payload, offset).is_some()
+                })
+                || by_marker.get(marker.id()).is_some_and(|entity| {
+                    matches!(
+                        entity.geometry.definition(),
+                        SketchGeometryDefinition::Line { .. }
+                            | SketchGeometryDefinition::Arc { .. }
+                    ) && usize::try_from(marker.offset())
+                        .ok()
+                        .is_some_and(|offset| zero_tail_geometry_line(&lane.native_payload, offset))
+                }))
+                && !by_marker.get(marker.id()).is_some_and(&excluded)
+        });
         let record_ids = stream.iter().map(|marker| marker.id()).collect::<Vec<_>>();
         for entity in entities.iter().filter(|entity| !excluded(entity)) {
             let admitted = match entity.geometry.definition() {
@@ -780,9 +721,6 @@ impl SideGenerators {
         }
     }
 
-    /// Joins curves of `entities` directly from `SketchRecordLists` (`curve_side_tail`
-    /// and 14-byte curve-list headers). Returns `false` when the lane carries no
-    /// unique curve list for `entities` so the marker-stream join can run.
     fn try_sketch_list_join(
         &mut self,
         source: u32,
@@ -821,7 +759,7 @@ impl SideGenerators {
                 by_offset.entry(offset).or_default().push(*entity);
             }
         }
-        let (Some(&list_index), true) = (list_indices.first(), list_indices.len() == 1) else {
+        let Some(&list_index) = sole(&list_indices) else {
             return false;
         };
         let raw_offsets = lists.curves_of(list_index);
@@ -835,10 +773,9 @@ impl SideGenerators {
         if tails.iter().all(Option::is_none) {
             return false;
         }
-        let mut active_slots = Vec::<Option<&SketchEntity>>::with_capacity(raw_offsets.len());
-        let mut raw_candidates = Vec::<Option<FaceCandidate>>::with_capacity(raw_offsets.len());
+        let mut curves = Vec::<&SketchEntity>::with_capacity(raw_offsets.len());
+        let mut stated = Vec::<Option<StatedFace>>::with_capacity(raw_offsets.len());
         let mut at_list_boundary = Vec::<bool>::with_capacity(raw_offsets.len());
-        let mut duplicate_offset = false;
         for (index, &offset) in raw_offsets.iter().enumerate() {
             let mut active = by_offset
                 .get(&offset)
@@ -853,35 +790,21 @@ impl SideGenerators {
                                 | SketchGeometryDefinition::Arc { .. }
                                 | SketchGeometryDefinition::Circle { .. }
                         )
-                })
-                .collect::<Vec<_>>();
-            let entity = match active.len() {
-                1 => Some(active.swap_remove(0)),
-                0 => None,
-                _ => {
-                    duplicate_offset = true;
-                    None
-                }
+                });
+            let Some(curve) = active.next() else {
+                continue;
             };
-            active_slots.push(entity);
+            if active.next().is_some() {
+                return true;
+            }
+            curves.push(curve);
             let prev_tail = index
                 .checked_sub(1)
                 .and_then(|prev| tails[prev])
                 .filter(|prev| prev.full_end == offset);
             at_list_boundary.push(prev_tail.is_none());
-            let candidate = if let Some(prev) = prev_tail {
-                if prev.state == 0 && prev.next_side != 0 {
-                    if prev.next_side == DIRECT_FORM_FACE
-                        && prev.identity != 0
-                        && prev.identity != u32::MAX
-                    {
-                        Some(FaceCandidate::DirectFormOne)
-                    } else {
-                        Some(FaceCandidate::Explicit(prev.next_side))
-                    }
-                } else {
-                    None
-                }
+            stated.push(if let Some(prev) = prev_tail {
+                stated_face(tail_line_sides(prev)).filter(|face| *face != StatedFace::Explicit(0))
             } else {
                 let header_start = offset.checked_sub(14);
                 let header_clear = index == 0
@@ -896,96 +819,44 @@ impl SideGenerators {
                     .and_then(|(first_side, first_id)| {
                         (first_side != 0
                             && sides.contains(&first_side)
-                            && (first_side != DIRECT_FORM_FACE
-                                || (first_id != 0 && first_id != u32::MAX)))
-                            .then_some(FaceCandidate::Explicit(first_side))
+                            && (first_side != DIRECT_FORM_FACE || is_identity(first_id)))
+                        .then_some(StatedFace::Explicit(first_side))
                     })
-            };
-            raw_candidates.push(candidate);
-        }
-        if duplicate_offset {
-            return true;
-        }
-        let has_explicit_one = active_slots
-            .iter()
-            .zip(&raw_candidates)
-            .any(|(entity, cand)| {
-                entity.is_some() && matches!(cand, Some(FaceCandidate::Explicit(DIRECT_FORM_FACE)))
             });
-        let mut resolved = vec![None; raw_offsets.len()];
-        let mut claimed = BTreeSet::new();
-        let mut duplicate_claim = false;
-        let mut outside_sides = false;
-        for (index, (entity, cand)) in active_slots.iter().zip(&raw_candidates).enumerate() {
-            if entity.is_none() {
-                continue;
-            }
-            let face = match cand {
-                Some(FaceCandidate::Explicit(face)) => Some(*face),
-                Some(FaceCandidate::DirectFormOne)
-                    if !has_explicit_one && sides.contains(&DIRECT_FORM_FACE) =>
-                {
-                    Some(DIRECT_FORM_FACE)
-                }
-                Some(FaceCandidate::DirectFormOne) | None => None,
-            };
-            if let Some(face) = face {
-                if !sides.contains(&face) {
-                    outside_sides = true;
-                    continue;
-                }
-                if !claimed.insert(face) {
-                    duplicate_claim = true;
-                }
-                resolved[index] = Some(face);
-            }
         }
-        let unnamed = active_slots
-            .iter()
-            .enumerate()
-            .filter_map(|(index, entity)| {
-                (entity.is_some() && resolved[index].is_none()).then_some(index)
-            })
-            .collect::<Vec<_>>();
-        let mut remaining = sides.difference(&claimed).copied();
-        let active_curves = active_slots.iter().flatten().copied().collect::<Vec<_>>();
-        let open_end_records = active_curves
-            .iter()
-            .filter_map(|entity| {
-                let (start, end) = curve_endpoints(&entity.geometry)?;
-                Some(Record {
-                    sides: LineSides {
-                        state: 0,
-                        next_side: None,
-                    },
-                    read: Some((start, end, entity.id().clone())),
+        let mut named = NamedFaces::read(&stated, sides);
+        if let Some((last, face)) = named.last(sides) {
+            let ends = curves
+                .iter()
+                .filter_map(|entity| {
+                    let (start, end) = curve_endpoints(&entity.geometry)?;
+                    Some(Record {
+                        sides: LineSides {
+                            state: 0,
+                            next_side: None,
+                        },
+                        read: Some((start, end, entity.id().clone())),
+                    })
                 })
-            })
-            .collect::<Vec<_>>();
-        let only_circle = active_curves.len() == 1
-            && matches!(
-                active_curves[0].geometry.definition(),
-                SketchGeometryDefinition::Circle { .. }
-            );
-        let first_active = active_slots.iter().position(Option::is_some);
-        if !outside_sides && !duplicate_claim {
-            if let ([only_idx], Some(only_face), None) =
-                (unnamed.as_slice(), remaining.next(), remaining.next())
+                .collect::<Vec<_>>();
+            let only_circle = curves.len() == 1
+                && matches!(
+                    curves[0].geometry.definition(),
+                    SketchGeometryDefinition::Circle { .. }
+                );
+            if all_curves_mapped
+                && curves.len() == sides.len()
+                && (at_list_boundary[last] || last == 0)
+                && (only_circle || contour_closes(&ends))
             {
-                if all_curves_mapped
-                    && active_curves.len() == sides.len()
-                    && (at_list_boundary[*only_idx] || first_active == Some(*only_idx))
-                    && (only_circle || contour_closes(&open_end_records))
-                {
-                    resolved[*only_idx] = Some(only_face);
-                }
+                named.faces[last] = Some(face);
             }
         }
-        if resolved.iter().all(Option::is_none) {
+        if named.faces.iter().all(Option::is_none) {
             return false;
         }
-        for (entity, face) in active_slots.into_iter().zip(resolved) {
-            if let (Some(entity), Some(face)) = (entity, face) {
+        for (entity, face) in curves.into_iter().zip(named.faces) {
+            if let Some(face) = face {
                 self.by_face
                     .entry((source, face))
                     .or_default()
@@ -995,8 +866,6 @@ impl SideGenerators {
         true
     }
 
-    /// The generator of each face that has one, whose entity satisfies
-    /// `stated`, by source identifier and local identifier.
     pub(crate) fn into_stated(
         self,
         stated: impl Fn(&SketchEntityId) -> bool,
@@ -1010,8 +879,6 @@ impl SideGenerators {
             .collect()
     }
 
-    /// Each generator that `to` maps to another entity, as that entity; a
-    /// face whose generators become one entity keeps it once.
     pub(crate) fn redirect(
         mut self,
         to: impl Fn(&SketchEntityId) -> Option<SketchEntityId>,
@@ -1034,8 +901,6 @@ impl SideGenerators {
         self
     }
 
-    /// The one sketch entity that generates the side face with local
-    /// identifier `face` of the feature with source identifier `source`.
     #[cfg(test)]
     pub(crate) fn generator(&self, source: u32, face: u32) -> Option<&SketchEntityId> {
         match self.by_face.get(&(source, face))?.as_slice() {

@@ -2,15 +2,28 @@
 //! ASM `delta_state` history: `BulletinBoard` chain framing and historical
 //! `RecordTable` materialization (`docs/formats/asm.md` section 3.2).
 
-use crate::kernel_header::RefWidth;
+use crate::kernel_header::{KernelFamily, RefWidth};
 use crate::nurbs::reader::take_tagged_int;
-use crate::sab::int_le_at;
-use crate::sab::{Record, Token};
-use crate::stream_error::StreamFailure;
+use crate::sab::{past_terminator, Record, Token, TERMINATOR_TAG};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::ControlFlow;
+
+pub mod archive;
+pub mod content;
+
+pub use archive::{
+    symbolic_binding_census, ArchiveKey, ArchiveLease, ArchiveOutcome, ArchiveRecordId,
+    ArchiveRecordKey, ArchiveRevisions, ArchivedRecord, BinderSubtypeMeta, BindingCensus,
+    BoundRevisions, BoundedSubtypeLeaseCache, ByteSubtypeDef, ByteSubtypeTable, ChunkRef,
+    ChunkSummary, EnclosingScopeNode, ExecutionAuthority, IntegerTag, MaterializeError,
+    MaterializedBatch, MemoryLedger, MemoryReservation, NeedsMaterialization, RawSabArchive,
+    RecordKindTag, ReferenceReach, RevisionId, RevisionMeta, SlotId, SparseChunk,
+    StoragePreference, SubtypeCheckpoint, SubtypeIndexOptions, SubtypeIndexStorage, SubtypeTokens,
+    SymbolicVersions, TokenCursor, MAX_MATERIALIZED_RECORD_BYTES, MAX_RECORD_DESCRIPTOR_BYTES,
+};
 
 /// Classified entity change of a `BulletinBoard` entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,7 +76,7 @@ pub fn walk_bulletin_boards(
     width: RefWidth,
     mut visit: impl FnMut(BulletinBoardItem),
 ) -> Option<usize> {
-    if bytes.get(position) == Some(&0x11) {
+    if bytes.get(position) == Some(&TERMINATOR_TAG) {
         return Some(position);
     }
     loop {
@@ -102,44 +115,112 @@ pub fn walk_bulletin_boards(
     Some(position)
 }
 
-/// Materialize the `RecordTable` of one historical state.
-///
-/// `versions` maps each live entity slot to its record revision; `lookup`
-/// returns the record of a revision. The result is ordered by record index.
-/// It is `None` when `versions` is empty, a revision has no record, a
-/// record's index differs from its slot, or a non-negative reference leaves
-/// the slot set.
-pub fn materialize_record_table<'a>(
-    versions: &BTreeMap<i64, i64>,
-    lookup: impl Fn(i64) -> Option<&'a Record>,
-) -> Option<Vec<Record>> {
-    if versions.is_empty() {
-        return None;
-    }
-    let mut records = Vec::new();
-    for (&entity_ref, &record_ref) in versions {
-        let record = lookup(record_ref)?;
-        if i64::try_from(record.index).ok() != Some(entity_ref) {
-            return None;
-        }
-        for token in &*record.tokens {
-            let Token::Ref(reference) = token else {
-                continue;
-            };
-            if *reference >= 0 && !versions.contains_key(reference) {
-                return None;
-            }
-        }
-        records.push(record.clone());
-    }
-    records.sort_unstable_by_key(|a| a.index);
-    Some(records)
+/// The records of `slots` in slot order. `None` when there is no slot or
+/// `load` gives no record for one.
+pub fn materialize_slots<S: Ord, T>(
+    slots: impl IntoIterator<Item = S>,
+    load: impl FnMut(S) -> Option<T>,
+) -> Option<Vec<T>> {
+    let mut slots: Vec<_> = slots.into_iter().collect();
+    slots.sort_unstable();
+    let records: Vec<_> = slots.into_iter().map(load).collect::<Option<_>>()?;
+    (!records.is_empty()).then_some(records)
 }
 
-/// Name of the record that closes the history section.
-const HISTORY_SECTION_END: &str = "End-of-ASM-History-Section";
-/// Name of the record that closes the active record stream.
-const ACTIVE_DATA_END: &str = "End-of-ASM-data";
+/// The record table of one historical state, ordered by slot. `versions` maps
+/// each live entity slot to its record revision, `live` tells whether it holds
+/// a slot, and `lookup` resolves a revision to its archived record. `None`
+/// when the state has no slot, a revision is missing, a record does not carry
+/// its slot, or a non-negative reference names a slot that is not live.
+pub fn materialize_record_refs<'v, 'a>(
+    versions: impl IntoIterator<Item = (&'v i64, &'v i64)>,
+    live: impl Fn(i64) -> bool,
+    lookup: impl Fn(i64) -> Option<&'a Record>,
+) -> Option<Vec<&'a Record>> {
+    materialize_slots(versions, |(&slot, &revision)| {
+        let record = lookup(revision)?;
+        let dead = |token: &Token| matches!(token, Token::Ref(to) if *to >= 0 && !live(*to));
+        (i64::try_from(record.index) == Ok(slot) && !record.tokens.iter().any(dead))
+            .then_some(record)
+    })
+}
+
+/// The table of [`materialize_record_refs`], read from an archive that packs
+/// its records.
+pub fn materialize_archived_records<'v>(
+    versions: impl IntoIterator<Item = (&'v i64, &'v i64)>,
+    live: impl Fn(i64) -> bool,
+    lease: &ArchiveLease<'_>,
+    ledger: &MemoryLedger,
+    authority: ExecutionAuthority,
+) -> Option<Vec<ArchivedRecord>> {
+    let archive = lease.archive();
+    materialize_slots(versions, |(&slot, &revision)| {
+        let key = archive.closed_key_at_slot(revision, slot, &live)?;
+        lease.materialize_as(key, ledger, authority).ok()
+    })
+}
+
+/// What the framed records of a history state about its snapshot: the records
+/// after the last state, without the record that ends the data.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SnapshotCensus {
+    snapshots: usize,
+    boundaries: usize,
+    entities: usize,
+}
+
+/// The revision identifiers of the snapshot records of a history, and the
+/// length of its active `RecordTable`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotBinding {
+    /// Identifiers in stream order; `None` where the changes do not name them.
+    pub ids: Option<std::ops::Range<i64>>,
+    /// Active `RecordTable` length, where the history states it.
+    pub active: Option<usize>,
+}
+
+impl SnapshotCensus {
+    /// Count one framed record. Returns whether it belongs to the snapshot.
+    pub fn count(&mut self, name: &str) -> bool {
+        let end = KernelFamily::of_end_record(name).is_some();
+        let section = KernelFamily::of_history_section_end(name).is_some();
+        self.boundaries += usize::from(end || section);
+        self.snapshots += usize::from(!end);
+        self.entities += usize::from(!end && !section);
+        !end
+    }
+
+    /// Count a state whose records do not frame.
+    pub fn count_unframed(&mut self) {
+        self.snapshots += 1;
+        self.entities += 1;
+    }
+
+    /// How many snapshot records are counted.
+    #[must_use]
+    pub fn snapshots(&self) -> usize {
+        self.snapshots
+    }
+
+    /// Whether the counted records are boundary records only, as in a history
+    /// that only inserts.
+    fn is_insert_only(self) -> bool {
+        self.boundaries != 0 && self.entities == 0
+    }
+
+    /// Bind the counted snapshot to the changes of the history.
+    #[must_use]
+    pub fn bind(self, changes: impl Iterator<Item = EntityChange> + Clone) -> SnapshotBinding {
+        let ids = snapshot_revision_ids(changes.clone(), self.snapshots);
+        let active = match &ids {
+            Some(ids) => usize::try_from(ids.start).ok().filter(|&count| count > 0),
+            None if self.is_insert_only() => inserted_record_count(changes),
+            None => None,
+        };
+        SnapshotBinding { ids, active }
+    }
+}
 
 /// One record of a `delta_state`, as the history walks read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,6 +252,18 @@ pub struct DeltaStateView<'a> {
     pub records: Vec<StateRecordView<'a>>,
 }
 
+impl DeltaStateView<'_> {
+    /// The node links of the state.
+    #[must_use]
+    pub fn links(&self) -> StateLinks {
+        StateLinks {
+            node_index: self.node_index,
+            previous_ref: self.previous_ref,
+            next_ref: self.next_ref,
+        }
+    }
+}
+
 impl EntityChange {
     /// The superseded revision, if any.
     pub fn old_ref(self) -> Option<i64> {
@@ -187,10 +280,15 @@ impl EntityChange {
             Self::Insert { new } | Self::Update { new, .. } => Some(new),
         }
     }
-}
 
-fn is_history_boundary_record(record: &StateRecordView<'_>) -> bool {
-    matches!(record.name, HISTORY_SECTION_END | ACTIVE_DATA_END)
+    /// The entity slot that the change is about.
+    pub fn slot(self) -> i64 {
+        match self {
+            Self::Insert { new: slot }
+            | Self::Update { new: slot, .. }
+            | Self::Delete { old: slot } => slot,
+        }
+    }
 }
 
 /// Active `RecordTable` length of a history whose archived revision
@@ -198,21 +296,17 @@ fn is_history_boundary_record(record: &StateRecordView<'_>) -> bool {
 pub fn archived_active_record_count(
     states: &[DeltaStateView<'_>],
 ) -> Result<Option<usize>, CodecError> {
-    let mut archived: Vec<i64> = states
+    let archived: Vec<i64> = states
         .iter()
         .flat_map(|state| &state.records)
         .filter_map(|record| record.revision_id)
         .collect();
-    archived.sort_unstable_by(Ord::cmp);
-    let Some(&active_count) = archived.first() else {
+    let Some(&active_count) = archived.iter().min() else {
         return Ok(None);
     };
-    let count = i64::try_from(archived.len())
+    i64::try_from(archived.len())
         .map_err(|_| CodecError::malformed("archived revision count exceeds i64"))?;
-    let Some(end) = active_count.checked_add(count) else {
-        return Ok(None);
-    };
-    if active_count <= 0 || archived.iter().copied().ne(active_count..end) {
+    if active_count <= 0 || contiguous_run(&archived).is_none() {
         return Ok(None);
     }
     Ok(usize::try_from(active_count).ok())
@@ -222,36 +316,125 @@ pub fn archived_active_record_count(
 /// Insert-only chains use the active records themselves as every revision, so
 /// their bulletin-board references cover every non-header slot exactly once.
 pub fn insert_only_active_record_count(states: &[DeltaStateView<'_>]) -> Option<usize> {
-    let mut has_boundary_record = false;
+    let mut census = SnapshotCensus::default();
     for record in states.iter().flat_map(|state| &state.records) {
-        if record.revision_id.is_some() || !is_history_boundary_record(record) {
+        if record.revision_id.is_some() {
             return None;
         }
-        has_boundary_record = true;
+        census.count(record.name);
     }
-    if !has_boundary_record {
-        return None;
-    }
-    inserted_record_count(states)
+    let changes = states.iter().flat_map(|state| &state.changes);
+    census
+        .is_insert_only()
+        .then(|| inserted_record_count(changes.copied()))?
 }
 
-/// Check the slot coverage of an insert-only chain after the caller has
-/// verified that the stream contains only boundary records.
-pub fn inserted_record_count(states: &[DeltaStateView<'_>]) -> Option<usize> {
-    let mut inserted = BTreeSet::new();
-    for change in states.iter().flat_map(|state| &state.changes) {
+/// Active `RecordTable` length of a history that holds boundary records only:
+/// every change inserts, and the inserted slots are exactly `1..=M`. Linear
+/// time; the seen-bitset is allocated only after the slot range is checked
+/// against the count.
+pub(crate) fn inserted_record_count(changes: impl Iterator<Item = EntityChange>) -> Option<usize> {
+    let mut inserted = Vec::new();
+    for change in changes {
         let new_ref = change.new_ref().filter(|_| change.old_ref().is_none())?;
-        if new_ref <= 0 || inserted.contains(&new_ref) {
+        if new_ref <= 0 {
             return None;
         }
-        inserted.insert(new_ref);
+        inserted.push(new_ref);
     }
-    let &last = inserted.last()?;
-    if inserted.iter().copied().ne(1..=last) {
+    let run = contiguous_run(&inserted)?;
+    if run.start != 1 {
         return None;
     }
-    last.checked_add(1)
-        .and_then(|count| usize::try_from(count).ok())
+    usize::try_from(run.end).ok()
+}
+
+/// The run `first..first + n` that the `n` values of `values` form, each
+/// exactly once, or `None`. Two linear passes: the minimum and maximum bound
+/// the run, and a seen-bitset of `n` bits refuses a repeat. The bitset is
+/// allocated only once `max - min + 1 == n` holds, so a claimed range never
+/// allocates more than the values themselves.
+pub(crate) fn contiguous_run(values: &[i64]) -> Option<std::ops::Range<i64>> {
+    let (&first, rest) = values.split_first()?;
+    let (min, max) = rest.iter().fold((first, first), |(min, max), &value| {
+        (min.min(value), max.max(value))
+    });
+    let count = i64::try_from(values.len()).ok()?;
+    if max.checked_sub(min)?.checked_add(1)? != count {
+        return None;
+    }
+    let mut seen: Vec<u64> = (0..values.len().div_ceil(64)).map(|_| 0_u64).collect();
+    for &value in values {
+        let offset = usize::try_from(value - min).ok()?;
+        let (word, bit) = (offset / 64, 1_u64 << (offset % 64));
+        let cell = seen.get_mut(word)?;
+        if *cell & bit != 0 {
+            return None;
+        }
+        *cell |= bit;
+    }
+    Some(min..min.checked_add(count)?)
+}
+
+/// Node links of one state of a `delta_state` chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StateLinks {
+    /// Node index of the state.
+    pub node_index: i64,
+    /// Node index of the previous state; `None` for the head.
+    pub previous_ref: Option<i64>,
+    /// Node index of the next state; `None` for the last state.
+    pub next_ref: Option<i64>,
+}
+
+/// The order that the links of a `delta_state` chain give its states.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateChain {
+    /// Ordinals of the states from the head along the `next` links, up to a
+    /// link that names no state or a state before it in the order. Empty
+    /// where the chain has no single head or two states share a node index.
+    pub ordinals: Vec<usize>,
+    /// The order holds every state and its last state has no `next` link.
+    pub complete: bool,
+}
+
+impl StateChain {
+    /// Follow the links that `links` gives for each of `states`.
+    pub fn new<T>(states: &[T], links: impl Fn(&T) -> StateLinks) -> Self {
+        let mut chain = Self {
+            ordinals: Vec::new(),
+            complete: false,
+        };
+        let mut by_node = HashMap::<i64, usize, FastBuildHasher>::with_capacity_and_hasher(
+            states.len(),
+            FastBuildHasher::default(),
+        );
+        let mut head = None;
+        for (ordinal, state) in states.iter().enumerate() {
+            let state = links(state);
+            let second_head = state.previous_ref.is_none() && head.replace(ordinal).is_some();
+            if second_head || by_node.insert(state.node_index, ordinal).is_some() {
+                return chain;
+            }
+        }
+        let Some(mut ordinal) = head else {
+            return chain;
+        };
+        chain.ordinals.reserve_exact(states.len());
+        let mut visited = vec![false; states.len()];
+        while !std::mem::replace(&mut visited[ordinal], true) {
+            chain.ordinals.push(ordinal);
+            let Some(next) = links(&states[ordinal]).next_ref else {
+                chain.complete = chain.ordinals.len() == states.len();
+                break;
+            };
+            let Some(&next) = by_node.get(&next) else {
+                break;
+            };
+            ordinal = next;
+        }
+        chain
+    }
 }
 
 /// Walk the state chain from its head and give each state's entity-to-record
@@ -282,22 +465,13 @@ pub fn walk_entity_versions_until(
     archived_ids: &[i64],
     mut visit: impl FnMut(usize, &BTreeMap<i64, i64>) -> bool,
 ) -> ControlFlow<(), bool> {
-    walk_version_chain::<_, cadmpeg_ir::index::FastBuildHasher>(
-        states,
-        || {
-            (0..active_count)
-                .map(|id| (id, id))
-                .collect::<BTreeMap<_, _>>()
-        },
-        archived_ids,
-        |ordinal, versions| {
-            if visit(ordinal, versions) {
-                ControlFlow::Continue(())
-            } else {
-                ControlFlow::Break(())
-            }
-        },
-    )
+    let mut walker = EntityVersionWalker::over(states, active_count, archived_ids);
+    while let Some(ordinal) = walker.next_step() {
+        if !visit(ordinal, walker.versions()) {
+            return ControlFlow::Break(());
+        }
+    }
+    ControlFlow::Continue(walker.complete())
 }
 
 /// Dense slot-to-revision map storing non-negative slots `0..dense.len()` in a
@@ -306,7 +480,7 @@ pub fn walk_entity_versions_until(
 #[derive(Debug, Clone)]
 pub struct SlotVersions {
     dense: Vec<i64>,
-    overflow: HashMap<i64, i64, cadmpeg_ir::index::FastBuildHasher>,
+    overflow: HashMap<i64, i64, FastBuildHasher>,
     len: usize,
 }
 
@@ -324,7 +498,7 @@ impl SlotVersions {
         let len = dense.len();
         Self {
             dense,
-            overflow: HashMap::with_hasher(cadmpeg_ir::index::FastBuildHasher::default()),
+            overflow: HashMap::with_hasher(FastBuildHasher::default()),
             len,
         }
     }
@@ -469,43 +643,18 @@ impl SlotVersions {
     }
 }
 
-fn contiguous_archived_range(archived_ids: &[i64]) -> Option<(i64, i64)> {
-    let first = *archived_ids.first()?;
-    let last = *archived_ids.last()?;
-    archived_ids
-        .windows(2)
-        .all(|w| w[1].checked_sub(w[0]) == Some(1))
-        .then_some((first, last))
-}
-
-#[inline]
-fn has_archived_id(archived_ids: &[i64], range: Option<(i64, i64)>, id: i64) -> bool {
-    match range {
-        Some((lo, hi)) => id >= lo && id <= hi,
-        None => archived_ids.binary_search(&id).is_ok(),
-    }
-}
-
-enum WalkerState {
-    Start(usize),
-    Yielded(usize),
-    Done(bool),
-}
-
-/// Incremental state-chain walker yielding each state's ordinal and dense
-/// [`SlotVersions`] from head to oldest state.
-pub struct EntityVersionWalker<'a, S = cadmpeg_ir::index::FastBuildHasher> {
+/// Incremental state-chain walker yielding each state's ordinal and version
+/// map from head to oldest state.
+pub struct EntityVersionWalker<'a, V = SlotVersions> {
     states: &'a [DeltaStateView<'a>],
-    archived_ids: &'a [i64],
-    archived_range: Option<(i64, i64)>,
-    by_node: HashMap<i64, usize, S>,
-    visited: Vec<bool>,
-    visited_count: usize,
-    versions: SlotVersions,
-    state: WalkerState,
+    archived: ArchivedIds<'a>,
+    rest: std::vec::IntoIter<usize>,
+    current: Option<usize>,
+    sound: bool,
+    versions: V,
 }
 
-impl<'a, S: std::hash::BuildHasher + Default> EntityVersionWalker<'a, S> {
+impl<'a> EntityVersionWalker<'a> {
     /// Prepare a walker starting at the unique head state of `states`.
     #[must_use]
     pub fn new(
@@ -513,101 +662,57 @@ impl<'a, S: std::hash::BuildHasher + Default> EntityVersionWalker<'a, S> {
         active_count: i64,
         archived_ids: &'a [i64],
     ) -> Self {
-        let mut by_node =
-            HashMap::<i64, usize, S>::with_capacity_and_hasher(states.len(), S::default());
-        for (ordinal, state) in states.iter().enumerate() {
-            by_node.insert(state.node_index, ordinal);
-        }
-        let mut heads = states
-            .iter()
-            .enumerate()
-            .filter(|(_, state)| state.previous_ref.is_none())
-            .map(|(ordinal, _)| ordinal);
-        let head = if by_node.len() == states.len() {
-            match (heads.next(), heads.next()) {
-                (Some(ordinal), None) => Some(ordinal),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        let (versions, visited, state) = match head {
-            Some(ordinal) => (
-                SlotVersions::new(active_count),
-                vec![false; states.len()],
-                WalkerState::Start(ordinal),
-            ),
-            None => (SlotVersions::new(0), Vec::new(), WalkerState::Done(false)),
-        };
+        Self::over(states, active_count, archived_ids)
+    }
+}
+
+impl<'a, V: VersionMap> EntityVersionWalker<'a, V> {
+    /// [`EntityVersionWalker::new`] over the version map `V`.
+    pub(crate) fn over(
+        states: &'a [DeltaStateView<'a>],
+        active_count: i64,
+        archived_ids: &'a [i64],
+    ) -> Self {
+        let chain = StateChain::new(states, DeltaStateView::links);
         Self {
             states,
-            archived_ids,
-            archived_range: contiguous_archived_range(archived_ids),
-            by_node,
-            visited,
-            visited_count: 0,
-            versions,
-            state,
+            archived: ArchivedIds::new(archived_ids),
+            rest: chain.ordinals.into_iter(),
+            current: None,
+            sound: chain.complete,
+            versions: V::identity(active_count),
         }
     }
 
     /// Advance to the next state in the chain and return its ordinal in `states`.
     /// [`Self::versions`] holds that state's version map before its own changes apply.
     pub fn next_step(&mut self) -> Option<usize> {
-        match self.state {
-            WalkerState::Done(_) => None,
-            WalkerState::Start(ordinal) => {
-                if self.visited[ordinal] {
-                    self.state = WalkerState::Done(false);
-                    return None;
-                }
-                self.visited[ordinal] = true;
-                self.visited_count += 1;
-                self.state = WalkerState::Yielded(ordinal);
-                Some(ordinal)
-            }
-            WalkerState::Yielded(prev_ordinal) => {
-                let prev_state = &self.states[prev_ordinal];
-                for &change in &prev_state.changes {
-                    if !rewind_change(&mut self.versions, change, |id| {
-                        has_archived_id(self.archived_ids, self.archived_range, id)
-                    }) {
-                        self.state = WalkerState::Done(false);
-                        return None;
-                    }
-                }
-                let Some(next) = prev_state.next_ref else {
-                    let complete =
-                        self.visited_count == self.states.len() && self.versions.is_origin();
-                    self.state = WalkerState::Done(complete);
-                    return None;
-                };
-                let Some(&next_ordinal) = self.by_node.get(&next) else {
-                    self.state = WalkerState::Done(false);
-                    return None;
-                };
-                if self.visited[next_ordinal] {
-                    self.state = WalkerState::Done(false);
-                    return None;
-                }
-                self.visited[next_ordinal] = true;
-                self.visited_count += 1;
-                self.state = WalkerState::Yielded(next_ordinal);
-                Some(next_ordinal)
+        if let Some(last) = self.current.take() {
+            if !self
+                .archived
+                .rewind(&mut self.versions, &self.states[last].changes)
+            {
+                self.sound = false;
+                self.rest = Vec::new().into_iter();
             }
         }
+        self.current = self.rest.next();
+        self.current
     }
 
     /// Version map of the state returned by the latest [`Self::next_step`] call.
     #[must_use]
-    pub fn versions(&self) -> &SlotVersions {
+    pub fn versions(&self) -> &V {
         &self.versions
     }
 
     /// Whether the full walk finished cleanly and ended at `{0: 0}`.
     #[must_use]
     pub fn complete(&self) -> bool {
-        matches!(self.state, WalkerState::Done(true))
+        self.sound
+            && self.current.is_none()
+            && self.rest.as_slice().is_empty()
+            && self.versions.is_origin()
     }
 
     /// Drain all remaining steps and report whether the full walk is complete.
@@ -617,101 +722,57 @@ impl<'a, S: std::hash::BuildHasher + Default> EntityVersionWalker<'a, S> {
     }
 }
 
-/// Hash-map variant of [`walk_entity_versions`] avoiding `BTreeMap` overhead
-/// when callers only need O(1) slot-to-revision lookups.
-pub fn walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
-    states: &[DeltaStateView<'_>],
-    active_count: i64,
-    archived_ids: &[i64],
-    mut visit: impl FnMut(usize, &HashMap<i64, i64, S>),
-) -> bool {
-    matches!(
-        try_walk_entity_versions_hashed(states, active_count, archived_ids, |ordinal, versions| {
-            visit(ordinal, versions);
-            ControlFlow::Continue(())
-        }),
-        ControlFlow::Continue(true)
-    )
+struct ArchivedIds<'a> {
+    ids: &'a [i64],
+    run: Option<(i64, i64)>,
 }
 
-/// [`walk_entity_versions_hashed`] that stops when `visit` breaks. Returns
-/// `Break` for a stopped walk, before the changes of the state that broke
-/// apply, and `Continue` with the result of the full walk otherwise.
-pub fn try_walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
-    states: &[DeltaStateView<'_>],
-    active_count: i64,
-    archived_ids: &[i64],
-    visit: impl FnMut(usize, &HashMap<i64, i64, S>) -> ControlFlow<()>,
-) -> ControlFlow<(), bool> {
-    let identity = || {
-        let capacity = usize::try_from(active_count).unwrap_or(0);
-        let mut versions = HashMap::<i64, i64, S>::with_capacity_and_hasher(capacity, S::default());
-        for id in 0..active_count {
-            versions.insert(id, id);
-        }
-        versions
-    };
-    walk_version_chain::<_, S>(states, identity, archived_ids, visit)
-}
-
-/// Walk the chain from its unique head, rewinding the map that `identity`
-/// builds. `visit` sees each state's map before that state's changes apply.
-fn walk_version_chain<M: VersionMap, S: std::hash::BuildHasher + Default>(
-    states: &[DeltaStateView<'_>],
-    identity: impl FnOnce() -> M,
-    archived_ids: &[i64],
-    mut visit: impl FnMut(usize, &M) -> ControlFlow<()>,
-) -> ControlFlow<(), bool> {
-    let archived_range = contiguous_archived_range(archived_ids);
-    let mut by_node =
-        HashMap::<i64, usize, S>::with_capacity_and_hasher(states.len(), S::default());
-    for (ordinal, state) in states.iter().enumerate() {
-        by_node.insert(state.node_index, ordinal);
-    }
-    if by_node.len() != states.len() {
-        return ControlFlow::Continue(false);
-    }
-    let mut heads = states
-        .iter()
-        .enumerate()
-        .filter(|(_, state)| state.previous_ref.is_none())
-        .map(|(ordinal, _)| ordinal);
-    let Some(mut ordinal) = heads.next() else {
-        return ControlFlow::Continue(false);
-    };
-    if heads.next().is_some() {
-        return ControlFlow::Continue(false);
+impl<'a> ArchivedIds<'a> {
+    fn new(ids: &'a [i64]) -> Self {
+        let run = ids
+            .windows(2)
+            .all(|pair| pair[1].checked_sub(pair[0]) == Some(1))
+            .then(|| Some((*ids.first()?, *ids.last()?)))
+            .flatten();
+        Self { ids, run }
     }
 
-    let mut versions = identity();
-    let mut visited = HashSet::<i64, S>::with_capacity_and_hasher(states.len(), S::default());
-    loop {
-        let state = &states[ordinal];
-        if !visited.insert(state.node_index) {
-            return ControlFlow::Continue(false);
+    #[inline]
+    fn contains(&self, id: i64) -> bool {
+        match self.run {
+            Some((first, last)) => id >= first && id <= last,
+            None => self.ids.binary_search(&id).is_ok(),
         }
-        visit(ordinal, &versions)?;
-        for &change in &state.changes {
-            if !rewind_change(&mut versions, change, |id| {
-                has_archived_id(archived_ids, archived_range, id)
-            }) {
-                return ControlFlow::Continue(false);
+    }
+
+    fn rewind(&self, versions: &mut impl VersionMap, changes: &[EntityChange]) -> bool {
+        changes.iter().all(|&change| match change {
+            EntityChange::Update { old, new } => {
+                let undone = versions.contains_slot(new) && self.contains(old);
+                if undone {
+                    versions.set_slot(new, old);
+                }
+                undone
             }
-        }
-        let Some(next) = state.next_ref else {
-            break;
-        };
-        let Some(&next_ordinal) = by_node.get(&next) else {
-            return ControlFlow::Continue(false);
-        };
-        ordinal = next_ordinal;
+            EntityChange::Insert { new } => versions.remove_slot(new),
+            EntityChange::Delete { old } => {
+                let undone = !versions.contains_slot(old) && self.contains(old);
+                if undone {
+                    versions.set_slot(old, old);
+                }
+                undone
+            }
+        })
     }
-    ControlFlow::Continue(visited.len() == states.len() && versions.is_origin())
 }
 
 /// A slot-to-record map that a state walk rewinds.
-trait VersionMap {
+pub trait VersionMap {
+    /// The identity map `{id: id}` over `0..active_count`.
+    fn identity(active_count: i64) -> Self;
+    /// Whether the slot is live.
     fn contains_slot(&self, slot: i64) -> bool;
+    /// Make the slot live with the revision `record`.
     fn set_slot(&mut self, slot: i64, record: i64);
     /// Returns whether the slot was live.
     fn remove_slot(&mut self, slot: i64) -> bool;
@@ -720,24 +781,10 @@ trait VersionMap {
 }
 
 impl VersionMap for BTreeMap<i64, i64> {
-    fn contains_slot(&self, slot: i64) -> bool {
-        self.contains_key(&slot)
+    fn identity(active_count: i64) -> Self {
+        (0..active_count).map(|id| (id, id)).collect()
     }
 
-    fn set_slot(&mut self, slot: i64, record: i64) {
-        self.insert(slot, record);
-    }
-
-    fn remove_slot(&mut self, slot: i64) -> bool {
-        self.remove(&slot).is_some()
-    }
-
-    fn is_origin(&self) -> bool {
-        self.len() == 1 && self.get(&0) == Some(&0)
-    }
-}
-
-impl<S: std::hash::BuildHasher> VersionMap for HashMap<i64, i64, S> {
     fn contains_slot(&self, slot: i64) -> bool {
         self.contains_key(&slot)
     }
@@ -756,6 +803,10 @@ impl<S: std::hash::BuildHasher> VersionMap for HashMap<i64, i64, S> {
 }
 
 impl VersionMap for SlotVersions {
+    fn identity(active_count: i64) -> Self {
+        Self::new(active_count)
+    }
+
     fn contains_slot(&self, slot: i64) -> bool {
         self.contains_key(slot)
     }
@@ -773,31 +824,6 @@ impl VersionMap for SlotVersions {
     }
 }
 
-/// Undo one bulletin-board change. Returns false when the change contradicts
-/// the map or names a revision that `archived` rejects.
-fn rewind_change(
-    versions: &mut impl VersionMap,
-    change: EntityChange,
-    archived: impl Fn(i64) -> bool,
-) -> bool {
-    match change {
-        EntityChange::Update { old, new } => {
-            if !versions.contains_slot(new) || !archived(old) {
-                return false;
-            }
-            versions.set_slot(new, old);
-        }
-        EntityChange::Insert { new } => return versions.remove_slot(new),
-        EntityChange::Delete { old } => {
-            if versions.contains_slot(old) || !archived(old) {
-                return false;
-            }
-            versions.set_slot(old, old);
-        }
-    }
-    true
-}
-
 /// Framed records of a history stream: the active `RecordTable` and the
 /// archived revisions keyed by revision identifier.
 #[derive(Debug)]
@@ -808,14 +834,51 @@ pub struct RecordArchiveFrames {
     pub archived: HashMap<i64, Record>,
 }
 
-/// The refusal of a framing failure that must propagate; other failures mean
-/// the stream does not agree with the states.
-fn propagated_error(failure: StreamFailure) -> Option<CodecError> {
-    match failure {
-        StreamFailure::Resource(error) => Some(error.into()),
-        StreamFailure::Operation(error) => Some(error.into_codec_error()),
-        _ => None,
+/// The records of `bytes[span]`, or `None` when the span does not frame.
+fn frame_span(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    span: std::ops::Range<usize>,
+    width: RefWidth,
+) -> Result<Option<Vec<Record>>, CodecError> {
+    match crate::sab::frame(ctx, bytes, span.start, span.end, width) {
+        Ok(records) => Ok(Some(records)),
+        Err(error) if error.is_refusal() => Err(error.into_codec_error(ctx, CodecError::malformed)),
+        Err(_) => Ok(None),
     }
+}
+
+/// The archived record of `bytes[span]`, or `None` when the span does not
+/// frame to one record of `name`.
+fn frame_archived(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    span: std::ops::Range<usize>,
+    width: RefWidth,
+    name: &str,
+) -> Result<Option<Record>, CodecError> {
+    let record = frame_span(ctx, bytes, span, width)?
+        .filter(|records| records.len() == 1)
+        .and_then(|mut records| records.pop());
+    Ok(record.filter(|record| record.name == name))
+}
+
+/// The span of the solved records of a stream.
+pub(crate) fn active_span(bytes: &[u8]) -> Option<std::ops::Range<usize>> {
+    let start = crate::asm_header::record_stream_start(bytes)?;
+    Some(start..crate::asm_header::solved_record_limit(bytes).unwrap_or(bytes.len()))
+}
+
+/// Whether a solved span of `framed` records holds the `active` ones of the
+/// history. Only an archived record can follow them there.
+pub(crate) const fn holds_active(framed: usize, active: usize, archived: bool) -> bool {
+    framed == active || archived && framed > active
+}
+
+/// Whether the archived record of `bytes[span]` ends at its terminator. Only
+/// the end record of a history, which has no revision, can end without one.
+pub(crate) fn ends_at_terminator(bytes: &[u8], span: &std::ops::Range<usize>) -> bool {
+    bytes.get(span.clone()).and_then(<[u8]>::last) == Some(&TERMINATOR_TAG)
 }
 
 /// Frame the active records and every archived record of a history stream.
@@ -829,13 +892,10 @@ pub fn decode_record_archive(
     bytes: &[u8],
     width: RefWidth,
 ) -> Result<Option<RecordArchiveFrames>, CodecError> {
-    decode_record_archive_with_preframed::<std::collections::hash_map::RandomState>(
-        ctx, states, bytes, width, None,
-    )
+    decode_record_archive_with_frames(ctx, states, bytes, width, None, None)
 }
 
-/// The records that [`crate::sab::frame`] framed from `bytes[start..limit]`
-/// with `width` and no declared entity count.
+/// The records that framing read from `bytes[start..limit]` with `width`.
 #[derive(Debug)]
 pub struct FramedSpan {
     /// Byte offset of the first record.
@@ -848,42 +908,29 @@ pub struct FramedSpan {
     pub records: Vec<Record>,
 }
 
-/// Variant of [`decode_record_archive`] that reuses already-framed history
-/// records keyed by byte offset when their span and name match the stream,
-/// avoiding redundant lexing of archived records.
-pub fn decode_record_archive_with_preframed<S: std::hash::BuildHasher>(
-    ctx: &DecodeContext<'_>,
-    states: &[DeltaStateView<'_>],
-    bytes: &[u8],
-    width: RefWidth,
-    preframed: Option<&mut HashMap<usize, Record, S>>,
-) -> Result<Option<RecordArchiveFrames>, CodecError> {
-    decode_record_archive_with_frames(ctx, states, bytes, width, None, preframed)
-}
-
-/// Variant of [`decode_record_archive_with_preframed`] that also takes the
-/// active records of `active` when it frames the same span with the same
-/// width.
-pub fn decode_record_archive_with_frames<S: std::hash::BuildHasher>(
+/// Variant of [`decode_record_archive`] that takes records that are framed
+/// already: the active records of `active` when it frames the same span with
+/// the same width, and the history records of `preframed` whose length and name
+/// match the stream.
+pub fn decode_record_archive_with_frames(
     ctx: &DecodeContext<'_>,
     states: &[DeltaStateView<'_>],
     bytes: &[u8],
     width: RefWidth,
     active: Option<FramedSpan>,
-    mut preframed: Option<&mut HashMap<usize, Record, S>>,
+    mut preframed: Option<&mut PreframedRecords>,
 ) -> Result<Option<RecordArchiveFrames>, CodecError> {
-    let Some(start) = crate::asm_header::record_stream_start(bytes) else {
+    let Some(solved) = active_span(bytes) else {
         return Ok(None);
     };
-    let active_limit = crate::asm_header::solved_record_limit(bytes).unwrap_or(bytes.len());
-    let reused = active
-        .filter(|span| span.start == start && span.limit == active_limit && span.width == width);
-    let mut framed = match reused {
-        Some(span) => span.records,
-        None => match crate::sab::frame(ctx, bytes, start, active_limit, width, None) {
-            Ok(records) => records,
-            Err(failure) => return propagated_error(failure).map_or(Ok(None), Err),
-        },
+    let framed = match active {
+        Some(span) if (span.start..span.limit) == solved && span.width == width => {
+            Some(span.records)
+        }
+        _ => frame_span(ctx, bytes, solved, width)?,
+    };
+    let Some(mut framed) = framed else {
+        return Ok(None);
     };
 
     let insert_only = insert_only_active_record_count(states);
@@ -891,10 +938,7 @@ pub fn decode_record_archive_with_frames<S: std::hash::BuildHasher>(
     let Some(active_count) = archived_count.or(insert_only) else {
         return Ok(None);
     };
-    if insert_only.is_some() && framed.len() != active_count {
-        return Ok(None);
-    }
-    if framed.len() < active_count {
+    if !holds_active(framed.len(), active_count, archived_count.is_some()) {
         return Ok(None);
     }
     framed.truncate(active_count);
@@ -923,27 +967,18 @@ pub fn decode_record_archive_with_frames<S: std::hash::BuildHasher>(
         let reused = preframed
             .as_deref_mut()
             .and_then(|map| map.remove(&offset))
-            .filter(|rec| rec.len == record.raw_bytes.len() && rec.name == record.name);
+            .filter(|rec| rec.len == record.raw_bytes.len() && rec.name == record.name)
+            .filter(|_| ends_at_terminator(bytes, &(offset..limit)));
         let archived = if let Some(mut pre) = reused {
             let mut admitted = 0_u64;
             ctx.admit_entities(1, &mut admitted, "admit SAB native record")?;
             pre.index = 0;
             pre
         } else {
-            let mut archived = match crate::sab::frame(ctx, bytes, offset, limit, width, None) {
-                Ok(records) => records,
-                Err(failure) => return propagated_error(failure).map_or(Ok(None), Err),
-            };
-            if archived.len() != 1 {
-                return Ok(None);
+            match frame_archived(ctx, bytes, offset..limit, width, record.name)? {
+                Some(record) => record,
+                None => return Ok(None),
             }
-            let Some(archived) = archived.pop() else {
-                return Ok(None);
-            };
-            if archived.name != record.name {
-                return Ok(None);
-            }
-            archived
         };
         if archived_frames.insert(revision_id, archived).is_some() {
             return Ok(None);
@@ -963,8 +998,8 @@ pub fn decode_record_archive_with_frames<S: std::hash::BuildHasher>(
 }
 
 /// Assemble a snapshot in revision order. Each span comes directly from
-/// [`frame_state_records`] on this stream. A final unterminated record must
-/// also pass the stricter framing of an individual archived revision.
+/// [`frame_state_records`] on this stream. An archived revision without a
+/// terminator refuses the snapshot.
 pub fn dense_record_archive(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -996,23 +1031,20 @@ pub fn dense_record_archive_with_prefix(
     (active_count, archived_count): (Option<usize>, usize),
     prefetched_prefix: Option<Vec<Record>>,
 ) -> Result<Option<Vec<Record>>, CodecError> {
-    let mut records = match prefetched_prefix {
-        Some(records) => records,
-        None => {
-            let Some(start) = crate::asm_header::record_stream_start(bytes) else {
-                return Ok(None);
-            };
-            let limit = crate::asm_header::solved_record_limit(bytes).unwrap_or(bytes.len());
-            match crate::sab::frame(ctx, bytes, start, limit, width, None) {
-                Ok(records) => records,
-                Err(failure) => return propagated_error(failure).map_or(Ok(None), Err),
-            }
-        }
+    let prefix = match prefetched_prefix {
+        Some(records) => Some(records),
+        None => match active_span(bytes) {
+            Some(span) => frame_span(ctx, bytes, span, width)?,
+            None => None,
+        },
+    };
+    let Some(mut records) = prefix else {
+        return Ok(None);
     };
     let Some(active) = active_count else {
         return Ok(None);
     };
-    if records.len() < active || (archived_count == 0 && records.len() != active) {
+    if !holds_active(records.len(), active, archived_count != 0) {
         return Ok(None);
     }
     records.truncate(active);
@@ -1021,38 +1053,18 @@ pub fn dense_record_archive_with_prefix(
         for span in spans {
             let rows = match span {
                 StateRecords::Empty => continue,
-                StateRecords::Unframed { start, limit, .. } => {
-                    if let Err(failure) = crate::sab::frame(ctx, bytes, start, limit, width, None) {
-                        return propagated_error(failure).map_or(Ok(None), Err);
-                    }
-                    return Ok(None);
-                }
+                StateRecords::Unframed { .. } => return Ok(None),
                 StateRecords::Framed(rows) => rows,
             };
             for row in rows {
-                if row.name == ACTIVE_DATA_END {
+                if KernelFamily::of_end_record(&row.name).is_some() {
                     continue;
                 }
-                if row.bytes_in(bytes)?.last() == Some(&0x11) {
-                    ctx.admit_entities(1, &mut 0, "admit SAB native record")?;
-                    records.push(row);
-                } else {
-                    let framed = match crate::sab::frame(
-                        ctx,
-                        bytes,
-                        row.offset,
-                        row.offset + row.len,
-                        width,
-                        None,
-                    ) {
-                        Ok(records) => records,
-                        Err(failure) => return propagated_error(failure).map_or(Ok(None), Err),
-                    };
-                    if framed.len() != 1 || framed[0].name != row.name {
-                        return Ok(None);
-                    }
-                    records.extend(framed);
+                if !ends_at_terminator(bytes, &(row.offset..row.offset + row.len)) {
+                    return Ok(None);
                 }
+                ctx.admit_entities(1, &mut 0, "admit SAB native record")?;
+                records.push(row);
             }
         }
     }
@@ -1062,83 +1074,93 @@ pub fn dense_record_archive_with_prefix(
     Ok(resolve_revisions(states, active, records))
 }
 
+/// Give every revision its slot: each active record its own, and each revision
+/// that a change supersedes the live slot of the change. `None` when an entry
+/// names no slot or `place` refuses it.
+fn place_revisions<'c>(
+    active: usize,
+    changes: impl IntoIterator<Item = &'c EntityChange>,
+    mut place: impl FnMut(i64, SlotId) -> Option<()>,
+) -> Option<()> {
+    for index in 0..i64::try_from(active).ok()? {
+        place(index, SlotId::new(index)?)?;
+    }
+    for change in changes {
+        if let Some(old) = change.old_ref() {
+            place(old, SlotId::new(change.slot())?)?;
+        }
+    }
+    Some(())
+}
+
+/// The slot of each of the `revisions` of an archive whose revision identifiers
+/// are positions. `None` when a revision repeats or lies outside.
+fn dense_revision_slots<'c, T>(
+    active: usize,
+    revisions: &[T],
+    changes: impl IntoIterator<Item = &'c EntityChange>,
+) -> Option<Vec<Option<SlotId>>> {
+    let mut slots = vec![None; revisions.len()];
+    place_revisions(active, changes, |revision, slot| {
+        let cell = slots.get_mut(usize::try_from(revision).ok()?)?;
+        cell.replace(slot).is_none().then_some(())
+    })?;
+    Some(slots)
+}
+
+/// Move a record from revision identifiers to entity slots: its index, and
+/// each non-negative reference. `None` when one of them names no placed revision.
+fn move_to_slot(
+    record: &mut Record,
+    revision: i64,
+    slot_of: impl Fn(i64) -> Option<SlotId>,
+) -> Option<()> {
+    record.index = slot_of(revision)?.index()?;
+    if !record.tokens.has_ref() {
+        return Some(());
+    }
+    let mut moved = false;
+    for token in &*record.tokens {
+        if let Token::Ref(reference @ 0..) = *token {
+            moved |= slot_of(reference)?.get() != reference;
+        }
+    }
+    if moved {
+        record.tokens.with_mut(|tokens| {
+            for token in tokens {
+                if let Token::Ref(reference @ 0..) = token {
+                    *reference = slot_of(*reference).map_or(*reference, SlotId::get);
+                }
+            }
+        });
+    }
+    Some(())
+}
+
 fn resolve_revisions(
     states: &[DeltaStateView<'_>],
     active: usize,
     mut records: Vec<Record>,
 ) -> Option<Vec<Record>> {
-    let mut slots = vec![None; records.len()];
-    for (index, slot) in slots.iter_mut().take(active).enumerate() {
-        *slot = Some(i64::try_from(index).ok()?);
-    }
-    for change in states.iter().flat_map(|state| &state.changes) {
-        let Some(old) = change.old_ref() else {
-            continue;
-        };
-        let slot = slots.get_mut(usize::try_from(old).ok()?)?;
-        if slot.replace(change.new_ref().unwrap_or(old)).is_some() {
-            return None;
-        }
-    }
-    let parallel = records.len() >= 4_096 && cadmpeg_core::parallelism() > 1;
-    let remap_record = |slot: &Option<i64>, record: &mut Record| -> bool {
-        let Some(index) = slot.and_then(|s| usize::try_from(s).ok()) else {
-            return false;
-        };
-        record.index = index;
-        if !record.tokens.has_ref() {
-            return true;
-        }
-        let mut any_changed = false;
-        for token in &*record.tokens {
-            if let Token::Ref(reference) = token {
-                if *reference >= 0 {
-                    let Some(mapped) = usize::try_from(*reference)
-                        .ok()
-                        .and_then(|i| slots.get(i))
-                        .and_then(|s| *s)
-                    else {
-                        return false;
-                    };
-                    if mapped != *reference {
-                        any_changed = true;
-                    }
-                }
-            }
-        }
-        if any_changed {
-            record.tokens.with_mut(|tokens| {
-                for token in tokens {
-                    if let Token::Ref(reference) = token {
-                        if *reference >= 0 {
-                            if let Some(Some(mapped)) =
-                                usize::try_from(*reference).ok().and_then(|i| slots.get(i))
-                            {
-                                *reference = *mapped;
-                            }
-                        }
-                    }
-                }
-            });
-        }
-        true
+    let changes = states.iter().flat_map(|state| &state.changes);
+    let slots = dense_revision_slots(active, &records, changes)?;
+    let slot_of = |revision: i64| *slots.get(usize::try_from(revision).ok()?)?;
+    let resolve_from = |first: usize, records: &mut [Record]| {
+        records.iter_mut().enumerate().all(|(index, record)| {
+            i64::try_from(first + index)
+                .ok()
+                .and_then(|revision| move_to_slot(record, revision, slot_of))
+                .is_some()
+        })
     };
+    let parallel = records.len() >= 4_096 && cadmpeg_core::parallelism() > 1;
     let ok = if parallel {
-        let workers = cadmpeg_core::parallelism().min(8);
+        let workers = cadmpeg_core::parallelism().min(12);
         let chunk_len = records.len().div_ceil(workers);
         std::thread::scope(|scope| {
             let mut handles = Vec::with_capacity(workers);
-            for (slot_chunk, rec_chunk) in
-                slots.chunks(chunk_len).zip(records.chunks_mut(chunk_len))
-            {
-                handles.push(scope.spawn(move || {
-                    for (slot, record) in slot_chunk.iter().zip(rec_chunk) {
-                        if !remap_record(slot, record) {
-                            return false;
-                        }
-                    }
-                    true
-                }));
+            for (index, chunk) in records.chunks_mut(chunk_len).enumerate() {
+                handles.push(scope.spawn(move || resolve_from(index * chunk_len, chunk)));
             }
             let mut all_ok = true;
             for handle in handles {
@@ -1149,10 +1171,7 @@ fn resolve_revisions(
             all_ok
         })
     } else {
-        slots
-            .iter()
-            .zip(&mut records)
-            .all(|(slot, record)| remap_record(slot, record))
+        resolve_from(0, &mut records)
     };
     ok.then_some(records)
 }
@@ -1166,24 +1185,14 @@ pub fn historical_record_archive(
     states: &[DeltaStateView<'_>],
     frames: RecordArchiveFrames,
 ) -> Option<HashMap<i64, Record>> {
-    let active_count = i64::try_from(frames.active.len()).ok()?;
     let total = frames.active.len() + frames.archived.len();
-    let mut revision_entities = crate::brep::FastMap::with_capacity_and_hasher(
-        total,
-        cadmpeg_ir::index::FastBuildHasher::default(),
-    );
-    for entity_ref in 0..active_count {
-        revision_entities.insert(entity_ref, entity_ref);
-    }
-    for change in states.iter().flat_map(|state| &state.changes) {
-        let Some(old_ref) = change.old_ref() else {
-            continue;
-        };
-        let entity_ref = change.new_ref().unwrap_or(old_ref);
-        if revision_entities.insert(old_ref, entity_ref).is_some() {
-            return None;
-        }
-    }
+    let mut slots =
+        crate::fast_hash::FastMap::with_capacity_and_hasher(total, FastBuildHasher::default());
+    place_revisions(
+        frames.active.len(),
+        states.iter().flat_map(|state| &state.changes),
+        |revision, slot| slots.insert(revision, slot).is_none().then_some(()),
+    )?;
     let mut records = HashMap::with_capacity(total);
     for (revision, record) in frames.active.into_iter().enumerate() {
         records.insert(i64::try_from(revision).ok()?, record);
@@ -1193,46 +1202,20 @@ pub fn historical_record_archive(
             return None;
         }
     }
-    if records.len() != revision_entities.len() {
+    if records.len() != slots.len() {
         return None;
     }
-    for (&revision_ref, record) in &mut records {
-        let &entity_ref = revision_entities.get(&revision_ref)?;
-        record.index = usize::try_from(entity_ref).ok()?;
-        if !record.tokens.has_ref() {
-            continue;
-        }
-        let mut any_changed = false;
-        for token in &*record.tokens {
-            if let Token::Ref(reference) = token {
-                if *reference >= 0 {
-                    let &mapped = revision_entities.get(reference)?;
-                    if mapped != *reference {
-                        any_changed = true;
-                    }
-                }
-            }
-        }
-        if any_changed {
-            record.tokens.with_mut(|tokens| {
-                for token in tokens {
-                    if let Token::Ref(reference) = token {
-                        if *reference >= 0 {
-                            if let Some(&mapped) = revision_entities.get(reference) {
-                                *reference = mapped;
-                            }
-                        }
-                    }
-                }
-            });
-        }
+    for (&revision, record) in &mut records {
+        move_to_slot(record, revision, |revision| slots.get(&revision).copied())?;
     }
     Some(records)
 }
 
-/// Marker that opens a `delta_state` record: terminator, identifier tag, and the
-/// 11-byte class name.
-const DELTA_STATE_MARKER: &[u8] = b"\x11\x0d\x0bdelta_state";
+/// Marker that opens a `delta_state` record: the terminator of the record
+/// before it, identifier tag, and the 11-byte class name.
+pub const DELTA_STATE_MARKER: &[u8] = b"\x11\x0d\x0bdelta_state";
+
+const HEADER_TAGS: [u8; 8] = [0x04, 0x04, 0x04, 0x0c, 0x0c, 0x0c, 0x0c, 0x0c];
 
 /// Byte offsets of every `delta_state` marker of a history stream, in stream order.
 pub fn delta_state_offsets(bytes: &[u8]) -> Vec<usize> {
@@ -1264,55 +1247,71 @@ pub struct DeltaStateHeader {
     pub body_start: usize,
 }
 
-/// Result of reading the header of a `delta_state` record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DeltaStateHeaderRead {
-    /// The header is complete and the state body opens with `0x0b`.
-    Framed(DeltaStateHeader),
-    /// The header is complete and no state body follows it.
-    Unframed,
-    /// A header integer is missing or mistagged.
-    Invalid,
+impl DeltaStateHeader {
+    /// Node index of the previous state; `None` for the head.
+    #[must_use]
+    pub fn previous_ref(&self) -> Option<i64> {
+        (self.previous >= 0).then_some(self.previous)
+    }
+
+    /// Node index of the next state; `None` for the last state.
+    #[must_use]
+    pub fn next_ref(&self) -> Option<i64> {
+        (self.next >= 0).then_some(self.next)
+    }
+
+    fn read(bytes: &[u8], offset: usize, width: RefWidth) -> Result<Option<Self>, DeltaStateFault> {
+        let mut position = offset + DELTA_STATE_MARKER.len();
+        if position >= bytes.len() {
+            return Ok(None);
+        }
+        let mut integers = [0; HEADER_TAGS.len()];
+        for (value, tag) in integers.iter_mut().zip(HEADER_TAGS) {
+            *value =
+                take_tagged_int(bytes, &mut position, tag, width).ok_or(DeltaStateFault::Header)?;
+        }
+        let [state_id, version_flag, state_flag, previous, next, node_index, partner, owner_ref] =
+            integers;
+        Ok((bytes.get(position) == Some(&0x0b)).then_some(Self {
+            offset,
+            state_id,
+            version_flag,
+            state_flag,
+            previous,
+            next,
+            node_index,
+            partner,
+            owner_ref,
+            body_start: position + 1,
+        }))
+    }
 }
 
-/// Read the header of the `delta_state` record whose marker is at `offset`.
-pub fn read_delta_state_header(
+/// The part of a `delta_state` record that does not read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeltaStateFault {
+    /// A header integer is missing or mistagged.
+    Header,
+    /// The bulletin boards do not frame.
+    Boards,
+}
+
+/// Read the `delta_state` record whose marker is at `offset`: its header and,
+/// through `visit`, its bulletin boards. Returns the header and the offset
+/// after the boards, or `None` where the record states no state: its marker
+/// ends the stream, or no state body follows its header.
+pub fn read_delta_state(
     bytes: &[u8],
     offset: usize,
     width: RefWidth,
-) -> DeltaStateHeaderRead {
-    let mut position = offset + DELTA_STATE_MARKER.len();
-    let Some([state_id, version_flag, state_flag, previous, next, node_index, partner, owner_ref]) =
-        (|| {
-            Some([
-                take_tagged_int(bytes, &mut position, 0x04, width)?,
-                take_tagged_int(bytes, &mut position, 0x04, width)?,
-                take_tagged_int(bytes, &mut position, 0x04, width)?,
-                take_tagged_int(bytes, &mut position, 0x0c, width)?,
-                take_tagged_int(bytes, &mut position, 0x0c, width)?,
-                take_tagged_int(bytes, &mut position, 0x0c, width)?,
-                take_tagged_int(bytes, &mut position, 0x0c, width)?,
-                take_tagged_int(bytes, &mut position, 0x0c, width)?,
-            ])
-        })()
-    else {
-        return DeltaStateHeaderRead::Invalid;
+    visit: impl FnMut(BulletinBoardItem),
+) -> Result<Option<(DeltaStateHeader, usize)>, DeltaStateFault> {
+    let Some(header) = DeltaStateHeader::read(bytes, offset, width)? else {
+        return Ok(None);
     };
-    if bytes.get(position) != Some(&0x0b) {
-        return DeltaStateHeaderRead::Unframed;
-    }
-    DeltaStateHeaderRead::Framed(DeltaStateHeader {
-        offset,
-        state_id,
-        version_flag,
-        state_flag,
-        previous,
-        next,
-        node_index,
-        partner,
-        owner_ref,
-        body_start: position + 1,
-    })
+    let end = walk_bulletin_boards(bytes, header.body_start, width, visit)
+        .ok_or(DeltaStateFault::Boards)?;
+    Ok(Some((header, end)))
 }
 
 /// Records framed between the end of one state's bulletin boards and the next
@@ -1334,6 +1333,21 @@ pub enum StateRecords {
     },
 }
 
+/// The offset after the `04 0 11` sequence at `position` that separates a state
+/// body from the records after it. `None` where no such sequence is stored.
+#[must_use]
+pub fn after_state_separator(bytes: &[u8], mut position: usize, width: RefWidth) -> Option<usize> {
+    (take_tagged_int(bytes, &mut position, 0x04, width)? == 0
+        && bytes.get(position) == Some(&TERMINATOR_TAG))
+    .then_some(position + 1)
+}
+
+/// The offset of the records of the state whose body ends at `body_end`.
+pub(crate) fn state_records_start(bytes: &[u8], body_end: usize, width: RefWidth) -> usize {
+    let start = past_terminator(bytes, body_end);
+    after_state_separator(bytes, start, width).unwrap_or(start)
+}
+
 /// Frame the records of the state whose bulletin boards end at `state_end`;
 /// `next_delta` is the marker offset of the next state. A resource or
 /// operation failure is an error; any other framing failure is
@@ -1345,21 +1359,14 @@ pub fn frame_state_records(
     next_delta: Option<usize>,
     width: RefWidth,
 ) -> Result<StateRecords, CodecError> {
-    let mut start = state_end + usize::from(bytes.get(state_end) == Some(&0x11));
-    if bytes.get(start) == Some(&0x04)
-        && int_le_at(bytes, start + 1, width) == Some(0)
-        && bytes.get(start + 1 + width.bytes()) == Some(&0x11)
-    {
-        start += 2 + width.bytes();
-    }
+    let start = state_records_start(bytes, state_end, width);
     let limit = next_delta.map_or(bytes.len(), |offset| offset + 1);
     if start >= limit {
         return Ok(StateRecords::Empty);
     }
-    match crate::sab::frame_history(ctx, bytes, start, limit, width, None) {
+    match crate::sab::frame_history(ctx, bytes, start, limit, width) {
         Ok(records) => Ok(StateRecords::Framed(records)),
-        Err(StreamFailure::Resource(error)) => Err(error.into()),
-        Err(StreamFailure::Operation(error)) => Err(error.into_codec_error()),
+        Err(error) if error.is_refusal() => Err(error.into_codec_error(ctx, CodecError::malformed)),
         Err(error) => Ok(StateRecords::Unframed {
             start,
             limit,
@@ -1376,17 +1383,11 @@ pub fn snapshot_revision_ids(
     changes: impl Iterator<Item = EntityChange>,
     snapshot_record_count: usize,
 ) -> Option<std::ops::Range<i64>> {
-    let mut old_references: Vec<i64> = changes.filter_map(EntityChange::old_ref).collect();
-    old_references.sort_unstable_by(Ord::cmp);
-    let &first = old_references.first()?;
-    let count = i64::try_from(old_references.len()).ok()?;
-    let end = first.checked_add(count)?;
-    if old_references.iter().copied().ne(first..end)
-        || snapshot_record_count != old_references.len()
-    {
+    let old_references: Vec<i64> = changes.filter_map(EntityChange::old_ref).collect();
+    if old_references.is_empty() || snapshot_record_count != old_references.len() {
         return None;
     }
-    Some(first..end)
+    contiguous_run(&old_references)
 }
 
 /// One record framed in a `delta_state` span.
@@ -1447,8 +1448,8 @@ impl HistoryChain {
             .map(|state| DeltaStateView {
                 state_id: state.header.state_id,
                 node_index: state.header.node_index,
-                previous_ref: (state.header.previous >= 0).then_some(state.header.previous),
-                next_ref: (state.header.next >= 0).then_some(state.header.next),
+                previous_ref: state.header.previous_ref(),
+                next_ref: state.header.next_ref(),
                 changes: state.changes.clone(),
                 records: state
                     .records
@@ -1471,7 +1472,7 @@ impl HistoryChain {
 
 /// Frame the `delta_state` chain of a history stream: every state header, its
 /// bulletin boards, and the records framed up to the next state, with the
-/// snapshot revision identifiers bound. A state whose header opens no body is
+/// snapshot revision identifiers bound. A record that states no state is
 /// skipped. A resource or operation failure is an error.
 pub fn frame_history_chain(
     ctx: &DecodeContext<'_>,
@@ -1481,15 +1482,18 @@ pub fn frame_history_chain(
     frame_history_chain_inner(ctx, bytes, width, None)
 }
 
+/// Framed history records, by byte offset.
+pub type PreframedRecords = HashMap<usize, Record, FastBuildHasher>;
+
 /// Variant of [`frame_history_chain`] that also returns the framed [`Record`]
-/// values keyed by byte offset so a subsequent [`decode_record_archive_with_preframed`]
+/// values keyed by byte offset so a subsequent [`decode_record_archive_with_frames`]
 /// call can reuse them without re-lexing archived records.
 pub fn frame_history_chain_with_preframed(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     width: RefWidth,
-) -> Result<(ChainFraming, HashMap<usize, Record>), CodecError> {
-    let mut preframed = HashMap::new();
+) -> Result<(ChainFraming, PreframedRecords), CodecError> {
+    let mut preframed = PreframedRecords::default();
     let framing = frame_history_chain_inner(ctx, bytes, width, Some(&mut preframed))?;
     Ok((framing, preframed))
 }
@@ -1498,7 +1502,7 @@ fn frame_history_chain_inner(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     width: RefWidth,
-    mut preframed: Option<&mut HashMap<usize, Record>>,
+    mut preframed: Option<&mut PreframedRecords>,
 ) -> Result<ChainFraming, CodecError> {
     let offsets = delta_state_offsets(bytes);
     let Some(&start) = offsets.first() else {
@@ -1506,18 +1510,15 @@ fn frame_history_chain_inner(
     };
     let mut states = Vec::with_capacity(offsets.len());
     for (ordinal, &offset) in offsets.iter().enumerate() {
-        let header = match read_delta_state_header(bytes, offset, width) {
-            DeltaStateHeaderRead::Framed(header) => header,
-            DeltaStateHeaderRead::Unframed => continue,
-            DeltaStateHeaderRead::Invalid => return Ok(ChainFraming::Unframed { start }),
-        };
         let mut changes = Vec::new();
-        let Some(body_end) = walk_bulletin_boards(bytes, header.body_start, width, |item| {
+        let (header, body_end) = match read_delta_state(bytes, offset, width, |item| {
             if let BulletinBoardItem::Change { kind, .. } = item {
                 changes.push(kind);
             }
-        }) else {
-            return Ok(ChainFraming::Unframed { start });
+        }) {
+            Ok(Some(state)) => state,
+            Ok(None) => continue,
+            Err(_) => return Ok(ChainFraming::Unframed { start }),
         };
         let framed = match frame_state_records(
             ctx,
@@ -1561,7 +1562,7 @@ fn frame_history_chain_inner(
     let snapshot_count = states
         .iter()
         .flat_map(|state| &state.records)
-        .filter(|record| record.name != ACTIVE_DATA_END)
+        .filter(|record| KernelFamily::of_end_record(&record.name).is_none())
         .count();
     let changes = states
         .iter()
@@ -1570,7 +1571,7 @@ fn frame_history_chain_inner(
         for (record, id) in states
             .iter_mut()
             .flat_map(|state| &mut state.records)
-            .filter(|record| record.name != ACTIVE_DATA_END)
+            .filter(|record| KernelFamily::of_end_record(&record.name).is_none())
             .zip(ids)
         {
             record.revision_id = Some(id);

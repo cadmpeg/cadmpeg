@@ -2,11 +2,14 @@
 //! Preserve a complete exterior loop across subdivisions by other sketch curves.
 
 use super::{
-    bounds_meet, box_holds, curve_arrangement_faces, CodecError, DecodeContext, ExcludedIsland,
-    Point2, ProfileGeometryWork, SketchArrangementFace,
+    box_holds, curve_arrangement_faces, CodecError, DecodeContext, ExcludedIsland, Point2,
+    ProfileBoundary, ProfileGeometryWork, SketchArrangementFace,
 };
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::numeric::planar::boxes_overlap;
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 pub(super) fn validate_twin_circle_coincident(
@@ -25,10 +28,6 @@ pub(super) fn validate_twin_circle_coincident(
 
 mod incidence;
 
-/// Whether the piece that each entry of a group's first region names lies on
-/// `boundary`. `first` pairs each entry's curve with its piece ordinal and
-/// piece count, and the other curves of the region divide each line into
-/// pieces.
 pub(in crate::design) fn first_region_pieces_lie_on_boundary(
     entities: &[crate::design::sketches::SketchEntity],
     first: &[(cadmpeg_ir::design::ids::SketchEntityId, [u32; 2])],
@@ -61,9 +60,10 @@ pub(in crate::design) fn first_region_pieces_lie_on_boundary(
     incidence::lie_on_boundary(&selected, &members, boundary, tolerance, work, ctx)
 }
 
-/// The regions that the member rings select. With `assume_twin_circles`, a
-/// circle with a coincident twin can take the piece of
-/// `incidence::twin_circle_piece`.
+/// The faces inside `rings`, where only lines, arcs, and circles bound them.
+/// In a sketch with a curve that is none of these, no point, and no
+/// construction, they are searched among the curves near the rings. Such a
+/// sketch gives none where a ring names such a curve, or where it holds text.
 pub(in crate::design) fn resolve_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -73,10 +73,53 @@ pub(in crate::design) fn resolve_rings(
     ctx: &DecodeContext<'_>,
     assume_twin_circles: bool,
 ) -> Result<Option<Vec<crate::design::profiles::SketchProfileRegion>>, CodecError> {
-    use crate::design::profiles::SketchProfileRegion;
-    if !supports_entities(sketch, entities) {
+    let resolve = |sketch: &_, entities: &_, work: &_| {
+        faces_inside(
+            sketch,
+            entities,
+            rings,
+            tolerance,
+            work,
+            ctx,
+            assume_twin_circles,
+        )
+    };
+    if supports_entities(sketch, entities) {
+        return resolve(sketch, entities, work);
+    }
+    let named = rings
+        .iter()
+        .flatten()
+        .map(|(use_, _)| use_.entity.clone())
+        .collect::<HashSet<_>>();
+    let is_refused = |entity: &crate::design::sketches::SketchEntity| {
+        !supports_entity(sketch, entity)
+            && (named.contains(entity.id()) || matches!(&entity.geometry, SketchGeometry::Text(_)))
+    };
+    if entities.iter().any(is_refused) {
         return Ok(None);
     }
+    let (sketch, entities) = match super::arrangement_focus(sketch, entities, &named, tolerance) {
+        Some((sketch, entities)) => (Cow::Owned(sketch), Cow::Owned(entities)),
+        None => (Cow::Borrowed(sketch), Cow::Borrowed(entities)),
+    };
+    // This search takes no work from the selections after it.
+    let own_work = work.with_isolated_flags();
+    let regions = resolve(&sketch, &entities, &own_work)?;
+    work.note(own_work.notes.get());
+    Ok(regions)
+}
+
+fn faces_inside(
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+    rings: &[Vec<(crate::design::sketches::SketchEntityUse, [u32; 2])>],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+    assume_twin_circles: bool,
+) -> Result<Option<Vec<crate::design::profiles::SketchProfileRegion>>, CodecError> {
+    use crate::design::profiles::SketchProfileRegion;
     let mut assumed = false;
     if let [program] = rings {
         let resolved = resolve_program(
@@ -90,7 +133,7 @@ pub(in crate::design) fn resolve_rings(
         )?;
         return Ok(resolved.map(|(regions, reading)| {
             if reading == incidence::PieceReading::CoincidentCircleAssumed {
-                work.note_coincident_circle_piece_assumed();
+                work.note(ProfileNotes::COINCIDENT_CIRCLE_PIECE);
             }
             regions
         }));
@@ -130,16 +173,9 @@ pub(in crate::design) fn resolve_rings(
         }
         ring_faces.extend(faces);
     }
-    let Some(boxes) = ring_faces
-        .iter()
-        .map(|face| super::polyline_bounds(&face.polyline))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return Ok(None);
-    };
     let Some(loops) = ring_faces
         .iter()
-        .map(|face| super::CertifiedProfileLoop::new(face.pieces.clone()))
+        .map(|face| ProfileBoundary::new(face.pieces.clone(), tolerance))
         .collect::<Option<Vec<_>>>()
     else {
         return Ok(None);
@@ -147,7 +183,7 @@ pub(in crate::design) fn resolve_rings(
     let mut exteriors = Vec::new();
     for (index, outer) in ring_faces.iter().enumerate() {
         let others = || (0..ring_faces.len()).filter(move |other| *other != index);
-        if !others().all(|other| box_holds(boxes[index], boxes[other], 0.0)) {
+        if !others().all(|other| box_holds(loops[index].bounds, loops[other].bounds, 0.0)) {
             continue;
         }
         for other in others() {
@@ -164,24 +200,20 @@ pub(in crate::design) fn resolve_rings(
     };
     let holes = ring_faces
         .iter()
-        .zip(&boxes)
         .zip(&loops)
         .enumerate()
         .filter(|(index, _)| index != exterior)
-        .map(|(_, ((face, bounds), loop_))| (face, *bounds, loop_))
+        .map(|(_, hole)| hole)
         .collect::<Vec<_>>();
-    for (index, (left, left_box, left_loop)) in holes.iter().enumerate() {
-        for (right, right_box, right_loop) in &holes[index + 1..] {
-            if !bounds_meet(*left_box, *right_box, 0.0) {
+    for (index, (left, left_loop)) in holes.iter().enumerate() {
+        for (right, right_loop) in &holes[index + 1..] {
+            if !boxes_overlap(left_loop.bounds, right_loop.bounds, 0.0) {
                 continue;
             }
             if !charge_pair(work, &left.polyline, &right.polyline, 5) {
                 return Ok(None);
             }
-            if !super::certified_pieces_separated(&left_loop.pieces, &right_loop.pieces)
-                || left_loop.strictly_contains(right_loop)
-                || right_loop.strictly_contains(left_loop)
-            {
+            if !left_loop.is_provably_disjoint(right_loop) {
                 return Ok(None);
             }
         }
@@ -217,7 +249,7 @@ pub(in crate::design) fn resolve_rings(
         ctx,
         true
     )?);
-    for (hole, _, hole_loop) in holes {
+    for (hole, hole_loop) in holes {
         let mut owners = Vec::new();
         for (index, region) in regions.iter().enumerate() {
             let SketchProfileRegion::Trimmed { outer_boundary, .. } = region else {
@@ -235,10 +267,10 @@ pub(in crate::design) fn resolve_rings(
                 .checked_mul(hole.polyline.len())
                 .is_some_and(|cost| work.arrangement.charge_by(cost))
             {
-                work.arrangement_skipped.set(true);
+                work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
                 return Ok(None);
             }
-            let Some(face_loop) = super::CertifiedProfileLoop::new(face.pieces.clone()) else {
+            let Some(face_loop) = ProfileBoundary::new(face.pieces.clone(), tolerance) else {
                 return Ok(None);
             };
             if face_loop.strictly_contains(hole_loop)
@@ -265,7 +297,7 @@ pub(in crate::design) fn resolve_rings(
         hole_boundaries.push(boundary);
     }
     if assumed {
-        work.note_coincident_circle_piece_assumed();
+        work.note(ProfileNotes::COINCIDENT_CIRCLE_PIECE);
     }
     Ok(Some(regions))
 }
@@ -278,12 +310,13 @@ pub(in crate::design) fn resolve(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<crate::design::profiles::SketchProfileRegion>>, CodecError> {
+    if !supports_entities(sketch, entities) {
+        return Ok(None);
+    }
     let resolved = resolve_program(sketch, entities, program, tolerance, work, ctx, false)?;
     Ok(resolved.map(|(regions, _)| regions))
 }
 
-/// The regions that one member ring selects, with the reading of its member
-/// pieces.
 fn resolve_program(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -299,9 +332,11 @@ fn resolve_program(
     )>,
     CodecError,
 > {
-    if !supports_entities(sketch, entities) {
-        return Ok(None);
-    }
+    let unsupported = entities
+        .iter()
+        .filter(|entity| !supports_entity(sketch, entity))
+        .map(crate::design::sketches::SketchEntity::id)
+        .collect::<HashSet<_>>();
     let members = program
         .iter()
         .map(|(use_, _)| use_.clone())
@@ -370,7 +405,7 @@ fn resolve_program(
     )?);
     let mut regions = Vec::new();
     for face in &faces {
-        if !bounds_meet(face.bounds, selection.bounds, tolerance) {
+        if !boxes_overlap(face.bounds, selection.bounds, tolerance) {
             continue;
         }
         if face.excluded_island != ExcludedIsland::Absent {
@@ -380,7 +415,9 @@ fn resolve_program(
             return Ok(None);
         };
         if inside {
-            if face.holes.as_ref().is_none_or(|holes| !holes.is_empty()) {
+            if face.ring.curves().any(|id| unsupported.contains(id))
+                || face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
+            {
                 return Ok(None);
             }
             regions.push(geometric!(
@@ -395,8 +432,6 @@ fn resolve_program(
     Ok((!regions.is_empty()).then_some((regions, reading)))
 }
 
-/// Charge `passes` vertex-by-vertex passes over `left` and `right`. A refused
-/// charge marks the arrangement search skipped.
 fn charge_pair(
     work: &ProfileGeometryWork,
     left: &[Point2],
@@ -409,7 +444,7 @@ fn charge_pair(
         .and_then(|cost| cost.checked_mul(passes))
         .is_some_and(|cost| work.arrangement.charge_by(cost));
     if !charged {
-        work.arrangement_skipped.set(true);
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
     }
     charged
 }
@@ -418,19 +453,26 @@ fn supports_entities(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
 ) -> bool {
-    entities.iter().all(|entity| {
-        entity.sketch != sketch.id
-            || entity.construction
-            || matches!(
-                &entity.geometry,
-                SketchGeometry::Curve(
-                    PlanarCurve::Line { .. }
-                        | PlanarCurve::Point(_)
-                        | PlanarCurve::Arc { .. }
-                        | PlanarCurve::Circle { .. }
-                )
+    entities
+        .iter()
+        .all(|entity| supports_entity(sketch, entity))
+}
+
+fn supports_entity(
+    sketch: &crate::design::sketches::Sketch,
+    entity: &crate::design::sketches::SketchEntity,
+) -> bool {
+    entity.sketch != sketch.id
+        || entity.construction
+        || matches!(
+            &entity.geometry,
+            SketchGeometry::Curve(
+                PlanarCurve::Line { .. }
+                    | PlanarCurve::Point(_)
+                    | PlanarCurve::Arc { .. }
+                    | PlanarCurve::Circle { .. }
             )
-    })
+        )
 }
 
 pub(super) fn interior_side(
@@ -450,7 +492,7 @@ pub(super) fn interior_side(
             .checked_add(selection.pieces.len())
             .is_some_and(|count| work.arrangement.charge_by(count))
         {
-            work.arrangement_skipped.set(true);
+            work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
             return None;
         }
         let [a, b, c] = [

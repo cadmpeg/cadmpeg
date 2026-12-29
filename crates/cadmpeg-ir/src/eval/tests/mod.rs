@@ -10,21 +10,19 @@ use crate::eval::model_curve_point_by_id;
 use crate::eval::model_surface_partials_by_id;
 use crate::eval::model_surface_point;
 use crate::eval::model_surface_point_by_id;
-use crate::eval::model_surface_second_partials_by_id;
 use crate::eval::nurbs_curve_parameter_near_point;
+use crate::eval::test_support::model_surface_second_partials_by_id;
 
 use crate::eval::nurbs_curve_speed_bound;
-use crate::eval::nurbs_surface_isoline;
-use crate::eval::nurbs_surface_parameter_near_point;
+use crate::eval::nurbs_surface_isocurve;
+use crate::eval::nurbs_surface_parameter_and_point_near_point;
 use crate::eval::nurbs_surface_parameter_segment_chord_bound;
 use crate::eval::nurbs_surface_parameter_within_tolerance;
-use crate::eval::nurbs_surface_parameter_within_tolerance_with_budget;
 
 use crate::eval::rolling_ball_jet_point;
-use crate::eval::IsolineDirection;
 use crate::geometry::blends::{RollingBallJetDerivative, RollingBallJetSite};
 use crate::geometry::laws::LawExpression;
-use crate::geometry::nurbs::{NurbsCurve, NurbsSurface};
+use crate::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::revision_forms::{
     RevisionCacheForm, RevisionSurfaceForm, RevisionSurfaceParameterization,
@@ -81,6 +79,7 @@ macro_rules! procedural_curve {
 }
 
 mod helix;
+mod helix_surface;
 mod law_sweep;
 mod local_pole_terms;
 mod model_index;
@@ -96,32 +95,12 @@ mod surface_parameter_bounds;
 mod variable_blend;
 
 thread_local! {
-    /// While set, an evaluation pays no work in one charge: an inversion
-    /// reuses no kept local surface evaluation, and each sum, span and basis
-    /// charges each step as it goes.
     pub(super) static CHARGE_EACH_STEP: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
 
 const EPS_DEGREE_ZERO_SURFACE_BOUND: f64 = 1.0e-12;
 
-/// A contact track through `point` whose track tangent is `tangent`: the
-/// support's first `u` partial is the tangent and the pcurve runs along `u`.
-fn contact_track(point: Point3, tangent: Vector3) -> crate::eval::ContactTrack {
-    let finite = |vector| crate::units::FiniteVector3::new(vector).unwrap();
-    crate::eval::ContactTrack {
-        support: crate::eval::SurfaceFirstOrder {
-            point: crate::units::FinitePoint3::new(point).unwrap(),
-            first: Ok([finite(tangent), finite(Vector3::new(0.0, 0.0, 0.0))]),
-        },
-        uv_tangent: Ok(
-            crate::units::FinitePoint2::new(crate::math::Point2::new(1.0, 0.0)).unwrap(),
-        ),
-        normal_derivative: Err(crate::eval::EvaluationFailure::NoValue),
-    }
-}
-
-/// A scalar law operand with value `value` and derivative `derivative`.
 fn law_operand(value: f64, derivative: f64) -> crate::eval::sweep_law::ScalarSweepDifferential {
     crate::eval::sweep_law::ScalarSweepDifferential {
         value: crate::scalar::FiniteReal::new(value).unwrap(),
@@ -130,19 +109,7 @@ fn law_operand(value: f64, derivative: f64) -> crate::eval::sweep_law::ScalarSwe
 }
 
 fn bilinear_surface() -> NurbsSurface {
-    NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-            ],
-            None,
-        ),
-        false,
-    )
-    .unwrap()
+    crate::test_support::nurbs::bilinear_surface([0.0, 0.0, 1.0, 1.0], 1.0, 1.0)
 }
 
 #[test]
@@ -288,10 +255,10 @@ fn rolling_ball_jet_evaluation_interpolates_spine_and_sweeps_arc() {
     assert!(start.z.abs() <= TEST_TOLERANCE);
     assert!(rolling_ball_jet_point(&definition, 5.0, 1.0).is_ok());
     let on_span = crate::eval::rolling_ball_jet_point_on_span;
-    let end = on_span(&definition, 3.5, 2.0, 2.0).expect("declared span endpoint");
+    let end = on_span(&definition, 3.5, 2.0, 2.0, false).expect("declared span endpoint");
     assert!(end.distance(Point3::new(-1.5, 0.0, 0.0)) <= TEST_TOLERANCE);
     assert_eq!(
-        on_span(&definition, 3.5, 2.5, 2.0),
+        on_span(&definition, 3.5, 2.5, 2.0, false),
         Err(crate::eval::EvaluationFailure::NoValue)
     );
     assert_eq!(
@@ -432,7 +399,7 @@ fn rolling_ball_jet_evaluation_uses_fixed_radius_frame() {
     assert!((point.x - expected.x).abs() <= TEST_TOLERANCE);
     assert!((point.y - expected.y).abs() <= TEST_TOLERANCE);
     assert!((point.z - expected.z).abs() <= TEST_TOLERANCE);
-    let local = crate::eval::variable_rolling_ball_jet_point_on_span(&definition, 3.5, 0.5, 2.0)
+    let local = crate::eval::rolling_ball_jet_point_on_span(&definition, 3.5, 0.5, 2.0, true)
         .expect("jet point with interpolated radius");
     assert!(local.distance(Point3::new(0.0, root_two, 0.0)) <= TEST_TOLERANCE);
 }
@@ -459,7 +426,7 @@ fn budgeted_nurbs_surface_evaluation_charges_degree_work() {
     let budget = WorkBudget::new(27);
     assert!(crate::eval::admission::EvaluationAdmission::Standard
         .within_work_slice(&budget, |admission| crate::eval::nurbs_surface_partials(
-            admission, &surface, 0.25, 0.75
+            admission, &surface, 0.25, 0.75, None,
         ))
         .is_err());
     assert!(budget.exhausted());
@@ -467,7 +434,7 @@ fn budgeted_nurbs_surface_evaluation_charges_degree_work() {
     let budget = WorkBudget::new(28);
     assert!(crate::eval::admission::EvaluationAdmission::Standard
         .within_work_slice(&budget, |admission| crate::eval::nurbs_surface_partials(
-            admission, &surface, 0.25, 0.75
+            admission, &surface, 0.25, 0.75, None,
         ))
         .is_ok());
     assert_eq!(budget.consumed(), 28);
@@ -503,7 +470,7 @@ fn budgeted_nurbs_surface_evaluation_charges_degree_work() {
                 0.25,
                 0.75
             ))
-            .map(crate::units::FinitePoint3::get),
+            .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(0.25, 0.75, 1.0))
     );
     assert_eq!(budget.consumed(), 13);
@@ -558,7 +525,7 @@ fn budgeted_model_surface_charges_nurbs_directrix_work() {
                 0.25,
                 2.0
             ))
-            .map(crate::units::FinitePoint3::get),
+            .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(0.25, 0.0, 2.0))
     );
     assert_eq!(budget.consumed(), 6);
@@ -582,7 +549,7 @@ fn degree_zero_nurbs_surface_has_an_exact_parameter_segment_bound() {
             0.75
         )
         .ok()
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Some(point)
     );
     let bound = nurbs_surface_parameter_segment_chord_bound(
@@ -590,6 +557,7 @@ fn degree_zero_nurbs_surface_has_an_exact_parameter_segment_bound() {
         &surface,
         [Point2::new(0.0, 0.0), Point2::new(1.0, 1.0)],
         [point, point],
+        None,
     )
     .expect("bound the NURBS surface segment's chord deviation")
     .expect("degree-zero surface bound");
@@ -618,6 +586,7 @@ fn degree_zero_nurbs_surface_patch_spans_use_their_matching_poles() {
             &surface,
             [Point2::new(range[0], 0.0), Point2::new(range[1], 1.0)],
             [pole, pole],
+            None,
         )
         .expect("bound the NURBS surface segment's chord deviation")
         .expect("degree-zero patch span bound");
@@ -658,6 +627,7 @@ fn nurbs_surface_parameter_segment_bound_splits_internal_knots() {
         &surface,
         parameters,
         endpoints,
+        None,
     )
     .expect("bound the NURBS surface segment's chord deviation")
     .expect("multi-span rational Bézier residual bound");
@@ -1009,8 +979,6 @@ fn degenerate_curve_inverse_preserves_the_selected_parameter() {
 
 #[test]
 fn a_surface_isoline_reproduces_the_surface_along_its_free_parameter() {
-    // Rational, quadratic in u and linear in v, so the blend across the
-    // fixed direction has to carry weights to stay exact.
     let surface = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
         NurbsSurfaceAxis::new(1, vec![-2.0, -2.0, 3.0, 3.0], false),
@@ -1027,22 +995,22 @@ fn a_surface_isoline_reproduces_the_surface_along_its_free_parameter() {
     )
     .unwrap();
 
-    for (direction, at, samples) in [
-        (IsolineDirection::ConstantU, 0.4, [-2.0, 0.75, 3.0]),
-        (IsolineDirection::ConstantV, 1.25, [0.0, 0.6, 1.0]),
+    for (fixed, at, samples) in [
+        (SurfaceParameterAxis::U, 0.4, [-2.0, 0.75, 3.0]),
+        (SurfaceParameterAxis::V, 1.25, [0.0, 0.6, 1.0]),
     ] {
-        let curve = nurbs_surface_isoline(
+        let curve = nurbs_surface_isocurve(
             crate::eval::admission::EvaluationAdmission::Standard,
             &surface,
-            direction,
+            fixed,
             at,
         )
-        .expect("compute the NURBS surface isoline")
-        .expect("isoline");
+        .expect("compute the NURBS surface isocurve")
+        .expect("isocurve");
         for sample in samples {
-            let (u, v) = match direction {
-                IsolineDirection::ConstantU => (at, sample),
-                IsolineDirection::ConstantV => (sample, at),
+            let (u, v) = match fixed {
+                SurfaceParameterAxis::U => (at, sample),
+                SurfaceParameterAxis::V => (sample, at),
             };
             let expected = crate::eval::decode::nurbs_surface_point(
                 crate::eval::admission::EvaluationAdmission::Standard,
@@ -1128,7 +1096,7 @@ fn recursive_offsets_use_exact_support_normals_at_large_parameters() {
             1.0e16,
             -1.0e16
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(1.0e16, -1.0e16, -3.0))
     );
     let budget = WorkBudget::new(2);
@@ -1146,7 +1114,7 @@ fn recursive_offsets_use_exact_support_normals_at_large_parameters() {
             .within_work_slice(&budget, |admission| model_surface_point_by_id(
                 admission, &index, &second_id, 1.0e16, -1.0e16
             ))
-            .map(crate::units::FinitePoint3::get),
+            .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(1.0e16, -1.0e16, -3.0))
     );
     assert_eq!(budget.consumed(), 3);
@@ -1219,8 +1187,6 @@ fn linear_offset_support_extension_continues_the_end_span_polynomial() {
     .expect("linearly extended offset")
     .get();
 
-    // The support continues its end span outside the knot rectangle: the
-    // quadratic span in v is (y, z) = (v, v²), so v = 1.2 gives z = 1.44.
     let epsilon = 64.0 * f64::EPSILON;
     assert!((point.x - 0.25).abs() <= epsilon);
     assert!((point.y - 1.2).abs() <= epsilon);
@@ -1343,7 +1309,7 @@ fn offset_of_reversed_subset_uses_the_local_surface_normal() {
             0.25,
             0.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(-0.25, 0.5, -2.0))
     );
     let partials = model_surface_partials_by_id(
@@ -1403,7 +1369,7 @@ fn curve_bounded_surface_delegates_evaluation_to_its_support() {
             0.25,
             0.75
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(1.25, 2.75, 3.0))
     );
     let partials = model_surface_partials_by_id(
@@ -1567,7 +1533,7 @@ fn cacheless_law_sweep_evaluation_uses_text_law_and_identity_rail() {
             0.5,
             0.25
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(expected)
     );
     assert_eq!(
@@ -1578,7 +1544,7 @@ fn cacheless_law_sweep_evaluation_uses_text_law_and_identity_rail() {
             0.5,
             0.25
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(expected)
     );
     let partials = model_surface_partials_by_id(
@@ -1685,8 +1651,8 @@ fn revolution_surface_maps_its_angular_parameter_interval() {
             crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(
                 directrix_id,
                 (
-                    crate::units::FinitePoint3::ZERO,
-                    crate::units::UnitVector3::Z_AXIS,
+                    crate::scalar::FinitePoint3::ZERO,
+                    crate::scalar::UnitVector3::Z_AXIS,
                 ),
                 [0.0, std::f64::consts::PI],
                 Some([10.0, 14.0]),
@@ -1740,8 +1706,8 @@ fn revolution_over_wide_angular_parameter_interval_maps_interior_angle() {
             crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(
                 directrix_id,
                 (
-                    crate::units::FinitePoint3::ZERO,
-                    crate::units::UnitVector3::Z_AXIS,
+                    crate::scalar::FinitePoint3::ZERO,
+                    crate::scalar::UnitVector3::Z_AXIS,
                 ),
                 [0.0, std::f64::consts::PI],
                 Some([-f64::MAX, f64::MAX]),
@@ -1795,38 +1761,31 @@ fn revolution_surface_maps_a_normalized_line_domain_to_its_distance_carrier() {
     ir.geometry.points.extend([
         Point::new(
             start_point_id.clone(),
-            crate::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
+            crate::scalar::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             end_point_id.clone(),
-            crate::units::FinitePoint3::new(Point3::new(2.0, 0.0, 10.0))
+            crate::scalar::FinitePoint3::new(Point3::new(2.0, 0.0, 10.0))
                 .expect("a finite position is a point"),
             None,
         ),
     ]);
     ir.geometry.vertices.extend([
-        Vertex {
-            id: start_vertex_id.clone(),
-            point: start_point_id,
-            tolerance: None,
-        },
-        Vertex {
-            id: end_vertex_id.clone(),
-            point: end_point_id,
-            tolerance: None,
-        },
+        Vertex::new(start_vertex_id.clone(), start_point_id),
+        Vertex::new(end_vertex_id.clone(), end_point_id),
     ]);
     ir.geometry.edges.push(Edge {
-        id: EdgeId::mint("test:model:entity#normalized-profile-edge").expect("valid identity"),
-        carrier: crate::topology::EdgeCarrier::new(Some(directrix_id.clone()), Some([0.0, 10.0]))
-            .unwrap(),
         ends: Some(crate::topology::EdgeEnds::new(
             start_vertex_id,
             end_vertex_id,
         )),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint("test:model:entity#normalized-profile-edge").expect("valid identity"),
+            crate::topology::EdgeCarrier::new(Some(directrix_id.clone()), Some([0.0, 10.0]))
+                .unwrap(),
+        )
     });
     ir.geometry.surfaces.push(bare_surface(
         surface_id.clone(),
@@ -1835,7 +1794,7 @@ fn revolution_surface_maps_a_normalized_line_domain_to_its_distance_carrier() {
     ir.geometry
         .add_procedural_surface(&surface_id, procedural_surface! {
                 id: ProceduralSurfaceId::mint("test:model:entity#normalized-revolution-construction").expect("valid identity"),
-                definition: ProceduralSurfaceDefinition::Revolution(crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(directrix_id, (crate::units::FinitePoint3::ZERO, crate::units::UnitVector3::Z_AXIS), [0.0, std::f64::consts::TAU], None, Some([0.0, 1.0]), false, None).unwrap()),
+                definition: ProceduralSurfaceDefinition::Revolution(crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(directrix_id, (crate::scalar::FinitePoint3::ZERO, crate::scalar::UnitVector3::Z_AXIS), [0.0, std::f64::consts::TAU], None, Some([0.0, 1.0]), false, None).unwrap()),
                 cache_fit_tolerance: None,
                 record_bounds: Some(RecordBounds::try_new([
                     Some(0.0),
@@ -1936,8 +1895,6 @@ mod analytic_points;
 
 mod surface_inversion;
 
-mod offset_frames;
-
 mod isocurves;
 
 mod admission_derivatives;
@@ -1946,8 +1903,6 @@ mod differentials;
 
 mod periodic_pcurves;
 
-/// A model holding `directrix` and the surface `surface`, which `definition`
-/// constructs under the identity `construction`.
 fn constructed_surface_model(
     directrix: crate::geometry::Curve,
     surface: &crate::ids::SurfaceId,
@@ -1978,21 +1933,12 @@ fn bare_surface(
     id: crate::ids::SurfaceId,
     geometry: crate::geometry::SurfaceGeometry,
 ) -> crate::geometry::Surface {
-    crate::geometry::Surface {
-        id,
-        geometry,
-        source_object: None,
-    }
+    crate::geometry::Surface::new(id, geometry)
 }
 
 fn bare_curve(
     id: crate::ids::CurveId,
     geometry: crate::geometry::CurveGeometry,
 ) -> crate::geometry::Curve {
-    crate::geometry::Curve {
-        parameter_range: None,
-        id,
-        geometry,
-        source_object: None,
-    }
+    crate::geometry::Curve::new(id, geometry)
 }

@@ -2,7 +2,6 @@
 //! Declared geometry measures from saved mass-property caches.
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
-use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeValue, SourceAttribute};
 use cadmpeg_ir::declared_measures::{
@@ -22,7 +21,6 @@ const SAVED_MASS_PROPERTY_FIELDS: usize = 14;
 const MIN_SAVED_DECIMAL_PLACES: usize = 1;
 // resource-cap: MAX_SAVED_DECIMAL_PLACES = 1
 const MAX_SAVED_DECIMAL_PLACES: usize = 17;
-const DECIMAL_HALF_UNIT: f64 = 0.5;
 const VOLUME_FIELD: usize = 3;
 const AREA_FIELD: usize = 4;
 
@@ -199,11 +197,7 @@ pub(crate) fn append(
 }
 
 fn property_configuration_index(name: &str) -> Option<u32> {
-    let digits = name.strip_prefix(PROPERTY_PREFIX)?;
-    if !is_decimal_digits(digits) || (digits.len() > 1 && digits.starts_with('0')) {
-        return None;
-    }
-    digits.parse().ok()
+    super::canonical_decimal(name.strip_prefix(PROPERTY_PREFIX)?)
 }
 
 fn saved_measures(attribute: &SourceAttribute) -> Option<SavedMeasures> {
@@ -269,8 +263,7 @@ fn decimal_value_and_error(text: &str) -> Option<(f64, f64)> {
         return None;
     }
     let value = text.parse::<f64>().ok()?;
-    let decimal_places = i32::try_from(fractional.len()).ok()?;
-    let error = DECIMAL_HALF_UNIT * 10_f64.powi(-decimal_places);
+    let error = crate::history::literals::half_unit(u32::try_from(fractional.len()).ok()?)?;
     (value.is_finite() && error.is_finite() && error > 0.0).then_some((value, error))
 }
 
@@ -287,6 +280,7 @@ mod tests {
     use super::{decimal_value_and_error, property_configuration_index, saved_measures};
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
     use cadmpeg_ir::ids::AttributeId;
+    use cadmpeg_test_support::ids::mint;
 
     const EPS_MASS_PROPERTY_E12: f64 = 1.0e-12;
     const EPS_MASS_PROPERTY_E9: f64 = 1.0e-9;
@@ -300,11 +294,12 @@ mod tests {
 
     fn attribute(name: &str, value: &str) -> SourceAttribute {
         SourceAttribute {
-            id: AttributeId::mint("sldprt:metadata:default_property#1:18:SW-MassProp-Config-0")
-                .expect("attribute id"),
-            target: AttributeTarget::Document.into(),
-            name: name.to_owned(),
             values: vec![Some(AttributeValue::String(value.to_owned()))],
+            ..SourceAttribute::new(
+                mint::<AttributeId>("sldprt:metadata:default_property#1:18:SW-MassProp-Config-0"),
+                AttributeTarget::Document.into(),
+                name.to_owned(),
+            )
         }
     }
 

@@ -13,27 +13,23 @@
 //! identity values, are the origin items; the rest are user items. Participants
 //! after the end marker are below it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::design::DesignInventory;
+use crate::assembly::AssemblyDesignRecords;
 use crate::feature::history::WorkGeometryHolder;
 use crate::feature::node::{Node, NodeKind};
-use crate::feature::{
-    history_feature_id, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcWorkPlane,
-};
-use crate::record_identity::RecordIdentity;
+use crate::feature::{PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcWorkPlane};
+use crate::label::labels_by_owner;
+use crate::loss::InventorLossCode;
+use crate::record_identity::{history_feature_id, record_index, RecordIdentity};
 
-/// The bound of the identity values of the origin items, in internal
-/// centimetres.
-const ORIGIN_EPSILON: f64 = 1e-9;
+use crate::units::EPS_EXACT;
 
-/// One work-geometry record listed in the browser tree, with its position
-/// relative to the end marker.
 enum Listed<'a> {
     Plane(&'a PmDcWorkPlane, bool),
     Axis(&'a PmDcFeatureProperty, bool),
@@ -55,65 +51,15 @@ impl<'a> Listed<'a> {
     }
 }
 
-/// The datum nodes of the assembly's own work geometry, in browser order.
-///
-/// A segment takes part only when it has exactly one browser root node and
-/// the root owns exactly one feature label. A work-geometry record takes part
-/// only when the root label lists it; the geometry copies a constraint side
-/// stores are not listed and stay native. The first seven listed records are
-/// the origin items when they are, in order, the YZ, XZ, and XY planes, the X,
-/// Y, and Z axes, and the origin point, each at its identity value; otherwise
-/// no record is an origin item. Feature items of the browser tree are read
-/// beside the work geometry and project in their own pass.
 pub(crate) fn nodes(
     ctx: &DecodeContext<'_>,
-    design: &DesignInventory,
+    records: &AssemblyDesignRecords,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Node>, CodecError> {
-    let records = &design.assembly;
-    let mut labels: HashMap<(&str, u32), &PmDcFeatureLabel> = HashMap::new();
-    let mut duplicate_owners: HashSet<(&str, u32)> = HashSet::new();
-    for label in &records.labels {
-        let Some(owner) = label.header.owner.record_ordinal() else {
-            continue;
-        };
-        let key = (label.identity.segment_token.as_str(), owner);
-        if labels.insert(key, label).is_some() {
-            duplicate_owners.insert(key);
-        }
-    }
-    for key in duplicate_owners {
-        labels.remove(&key);
-    }
-    let mut planes: HashMap<(&str, u32), &PmDcWorkPlane> = HashMap::new();
-    for plane in &records.work_planes {
-        planes.insert(
-            (
-                plane.identity.segment_token.as_str(),
-                plane.identity.record_ordinal,
-            ),
-            plane,
-        );
-    }
-    let mut axes: HashMap<(&str, u32), &PmDcFeatureProperty> = HashMap::new();
-    for axis in &records.work_axes {
-        axes.insert(
-            (
-                axis.identity.segment_token.as_str(),
-                axis.identity.record_ordinal,
-            ),
-            axis,
-        );
-    }
-    let mut points: HashMap<(&str, u32), &PmDcFeatureProperty> = HashMap::new();
-    for point in &records.work_points {
-        points.insert(
-            (
-                point.identity.segment_token.as_str(),
-                point.identity.record_ordinal,
-            ),
-            point,
-        );
-    }
+    let labels = labels_by_owner(&records.labels);
+    let planes = record_index(&records.work_planes);
+    let axes = record_index(&records.work_axes);
+    let points = record_index(&records.work_points);
     let end_markers: HashSet<(&str, u32)> = records
         .end_markers
         .iter()
@@ -125,6 +71,15 @@ pub(crate) fn nodes(
             .entry(root.segment_token.as_str())
             .or_default()
             .push(root.record_ordinal);
+    }
+    let mut datum_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for token in planes
+        .keys()
+        .chain(axes.keys())
+        .chain(points.keys())
+        .map(|(token, _)| *token)
+    {
+        *datum_counts.entry(token).or_default() += 1;
     }
     let mut nodes = Vec::new();
     let mut ordinal = 0_u64;
@@ -138,27 +93,42 @@ pub(crate) fn nodes(
             continue;
         };
         if ordinals.len() != 1 {
+            if let Some(count) = datum_counts.get(token).copied().filter(|&n| n != 0) {
+                losses.push(InventorLossCode::DesignRecordsNotStated.note(format!(
+                    "{count} assembly work-geometry record(s) in segment {token} remain native because the segment has {} browser roots.",
+                    ordinals.len()
+                )));
+            }
             continue;
         }
-        let Some(root_label) = labels.get(&(token, ordinals[0])) else {
+        let Some(Some(root_label)) = labels.get(&(token, ordinals[0])) else {
+            if let Some(count) = datum_counts.get(token).copied().filter(|&n| n != 0) {
+                losses.push(InventorLossCode::DesignRecordsNotStated.note(format!(
+                    "{count} assembly work-geometry record(s) in segment {token} remain native because the browser root has no unique feature label."
+                )));
+            }
             continue;
         };
         let mut listed: Vec<Listed<'_>> = Vec::new();
+        let mut seen: HashSet<u32> = HashSet::new();
         let mut below_end = false;
         for reference in root_label.participants.references() {
             let Some(record_ordinal) = reference.record_ordinal() else {
                 continue;
             };
+            if !seen.insert(record_ordinal) {
+                continue;
+            }
             let key = (token, record_ordinal);
             if end_markers.contains(&key) {
                 below_end = true;
                 continue;
             }
-            if let Some(plane) = planes.get(&key) {
+            if let Some(Some(plane)) = planes.get(&key) {
                 listed.push(Listed::Plane(plane, below_end));
-            } else if let Some(axis) = axes.get(&key) {
+            } else if let Some(Some(axis)) = axes.get(&key) {
                 listed.push(Listed::Axis(axis, below_end));
-            } else if let Some(point) = points.get(&key) {
+            } else if let Some(Some(point)) = points.get(&key) {
                 listed.push(Listed::Point(point, below_end));
             }
         }
@@ -195,7 +165,7 @@ pub(crate) fn nodes(
             };
             let name = labels
                 .get(&(token, identity.record_ordinal))
-                .and_then(|label| label.name())
+                .and_then(|label| label.as_ref()?.name())
                 .map(str::to_owned);
             ordinal = ordinal.checked_add(1).ok_or_else(|| {
                 CodecError::malformed("Inventor assembly history ordinal overflows")
@@ -220,12 +190,16 @@ pub(crate) fn nodes(
             });
         }
     }
+    for (token, count) in datum_counts {
+        if count != 0 && !walked.contains(token) {
+            losses.push(InventorLossCode::DesignRecordsNotStated.note(format!(
+                "{count} assembly work-geometry record(s) in segment {token} remain native because the segment has no browser root."
+            )));
+        }
+    }
     Ok(nodes)
 }
 
-/// Whether the listed record at `position` is the origin item of that
-/// position: the YZ, XZ, and XY planes, the X, Y, and Z axes, and the origin
-/// point, each at its identity value.
 fn origin_item(item: &Listed<'_>, position: usize) -> bool {
     match (item, position) {
         (Listed::Plane(plane, _), 0..=2) => {
@@ -237,10 +211,9 @@ fn origin_item(item: &Listed<'_>, position: usize) -> bool {
                 u[2] * v[0] - u[0] * v[2],
                 u[0] * v[1] - u[1] * v[0],
             ];
-            origin.iter().all(|value| value.abs() <= ORIGIN_EPSILON)
+            origin.iter().all(|value| value.abs() <= EPS_EXACT)
                 && (0..3).all(|axis| {
-                    (normal[axis] - if axis == position { 1.0 } else { 0.0 }).abs()
-                        <= ORIGIN_EPSILON
+                    (normal[axis] - if axis == position { 1.0 } else { 0.0 }).abs() <= EPS_EXACT
                 })
         }
         (Listed::Axis(record, _), 3..=5) => {
@@ -249,19 +222,16 @@ fn origin_item(item: &Listed<'_>, position: usize) -> bool {
             };
             let direction = position - 3;
             (0..3).all(|axis| {
-                (origin[axis].get() - if axis == direction { -1.0 } else { 0.0 }).abs()
-                    <= ORIGIN_EPSILON
+                (origin[axis].get() - if axis == direction { -1.0 } else { 0.0 }).abs() <= EPS_EXACT
                     && (span[axis].get() - if axis == direction { 2.0 } else { 0.0 }).abs()
-                        <= ORIGIN_EPSILON
+                        <= EPS_EXACT
             })
         }
         (Listed::Point(record, _), 6) => {
             let PmDcFeaturePropertyKind::WorkPoint { origin, .. } = &record.kind else {
                 return false;
             };
-            origin
-                .iter()
-                .all(|value| value.get().abs() <= ORIGIN_EPSILON)
+            origin.iter().all(|value| value.get().abs() <= EPS_EXACT)
         }
         _ => false,
     }
@@ -273,9 +243,10 @@ mod tests {
 
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 
-    use crate::design::{AssemblyDesignRecords, ASSEMBLY_END_MARKER_TYPE, ASSEMBLY_ROOT_TYPE};
+    use crate::design::{ASSEMBLY_END_MARKER_TYPE, ASSEMBLY_ROOT_TYPE};
     use crate::feature::tests::{reference_list, test_header, test_label, test_property};
-    use crate::feature::{ClassId, PmDcWorkPlanePayload, WORK_PLANE_TYPE};
+    use crate::feature::{PmDcWorkPlanePayload, WORK_PLANE_TYPE};
+    use crate::label::ClassId;
     use crate::record_identity::{Located, RecordTypeId};
 
     fn finite(value: f64) -> FiniteReal {
@@ -343,10 +314,7 @@ mod tests {
         )
     }
 
-    /// The origin seven at ordinals 1 through 7, a user plane at 8, the end
-    /// marker at 9, a plane below the end marker at 10, and a work plane at 11
-    /// that no label lists.
-    fn inventory() -> DesignInventory {
+    fn inventory() -> AssemblyDesignRecords {
         let mut assembly = AssemblyDesignRecords::default();
         assembly.roots.push(identity(0, ASSEMBLY_ROOT_TYPE));
         assembly
@@ -392,18 +360,7 @@ mod tests {
         assembly
             .work_planes
             .push(plane(11, [7.0, 8.0, 9.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
-        DesignInventory {
-            parameters: Vec::new(),
-            expressions: Vec::new(),
-            units: Vec::new(),
-            parameter_tables: Vec::new(),
-            model_roots: Vec::new(),
-            brep_segments: Vec::new(),
-            issues: Vec::new(),
-            opaque_base_units: HashMap::new(),
-            assembly,
-            display_units: crate::design::DocumentDisplayUnits::default(),
-        }
+        assembly
     }
 
     #[test]
@@ -412,7 +369,7 @@ mod tests {
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let design = inventory();
-        let nodes = nodes(&ctx, &design).expect("datum nodes");
+        let nodes = nodes(&ctx, &design, &mut Vec::new()).expect("datum nodes");
         assert_eq!(nodes.len(), 9);
         for (index, node) in nodes.iter().enumerate() {
             let ordinal = u64::try_from(index).expect("test index fits u64");
@@ -434,38 +391,39 @@ mod tests {
         assert!(matches!(&nodes[6].kind, NodeKind::WorkPoint(Some(_))));
         assert_eq!(nodes[0].name.as_deref(), Some("Feature 101"));
         assert_eq!(nodes[7].name.as_deref(), Some("Feature 108"));
-        // The work plane at ordinal 11 that no label lists stays native.
         assert!(nodes.iter().all(|node| !node.record.ends_with("-11")));
     }
 
     #[test]
-    fn a_tree_without_the_origin_sequence_emits_user_items_only() {
+    fn repeated_participant_ordinal_is_emitted_once_and_keeps_origin_holder() {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let mut design = inventory();
-        design.assembly.work_planes[0] =
-            plane(1, [5.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
-        let nodes = nodes(&ctx, &design).expect("datum nodes");
+        design.labels[0] = test_label(0, 2, class_id(), &[2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+        let nodes = nodes(&ctx, &design, &mut Vec::new()).expect("datum nodes");
+        let unique_ids: HashSet<_> = nodes.iter().map(|node| &node.id).collect();
+        assert_eq!(unique_ids.len(), nodes.len(), "duplicate FeatureId emitted");
         assert_eq!(nodes.len(), 9);
-        assert!(nodes
-            .iter()
-            .all(|node| node.holder == WorkGeometryHolder::User));
+        for node in &nodes[..7] {
+            assert_eq!(node.holder, WorkGeometryHolder::OriginFolder);
+        }
     }
 
     #[test]
-    fn a_segment_without_a_single_root_and_root_label_emits_nothing() {
+    fn segment_without_browser_root_reports_loss() {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let mut design = inventory();
-        design.assembly.roots.clear();
-        assert!(nodes(&ctx, &design).expect("no nodes").is_empty());
-        let mut design = inventory();
-        design.assembly.roots.push(identity(1, ASSEMBLY_ROOT_TYPE));
-        assert!(nodes(&ctx, &design).expect("no nodes").is_empty());
-        let mut design = inventory();
-        design.assembly.labels.clear();
-        assert!(nodes(&ctx, &design).expect("no nodes").is_empty());
+        design.roots.clear();
+        let mut losses = Vec::new();
+        let nodes = nodes(&ctx, &design, &mut losses).expect("datum nodes");
+        assert!(nodes.is_empty());
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            InventorLossCode::DesignRecordsNotStated.kind()
+        );
     }
 }

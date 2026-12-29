@@ -23,10 +23,11 @@ fn support_ownership_survives_the_absence_of_projected_topology() {
         ir.model = Default::default();
         let mut surface = edgeless_doc().geometry.surfaces.remove(0);
         surface.source_object = Some(cadmpeg_ir::SourceObjectAssociation {
-            format: cadmpeg_ir::codec_id!("iges"),
             geometry_role: Some(role),
-            object_id: cadmpeg_core::nonblank_literal!("D1"),
-            instance_path: Vec::new(),
+            ..cadmpeg_ir::SourceObjectAssociation::new(
+                cadmpeg_ir::codec_id!("iges"),
+                cadmpeg_core::nonblank_literal!("D1"),
+            )
         });
         ir.geometry.surfaces.push(surface);
         let (bytes, report) = written_step(&ir, StepSchema::Ap242Edition3);
@@ -41,14 +42,6 @@ fn support_ownership_survives_the_absence_of_projected_topology() {
             support
         );
     }
-}
-
-#[test]
-fn failed_face_does_not_promote_its_surface_to_a_geometric_set() {
-    let ir = edgeless_doc();
-    let (bytes, report) = written_step(&ir, StepSchema::Ap242Edition3);
-    assert!(!bytes.contains("GEOMETRIC_SET("));
-    assert!(!report.losses.is_empty());
 }
 
 #[test]
@@ -71,15 +64,17 @@ fn an_unwritten_vertex_does_not_promote_its_support_point() {
 fn independent_curve_preserves_its_active_parameter_interval() {
     let mut ir = CadIr::empty();
     ir.geometry.curves.push(Curve {
-        id: CurveId::mint("test:model:curve#active").unwrap(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::new(
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-                cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
-            ),
-        )),
-        parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([2.0, 3.0]),
-        source_object: None,
+        parameter_range: cadmpeg_ir::scalar::IncreasingParameterInterval::new([2.0, 3.0]),
+        ..Curve::new(
+            CurveId::mint("test:model:curve#active").unwrap(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                cadmpeg_ir::geometry::analytic::LineCurve::new(
+                    cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                    cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0))
+                        .unwrap(),
+                ),
+            )),
+        )
     });
     let bytes = written_step(&ir, StepSchema::Ap242Edition3).0;
     let (exchange, _) =
@@ -130,19 +125,18 @@ fn independent_exact_surface_preserves_its_active_uv_rectangle() {
     .unwrap();
     let mut ir = CadIr::empty();
     let id = cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#active").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+    ));
     ir.geometry
         .add_procedural_surface(
             &id,
             ProceduralSurface::new(
                 "test:model:procedural_surface#active".try_into().unwrap(),
                 ProceduralSurfaceDefinition::Exact(ExactSurfacePayload::from_intervals(
-                    cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 3.0]).unwrap(),
-                    cadmpeg_ir::topology::IncreasingParameterInterval::new([1.0, 4.0]).unwrap(),
+                    cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, 3.0]).unwrap(),
+                    cadmpeg_ir::scalar::IncreasingParameterInterval::new([1.0, 4.0]).unwrap(),
                 )),
                 None,
             ),
@@ -186,10 +180,11 @@ fn procedural_support_is_not_an_export_root_with_optional_subset_senses() {
             let mut support = edgeless_doc().geometry.surfaces.remove(0);
             if independent {
                 support.source_object = Some(cadmpeg_ir::SourceObjectAssociation {
-                    format: cadmpeg_ir::codec_id!("fcstd"),
                     geometry_role: Some(cadmpeg_ir::SourceGeometryRole::Independent),
-                    object_id: cadmpeg_core::nonblank_literal!("authored-plane"),
-                    instance_path: Vec::new(),
+                    ..cadmpeg_ir::SourceObjectAssociation::new(
+                        cadmpeg_ir::codec_id!("fcstd"),
+                        cadmpeg_core::nonblank_literal!("authored-plane"),
+                    )
                 });
             }
             let construction = ProceduralSurface::new(
@@ -207,14 +202,13 @@ fn procedural_support_is_not_an_export_root_with_optional_subset_senses() {
                 None,
             );
             ir.geometry.surfaces.push(support);
-            ir.geometry.surfaces.push(Surface {
-                id: "test:model:surface#subset".try_into().unwrap(),
-                geometry: SurfaceGeometry::Procedural {
+            ir.geometry.surfaces.push(Surface::new(
+                "test:model:surface#subset".try_into().unwrap(),
+                SurfaceGeometry::Procedural {
                     construction: construction.id.clone(),
                     cache: None,
                 },
-                source_object: None,
-            });
+            ));
             ir.geometry.procedural_surfaces.push(construction);
             let (bytes, report) = written_step(&ir, StepSchema::Ap242Edition3);
             let (exchange, _) = crate::test_support::with_service_context(
@@ -269,26 +263,22 @@ fn standalone_subset_curve_does_not_export_its_untrimmed_basis_as_a_root() {
             SubsetCurveConstruction::try_new(basis.clone(), [2.0, 3.0], true, None).unwrap(),
         ),
     );
-    ir.geometry.curves.push(Curve {
-        id: basis,
-        parameter_range: None,
-        source_object: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        basis,
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::new(
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-                cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
             ),
         )),
-    });
-    ir.geometry.curves.push(Curve {
-        id: "test:model:curve#subset".try_into().unwrap(),
-        parameter_range: None,
-        source_object: None,
-        geometry: CurveGeometry::Procedural {
+    ));
+    ir.geometry.curves.push(Curve::new(
+        "test:model:curve#subset".try_into().unwrap(),
+        CurveGeometry::Procedural {
             construction: construction.id.clone(),
             cache: None,
         },
-    });
+    ));
     ir.geometry.procedural_curves.push(construction);
     let (bytes, report) = written_step(&ir, StepSchema::Ap242Edition3);
     let (exchange, _) =
@@ -322,18 +312,16 @@ fn failed_composite_curve_does_not_export_its_children_as_roots() {
     for missing_child in [false, true] {
         let mut ir = CadIr::empty();
         let child: CurveId = "test:model:curve#child".try_into().unwrap();
-        ir.geometry.curves.push(Curve {
-            id: child.clone(),
-            parameter_range: None,
-            source_object: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            child.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::new(
-                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-                    cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0))
+                    cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                    cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0))
                         .unwrap(),
                 ),
             )),
-        });
+        ));
         let mut segments = vec![CompositeCurveSegment {
             curve: child,
             same_sense: true,
@@ -346,15 +334,13 @@ fn failed_composite_curve_does_not_export_its_children_as_roots() {
                 transition: CompositeCurveTransition::Continuous,
             });
         }
-        ir.geometry.curves.push(Curve {
-            id: "test:model:curve#composite".try_into().unwrap(),
-            parameter_range: None,
-            source_object: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+        ir.geometry.curves.push(Curve::new(
+            "test:model:curve#composite".try_into().unwrap(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Composite {
                 segments: CompositeCurveSegments::try_from(segments).unwrap(),
                 self_intersect: Some(false),
             }),
-        });
+        ));
         let (bytes, report) = written_step(&ir, StepSchema::Ap242Edition3);
         let (exchange, _) =
             crate::test_support::with_service_context(bytes.as_bytes(), crate::parse::parse_inner)

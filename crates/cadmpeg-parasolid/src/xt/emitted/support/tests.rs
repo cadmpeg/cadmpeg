@@ -16,7 +16,6 @@ fn plane(normal: Vector3) -> SolvedSurfaceGeometry {
     )
 }
 
-/// A B-surface 100 mm long, `u` knots 0.02 apart, one pole row raised 0.01 mm.
 fn ridged() -> cadmpeg_ir::geometry::SurfaceGeometry {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     let mut u_knots = vec![0.0; 4];
@@ -43,7 +42,6 @@ fn ridged() -> cadmpeg_ir::geometry::SurfaceGeometry {
     ))
 }
 
-/// The parameter line through `origin` along `direction`.
 fn line(origin: Point2, direction: Point2) -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
     cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
         cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(origin, direction)
@@ -74,16 +72,20 @@ fn a_b_surface_support_evaluates_where_surface_point_does() {
     ));
     let pcurve = line(Point2::new(0.1, 0.2), Point2::new(0.7, 0.5));
     let on_surface = |u: f64, v: f64| {
-        crate::xt::emitted::evaluate::surface_point(&ctx, &surface, u, v)
-            .unwrap()
-            .unwrap()
-            .get()
+        crate::xt::emitted::evaluate::finite(cadmpeg_ir::eval::decode::surface_point(
+            &ctx, &surface, u, v,
+        ))
+        .unwrap()
+        .unwrap()
+        .get()
     };
     for t in [0.0, 0.37, 1.0] {
-        let uv = crate::xt::emitted::evaluate::pcurve_uv(&ctx, &pcurve, t)
-            .unwrap()
-            .unwrap()
-            .get();
+        let uv = crate::xt::emitted::evaluate::finite(cadmpeg_ir::eval::decode::pcurve_uv(
+            &ctx, &pcurve, t,
+        ))
+        .unwrap()
+        .unwrap()
+        .get();
         let expected = on_surface(uv.u, uv.v);
         let point = super::point_at(&ctx, &surface, &pcurve, t)
             .unwrap()
@@ -93,7 +95,6 @@ fn a_b_surface_support_evaluates_where_surface_point_does() {
             "{t}: {point:?} {expected:?}"
         );
     }
-    // Swapped parameters give another point.
     let swapped = on_surface(0.7, 0.45);
     let middle = super::point_at(&ctx, &surface, &pcurve, 0.5)
         .unwrap()
@@ -101,8 +102,6 @@ fn a_b_surface_support_evaluates_where_surface_point_does() {
     assert!(middle.distance(swapped) > 1.0);
 }
 
-/// A span is resolved when it crosses at most one knot line of a B-surface
-/// support in each direction; any span is on another support.
 #[test]
 fn a_span_over_several_b_surface_pieces_is_not_resolved() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -124,8 +123,6 @@ fn a_span_over_several_b_surface_pieces_is_not_resolved() {
     assert!(crosses(&flat, &along_u, 0.0, 1.0));
 }
 
-/// The fit that resolves knot lines is within the bound; the fit judged by
-/// samples alone misses the ridge by more than 1e-3 mm.
 #[test]
 fn a_fit_resolves_a_ridge_narrower_than_its_samples() {
     use crate::xt::emitted::fit::{fit_curve, FIT_TOLERANCE_MM};
@@ -138,11 +135,13 @@ fn a_fit_resolves_a_ridge_narrower_than_its_samples() {
         (0..=20_011)
             .map(|i| f64::from(i) / 20_011.0)
             .map(|t| {
-                crate::xt::emitted::evaluate::curve_point(&ctx, &fitted, t)
-                    .unwrap()
-                    .unwrap()
-                    .get()
-                    .distance(on_support(t).unwrap().unwrap())
+                crate::xt::emitted::evaluate::finite(cadmpeg_ir::eval::decode::curve_point(
+                    &ctx, &fitted, t,
+                ))
+                .unwrap()
+                .unwrap()
+                .get()
+                .distance(on_support(t).unwrap().unwrap())
             })
             .fold(0.0, f64::max)
     };
@@ -159,4 +158,27 @@ fn a_fit_resolves_a_ridge_narrower_than_its_samples() {
     .unwrap()
     .unwrap();
     assert!(worst(sampled) > 1.0e-3);
+}
+
+#[test]
+fn the_pieces_of_a_periodic_section_go_on_past_its_seam() {
+    let knots = [0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0];
+    let within = |values| super::within_two_pieces_of_turns(&knots, [0.0, 1.0], values);
+    assert!(within([0.8, 0.9, 1.1]));
+    assert!(within([1.3, 1.4, 1.6]));
+    assert!(within([-0.1, 0.0, 0.1]));
+    assert!(!within([0.6, 0.8, 1.1]));
+    assert!(!within([1.0, 1.5, 2.0]));
+    assert!(!within([0.1, 1.1, 2.1]));
+    assert!(!within([0.1, 0.6, 1.1]));
+}
+
+#[test]
+fn a_repeated_knot_parts_two_pieces_once() {
+    let knots = [0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 3.0, 3.0];
+    let within = |values| super::within_two_pieces(&knots, values);
+    assert!(within([0.2, 0.5, 1.5]));
+    assert!(within([1.0, 1.5, 2.0]));
+    assert!(!within([0.9, 1.5, 2.0]));
+    assert!(!within([2.5, 1.5, 0.5]));
 }

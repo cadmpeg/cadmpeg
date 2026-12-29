@@ -11,10 +11,10 @@ use cadmpeg_ir::design::ids::{ParameterId, SketchId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::selection::{Continuity, Propagation};
-use cadmpeg_ir::scalar::{Length, PositiveReal};
+use cadmpeg_ir::scalar::Length;
 
-use super::{switch, Reader, TurnEnd, Value, OPERAND_CLASSES};
-use crate::design_v11::classes;
+use super::{switch, Domain, Reader, TurnEnd, Value, OPERAND_CLASSES};
+use crate::classes;
 use crate::native::display::stated_text;
 use crate::native::named_records::NamedRecord;
 use crate::native::named_value::StoredValue;
@@ -26,19 +26,20 @@ use crate::operation::shape::{
 use crate::operation::{Curve, Effect, End, Ends, Operands, Operation, ScalarKind, Target};
 
 const DIRECTION: &str = "GSMDirection";
-/// The field of a solid feature that a transform of its body selects.
 const RESULT_OUT: &str = "ResultOUT";
-/// The selection records of a vertex, which has no neighbour of its kind.
 const VERTICES: [&str; 3] = [
     "FeatureBORDERFVERTEX",
     "FeatureFVERTEX",
     "FeatureWIREFVERTEX",
 ];
-/// The kinds of an extract and of a boundary that stop at the selected element.
 const SINGLE: i32 = 3;
-/// The kind of a boundary that has all border edges of the selected surface.
 const WHOLE_BORDER: i32 = 4;
-/// The fields of every feature that hold no operand.
+const INTERSECTION_MODES: [&str; 4] = [
+    "IntersectSolid",
+    "IntExtendMode",
+    "IntExtrapolateMode",
+    "IntIntersectMode",
+];
 const BOOKKEEPING: [&str; 5] = [
     "_FtrList",
     "Activity",
@@ -47,11 +48,8 @@ const BOOKKEEPING: [&str; 5] = [
     "TypeObject",
 ];
 
-/// The relation of a circle to the element that a field selects.
 type Relate = fn(Target) -> CircleInput;
 
-/// The operands of a feature, and the names of its fields and properties whose
-/// effect is not established.
 struct Read {
     shape: Option<Shape>,
     open: &'static [&'static str],
@@ -76,7 +74,6 @@ impl Read {
     }
 }
 
-/// What an element is, by the class of its record.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::design_v11) enum Element {
     Point,
@@ -107,8 +104,6 @@ fn contact(number: Option<i32>) -> Option<Contact> {
     }
 }
 
-/// `BooleanOperation` 2 adds the solid of a loft to its body, and 3
-/// removes it. A loft without one makes a sheet.
 fn material(record: &NamedRecord<'_>) -> Option<Effect> {
     match record.properties().integer("BooleanOperation")? {
         2 => Some(Effect::Add),
@@ -117,8 +112,6 @@ fn material(record: &NamedRecord<'_>) -> Option<Effect> {
     }
 }
 
-/// For each of `count` trimmed elements, whether the pieces that meet it lie
-/// against its normal. `None` where no element has one side.
 fn trim_sides(record: &NamedRecord<'_>, count: usize) -> Option<Vec<Option<bool>>> {
     let numbers = |name, count: usize| {
         record
@@ -146,13 +139,29 @@ fn trim_sides(record: &NamedRecord<'_>, count: usize) -> Option<Vec<Option<bool>
     sides.iter().any(Option::is_some).then_some(sides)
 }
 
-/// `Some` where there are at least `least` of `items`.
 fn at_least<T>(least: usize, items: Vec<T>) -> Option<Vec<T>> {
     (items.len() >= least).then_some(items)
 }
 
-/// Whether the elements of `shape` have a settled role. A side and the sense
-/// of a motion have losses of their own.
+/// The stored result of a feature lists the inputs that it was made from. That list agrees with
+/// the operands of these classes while no property selects another mode.
+fn inputs_confirmed(record: &NamedRecord<'_>, class: &str, shape: &Shape) -> bool {
+    let properties = record.properties();
+    let unset = |name| properties.integer(name) == Some(0) || properties.is_unset(name);
+    match (class, shape) {
+        ("GSMAssemble", Shape::Join { .. }) => {
+            record.fields().entities("SubElementsToRemove").is_empty()
+        }
+        ("GSMIntersect", Shape::Wire(Wire::Intersection(sides))) => {
+            sides.iter().all(|side| !side.is_empty()) && INTERSECTION_MODES.into_iter().all(unset)
+        }
+        ("GSMFill", Shape::Patch(borders)) => {
+            borders.iter().all(|border| border.supported.is_none()) && unset("Continuity")
+        }
+        _ => false,
+    }
+}
+
 fn settled(shape: &Shape) -> bool {
     match shape {
         Shape::Extrude { direction, .. } => *direction != Some(Heading::Profile),
@@ -186,8 +195,6 @@ fn settled(shape: &Shape) -> bool {
 }
 
 impl<'r, 'a> Reader<'r, 'a> {
-    /// The operands of a feature of `class`. A feature with no reading keeps
-    /// each record that its fields select as an option.
     pub(super) fn shape(
         &mut self,
         record: &NamedRecord<'a>,
@@ -251,7 +258,11 @@ impl<'r, 'a> Reader<'r, 'a> {
             class if keeps_options(class) => Read::new(None, &[]),
             _ => return Ok(Operands::default()),
         };
-        if read.shape.as_ref().is_some_and(|shape| !settled(shape)) {
+        if read
+            .shape
+            .as_ref()
+            .is_some_and(|shape| !settled(shape) && !inputs_confirmed(record, class, shape))
+        {
             let readings = &mut self.open.surface_readings;
             readings.push(record.object.id.clone());
         }
@@ -274,8 +285,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         self.open.surface_sides.push(record.object.id.clone());
     }
 
-    /// The sketches that `record` and its operand records select, in stored
-    /// order.
     fn sketches_of(&self, record: &NamedRecord<'a>) -> Result<Vec<SketchId>, CodecError> {
         let mut sketches = Vec::new();
         let mut entered = BTreeSet::new();
@@ -306,7 +315,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(sketches)
     }
 
-    /// The value of the field or the property `name`.
     pub(super) fn option(
         &self,
         record: &NamedRecord<'a>,
@@ -336,7 +344,6 @@ impl<'r, 'a> Reader<'r, 'a> {
             .map(OptionValue::Integers))
     }
 
-    /// The options `names` of `record`, or of the record that states its type.
     pub(in crate::design_v11) fn named_options(
         &self,
         record: &NamedRecord<'a>,
@@ -354,8 +361,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(options)
     }
 
-    /// Add to `options` each other field of `record`, and of the record that
-    /// states its type, that selects a record without a value.
     pub(super) fn field_options(
         &self,
         record: &NamedRecord<'a>,
@@ -395,30 +400,6 @@ impl<'r, 'a> Reader<'r, 'a> {
             .map(|(first, second)| [first, second]))
     }
 
-    pub(super) fn angle(
-        &self,
-        record: &NamedRecord<'a>,
-        name: &str,
-    ) -> Result<Option<ParameterId>, CodecError> {
-        Ok(self
-            .value(record, name, ScalarKind::Angle)?
-            .map(|value| value.id))
-    }
-
-    /// The one real of field `name` where it is positive.
-    fn tension(
-        &self,
-        record: &NamedRecord<'a>,
-        name: &str,
-    ) -> Result<Option<ParameterId>, CodecError> {
-        Ok(self
-            .value(record, name, ScalarKind::Real)?
-            .filter(|value| PositiveReal::new(value.stored).is_some())
-            .map(|value| value.id))
-    }
-
-    /// The direction that field `name` selects. `DirType` 0 names an element
-    /// or, without one, the profile. `DirType` 1 has three components.
     pub(super) fn heading(
         &self,
         record: &NamedRecord<'a>,
@@ -458,8 +439,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    /// An extrude runs from `Length2` against its direction to `Length1` along
-    /// it, or up to the element of its limit.
     fn sheet_extrude(&mut self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         const OPEN: &[&str] = &["Formula", "FirstLimitType", "SecondLimitType"];
         const UNDIRECTED: &[&str] = &[
@@ -506,12 +485,10 @@ impl<'r, 'a> Reader<'r, 'a> {
             }));
         }
         Ok(self
-            .length(record, length)?
+            .parameter(record, length, Domain::Length)?
             .map(|length| End::Limit(Limit::Amount(Dimension::Parameter(length)))))
     }
 
-    /// A revolve turns about its `Line`, or about the center line of its
-    /// sketch where it selects none.
     fn sheet_revolve(&mut self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         const OPEN: &[&str] = &["Orientation"];
         let Some(selected) = self.select(record, "Element1") else {
@@ -578,8 +555,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         ])
     }
 
-    /// The profile follows the spine, or the first guide where the sweep
-    /// selects no spine.
     fn profile_sweep(&self, variant: &NamedRecord<'a>) -> Result<Option<Shape>, CodecError> {
         let Some(inputs) = self.select(variant, "PositioningInputs") else {
             return Ok(None);
@@ -600,8 +575,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         }))
     }
 
-    /// `Mode` 1 joins two guides. `Mode` 4 and `Mode` 6 hold an angle from a
-    /// surface and from a direction.
     fn line_section(&self, variant: &NamedRecord<'a>) -> Result<Option<SweptSection>, CodecError> {
         let mut guides = self.targets(variant, "GuideCrv")?.into_iter();
         let (Some(guide), second) = (guides.next(), guides.next()) else {
@@ -613,7 +586,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                 Some(surface) => Some(SweptLine::Surface {
                     guide,
                     surface,
-                    angle: self.angle(variant, "Angle")?,
+                    angle: self.parameter(variant, "Angle", Domain::Angle)?,
                 }),
                 None => None,
             },
@@ -622,7 +595,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                 Some(direction) => Some(SweptLine::Direction {
                     guide,
                     direction,
-                    angle: self.angle(variant, "Angle")?,
+                    angle: self.parameter(variant, "Angle", Domain::Angle)?,
                 }),
             },
             _ => None,
@@ -636,7 +609,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(line.map(|line| SweptSection::Line { line, lengths }))
     }
 
-    /// `Mode` 6 is a circle of one radius about its guide.
     fn circle_section(
         &self,
         variant: &NamedRecord<'a>,
@@ -644,7 +616,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         if variant.properties().integer("Mode") != Some(6) {
             return Ok(None);
         }
-        let radius = self.positive(variant, "Radius")?;
+        let radius = self.parameter(variant, "Radius", Domain::PositiveLength)?;
         Ok(self
             .only(variant, "Guide")?
             .map(|center| SweptSection::Circle { center, radius }))
@@ -704,7 +676,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         ))
     }
 
-    /// A blend is the surface between two limit curves.
     fn blend(&self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         const OPEN: &[&str] = &["Coupling", "LimitCouplingPoints"];
         let mut sections = Vec::new();
@@ -738,8 +709,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         ))
     }
 
-    /// The support of `boundary` and the contact with it: a point contact
-    /// where the record states none.
     fn supported(
         &self,
         boundary: &NamedRecord<'a>,
@@ -752,7 +721,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(Some(Supported {
             support,
             contact: contact(boundary.properties().integer(continuity)).unwrap_or(Contact::Point),
-            tension: self.tension(boundary, tension)?,
+            tension: self.parameter(boundary, tension, Domain::PositiveReal)?,
         }))
     }
 
@@ -774,7 +743,16 @@ impl<'r, 'a> Reader<'r, 'a> {
         let Some((element, motion)) = element.zip(motion) else {
             return Ok(Read::new(None, OPEN));
         };
-        if matches!(motion, Motion::Translate { .. } | Motion::Rotate { .. }) {
+        if matches!(motion, Motion::Rotate { .. })
+            || matches!(
+                &motion,
+                Motion::Translate { direction, .. }
+                    if !matches!(
+                        direction,
+                        Heading::Vector(_) | Heading::Components { frame: None, .. }
+                    )
+            )
+        {
             self.open.senses.push(record.object.id.clone());
         }
         Ok(Read::new(
@@ -787,13 +765,12 @@ impl<'r, 'a> Reader<'r, 'a> {
         ))
     }
 
-    /// `Type` 0 is a direction and a distance, and `Type` 1 is two points.
     fn translation(&self, record: &NamedRecord<'a>) -> Result<Option<Motion>, CodecError> {
         Ok(match record.properties().integer("Type") {
             Some(0) => match self.heading(record, "Direction")? {
                 None | Some(Heading::Profile) => None,
                 Some(direction) => {
-                    self.length(record, "Distance")?
+                    self.parameter(record, "Distance", Domain::Length)?
                         .map(|distance| Motion::Translate {
                             direction,
                             distance,
@@ -807,19 +784,16 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    /// `RotationType` 0 is an axis and an angle.
     fn rotation(&self, record: &NamedRecord<'a>) -> Result<Option<Motion>, CodecError> {
         if record.properties().integer("RotationType") != Some(0) {
             return Ok(None);
         }
         Ok(self
             .only(record, "Axis")?
-            .zip(self.angle(record, "Angle")?)
+            .zip(self.parameter(record, "Angle", Domain::Angle)?)
             .map(|(axis, angle)| Motion::Rotate { axis, angle }))
     }
 
-    /// What `record` is. A transform keeps what its element is.
-    /// Transforms of one another are no element.
     fn element(&mut self, record: &'r NamedRecord<'a>) -> Option<Element> {
         let mut moved = Vec::new();
         let mut at = record;
@@ -841,7 +815,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         element
     }
 
-    /// The motion about the `Reference` of a symmetry or of a scaling.
     fn about(
         &mut self,
         record: &NamedRecord<'a>,
@@ -918,12 +891,12 @@ impl<'r, 'a> Reader<'r, 'a> {
         let Some(elements) = at_least(1, self.targets(record, elements)?) else {
             return Ok(None);
         };
-        let tolerance = self.unsigned(record, tolerance, ScalarKind::Length)?;
+        let tolerance = self.parameter(record, tolerance, Domain::UnsignedLength)?;
         let healed = if record.class() == "GSMHealing" && tolerance.is_some() {
             Some(Healed {
-                objective: self.unsigned(record, "DevUserG0", ScalarKind::Length)?,
-                tangency: self.angle(record, "TangencyAngle")?,
-                tangency_objective: self.angle(record, "DevUserG1")?,
+                objective: self.parameter(record, "DevUserG0", Domain::UnsignedLength)?,
+                tangency: self.parameter(record, "TangencyAngle", Domain::Angle)?,
+                tangency_objective: self.parameter(record, "DevUserG1", Domain::Angle)?,
             })
         } else {
             None
@@ -936,8 +909,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         }))
     }
 
-    /// The elements that an extract copies. One that has the complement of its
-    /// selection has no reading.
     fn extract(&mut self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         const COMPLEMENT: &str = "EXTRACTSOLIDE_COMPLEMENTAIRE";
         const FIELD: &str = "ExtractElem";
@@ -962,7 +933,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(Read::new(Some(shape), &[]))
     }
 
-    /// The copy of the elements that field `name` selects.
     fn copy(
         &self,
         record: &NamedRecord<'a>,
@@ -978,11 +948,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         }))
     }
 
-    /// An instance of a user feature. `UdfInputsRole` lists a key and a role
-    /// name for each input. `UdfInputsRoleTable` lists the places that use each
-    /// key: `<field>-<number>#<key>`, where the field selects a field of a
-    /// component, and the number is the place in the list of that field, from
-    /// one, or zero for its one element.
     fn template(&self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         let properties = record.properties();
         let texts = |name| properties.texts(name).unwrap_or_default();
@@ -1079,7 +1044,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         ))
     }
 
-    /// The entity at `<field>-<number>` of the user feature `record`.
     fn place(&self, record: &NamedRecord<'a>, place: &str) -> Option<u32> {
         let (field, number) = place.rsplit_once('-')?;
         let (component, name) = record.fields().selected_field(field)?;
@@ -1094,8 +1058,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
     }
 
-    /// The border edges that a boundary has. The vertices that end it are
-    /// limits of its selection.
     fn boundary(&mut self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         const FIELD: &str = "Boundary";
         const ENDS: [&str; 2] = ["BoundaryFrom", "BoundaryTo"];
@@ -1118,8 +1080,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(Read::new(Some(shape), &ENDS))
     }
 
-    /// How a selection of the stored `kind` extends from the elements that
-    /// field `name` selects.
     fn propagated(
         &mut self,
         record: &NamedRecord<'a>,
@@ -1179,14 +1139,13 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(Read::new(
             Some(Shape::Extrapolate {
                 edges,
-                length: self.positive(record, "Length")?,
+                length: self.parameter(record, "Length", Domain::PositiveLength)?,
                 contact,
             }),
             OPEN,
         ))
     }
 
-    /// `length` along the normal of a support, or against it.
     fn signed(length: ParameterId, along: bool) -> Dimension<Length> {
         if along {
             Dimension::Parameter(length)
@@ -1197,7 +1156,7 @@ impl<'r, 'a> Reader<'r, 'a> {
 
     fn sheet_offset(&mut self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         let distance = self
-            .length(record, "Length")?
+            .parameter(record, "Length", Domain::Length)?
             .zip(switch(record, "Orientation"))
             .map(|(length, along)| Self::signed(length, along));
         let shape = self
@@ -1209,8 +1168,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(Read::new(shape, &["OffsetType", "TrickyFaces"]))
     }
 
-    /// `Orientation` 1 keeps the side that the normal of the tool points to.
-    /// Tools with different numbers state no common side.
     fn sheet_split(&mut self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         const OPEN: &[&str] = &["Orientation", "OtherSide", "Support", "Intersections"];
         let elements = self.targets(record, "ToCut")?;
@@ -1228,7 +1185,8 @@ impl<'r, 'a> Reader<'r, 'a> {
                 .filter(|first| matches!(first, 0 | 1) && sides.all(|side| side == *first))
                 .map(|side| KeptPieces::Side { against: side == 0 })
         };
-        if matches!(kept, Some(KeptPieces::Side { .. })) {
+        let settled_plane = matches!(tools.as_slice(), [tool] if self.settled_plane(tool));
+        if matches!(kept, Some(KeptPieces::Side { .. })) && !settled_plane {
             self.side(record);
         }
         Ok(Read::new(
@@ -1290,18 +1248,26 @@ impl<'r, 'a> Reader<'r, 'a> {
         ))
     }
 
+    fn blend_of_pair(
+        &self,
+        record: &NamedRecord<'a>,
+        names: [&str; 2],
+    ) -> Result<Option<Shape>, CodecError> {
+        Ok(match self.pair(record, names)? {
+            Some(faces) => Some(Shape::Blend {
+                faces,
+                radius: self.parameter(record, "Radius", Domain::PositiveLength)?,
+            }),
+            None => None,
+        })
+    }
+
     fn sheet_fillet(&self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         let shape = match self
             .select(record, "TypeObject")
             .filter(|variant| variant.class() == "GSMFilletBiTangent")
         {
-            Some(variant) => match self.pair(variant, ["Element1", "Element2"])? {
-                Some(faces) => Some(Shape::Blend {
-                    faces,
-                    radius: self.positive(variant, "Radius")?,
-                }),
-                None => None,
-            },
+            Some(variant) => self.blend_of_pair(variant, ["Element1", "Element2"])?,
             None => None,
         };
         Ok(Read::new(
@@ -1316,15 +1282,8 @@ impl<'r, 'a> Reader<'r, 'a> {
     }
 
     fn face_fillet(&self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
-        let shape = match self.pair(record, ["Face1", "Face2"])? {
-            Some(faces) => Some(Shape::Blend {
-                faces,
-                radius: self.positive(record, "Radius")?,
-            }),
-            None => None,
-        };
         Ok(Read::new(
-            shape,
+            self.blend_of_pair(record, ["Face1", "Face2"])?,
             &[
                 "BitangencyType",
                 "ConicMode",
@@ -1343,8 +1302,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(stated.then_some(Shape::Wire(Wire::Intersection(sides))))
     }
 
-    /// `Normal` 1 projects along the normal of the support, and `Normal` 0
-    /// along a direction.
     fn projection(&self, record: &NamedRecord<'a>) -> Result<Option<Shape>, CodecError> {
         let source = self.targets(record, "ToProject")?;
         let onto = self.targets(record, "Support")?;
@@ -1367,15 +1324,14 @@ impl<'r, 'a> Reader<'r, 'a> {
             Some([axis, start]) => Some(Shape::Wire(Wire::Helix {
                 axis,
                 start,
-                pitch: self.positive(record, "Pitch")?,
-                height: self.positive(record, "Number")?,
+                pitch: self.parameter(record, "Pitch", Domain::PositiveLength)?,
+                height: self.parameter(record, "Number", Domain::PositiveLength)?,
             })),
             None => None,
         };
         Ok(Read::new(shape, &["Orientation", "InvertDirection"]))
     }
 
-    /// A curve through points. `ClosureMode` closes it.
     fn fitted(&self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         const OPEN: &[&str] = &[
             "TangentDirections",
@@ -1439,7 +1395,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                         .filter(|heading| *heading != Heading::Profile),
                 };
                 if stated.tangent.is_some() {
-                    stated.tension = self.tension(element, "TgtNorme")?;
+                    stated.tension = self.parameter(element, "TgtNorme", Domain::PositiveReal)?;
                 }
             }
             points.push(stated);
@@ -1458,8 +1414,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         ))
     }
 
-    /// A circle on its support, by the elements of the record that states its
-    /// type.
     fn circle(&mut self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         const OPEN: &[&str] = &["Type", "Limits", "Orientation", "Orientation2", "IndexSol"];
         let Some(variant) = self.select(record, "TypeObject") else {
@@ -1509,14 +1463,15 @@ impl<'r, 'a> Reader<'r, 'a> {
             });
         }
         if sized {
-            inputs.extend(self.positive(variant, "Radius")?.map(CircleInput::Radius));
+            inputs.extend(
+                self.parameter(variant, "Radius", Domain::PositiveLength)?
+                    .map(CircleInput::Radius),
+            );
         }
         inputs.extend(self.circle_support(variant)?);
         Ok(Read::new(Some(Shape::Wire(Wire::Circle(inputs))), OPEN))
     }
 
-    /// The contact of an arc with `target`, which field `name` selects. The arc
-    /// passes through a point and is tangent to another element.
     fn touching(&mut self, record: &NamedRecord<'a>, name: &str, target: Target) -> CircleInput {
         let element = self
             .select(record, name)
@@ -1547,7 +1502,10 @@ impl<'r, 'a> Reader<'r, 'a> {
         if arc.is_empty() {
             return Ok(Read::new(None, OPEN));
         }
-        arc.extend(self.positive(record, "Radius")?.map(CircleInput::Radius));
+        arc.extend(
+            self.parameter(record, "Radius", Domain::PositiveLength)?
+                .map(CircleInput::Radius),
+        );
         arc.extend(self.circle_support(record)?);
         Ok(Read::new(
             Some(Shape::Wire(Wire::Corner {
@@ -1564,7 +1522,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             return Ok(Read::new(None, OPEN));
         };
         let offset = self
-            .length(record, "Length1")?
+            .parameter(record, "Length1", Domain::Length)?
             .zip(switch(record, "Orientation"))
             .map(|(length, against)| Self::signed(length, !against));
         if offset.is_some() {
@@ -1592,7 +1550,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                 curve,
                 at: self.only(record, at)?,
                 contact: contact(properties.integer(continuity)),
-                tension: self.tension(record, tension)?,
+                tension: self.parameter(record, tension, Domain::PositiveReal)?,
             }))
         };
         let first = end("Curve1", "Point1", "Continuity1", "Tension1")?;
@@ -1610,21 +1568,17 @@ impl<'r, 'a> Reader<'r, 'a> {
         };
         Ok(Some(Shape::Wire(Wire::Smoothed {
             curve,
-            deviation: self.unsigned(record, "MaximumDeviation", ScalarKind::Length)?,
-            tangency: self.angle(record, "TangencyThreshold")?,
+            deviation: self.parameter(record, "MaximumDeviation", Domain::UnsignedLength)?,
+            tangency: self.parameter(record, "TangencyThreshold", Domain::Angle)?,
         })))
     }
 }
 
-/// The role `name` without its quotation marks. A repeated or blank name is
-/// none.
 fn role<'n>(name: &'n str, names: &mut BTreeSet<&'n str>) -> Option<NonBlankString> {
     let name = name.trim_matches('`');
     NonBlankString::new(name).filter(|_| names.insert(name))
 }
 
-/// A surface or wireframe class whose operation has no reading, or that holds
-/// geometry. Datum features state their own operands.
 fn keeps_options(class: &str) -> bool {
     match classes::operation(class) {
         Operation::Native { .. } => class.starts_with("GSM") || class.starts_with("St"),

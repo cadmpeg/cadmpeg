@@ -5,31 +5,27 @@ use cadmpeg_ir::geometry::{Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::CadIr;
 
+use crate::loss::StepLossCode;
 use crate::test_support::exchange::{decode_source, export, written_step};
-use crate::test_support::reports_loss;
+use crate::test_support::{has_loss, reports_loss};
 use crate::StepSchema;
 
-/// A sheet whose one face is the whole unit-square patch, with no loops.
 fn whole_patch_sheet() -> CadIr {
     use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId};
     use cadmpeg_ir::topology::{Body, BodyKind, Face, FaceLoops, Region, Sense, Shell};
     let id = |kind: &str| format!("test:model:{kind}#sheet");
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint(id("surface")).unwrap(),
-        geometry: SurfaceGeometry::Solved(crate::test_support::curve_bounded::unit_square_patch()),
-        source_object: None,
-    });
-    ir.geometry.faces.push(Face {
-        id: FaceId::mint(id("face")).unwrap(),
-        shell: ShellId::mint(id("shell")).unwrap(),
-        surface: SurfaceId::mint(id("surface")).unwrap(),
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        SurfaceId::mint(id("surface")).unwrap(),
+        SurfaceGeometry::Solved(crate::test_support::curve_bounded::unit_square_patch()),
+    ));
+    ir.geometry.faces.push(Face::new(
+        FaceId::mint(id("face")).unwrap(),
+        ShellId::mint(id("shell")).unwrap(),
+        SurfaceId::mint(id("surface")).unwrap(),
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    ));
     ir.geometry.shells.push(Shell::new(
         ShellId::mint(id("shell")).unwrap(),
         RegionId::mint(id("region")).unwrap(),
@@ -39,21 +35,14 @@ fn whole_patch_sheet() -> CadIr {
         BodyId::mint(id("body")).unwrap(),
         vec![ShellId::mint(id("shell")).unwrap()],
     ));
-    ir.geometry.bodies.push(Body {
-        id: BodyId::mint(id("body")).unwrap(),
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry.bodies.push(Body::new(
+        BodyId::mint(id("body")).unwrap(),
+        BodyKind::Sheet,
+    ));
     ir.finalize();
     ir
 }
 
-/// The writer states a face that is a whole bounded surface as a member of
-/// a geometric set, which decodes as the same one-face sheet.
 #[test]
 fn a_sheet_of_whole_bounded_surfaces_round_trips_as_a_geometric_set() {
     let (text, report) = written_step(&whole_patch_sheet(), StepSchema::Ap214);
@@ -81,8 +70,103 @@ fn a_sheet_of_whole_bounded_surfaces_round_trips_as_a_geometric_set() {
     assert!(face.loops.stated().next().is_none());
 }
 
-/// The `#n = TYPE(...)` records of a written file, by instance number:
-/// simple records only, which is every record the walk below follows.
+#[test]
+fn a_whole_patch_keeps_its_side() {
+    use crate::test_support::curve_bounded::unit_square_patch_declaring;
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    use cadmpeg_ir::topology::Sense;
+    let upward = |ir: &CadIr| {
+        let [face] = ir.geometry.faces.as_slice() else {
+            panic!("one face: {:#?}", ir.geometry.faces);
+        };
+        let surface = ir
+            .geometry
+            .surfaces
+            .iter()
+            .find(|surface| surface.id == face.surface);
+        let Some(SolvedSurfaceGeometry::Nurbs(patch)) = surface.and_then(|s| s.geometry.solved())
+        else {
+            panic!("a patch: {surface:#?}");
+        };
+        let rows = patch.control_grid();
+        let corner = rows[0][0].get();
+        let along_u = rows[1][0].get().vector_from(corner);
+        let along_v = rows[0][1].get().vector_from(corner);
+        (along_u.cross(along_v).z > 0.0)
+            == (patch.normal_reversed() == (face.sense == Sense::Reversed))
+    };
+    for declared_against in [false, true] {
+        for sense in [Sense::Forward, Sense::Reversed] {
+            let mut ir = whole_patch_sheet();
+            ir.geometry.faces[0].sense = sense;
+            ir.geometry.surfaces[0].geometry =
+                SurfaceGeometry::Solved(unit_square_patch_declaring(declared_against));
+            let text = written_step(&ir, StepSchema::Ap214).0;
+            assert_eq!(
+                text.matches("= GEOMETRIC_SET(").count(),
+                usize::from(declared_against == (sense == Sense::Reversed))
+            );
+            assert_eq!(upward(decode_source(text).ir()), upward(&ir));
+        }
+    }
+}
+
+#[test]
+fn a_sheet_that_ends_as_a_shell_reports_no_opposite_normal() {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
+    use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry};
+    let loss = crate::loss::StepLossCode::FaceNormalNotWritten.kind();
+    let mut ir = whole_patch_sheet();
+    ir.geometry.surfaces[0].geometry =
+        SurfaceGeometry::Solved(crate::test_support::curve_bounded::patch_with_touching_corners());
+    ir.geometry.faces[0].sense = cadmpeg_ir::topology::Sense::Reversed;
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
+    assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 1, "{text}");
+    assert!(report.losses.iter().any(|note| note.code == loss));
+
+    let part = ProceduralSurface::new(
+        "test:model:procedural_surface#part".try_into().unwrap(),
+        ProceduralSurfaceDefinition::Subset(
+            SubsetSurfaceConstruction::try_new(
+                SurfaceId::mint("test:model:surface#support").unwrap(),
+                [[0.0, 1.0], [0.0, 1.0]],
+                Some(true),
+                Some(true),
+                None,
+            )
+            .unwrap(),
+        ),
+        None,
+    );
+    for (id, geometry) in [
+        (
+            "test:model:surface#support",
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        ),
+        (
+            "test:model:surface#part",
+            SurfaceGeometry::Procedural {
+                construction: part.id.clone(),
+                cache: None,
+            },
+        ),
+    ] {
+        ir.geometry
+            .surfaces
+            .push(Surface::new(SurfaceId::mint(id).unwrap(), geometry));
+    }
+    ir.geometry.procedural_surfaces.push(part);
+    let mut face = ir.geometry.faces[0].clone();
+    face.id = cadmpeg_ir::ids::FaceId::mint("test:model:face#part").unwrap();
+    face.surface = SurfaceId::mint("test:model:surface#part").unwrap();
+    ir.geometry.faces.push(face);
+    ir.finalize();
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
+    assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 0, "{text}");
+    assert!(report.losses.iter().all(|note| note.code != loss));
+}
+
 fn records(text: &str) -> std::collections::HashMap<u64, (&str, &str)> {
     text.lines()
         .filter_map(|line| {
@@ -93,7 +177,6 @@ fn records(text: &str) -> std::collections::HashMap<u64, (&str, &str)> {
         .collect()
 }
 
-/// The instance references in a record's arguments, in order.
 fn references(arguments: &str) -> Vec<u64> {
     arguments
         .split('#')
@@ -105,10 +188,6 @@ fn references(arguments: &str) -> Vec<u64> {
         .collect()
 }
 
-/// The `GEOMETRIC_SET`s a consumer reaches from `representation` by
-/// following only its items and, from a `MAPPED_ITEM`, its map's mapped
-/// representation: no `SHAPE_REPRESENTATION_RELATIONSHIP`, in either
-/// direction.
 fn directed_sets(
     records: &std::collections::HashMap<u64, (&str, &str)>,
     representation: u64,
@@ -117,8 +196,6 @@ fn directed_sets(
     let mut pending = vec![representation];
     while let Some(representation) = pending.pop() {
         let (_, arguments) = records[&representation];
-        // The items are the representation's one list argument; the context
-        // reference follows it.
         let items = arguments
             .split_once('(')
             .and_then(|(_, tail)| tail.split_once(')'))
@@ -153,12 +230,6 @@ fn placed_patch_sheet() -> CadIr {
     ir
 }
 
-/// A placed sheet's body-local representation would hold nothing but its
-/// set, and `representation.items` is SET [1:?]: the map names the
-/// bounded-surface representation itself, and a reader that follows the
-/// product's representation, its mapped item and the map's representation,
-/// and no relationship, reaches the set. The decoded body keeps its
-/// placement, and so does a second write of it.
 #[test]
 fn a_placed_sheet_maps_its_bounded_surface_representation() {
     let ir = placed_patch_sheet();
@@ -205,8 +276,6 @@ fn a_placed_sheet_maps_its_bounded_surface_representation() {
     assert_eq!(text.matches("= MAPPED_ITEM(").count(), 1);
 }
 
-/// A geometric set of two curve-bounded surfaces on one plane: a ring of
-/// outer radius 5 with a hole of radius 2, and a disc of radius 1.
 fn ring_and_disc_set() -> String {
     let mut source = include_str!("../../../tests/fixtures/ap242_geometric_set.p21")
         .replace(
@@ -235,8 +304,6 @@ fn ring_and_disc_set() -> String {
     source
 }
 
-/// Writes `ir`, checks that the sheet stays one open shell and no geometric
-/// set, and decodes the file.
 #[track_caller]
 fn round_trip_as_one_shell(ir: &CadIr) -> cadmpeg_ir::codec::DecodeResult {
     let text = written_step(ir, StepSchema::Ap214).0;
@@ -245,8 +312,6 @@ fn round_trip_as_one_shell(ir: &CadIr) -> cadmpeg_ir::codec::DecodeResult {
     decode_source(text)
 }
 
-/// Fail unless the writer of `ir` writes no curve-bounded set member and
-/// reports an edge without a vertex.
 #[track_caller]
 fn assert_no_set_member_for_an_edge_without_a_vertex(ir: &CadIr) {
     let (text, report) = written_step(ir, StepSchema::Ap214);
@@ -266,7 +331,6 @@ fn assert_no_set_member_for_an_edge_without_a_vertex(ir: &CadIr) {
     );
 }
 
-/// The loop counts of the faces of a one-body sheet, ascending.
 fn sheet_loop_counts(ir: &CadIr) -> Vec<usize> {
     let geometry = &ir.geometry;
     assert_eq!(geometry.bodies.len(), 1, "{:#?}", geometry.bodies);
@@ -283,9 +347,6 @@ fn sheet_loop_counts(ir: &CadIr) -> Vec<usize> {
     counts
 }
 
-/// The writer states the curve-bounded faces of a sheet as the members of
-/// one geometric set, each bounded by its boundary curves, so the sheet
-/// decodes as one body with the same faces and loops.
 #[test]
 fn a_sheet_of_curve_bounded_surfaces_round_trips_as_one_geometric_set() {
     let source = decode_source(ring_and_disc_set());
@@ -300,7 +361,6 @@ fn a_sheet_of_curve_bounded_surfaces_round_trips_as_one_geometric_set() {
     assert_eq!(sheet_loop_counts(decoded.ir()), [1, 2]);
 }
 
-/// A surface profile tolerance on `target`.
 fn profile_on(target: cadmpeg_ir::pmi::PmiTarget) -> cadmpeg_ir::pmi::PmiAnnotation {
     use cadmpeg_ir::design::options::NativeOptions;
     use cadmpeg_ir::ids::PmiId;
@@ -332,10 +392,6 @@ fn profile_on(target: cadmpeg_ir::pmi::PmiTarget) -> cadmpeg_ir::pmi::PmiAnnotat
     }
 }
 
-/// A PMI annotation on a curve-bounded face, on an edge of its loops, or
-/// on a vertex of those edges needs that face, edge, or vertex as a written
-/// item. The sheet is then written as a shell of faces, and the annotation
-/// names its target through a `GEOMETRIC_ITEM_SPECIFIC_USAGE`.
 #[test]
 fn a_pmi_target_on_a_curve_bounded_face_keeps_the_sheet_a_shell() {
     use cadmpeg_ir::pmi::PmiTarget;
@@ -399,10 +455,6 @@ fn a_pmi_target_on_a_curve_bounded_face_keeps_the_sheet_a_shell() {
     }
 }
 
-/// A PMI annotation on the point of a vertex of a curve-bounded face's
-/// loop needs that vertex written, since its point is not a free point.
-/// The sheet is then written as a shell of faces, and the annotation names
-/// the point through a `GEOMETRIC_ITEM_SPECIFIC_USAGE`.
 #[test]
 fn a_pmi_target_on_a_vertex_point_of_a_curve_bounded_face_keeps_the_sheet_a_shell() {
     use cadmpeg_ir::pmi::PmiTarget;
@@ -442,17 +494,14 @@ fn a_pmi_target_on_a_vertex_point_of_a_curve_bounded_face_keeps_the_sheet_a_shel
     );
 }
 
-/// A set member writes neither a face name nor a coedge pcurve, so a named
-/// curve-bounded face, or one with a pcurve on a coedge, keeps the sheet a
-/// shell of faces, and the name reads back.
 #[test]
 fn a_named_or_pcurve_bearing_curve_bounded_face_keeps_the_sheet_a_shell() {
     use cadmpeg_ir::geometry::pcurve::{
         Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
     };
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
     use cadmpeg_ir::ids::PcurveId;
     use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
     use cadmpeg_ir::topology::PcurveUse;
     let source = decode_source(include_bytes!(
         "../../../tests/fixtures/ap242_geometric_set.p21"
@@ -495,22 +544,19 @@ fn a_named_or_pcurve_bearing_curve_bounded_face_keeps_the_sheet_a_shell() {
         panic!("one coedge: {:#?}", with_pcurve.geometry.coedges);
     };
     coedge.pcurves.push(PcurveUse {
-        pcurve,
-        isoparametric: None,
         parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+        ..PcurveUse::new(pcurve)
     });
     let text = export(&with_pcurve);
     assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 0, "{text}");
     assert_eq!(text.matches("= OPEN_SHELL(").count(), 1, "{text}");
 }
 
-/// The disc of `ap242_geometric_set.p21`, its loop split into two
-/// half-circle edges on the one boundary circle.
 fn disc_split_into_two_edges() -> CadIr {
     use cadmpeg_ir::ids::{CoedgeId, EdgeId, PointId, VertexId};
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds, Point, Vertex};
-    use cadmpeg_ir::units::FinitePoint3;
     let source = decode_source(include_bytes!(
         "../../../tests/fixtures/ap242_geometric_set.p21"
     ));
@@ -543,11 +589,7 @@ fn disc_split_into_two_edges() -> CadIr {
         FinitePoint3::new(Point3::new(-5.0, 0.0, 0.0)).unwrap(),
         None,
     ));
-    geometry.vertices.push(Vertex {
-        id: middle.clone(),
-        point,
-        tolerance: None,
-    });
+    geometry.vertices.push(Vertex::new(middle.clone(), point));
     let half = std::f64::consts::PI;
     geometry.edges[edge_index].carrier =
         EdgeCarrier::new(Some(circle.clone()), Some([0.0, half])).unwrap();
@@ -577,9 +619,6 @@ fn disc_split_into_two_edges() -> CadIr {
     ir
 }
 
-/// A curve-bounded face whose loop splits a boundary segment into two
-/// edges has no edge per segment: the writer keeps the face a shell
-/// member, so both edges survive a round trip.
 #[test]
 fn a_loop_that_splits_a_boundary_segment_keeps_the_sheet_a_shell() {
     let ir = disc_split_into_two_edges();
@@ -588,9 +627,6 @@ fn a_loop_that_splits_a_boundary_segment_keeps_the_sheet_a_shell() {
     assert_eq!(decoded.ir().geometry.vertices.len(), 2);
 }
 
-/// A ring of outer radius 5 with a hole of radius 2, and a disc of radius
-/// 2 that fills the hole, in one shell: the disc's loop and the ring's
-/// hole use one edge on the shared boundary circle.
 fn ring_and_disc_sharing_an_edge() -> CadIr {
     let source = ring_and_disc_set().replace(
         "#19=OUTER_BOUNDARY_CURVE('',(#18),.F.);",
@@ -611,7 +647,7 @@ fn ring_and_disc_sharing_an_edge() -> CadIr {
         .position(|face| face.loops.stated().count() == 1)
         .unwrap();
     let disc = geometry.faces[disc_index].clone();
-    let loop_coedges = |geometry: &cadmpeg_ir::document::Topology,
+    let loop_coedges = |geometry: &cadmpeg_ir::brep::Topology,
                         face: &cadmpeg_ir::topology::Face| {
         geometry
             .loops
@@ -620,7 +656,7 @@ fn ring_and_disc_sharing_an_edge() -> CadIr {
             .flat_map(|face_loop| face_loop.coedges().to_vec())
             .collect::<Vec<_>>()
     };
-    let coedge = |geometry: &cadmpeg_ir::document::Topology, id: &cadmpeg_ir::ids::CoedgeId| {
+    let coedge = |geometry: &cadmpeg_ir::brep::Topology, id: &cadmpeg_ir::ids::CoedgeId| {
         geometry
             .coedges
             .iter()
@@ -628,7 +664,7 @@ fn ring_and_disc_sharing_an_edge() -> CadIr {
             .unwrap()
             .clone()
     };
-    let edge = |geometry: &cadmpeg_ir::document::Topology, id: &cadmpeg_ir::ids::EdgeId| {
+    let edge = |geometry: &cadmpeg_ir::brep::Topology, id: &cadmpeg_ir::ids::EdgeId| {
         geometry
             .edges
             .iter()
@@ -673,9 +709,6 @@ fn ring_and_disc_sharing_an_edge() -> CadIr {
     ir
 }
 
-/// Two curve-bounded faces that share an edge: set members state no
-/// edge, so the writer keeps the sheet a shell, and the shared edge and
-/// the one shell survive a round trip.
 #[test]
 fn curve_bounded_faces_that_share_an_edge_keep_the_sheet_a_shell() {
     let ir = ring_and_disc_sharing_an_edge();
@@ -702,9 +735,6 @@ fn curve_bounded_faces_that_share_an_edge_keep_the_sheet_a_shell() {
     assert_eq!(shared, 1, "{:#?}", geometry.coedges);
 }
 
-/// The implicit-outer sheet of `support`, with its four hole lines as the
-/// segments of one composite boundary and no coedge pcurves, so its face
-/// pairs its one loop with that boundary.
 fn implicit_outer_composite_sheet(support: cadmpeg_ir::geometry::SolvedSurfaceGeometry) -> CadIr {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::{
@@ -730,10 +760,9 @@ fn implicit_outer_composite_sheet(support: cadmpeg_ir::geometry::SolvedSurfaceGe
         boundary_pcurves.clear();
         std::mem::replace(boundaries, vec![composite.clone()])
     });
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: composite,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+    ir.geometry.curves.push(Curve::new(
+        composite,
+        CurveGeometry::Solved(SolvedCurveGeometry::Composite {
             segments: CompositeCurveSegments::try_from(
                 segments
                     .into_iter()
@@ -747,8 +776,7 @@ fn implicit_outer_composite_sheet(support: cadmpeg_ir::geometry::SolvedSurfaceGe
             .unwrap(),
             self_intersect: None,
         }),
-        source_object: None,
-    });
+    ));
     for coedge in &mut ir.geometry.coedges {
         coedge.pcurves.clear();
     }
@@ -756,12 +784,6 @@ fn implicit_outer_composite_sheet(support: cadmpeg_ir::geometry::SolvedSurfaceGe
     ir
 }
 
-/// A set member states its implicit outer boundary as the support's
-/// natural boundary, which the writer states for a face only through the
-/// face's own bounds. A face whose outer boundary is implicit keeps the
-/// sheet a shell of faces: on an unbounded plane the writer omits the face
-/// with a loss, and on a NURBS patch it writes the parameter rectangle as
-/// the face's outer bound.
 #[test]
 fn an_implicit_outer_curve_bounded_face_keeps_the_sheet_a_shell() {
     use crate::loss::StepLossCode;
@@ -797,10 +819,6 @@ fn an_implicit_outer_curve_bounded_face_keeps_the_sheet_a_shell() {
     );
 }
 
-/// A ring of outer radius 5 with a hole of radius 2, and a disc of radius
-/// 1 centred at `(1, 0, 0)` inside the hole, in one shell: the disc
-/// touches the hole at `(2, 0, 0)`, where both boundary circles start, and
-/// the two loops use one vertex there and share no edge or curve.
 fn ring_and_disc_sharing_a_vertex() -> CadIr {
     let source = ring_and_disc_set().replace(
         "#17=CIRCLE('',#6,1.);",
@@ -823,8 +841,7 @@ fn ring_and_disc_sharing_a_vertex() -> CadIr {
         .position(|face| face.loops.stated().count() == 1)
         .unwrap();
     let disc = geometry.faces[disc_index].clone();
-    let face_edges = |geometry: &cadmpeg_ir::document::Topology,
-                      face: &cadmpeg_ir::topology::Face| {
+    let face_edges = |geometry: &cadmpeg_ir::brep::Topology, face: &cadmpeg_ir::topology::Face| {
         geometry
             .loops
             .iter()
@@ -834,8 +851,7 @@ fn ring_and_disc_sharing_a_vertex() -> CadIr {
             .map(|coedge| coedge.edge.clone())
             .collect::<Vec<_>>()
     };
-    let at_touch = |geometry: &cadmpeg_ir::document::Topology,
-                    vertex: &cadmpeg_ir::ids::VertexId| {
+    let at_touch = |geometry: &cadmpeg_ir::brep::Topology, vertex: &cadmpeg_ir::ids::VertexId| {
         let vertex = geometry.vertices.iter().find(|v| &v.id == vertex).unwrap();
         let point = geometry
             .points
@@ -848,8 +864,7 @@ fn ring_and_disc_sharing_a_vertex() -> CadIr {
             .distance(cadmpeg_ir::math::Point3::new(2.0, 0.0, 0.0))
             < 1e-9
     };
-    let vertex_of = |geometry: &cadmpeg_ir::document::Topology,
-                     edges: &[cadmpeg_ir::ids::EdgeId]| {
+    let vertex_of = |geometry: &cadmpeg_ir::brep::Topology, edges: &[cadmpeg_ir::ids::EdgeId]| {
         edges
             .iter()
             .filter_map(|id| geometry.edges.iter().find(|edge| &edge.id == id))
@@ -879,9 +894,6 @@ fn ring_and_disc_sharing_a_vertex() -> CadIr {
     ir
 }
 
-/// Two curve-bounded faces that meet at one vertex and share no edge: set
-/// members state no vertex, so the writer keeps the sheet a shell, and the
-/// shared vertex survives a round trip.
 #[test]
 fn curve_bounded_faces_that_share_a_vertex_keep_the_sheet_a_shell() {
     let ir = ring_and_disc_sharing_a_vertex();
@@ -910,10 +922,6 @@ fn curve_bounded_faces_that_share_a_vertex_keep_the_sheet_a_shell() {
     assert_eq!(shared, 1, "{:#?}", geometry.edges);
 }
 
-/// A ring of outer radius 5 whose hole, of radius 2 centred at `(3, 0, 0)`,
-/// touches the outer boundary at `(5, 0, 0)`, where both boundary circles
-/// start: the two loops of the one face use one vertex there and share no
-/// edge or curve.
 fn ring_whose_loops_share_a_vertex() -> CadIr {
     let source = ring_and_disc_set()
         .replace(
@@ -934,8 +942,7 @@ fn ring_whose_loops_share_a_vertex() -> CadIr {
     let mut ir = source.ir().clone();
     let geometry = &mut ir.geometry;
     assert_eq!(geometry.faces.len(), 1);
-    let loop_edges = |geometry: &cadmpeg_ir::document::Topology,
-                      loop_id: &cadmpeg_ir::ids::LoopId| {
+    let loop_edges = |geometry: &cadmpeg_ir::brep::Topology, loop_id: &cadmpeg_ir::ids::LoopId| {
         geometry
             .loops
             .iter()
@@ -945,8 +952,7 @@ fn ring_whose_loops_share_a_vertex() -> CadIr {
             .map(|coedge| coedge.edge.clone())
             .collect::<Vec<_>>()
     };
-    let start_of = |geometry: &cadmpeg_ir::document::Topology,
-                    edges: &[cadmpeg_ir::ids::EdgeId]| {
+    let start_of = |geometry: &cadmpeg_ir::brep::Topology, edges: &[cadmpeg_ir::ids::EdgeId]| {
         let [edge] = edges else {
             panic!("one edge per loop: {edges:?}");
         };
@@ -976,9 +982,6 @@ fn ring_whose_loops_share_a_vertex() -> CadIr {
     ir
 }
 
-/// The two loops of one curve-bounded face that meet at one vertex: the
-/// reader states a vertex per boundary of a set member, so the writer keeps
-/// the sheet a shell, and the shared vertex survives a round trip.
 #[test]
 fn a_curve_bounded_face_whose_loops_share_a_vertex_keeps_the_sheet_a_shell() {
     let ir = ring_whose_loops_share_a_vertex();
@@ -992,8 +995,6 @@ fn a_curve_bounded_face_whose_loops_share_a_vertex_keeps_the_sheet_a_shell() {
     assert_eq!(geometry.vertices.len(), 1, "{:#?}", geometry.vertices);
 }
 
-/// The ring of [`ring_and_disc_set`] alone, with `edit` applied to its
-/// source, decoded.
 fn ring_alone(edit: impl FnOnce(String) -> String) -> CadIr {
     let source = ring_and_disc_set()
         .replace(
@@ -1007,10 +1008,6 @@ fn ring_alone(edit: impl FnOnce(String) -> String) -> CadIr {
     decode_source(edit(source)).ir().clone()
 }
 
-/// A ring whose two loops, each bounded by a segment on the radius-5
-/// circle, use one edge on it: the hole loop's coedge is moved onto the
-/// outer loop's edge. The edge has no vertices, so no shared vertex keeps
-/// the face out of a geometric set.
 fn ring_whose_loops_share_an_edge() -> CadIr {
     let mut ir = ring_alone(|source| {
         source.replace(
@@ -1022,8 +1019,7 @@ fn ring_whose_loops_share_an_edge() -> CadIr {
     assert_eq!(geometry.faces.len(), 1);
     assert_eq!(geometry.edges.len(), 2);
     let loops: Vec<_> = geometry.faces[0].loops.stated().cloned().collect();
-    let coedge_of = |geometry: &cadmpeg_ir::document::Topology,
-                     loop_id: &cadmpeg_ir::ids::LoopId| {
+    let coedge_of = |geometry: &cadmpeg_ir::brep::Topology, loop_id: &cadmpeg_ir::ids::LoopId| {
         let face_loop = geometry
             .loops
             .iter()
@@ -1061,10 +1057,6 @@ fn ring_whose_loops_share_an_edge() -> CadIr {
     ir
 }
 
-/// Two loops of one curve-bounded face that use one edge: the reader
-/// states an edge per boundary segment of a set member, so the writer does
-/// not write the face as one. The edge has no vertices, so the shell path
-/// omits it and reports the loss.
 #[test]
 fn a_curve_bounded_face_whose_loops_share_an_edge_is_not_a_set_member() {
     let ir = ring_whose_loops_share_an_edge();
@@ -1074,10 +1066,6 @@ fn a_curve_bounded_face_whose_loops_share_an_edge_is_not_a_set_member() {
     assert_no_set_member_for_an_edge_without_a_vertex(&ir);
 }
 
-/// A disc whose one boundary runs the radius-5 circle and then the radius-2
-/// circle centred at `(3, 0, 0)`, both from `(5, 0, 0)`: the loop passes
-/// through that point twice, and its two vertices there are merged into
-/// one, so the loop is pinched.
 fn pinched_disc() -> CadIr {
     let mut ir = ring_alone(|source| {
         source
@@ -1113,10 +1101,6 @@ fn pinched_disc() -> CadIr {
     ir
 }
 
-/// A curve-bounded face whose loop passes through one vertex twice: the
-/// reader states a vertex per boundary segment of a set member, so the
-/// writer keeps the sheet a shell, and the one vertex survives a round
-/// trip.
 #[test]
 fn a_curve_bounded_face_with_a_pinched_loop_keeps_the_sheet_a_shell() {
     let ir = pinched_disc();
@@ -1130,8 +1114,6 @@ fn a_curve_bounded_face_with_a_pinched_loop_keeps_the_sheet_a_shell() {
     assert_eq!(geometry.vertices.len(), 1, "{:#?}", geometry.vertices);
 }
 
-/// A disc whose one boundary runs the radius-5 circle twice, and whose loop
-/// uses one edge, with no vertices, for both segments.
 fn disc_with_a_seam_edge() -> CadIr {
     let mut ir = ring_alone(|source| {
         source
@@ -1161,10 +1143,6 @@ fn disc_with_a_seam_edge() -> CadIr {
     ir
 }
 
-/// A curve-bounded face whose loop uses one edge twice: the reader states
-/// an edge per boundary segment of a set member, so the writer does not
-/// write the face as one. The edge has no vertices, so the shell path omits
-/// it and reports the loss.
 #[test]
 fn a_curve_bounded_face_whose_loop_uses_an_edge_twice_is_not_a_set_member() {
     let ir = disc_with_a_seam_edge();
@@ -1172,4 +1150,63 @@ fn a_curve_bounded_face_whose_loop_uses_an_edge_twice_is_not_a_set_member() {
     assert_eq!(ir.geometry.edges.len(), 1);
     assert_eq!(ir.geometry.coedges.len(), 2);
     assert_no_set_member_for_an_edge_without_a_vertex(&ir);
+}
+
+/// Three faces that meet at one edge, each with a pcurve for its use.
+#[test]
+fn a_surface_curve_holds_at_most_two_pcurves() {
+    use cadmpeg_ir::ids::{CoedgeId, FaceId, LoopId, PcurveId};
+
+    let mut ir = decode_source(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
+        .into_parts()
+        .0;
+    let model = &mut ir.geometry;
+    let (face, loop_) = (model.faces[0].clone(), model.loops[0].clone());
+    let (coedges, pcurve) = (model.coedges.clone(), model.pcurves[0].clone());
+    for copy in 1..=2 {
+        let id = |kind: &str, index: usize| format!("test:model:{kind}#{copy}-{index}");
+        let mut face = face.clone();
+        face.id = FaceId::mint(id("face", 0)).expect("identity grammar");
+        face.name = None;
+        let mut pcurve = pcurve.clone();
+        pcurve.id = PcurveId::mint(id("pcurve", 0)).expect("identity grammar");
+        let mut loop_ = loop_.clone();
+        loop_.id = LoopId::mint(id("loop", 0)).expect("identity grammar");
+        loop_.face = face.id.clone();
+        face.loops = cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_.id.clone()]);
+        let mut ring = Vec::new();
+        for (index, coedge) in coedges.iter().enumerate() {
+            let mut coedge = coedge.clone();
+            coedge.id = CoedgeId::mint(id("coedge", index)).expect("identity grammar");
+            coedge.radial_next = coedge.id.clone();
+            coedge.owner_loop = loop_.id.clone();
+            for use_ in &mut coedge.pcurves {
+                use_.pcurve = pcurve.id.clone();
+            }
+            ring.push(coedge.id.clone());
+            model.coedges.push(coedge);
+        }
+        loop_
+            .replace_ring(ring, Vec::new())
+            .expect("the ring of a copy");
+        model.faces.push(face);
+        model.loops.push(loop_);
+        model.pcurves.push(pcurve);
+    }
+
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
+    let curve = text
+        .lines()
+        .find(|line| line.contains("SURFACE_CURVE("))
+        .expect("the curve of the shared edge");
+    assert_eq!(curve.matches('#').count(), 1 + 1 + 2, "{curve}");
+    assert!(
+        has_loss(
+            &report.losses,
+            StepLossCode::PcurveBeyondTwo.kind(),
+            &["test:model:pcurve#2-0"]
+        ),
+        "{:?}",
+        report.losses
+    );
 }

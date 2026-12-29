@@ -23,6 +23,7 @@ categories = ["encoding", "parser-implementations", "graphics"]
 cadmpeg-core.workspace = true
 cadmpeg-derive.workspace = true
 cadmpeg-ir.workspace = true
+cadmpeg-jt.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-parasolid.workspace = true
 flate2.workspace = true
@@ -31,8 +32,10 @@ roxmltree.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+twox-hash.workspace = true
 
 [dev-dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-test-features.workspace = true
 cadmpeg-parasolid = { workspace = true, features = ["test-support"] }
 

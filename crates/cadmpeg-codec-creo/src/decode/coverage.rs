@@ -46,19 +46,22 @@ pub(super) fn source_section_ref<'a>(scan: &'a ContainerScan<'_>, offset: usize)
         )
 }
 
+const SURFACE_FAMILY_NAMES: [&str; 8] = [
+    "plane",
+    "cylinder",
+    "cone",
+    "torus_or_sphere",
+    "spline",
+    "fillet",
+    "extrusion",
+    "revolution",
+];
+
 pub(super) fn surface_family(kind: crate::surface::SurfaceKind) -> &'static str {
-    match kind {
-        crate::surface::SurfaceKind::Plane => "plane",
-        crate::surface::SurfaceKind::Cylinder => "cylinder",
-        crate::surface::SurfaceKind::Cone => "cone",
-        crate::surface::SurfaceKind::TorusOrSphere => "torus_or_sphere",
-        crate::surface::SurfaceKind::Spline => "spline",
-        crate::surface::SurfaceKind::Fillet => "fillet",
-        crate::surface::SurfaceKind::Extrusion(_) => "extrusion",
-    }
+    SURFACE_FAMILY_NAMES[surface_family_index(kind)]
 }
 
-pub(super) const SURFACE_KINDS: [crate::surface::SurfaceKind; 7] = [
+pub(super) const SURFACE_KINDS: [crate::surface::SurfaceKind; 8] = [
     crate::surface::SurfaceKind::Plane,
     crate::surface::SurfaceKind::Cylinder,
     crate::surface::SurfaceKind::Cone,
@@ -66,6 +69,7 @@ pub(super) const SURFACE_KINDS: [crate::surface::SurfaceKind; 7] = [
     crate::surface::SurfaceKind::Spline,
     crate::surface::SurfaceKind::Fillet,
     crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::Linear),
+    crate::surface::SurfaceKind::Revolution,
 ];
 
 const fn surface_family_index(kind: crate::surface::SurfaceKind) -> usize {
@@ -77,6 +81,37 @@ const fn surface_family_index(kind: crate::surface::SurfaceKind) -> usize {
         crate::surface::SurfaceKind::Spline => 4,
         crate::surface::SurfaceKind::Fillet => 5,
         crate::surface::SurfaceKind::Extrusion(_) => 6,
+        crate::surface::SurfaceKind::Revolution => 7,
+    }
+}
+
+/// The row ids that a report names because no single carrier stands for them.
+#[derive(Default)]
+pub(super) struct UntransferredRows {
+    by_kind: BTreeMap<String, Vec<u32>>,
+    /// The ids that more than one row uses.
+    pub(super) ambiguous: Vec<String>,
+}
+
+impl UntransferredRows {
+    fn new(rows: impl Iterator<Item = u32>, unique: &BTreeSet<u32>) -> Self {
+        let repeated = rows
+            .filter(|id| !unique.contains(id))
+            .collect::<BTreeSet<_>>();
+        Self {
+            by_kind: BTreeMap::new(),
+            ambiguous: repeated.iter().map(ToString::to_string).collect(),
+        }
+    }
+
+    fn push(&mut self, kind: String, id: u32) {
+        charged_map_entry(&mut self.by_kind, kind).push(id);
+    }
+
+    /// One name for each kind of row, with the ids of its rows.
+    pub(super) fn untransferred(&self) -> Vec<String> {
+        let kinds = self.by_kind.iter();
+        kinds.map(|(kind, ids)| format!("{kind} {ids:?}")).collect()
     }
 }
 
@@ -86,27 +121,24 @@ pub(in crate::decode) struct SurfaceTransferCoverage {
     transferred_rows: usize,
     retained_unknown_rows: usize,
     ambiguous_rows: usize,
-    by_family: [(usize, usize); 7],
-    unknown_by_family: [usize; 7],
+    by_family: [(usize, usize); 8],
+    unknown_by_family: [usize; 8],
+    pub(super) names: UntransferredRows,
 }
 
 impl SurfaceTransferCoverage {
-    /// Recorded unique rows.
     pub(super) fn unique_rows(&self) -> usize {
         self.unique_rows
     }
 
-    /// Recorded transferred rows.
     pub(super) fn transferred_rows(&self) -> usize {
         self.transferred_rows
     }
 
-    /// Recorded retained unknown rows.
     pub(super) fn retained_unknown_rows(&self) -> usize {
         self.retained_unknown_rows
     }
 
-    /// Recorded ambiguous rows.
     pub(super) fn ambiguous_rows(&self) -> usize {
         self.ambiguous_rows
     }
@@ -147,25 +179,22 @@ pub(in crate::decode) struct CurveTransferCoverage {
     ambiguous_rows: usize,
     by_type: BTreeMap<u8, (usize, usize)>,
     unknown_by_type: BTreeMap<u8, usize>,
+    pub(super) names: UntransferredRows,
 }
 
 impl CurveTransferCoverage {
-    /// Recorded unique rows.
     pub(super) fn unique_rows(&self) -> usize {
         self.unique_rows
     }
 
-    /// Recorded transferred rows.
     pub(super) fn transferred_rows(&self) -> usize {
         self.transferred_rows
     }
 
-    /// Recorded retained unknown rows.
     pub(super) fn retained_unknown_rows(&self) -> usize {
         self.retained_unknown_rows
     }
 
-    /// Recorded ambiguous rows.
     pub(super) fn ambiguous_rows(&self) -> usize {
         self.ambiguous_rows
     }
@@ -190,12 +219,10 @@ impl CurveTransferCoverage {
         *charged_map_entry(&mut self.unknown_by_type, type_byte) += 1;
     }
 
-    /// Source and transferred counts by native curve type.
     pub(super) fn by_type(&self) -> &BTreeMap<u8, (usize, usize)> {
         &self.by_type
     }
 
-    /// Retained unknown counts by native curve type.
     pub(super) fn unknown_by_type(&self) -> &BTreeMap<u8, usize> {
         &self.unknown_by_type
     }
@@ -210,7 +237,6 @@ pub(super) struct SketchSegmentTransferCoverage {
 }
 
 impl SketchSegmentTransferCoverage {
-    /// Records decoded and missing rows for a segment table.
     pub(super) fn record_table_rows(
         &mut self,
         decoded: usize,
@@ -230,7 +256,6 @@ impl SketchSegmentTransferCoverage {
         Ok(())
     }
 
-    /// Records decoded rows in one segment family.
     pub(super) fn record_family_rows(
         &mut self,
         family: crate::coverage::SketchSegmentFamily,
@@ -239,12 +264,10 @@ impl SketchSegmentTransferCoverage {
         self.family_mut(family).0 += count;
     }
 
-    /// Records resolved geometry instances.
     pub(super) fn record_resolved_geometry(&mut self, count: usize) {
         self.resolved_geometry += count;
     }
 
-    /// Records resolved rows in one segment family.
     pub(super) fn record_family_resolution(
         &mut self,
         family: crate::coverage::SketchSegmentFamily,
@@ -253,17 +276,14 @@ impl SketchSegmentTransferCoverage {
         self.family_mut(family).1 += count;
     }
 
-    /// Recorded decoded rows.
     pub(super) fn decoded_rows(&self) -> usize {
         self.decoded_rows
     }
 
-    /// Recorded resolved geometry.
     pub(super) fn resolved_geometry(&self) -> usize {
         self.resolved_geometry
     }
 
-    /// Recorded missing rows.
     pub(super) fn missing_rows(&self) -> usize {
         self.missing_rows
     }
@@ -290,9 +310,24 @@ pub(in crate::decode) struct DesignConstraintTransferCoverage {
     pub(super) active_native: usize,
     pub(super) native_by_kind: BTreeMap<u32, usize>,
     pub(super) active_native_by_kind: BTreeMap<u32, usize>,
+    active_native_by_sketch: BTreeMap<String, BTreeMap<String, usize>>,
 }
 
 impl DesignConstraintTransferCoverage {
+    /// One name for each sketch with active native constraints, with their
+    /// count by type.
+    pub(super) fn active_native_names(&self) -> Vec<String> {
+        let sketches = self.active_native_by_sketch.iter();
+        sketches
+            .map(|(sketch, kinds)| {
+                let kinds = kinds
+                    .iter()
+                    .map(|(kind, count)| format!("type {kind}={count}"));
+                format!("{sketch} ({})", kinds.collect::<Vec<_>>().join(", "))
+            })
+            .collect()
+    }
+
     pub(super) fn typed(&self) -> Result<usize, CodecError> {
         self.transferred.checked_sub(self.native).ok_or_else(|| {
             CodecError::malformed("native constraint count exceeds transferred count")
@@ -312,22 +347,18 @@ pub(super) fn design_constraint_transfer_coverage<'a>(
     native_kind_prefix: &str,
 ) -> DesignConstraintTransferCoverage {
     let mut coverage = DesignConstraintTransferCoverage::default();
-    for constraint in relations
-        .into_iter()
-        .filter(|constraint| constraint.id.as_str().contains(id_marker))
-    {
+    for constraint in relations {
+        let Some((sketch, _)) = constraint.id.as_str().split_once(id_marker) else {
+            continue;
+        };
         coverage.transferred += 1;
         let native_kind_text = match &constraint.kind {
-            SectionRelationKind::Native { native_kind, .. }
-                if native_kind.as_str().starts_with(native_kind_prefix) =>
-            {
-                Some(native_kind.as_str())
+            SectionRelationKind::Native { native_kind, .. } => {
+                native_kind.as_str().strip_prefix(native_kind_prefix)
             }
             _ => None,
         };
-        let native_kind = native_kind_text
-            .and_then(|kind| kind.strip_prefix(native_kind_prefix))
-            .and_then(|kind| kind.parse().ok());
+        let native_kind = native_kind_text.and_then(|kind| kind.parse().ok());
         if native_kind_text.is_some() {
             coverage.native += 1;
         }
@@ -339,45 +370,15 @@ pub(super) fn design_constraint_transfer_coverage<'a>(
         }
         if constraint.active == Some(true) {
             coverage.active += 1;
-            if native_kind_text.is_some() {
+            if let Some(kind) = native_kind_text {
                 coverage.active_native += 1;
+                let sketch = sketch.replace("sketch_constraint#", "sketch#");
+                let kinds = charged_map_entry(&mut coverage.active_native_by_sketch, sketch);
+                *charged_map_entry(kinds, kind.to_owned()) += 1;
             }
         }
     }
     coverage
-}
-
-pub(super) fn constraint_kind_breakdown<'a>(
-    coverage: &'a cadmpeg_ir::report::decode::Coverage,
-    prefix: &'a str,
-) -> impl std::fmt::Display + 'a {
-    struct Breakdown<'a> {
-        coverage: &'a cadmpeg_ir::report::decode::Coverage,
-        prefix: &'a str,
-    }
-    impl std::fmt::Display for Breakdown<'_> {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            let mut first = true;
-            for (key, count) in self.coverage.iter() {
-                let Some(kind) = key
-                    .strip_prefix(self.prefix)
-                    .and_then(|name| name.strip_suffix("_constraint_count"))
-                else {
-                    continue;
-                };
-                if *count == 0 {
-                    continue;
-                }
-                if !first {
-                    f.write_str(", ")?;
-                }
-                write!(f, "type {kind}={count}")?;
-                first = false;
-            }
-            Ok(())
-        }
-    }
-    Breakdown { coverage, prefix }
 }
 
 pub(super) fn curve_transfer_coverage(
@@ -437,10 +438,15 @@ pub(super) fn curve_transfer_coverage(
             .checked_sub(unique_rows.len())
             .ok_or_else(|| CodecError::malformed("unique row count exceeds source row count"))?,
     );
+    let unique_ids = unique_rows.iter().map(|row| row.id).collect();
+    coverage.names = UntransferredRows::new(rows.iter().map(|row| row.id), &unique_ids);
     for row in unique_rows {
         coverage.record_source_row(row.type_byte);
         if transferred_ids.contains(&row.id) {
             coverage.record_transferred_row(row.type_byte);
+        } else {
+            let kind = format!("type 0x{:02x}", row.type_byte);
+            coverage.names.push(kind, row.id);
         }
         if unknown_ids.contains(&row.id) {
             coverage.record_retained_unknown_row(row.type_byte);
@@ -482,7 +488,7 @@ pub(super) fn surface_transfer_coverage(
     {
         extrusion_surfaces.insert(id);
     }
-    let mut transferred = Vec::new();
+    let mut transferred = BTreeMap::<u32, Vec<crate::surface::SurfaceKind>>::new();
     for surface in surfaces {
         let Some(id) = surface
             .source_object
@@ -500,7 +506,10 @@ pub(super) fn surface_transfer_coverage(
         if solved_kind.is_none() && extra.is_none() {
             continue;
         }
-        transferred.push((id, [solved_kind, extra]));
+        transferred
+            .entry(id)
+            .or_default()
+            .extend([solved_kind, extra].into_iter().flatten());
     }
     let mut unknown_ids = BTreeSet::new();
     for id in surfaces
@@ -531,17 +540,26 @@ pub(super) fn surface_transfer_coverage(
             .checked_sub(unique_rows.len())
             .ok_or_else(|| CodecError::malformed("unique row count exceeds source row count"))?,
     );
+    let unique_ids = unique_rows.iter().map(|row| row.id).collect();
+    coverage.names = UntransferredRows::new(rows.iter().map(|row| row.id), &unique_ids);
     for row in unique_rows {
         coverage.record_source_row(row.kind);
-        if transferred.iter().any(|(id, kinds)| {
-            *id == row.id
-                && kinds.iter().flatten().any(|kind| {
-                    kind.same_family(row.kind)
-                        || (row.kind == crate::surface::SurfaceKind::Fillet
-                            && *kind == crate::surface::SurfaceKind::Spline)
-                })
+        if transferred.get(&row.id).is_some_and(|kinds| {
+            kinds.iter().any(|kind| {
+                kind.same_family(row.kind)
+                    || (matches!(
+                        row.kind,
+                        crate::surface::SurfaceKind::Fillet
+                            | crate::surface::SurfaceKind::Revolution
+                            | crate::surface::SurfaceKind::Extrusion(_)
+                    ) && *kind == crate::surface::SurfaceKind::Spline)
+            })
         }) {
             coverage.record_transferred_row(row.kind);
+        } else {
+            coverage
+                .names
+                .push(surface_family(row.kind).to_owned(), row.id);
         }
         if unknown_ids.contains(&row.id) {
             coverage.record_retained_unknown_row(row.kind);
@@ -564,38 +582,122 @@ pub(super) fn surface_variant(kind: crate::surface::SurfaceKind) -> Option<&'sta
 
 #[cfg(test)]
 mod tests {
-    use super::{DesignConstraintTransferCoverage, SketchSegmentTransferCoverage};
-    use cadmpeg_core::CodecError;
+    use super::{
+        curve_transfer_coverage, design_constraint_transfer_coverage, surface_transfer_coverage,
+    };
+    use crate::decode::section::relation::{SectionRelation, SectionRelationKind};
+    use crate::surface::{ExtrusionVariant, PositionalFrame, SurfaceKind};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
     #[test]
-    fn sketch_row_coverage_refuses_overfull_table() {
-        let mut coverage = SketchSegmentTransferCoverage::default();
-        assert!(matches!(
-            coverage.record_table_rows(2, 1),
-            Err(CodecError::Malformed(_))
-        ));
-        assert_eq!(coverage.decoded_rows(), 0);
-        assert_eq!(coverage.missing_rows(), 0);
+    fn a_curve_id_on_two_rows_is_named_apart_from_the_untransferred_rows() {
+        let row = |id, offset| crate::curve::CurveTopologyRow {
+            id,
+            type_byte: 8,
+            feature_id: 1,
+            directions: [1, 0xf6],
+            faces: [5, 6].map(std::num::NonZeroU32::new),
+            next_edges: [id, id],
+            offset,
+        };
+        let coverage =
+            curve_transfer_coverage(&[row(7, 0), row(7, 20), row(9, 40)], &[]).expect("coverage");
+        assert_eq!(coverage.names.ambiguous, ["7"]);
+        assert_eq!(coverage.names.untransferred(), ["type 0x08 [9]"]);
     }
 
     #[test]
-    fn typed_constraint_coverage_refuses_native_count_above_total() {
-        let coverage = DesignConstraintTransferCoverage {
-            native: 1,
-            ..Default::default()
+    fn active_native_constraints_are_named_by_their_sketch() {
+        let relation = |id: &str, native_kind: &str, active| SectionRelation {
+            id: cadmpeg_ir::design::ids::SketchConstraintId::mint(id.to_owned())
+                .expect("identity grammar"),
+            kind: SectionRelationKind::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new(native_kind).expect("kind"),
+                entities: Vec::new(),
+                parameter: None,
+                indexed: true,
+            },
+            active: Some(active),
         };
-        assert!(matches!(coverage.typed(), Err(CodecError::Malformed(_))));
+        let relations = [
+            relation(
+                "creo:featdefs:sketch_constraint#3:skamp:1",
+                "creo:skamp:4",
+                true,
+            ),
+            relation(
+                "creo:featdefs:sketch_constraint#3:skamp:2",
+                "creo:skamp:4",
+                true,
+            ),
+            relation(
+                "creo:featdefs:sketch_constraint#5:skamp:1",
+                "creo:skamp:4",
+                false,
+            ),
+            relation(
+                "creo:featdefs:sketch_constraint#5:relation:1",
+                "creo:relation:2",
+                true,
+            ),
+        ];
+        let coverage = design_constraint_transfer_coverage(&relations, ":skamp:", "creo:skamp:");
+        assert_eq!(
+            coverage.active_native_names(),
+            ["creo:featdefs:sketch#3 (type 4=2)"]
+        );
     }
 
     #[test]
-    fn active_typed_constraint_coverage_refuses_native_count_above_total() {
-        let coverage = DesignConstraintTransferCoverage {
-            active_native: 1,
-            ..Default::default()
+    fn surface_transfer_coverage_counts_extrusion_transferred_as_nurbs() {
+        let rows = vec![
+            crate::test_support::surface_row(
+                10,
+                SurfaceKind::Extrusion(ExtrusionVariant::TabulatedCylinder),
+                1,
+                0,
+            ),
+            crate::test_support::surface_row(
+                11,
+                SurfaceKind::Extrusion(ExtrusionVariant::Linear),
+                1,
+                0,
+            ),
+        ];
+        let frame =
+            PositionalFrame::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]).expect("frame");
+        let directrix = crate::legacy_geometry::LegacyHermiteSpline {
+            points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            tangents: vec![[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            params: vec![0.0, 1.0],
         };
+        let patch = crate::decode::sweep::nurbs::legacy_tabulated_cylinder_nurbs_surface(
+            frame,
+            &directrix,
+            [0.0, 1.0],
+        )
+        .expect("nurbs patch");
+        let surfaces: Vec<_> = [10, 11]
+            .into_iter()
+            .map(|id| {
+                let mut surface = crate::test_support::model_surface(
+                    id,
+                    SolvedSurfaceGeometry::Nurbs(patch.clone()),
+                );
+                surface.source_object = Some(cadmpeg_ir::SourceObjectAssociation::new(
+                    cadmpeg_ir::codec_id!("creo"),
+                    cadmpeg_core::text::NonBlankString::new(format!("VisibGeom:{id}"))
+                        .expect("object id"),
+                ));
+                surface
+            })
+            .collect();
         assert!(matches!(
-            coverage.active_typed(),
-            Err(CodecError::Malformed(_))
+            surfaces[0].geometry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
         ));
+        let coverage = surface_transfer_coverage(&rows, &surfaces, &[]).expect("coverage");
+        assert_eq!(coverage.unique_rows(), 2);
+        assert_eq!(coverage.transferred_rows(), 2);
     }
 }

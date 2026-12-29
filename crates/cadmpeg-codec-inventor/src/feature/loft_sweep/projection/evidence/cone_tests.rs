@@ -89,8 +89,6 @@ fn analytic_cone_side_faces_close_joined_and_unjoined_solid_lofts() {
         _ => Vec::new(),
     };
 
-    // Schema-44 unjoined cone loft with two plane caps passes `loft_result`
-    // and fails if one cap is missing or section points do not fit the cone.
     let unjoined = schema44_cone_loft(false);
     assert!(loft_result(&unjoined, 17, [19, 23], legacy_curves, cone_points).is_some());
     assert!(loft_result(&unjoined, 17, [19, 23], legacy_curves, no_points).is_none());
@@ -118,7 +116,6 @@ fn analytic_cone_side_faces_close_joined_and_unjoined_solid_lofts() {
     )
     .is_none());
 
-    // Schema-44 joined cone loft with one cap on the sketch section and a foreign face.
     let joined = schema44_cone_loft(true);
     assert!(loft_result(&joined, 17, [19, 23], legacy_curves, cone_points).is_none());
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -140,7 +137,6 @@ fn analytic_cone_side_faces_close_joined_and_unjoined_solid_lofts() {
         Err(Unproved::Result)
     ));
 
-    // Legacy joined cone loft with one cap and foreign face.
     let legacy_cone = legacy_cone_joined_loft();
     let legacy_states = PairStates {
         after: (legacy_cone, held),
@@ -166,4 +162,35 @@ fn analytic_cone_side_faces_close_joined_and_unjoined_solid_lofts() {
         ),
         Err(Unproved::Result)
     ));
+}
+
+#[test]
+fn a_section_curve_names_one_cone_side_face() {
+    let cone_points = |section: usize, curve: i64| match (section, curve) {
+        (0, 8 | 9) => cone_circle_points(0.0, 10.0),
+        (1, 3 | 4) => cone_circle_points(10.0, 15.0),
+        _ => Vec::new(),
+    };
+    let curves = |section: usize| [vec![8, 9], vec![3, 4]][section].clone();
+    let with_second_side = |first: i64, last: i64| {
+        let mut ir = schema44_cone_loft(false);
+        let mut face = ir.geometry.faces[2].clone();
+        face.id = json::from_value(json!("test:model:face#f3")).expect("id");
+        ir.geometry.faces.push(face);
+        let mut tag = ir.model.attributes[2].clone();
+        tag.id = json::from_value(json!("test:model:attribute#a3")).expect("id");
+        tag.target =
+            AttributeTarget::Face(json::from_value(json!("test:model:face#f3")).expect("face id"))
+                .into();
+        let tail = tag.values.len() - 11;
+        tag.values[tail + 1] = Some(AttributeValue::Integer(first));
+        tag.values[tail + 6] = Some(AttributeValue::Integer(last));
+        ir.model.attributes.push(tag);
+        ir
+    };
+    let proved = |curves: &dyn Fn(usize) -> Vec<i64>, ir: &CadIr| {
+        loft_result(ir, 17, [19, 23], curves, cone_points).is_some()
+    };
+    assert!(proved(&curves, &with_second_side(9, 4)));
+    assert!(!proved(&legacy_curves, &with_second_side(8, 3)));
 }

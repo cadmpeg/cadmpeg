@@ -7,7 +7,6 @@ const TABLE: &str = "nx:test:expression-table#table";
 const TABLE_A: &str = "nx:test:expression-table#table-a";
 const TABLE_B: &str = "nx:test:expression-table#table-b";
 
-/// A millimeter expression of the one test table, identified by its name.
 fn named(name: &str, formula: &str, value: Option<f64>) -> crate::native::om::ParameterFormula {
     parameter_formula(
         &format!("nx:test:expression#{name}"),
@@ -186,7 +185,8 @@ fn nx_feature_parameter_binding_joins_only_resolved_input_references() {
                 u8::try_from(201 + ordinal).expect("fixture value fits u8"),
             ],
         )
-        .unwrap(),
+        .unwrap()
+        .into(),
         target_record: Some(format!("nx:om-record-directory-0:entry#{ordinal}")),
         target_expression_declaration: declaration.map(str::to_string),
         source_offset: 800 + u64::from(ordinal),
