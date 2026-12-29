@@ -262,12 +262,13 @@ pub fn face_appearance_binding_id(
     )
 }
 
+/// The prefix that qualifies the scope of `stream`: the component key with its
+/// `@`, or no text for the root file.
 pub fn document_prefix(stream: &str) -> &str {
-    let local = stream.strip_prefix(SCHEME_PREFIX).unwrap_or(stream);
-    let scope = local.split_once(':').map_or(local, |(scope, _)| scope);
-    scope
-        .split_once('@')
-        .map_or("", |(key, _)| &local[..=key.len()])
+    match member_key(stream) {
+        Some(key) => &stream[SCHEME_PREFIX.len()..][..=key.len()],
+        None => "",
+    }
 }
 
 pub fn history_prefix(definition: &str) -> String {

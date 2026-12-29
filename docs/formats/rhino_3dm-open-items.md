@@ -184,25 +184,6 @@ deliberate transfer boundary from an unsupported promoted rule when the
 silence, ground, and reopening condition exist only implicitly in prose and
 code.
 
-### QA-12. Earth-anchor unset-zero witness
-
-**Question.** Which test fails when the earth-anchor unset-zero cutoff
-(`2348834428`, `opennurbs_3dm_settings.cpp:4535-4546`) chooses the wrong branch?
-
-**Known.** Synthetic boundary tests now cover the archive-60 minor-0
-dimension-style arrow-block UUID cutoff (`2348833437`), the archive-60
-packed-`2.0` material form and cutoff (`2348833910`), valid OpenNURBS writer
-versions across written archive versions 50/60/70/80, trimless legacy major-2
-Brep edges, the Brep solid-cache cutoff (`200210020` vs `200210019`), and
-malformed-first duplicate gradient userdata. No test covers a zero-valued
-earth anchor at or below `2348834428` because `settings.rs`
-(`parse_earth_anchor`) does not admit earth-anchor coordinates into neutral or
-native data.
-
-**Need.** When earth-anchor coordinates enter typed admission, add a witness
-at `2348834428` and `2348834429` asserting that the unset-zero reset applies
-only at or below `2348834428`.
-
 ### PC-01. Polycurve endpoints moved to an invented midpoint
 
 **Question.** What neutral geometry can transfer from an `ON_PolyCurve` whose
