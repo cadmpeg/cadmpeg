@@ -395,8 +395,7 @@ fn a_driven_frame_outside_the_payloads_states_its_measured_value() {
     }
 }
 
-/// DR-1285: the decoder states no planar dimension of a sketch that also gives
-/// a spatial sketch.
+/// DR-1285: a frame outside the payloads states no relation of a spatial sketch.
 #[test]
 fn a_frame_outside_the_payloads_leaves_a_dimension_of_a_spatial_sketch() {
     let document = Diameters::new(&[(20, 5.0)], &[(101, 5.0)]);
