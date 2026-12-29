@@ -987,8 +987,8 @@ fn tessellated_curve_set_inherits_repositioned_solid_and_shell_placements() {
 #14=TESSELLATED_SHAPE_REPRESENTATION('',(#13),#2);",
     );
     for (curve_id, expected_end) in [
-        ("step:data:curve#8:strip:0", [11.0, 20.0, 30.0]),
-        ("step:data:curve#12:strip:0", [10.0, 21.0, 30.0]),
+        ("step:data:curve#8", [11.0, 20.0, 30.0]),
+        ("step:data:curve#12", [10.0, 21.0, 30.0]),
     ] {
         let curve = result
             .ir()
