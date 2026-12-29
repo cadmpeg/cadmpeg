@@ -5972,14 +5972,17 @@ mod detached_legacy_sketch_tests {
             good_inst,
             bad_inst,
         ]);
-        let node = |id: &str, role: Role| Node {
-            id: id.into(),
-            native_ref: id.into(),
-            name: id.into(),
-            role,
-            ordinal: 0,
+        let fid = |name: &str| {
+            mint::<cadmpeg_ir::design::ids::FeatureId>(&format!("synthetic:test:id#{name}"))
+        };
+        let node = |name: &str, role: Role| Node {
+            id: fid(name),
+            name: Some(name.into()),
             suppressed: false,
-            children: Vec::new(),
+            native_ref: name.into(),
+            role,
+            references: Vec::new(),
+            repeats: None,
         };
         let mut nodes = vec![
             node("host", Role::Sketch(Some(host_id.clone()))),
@@ -5988,8 +5991,8 @@ mod detached_legacy_sketch_tests {
             node(
                 "good-inst",
                 Role::Instance {
-                    block: Some((2, "good-def".into())),
-                    host: Some("host".into()),
+                    block: Some((2, fid("good-def"))),
+                    host: Some(fid("host")),
                     origin: None,
                     placement: Some(Transform::identity()),
                 },
@@ -5997,8 +6000,8 @@ mod detached_legacy_sketch_tests {
             node(
                 "bad-inst",
                 Role::Instance {
-                    block: Some((3, "bad-def".into())),
-                    host: Some("host".into()),
+                    block: Some((3, fid("bad-def"))),
+                    host: Some(fid("host")),
                     origin: None,
                     placement: Some(Transform::identity()),
                 },
@@ -6033,7 +6036,7 @@ mod detached_legacy_sketch_tests {
         ];
         let mut entities = vec![good_line];
         let mut losses = Vec::new();
-        project_sketch_block_profiles(
+        super::project_sketch_block_profiles(
             &mut nodes,
             &mut sketches,
             &mut entities,
@@ -6045,7 +6048,7 @@ mod detached_legacy_sketch_tests {
         assert!(
             entities
                 .iter()
-                .any(|entity| entity.projection_instance.as_deref() == Some("good-inst")),
+                .any(|entity| entity.projection_instance() == Some("synthetic:test:id#good-inst")),
             "readable instance should receive copies"
         );
         assert!(
@@ -6077,17 +6080,23 @@ mod detached_legacy_sketch_tests {
                 None,
             )
         };
-        let point = |id: &str, index: Option<u32>, offset: u64, u: f64| {
-            let mut marker = crate::test_support::sketch_records::unstated_marker(
+        let point = |id: &str, index: Option<u32>, offset: u64, u: f64| match index {
+            Some(index) => crate::test_support::sketch_records::lane_marker(
+                id,
+                "feature",
+                index,
+                offset,
+                SketchInputKind::Point,
+                Some([u, 0.0]),
+            ),
+            None => crate::test_support::sketch_records::unstated_marker(
                 id,
                 "feature",
                 0,
                 offset,
                 SketchInputKind::Point,
                 Some([u, 0.0]),
-            );
-            marker.set_object_index(index);
-            marker
+            ),
         };
         let c = [
             curve("c0", 0),
@@ -6105,13 +6114,13 @@ mod detached_legacy_sketch_tests {
         let curve_refs = c.iter().collect::<Vec<_>>();
         let marker_refs = p.iter().collect::<Vec<_>>();
         let mut losses = Vec::new();
-        let projected = legacy_config_collinear_sketch(
+        let projected = super::legacy_config_collinear_sketch(
             &lane,
             &feature(),
             &sketch(),
             &marker_refs,
             &curve_refs,
-            &|pos| native_millimetres(pos),
+            &|pos| super::native_millimetres(pos),
             &mut losses,
         );
         assert!(projected.is_some());

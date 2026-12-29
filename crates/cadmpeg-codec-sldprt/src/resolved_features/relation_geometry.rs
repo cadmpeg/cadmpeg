@@ -2322,7 +2322,7 @@ pub(crate) fn project_relation_bindings_with_cache(
                     ctx,
                     relation,
                     parameter,
-                    super::relation_loci::SketchRelationEntities {
+                    super::roster::SketchRelationEntities {
                         sketch,
                         sketch_entities,
                     },

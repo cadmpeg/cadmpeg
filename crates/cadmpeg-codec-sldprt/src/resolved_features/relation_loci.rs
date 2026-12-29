@@ -246,6 +246,7 @@ fn only_line_match<K: Copy + PartialEq>(
         cross <= EPS_RELATION_LOCI_SAME_DIMENSION_ANGLE_E9
             && same_relation_dimension_length(offset, 0.0)
     };
+    let fits = &fits;
     let mut matches = first.iter().flat_map(|&(a, left)| {
         second
             .iter()
@@ -653,7 +654,7 @@ impl<'a> DimensionRecord<'a, '_> {
             }
             return Ok(Some(definition(pair)));
         }
-        let pair = only_operands(lines?, || self.profile.lines(None), fits);
+        let pair = lines.and_then(|lines| only_operands(lines, || self.profile.lines(None), fits));
         Ok(pair.map(definition))
     }
 

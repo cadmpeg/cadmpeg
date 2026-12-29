@@ -387,13 +387,13 @@ fn collinear_pieces_pick_the_first_line_pair_and_charge_a_loss() {
     loci.insert(
         "m1".into(),
         vec![
-            SketchLocus::entity(piece_a.id().clone()),
-            SketchLocus::entity(piece_b.id().clone()),
+            SketchLocus::Entity(piece_a.id().clone()),
+            SketchLocus::Entity(piece_b.id().clone()),
         ],
     );
     loci.insert(
         "m2".into(),
-        vec![SketchLocus::entity(parallel.id().clone())],
+        vec![SketchLocus::Entity(parallel.id().clone())],
     );
     let markers = [m1, m2];
     let markers_by_id = markers.iter().map(|m| (m.id(), m)).collect();
@@ -403,7 +403,7 @@ fn collinear_pieces_pick_the_first_line_pair_and_charge_a_loss() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &relation,
         Some(&parameter),
-        super::SketchRelationEntities {
+        crate::resolved_features::roster::SketchRelationEntities {
             sketch: &sketch,
             sketch_entities: &[piece_a, piece_b, parallel],
         },

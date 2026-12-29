@@ -7,7 +7,6 @@ use cadmpeg_core::decode::View;
 use super::framed_text;
 use crate::declaration::{declaration_at, declarations, Declaration};
 use crate::layout::identity_reference_header as header;
-use crate::resolved_features::parameter_classes::only_assignments;
 use crate::sole::sole;
 use crate::word::{is_class_token, CLASS_TAG_BIT};
 
