@@ -5447,7 +5447,9 @@ only bent feature and has at most one edge. An unknown kind marks the feature
 incomplete with `sheet-metal.contour-flange-unread`.
 
 The miter position, type, side and angle fields have the meanings of §15.5.
-The bend-method fields also follow §15.5, with the offsets in this table.
+The bend-method fields also follow §15.5, with the offsets in this table. An
+absent method slot follows a document without a method variable, as there. An
+inside bend radius of `0` is a sharp bend.
 Corner treatment `175` applies none, `176` opens the corner and `177` closes
 it. The gap is in metres. An open corner ends each wall one gap short of the
 inner face of the other wall. A closed corner ends each wall at that face

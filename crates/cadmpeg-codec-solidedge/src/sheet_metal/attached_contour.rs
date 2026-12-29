@@ -12,7 +12,7 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions, SymmetricMeasure,
 use cadmpeg_ir::design::selection::{Anchor, Members, OrderedSelection, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
 use super::contour::side::thickness_side;
 use super::contour_controls::Reader;
@@ -232,17 +232,9 @@ fn flange(
         None => None,
     };
     let value = reader.double(slots::RADIUS, "inside bend radius");
-    let radius = reader.take(value).and_then(|value| {
-        let radius = NonNegativeLength::new(value * crate::units::MM_PER_M)
-            .filter(|_| value > 0.0)
-            .map(Dimension::Literal);
-        if radius.is_none() {
-            reader
-                .unread
-                .push("the inside bend radius is not positive".into());
-        }
-        radius
-    });
+    let radius = reader
+        .take(value)
+        .and_then(|value| reader.take(super::nonnegative_length(value, "inside bend radius")));
     let has_rule = governing_rule(ir).is_some();
     let follows_method = reader.method(true, variables, has_rule);
     let value = reader.double(slots::NEUTRAL_FACTOR, "neutral factor");
