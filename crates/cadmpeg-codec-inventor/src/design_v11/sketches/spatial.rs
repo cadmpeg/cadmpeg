@@ -287,7 +287,7 @@ fn point_on_curve_agrees(
                 else {
                     return Ok(false);
                 };
-                let seed = 0.5 * (domain.start() + domain.end());
+                let seed = domain.lower().midpoint(domain.upper());
                 cadmpeg_ir::eval::nurbs_curve_witness_near_point(
                     ctx, curve, *point, tolerance, seed,
                 )?

@@ -529,10 +529,6 @@ fn geometry_word(geometry: &GeometryCopy) -> &'static str {
     }
 }
 
-fn in_mm(point: [f64; 3]) -> [f64; 3] {
-    point.map(|value| value * MM_PER_CM)
-}
-
 fn finite_point_mm(point: [f64; 3], label: &str) -> Result<FinitePoint3, String> {
     FinitePoint3::new(point_mm(&point)).ok_or_else(|| format!("the {label} is not finite"))
 }
@@ -882,7 +878,8 @@ fn feature(
 
 fn placed_point(transform: &Transform, point: [f64; 3]) -> [f64; 3] {
     let rows = transform.affine_rows();
-    let [x, y, z] = placed_direction(transform, in_mm(point));
+    let scaled = point_mm(&point);
+    let [x, y, z] = placed_direction(transform, [scaled.x, scaled.y, scaled.z]);
     [x + rows[0][3], y + rows[1][3], z + rows[2][3]]
 }
 

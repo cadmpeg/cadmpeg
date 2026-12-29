@@ -56,7 +56,7 @@ pub(crate) fn face_fixture(side: bool) -> (PmDcFeature, Vec<PmDcFeatureProperty>
     bytes.push(u8::from(side));
     let parser = split::property_parser(split::SPLIT_BOOLEAN_TYPE).expect("Boolean parser");
     let payload =
-        crate::test_support::test_fixtures::parse(&bytes, |ctx, view| parser(ctx, view, 19))
+        crate::test_support::test_fixtures::parse(&bytes, |ctx, view| parser.parse(ctx, view, 19))
             .expect("decoded side control");
     properties[4] = Located::new(
         payload,

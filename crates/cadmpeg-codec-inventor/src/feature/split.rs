@@ -15,7 +15,7 @@ use super::motion::BODY_SELECTION_TYPE;
 use super::operation::Operation;
 use super::result::FeatureResult;
 use super::{
-    parse_enumeration, parse_property, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
+    parse_enumeration, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily,
     ProjectionIndex, PropertyDispatch, BOUNDARY_PATCH_TYPE, FEATURE_TYPE, PROFILE_SELECTION_TYPE,
     SURFACE_BODY_TYPE,

@@ -1028,11 +1028,11 @@ pub(crate) fn inventory(
     Ok(inventory)
 }
 
-fn push_n<T>(
-    cursor: &mut Cursor<'_>,
+fn push_n<'a, T>(
+    cursor: &mut Cursor<'a>,
     count: usize,
     out: &mut Vec<T>,
-    read: fn(&mut Cursor<'_>, &'static str) -> Result<T, CodecError>,
+    read: fn(&mut Cursor<'a>, &'static str) -> Result<T, CodecError>,
     field: &'static str,
 ) -> Result<(), CodecError> {
     for _ in 0..count {
@@ -3497,8 +3497,8 @@ fn boundary_selections(
 }
 
 fn resolve_material_profile(
-    sketch: &PmDcSketch,
-    neutral: &cadmpeg_ir::design::ops::sketch::Sketch,
+    sketch: &crate::sketch::PmDcSketch,
+    neutral: &crate::sketch::read::ReadSketch,
     links: &[u32],
     inner: &[bool],
     index: &ProjectionIndex<'_>,
@@ -3576,7 +3576,7 @@ impl<'a> BoundaryProfile<'a> {
         index
             .sketches_by_id
             .get(self.sketch_id.as_str())
-            .and_then(|neutral| {
+            .and_then(|&neutral| {
                 resolve_material_profile(self.sketch, neutral, &self.links, &self.inner, index)
             })
             .unwrap_or_else(|| self.selection())

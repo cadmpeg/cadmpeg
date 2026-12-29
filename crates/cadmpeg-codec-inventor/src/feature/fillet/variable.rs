@@ -2,9 +2,9 @@
 //! Variable edge-fillet sets and their station operands.
 
 use super::super::{
-    length_reference, parse_property, parse_references, reference_list, resolve_property,
-    FilletSet, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeaturePropertyKind,
-    PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily, ProjectionIndex,
+    length_reference, parse_references, reference_list, resolve_property, FilletSet, PmDcFeature,
+    PmDcFeatureEnumFamily, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
+    PmDcFeatureReferenceFamily, ProjectionIndex,
 };
 use super::NativeReason;
 use crate::feature::operation::operands::EdgeRead;
