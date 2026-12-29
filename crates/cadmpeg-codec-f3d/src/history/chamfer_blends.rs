@@ -3,7 +3,8 @@
 
 use super::blend_spine::{edge_points, plane_rows, EdgeRows};
 use super::fillet_blends::{
-    apply_group_edges, edges_by_sole_spec, treatment_faces, GroupBinding, TreatmentFaces,
+    apply_group_edges, edges_by_sole_spec, take_deleted_edge, treatment_faces, GroupBinding,
+    TreatmentFaces,
 };
 use super::treatment_candidates::shared_support_edges;
 use crate::design::edge_resolve::group_edges::{TreatmentSet, TreatmentSize};
@@ -77,7 +78,7 @@ fn transition_bevels(
         let [([left, right], edge, tangent)] = along.as_slice() else {
             return None;
         };
-        if !deleted.contains(edge) || !replaced.insert(*edge) {
+        if !take_deleted_edge(*edge, &deleted, &mut replaced) {
             return None;
         }
         let point = points.get(edge).copied().flatten()?;

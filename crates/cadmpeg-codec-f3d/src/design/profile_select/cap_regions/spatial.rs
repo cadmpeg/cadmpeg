@@ -11,8 +11,8 @@
 //! each other, carrier by carrier over their whole intervals.
 
 use super::{
-    face_outlines_cover_caps, far_caps, push_polyline, Cap, CapPlane, PlaneFrame, Step,
-    PARALLEL_CAP,
+    face_outlines_cover_caps, far_caps, parallel_sense, parallel_vectors, push_polyline, Cap,
+    CapPlane, PlaneFrame, Step,
 };
 use crate::design::geometry::loop_nesting::loops_lie_apart;
 use crate::design::geometry::signed_polygon_area;
@@ -83,7 +83,7 @@ fn profile_caps(
     let mut caps = Vec::new();
     for index in selected {
         let profile = profile(index)?;
-        if (Vector3::from(profile.normal).dot(frame.normal()).abs() - 1.0).abs() > PARALLEL_CAP
+        if !parallel_vectors(Vector3::from(profile.normal), frame.normal())
             || frame.height(profile.origin.get()).abs() > tolerance
         {
             return None;
@@ -208,10 +208,8 @@ fn arc_piece(
     reversed: bool,
     tolerance: f64,
 ) -> Option<PlanarSegment> {
-    let normal = arc.normal.unit()?;
-    let alignment = normal.dot(frame.normal());
-    if (alignment.abs() - 1.0).abs() > PARALLEL_CAP
-        || frame.height(arc.center).abs() > tolerance
+    let sense = parallel_sense(arc.normal, frame.normal())?;
+    if frame.height(arc.center).abs() > tolerance
         || arc.radius.get().partial_cmp(&tolerance) != Some(std::cmp::Ordering::Greater)
         || arc.end.partial_cmp(&arc.start) != Some(std::cmp::Ordering::Greater)
     {
@@ -220,7 +218,10 @@ fn arc_piece(
     let center = frame.project(arc.center);
     let reference = frame.project(arc.center.translated(arc.reference, 1.0));
     let base = (reference.v - center.v).atan2(reference.u - center.u);
-    let turn = alignment.signum();
+    let turn = match sense {
+        cadmpeg_ir::topology::Sense::Forward => 1.0,
+        cadmpeg_ir::topology::Sense::Reversed => -1.0,
+    };
     let start = base + turn * arc.start;
     let piece = PlanarSegment::Arc {
         center,

@@ -786,8 +786,9 @@ fn hole_template_candidates<T>(
     labels: &[FeatureOperationLabel],
     records: &[FeatureOperationRecord],
     strings: &[FeaturePayloadString],
+    id_kind: &str,
     eligible: impl Fn(&FeatureOperationLabel) -> bool,
-    mut build: impl FnMut(&FeaturePayloadString, &FeatureOperationLabel) -> Option<T>,
+    mut build: impl FnMut(&FeaturePayloadString, String, String, String) -> Option<T>,
 ) -> Vec<T> {
     let labels_by_id = labels
         .iter()
@@ -813,7 +814,14 @@ fn hole_template_candidates<T>(
     candidates
         .into_values()
         .flatten()
-        .filter_map(|(string, label)| build(string, label))
+        .filter_map(|(string, label)| {
+            build(
+                string,
+                string.id.replacen("payload-string", id_kind, 1),
+                label.id.clone(),
+                string.id.clone(),
+            )
+        })
         .collect()
 }
 
@@ -826,21 +834,20 @@ pub(in crate::native) fn feature_simple_hole_templates(
         labels,
         records,
         strings,
+        "simple-hole-template",
         |label| {
             matches!(
                 label.value.as_str(),
                 "SIMPLE HOLE" | "CBORE_HOLE" | "CSUNK_HOLE"
             )
         },
-        |string, label| {
+        |string, id, operation_label, payload_string| {
             let (form, extent, start_treatment, end_treatment) =
                 parse_simple_hole_template(string.value.as_str())?;
             Some(FeatureSimpleHoleTemplate {
-                id: string
-                    .id
-                    .replacen("payload-string", "simple-hole-template", 1),
-                operation_label: label.id.clone(),
-                payload_string: string.id.clone(),
+                id,
+                operation_label,
+                payload_string,
                 family: SimpleHoleFamily::GeneralHole,
                 form,
                 extent,
@@ -860,15 +867,14 @@ pub(in crate::native) fn feature_threaded_hole_templates(
         labels,
         records,
         strings,
+        "threaded-hole-template",
         |label| label.value == "SIMPLE HOLE",
-        |string, label| {
+        |string, id, operation_label, payload_string| {
             let (family, extent) = parse_threaded_hole_template(string.value.as_str())?;
             Some(FeatureThreadedHoleTemplate {
-                id: string
-                    .id
-                    .replacen("payload-string", "threaded-hole-template", 1),
-                operation_label: label.id.clone(),
-                payload_string: string.id.clone(),
+                id,
+                operation_label,
+                payload_string,
                 family,
                 extent,
                 source_offset: string.source_offset,

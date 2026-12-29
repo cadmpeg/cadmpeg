@@ -47,18 +47,14 @@ impl Q155 {
 
 pub(crate) mod pair_wire {
     use super::Q155;
-    use serde::{Deserialize, Deserializer};
-    #[cfg(test)]
-    use serde::{Serialize, Serializer};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    #[derive(Deserialize)]
-    #[cfg_attr(test, derive(Serialize))]
+    #[derive(Serialize, Deserialize)]
     struct Wire {
         values: [f64; 2],
         raw_values: [cadmpeg_ir::native::bytes::NativeBytes<[u8; 7]>; 2],
     }
 
-    #[cfg(test)]
     pub(crate) fn serialize<S: Serializer>(
         values: &[Q155; 2],
         serializer: S,

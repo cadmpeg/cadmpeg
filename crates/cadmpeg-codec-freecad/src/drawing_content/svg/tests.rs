@@ -188,3 +188,53 @@ fn foreign_spans_have_no_svg_text_projection() {
         .message
         .contains("unsupported or invalid SVG text subtree")));
 }
+
+#[test]
+fn path_supports_scientific_notation_coordinates() {
+    let (geometry, losses) = parse_svg(r#"<path d="M 0 0 L 1e-3 10 L 2.5E+1 1e1"/>"#);
+    assert!(
+        losses
+            .iter()
+            .all(|loss| loss.code.local_code() != "drawing.template-not-transferred"),
+        "{losses:?}"
+    );
+    assert_eq!(geometry.curves.len(), 2);
+    assert!(
+        matches!(
+            &geometry.curves[0],
+            DrawingCurveGeometry::Line { start, end }
+                if (start[0] - 0.0).abs() < EPS_COORDINATE
+                    && (start[1] - 297.0).abs() < EPS_COORDINATE
+                    && (end[0] - 0.001).abs() < EPS_COORDINATE
+                    && (end[1] - 287.0).abs() < EPS_COORDINATE
+        ),
+        "{:?}",
+        geometry.curves[0]
+    );
+    assert!(
+        matches!(
+            &geometry.curves[1],
+            DrawingCurveGeometry::Line { start, end }
+                if (start[0] - 0.001).abs() < EPS_COORDINATE
+                    && (start[1] - 287.0).abs() < EPS_COORDINATE
+                    && (end[0] - 25.0).abs() < EPS_COORDINATE
+                    && (end[1] - 287.0).abs() < EPS_COORDINATE
+        ),
+        "{:?}",
+        geometry.curves[1]
+    );
+}
+
+#[test]
+fn path_commands_need_no_separator() {
+    let (joined, losses) = parse_svg(r#"<path d="M0 0L10 0ZM0 10L1.e1 10zm5 5h2v3"/>"#);
+    assert!(
+        losses
+            .iter()
+            .all(|loss| loss.code.local_code() != "drawing.template-not-transferred"),
+        "{losses:?}"
+    );
+    let (spaced, _) = parse_svg(r#"<path d="M 0 0 L 10 0 Z M 0 10 L 10 10 z m 5 5 h 2 v 3"/>"#);
+    assert_eq!(joined.curves.len(), 6);
+    assert_eq!(joined.curves, spaced.curves);
+}

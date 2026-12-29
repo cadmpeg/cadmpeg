@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native body scalar triples with derived contiguous positions.
 
-use cadmpeg_ir::native::bytes::NativeBytes;
-
 use crate::om::body_scalar_triple::ScalarTriple;
 use crate::om::scalar::{PayloadScalarAtom, PayloadScalarEncoding};
+use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 
 /// Three typed scalars anchored to an ordered operation body reference.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "FeatureOperationBodyScalarTripleWire")]
 pub(in crate::native) struct FeatureOperationBodyScalarTriple {
     /// Globally unique scalar-clause identity.
@@ -22,38 +21,8 @@ pub(in crate::native) struct FeatureOperationBodyScalarTriple {
     /// Branch discriminator following the body-reference terminator.
     pub(super) branch: u8,
     /// Three checked scalar atoms and their absolute source offsets.
+    #[serde(flatten)]
     pub(super) scalars: ScalarTriple,
-}
-
-#[derive(Serialize)]
-struct FeatureOperationBodyScalarTripleRef<'a> {
-    id: &'a str,
-    operation_label: &'a str,
-    body_reference_ordinal: u32,
-    body_object_index: u32,
-    branch: u8,
-    values: [f64; 3],
-    encodings: [PayloadScalarEncoding; 3],
-    raw_values: [NativeBytes<&'a [u8]>; 3],
-    source_offsets: [u64; 3],
-}
-
-impl Serialize for FeatureOperationBodyScalarTriple {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        FeatureOperationBodyScalarTripleRef {
-            id: &self.id,
-            operation_label: &self.operation_label,
-            body_reference_ordinal: self.body_reference_ordinal,
-            body_object_index: self.body_object_index,
-            branch: self.branch,
-            values: self.scalars.atoms().map(|atom| atom.value().get()),
-            encodings: self.scalars.atoms().map(PayloadScalarAtom::encoding),
-            raw_values: (self.scalars.atoms().each_ref().map(PayloadScalarAtom::raw))
-                .map(Into::into),
-            source_offsets: self.scalars.source_offsets(),
-        }
-        .serialize(serializer)
-    }
 }
 
 #[derive(Serialize, Deserialize)]
