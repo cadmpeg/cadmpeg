@@ -221,7 +221,9 @@ fn surface(
         .try_reserve_exact(components.len() / POSITION_COMPONENTS)
         .map_err(|_| "states more positions than memory admits")?;
     for point in components.chunks_exact(POSITION_COMPONENTS) {
-        let placed = placement.apply([point[0], point[1], point[2]]);
+        let placed = placement
+            .apply([point[0], point[1], point[2]])
+            .ok_or("states a non-finite position")?;
         let vertex = FinitePoint3::new(Point3::new(
             placed[0] * crate::precision::MM_PER_METRE,
             placed[1] * crate::precision::MM_PER_METRE,
@@ -397,9 +399,9 @@ impl Placement {
         })
     }
 
-    fn apply(&self, point: [f64; 3]) -> [f64; 3] {
-        let out = self.transform.apply_point(Point3::from(point));
-        [out.x, out.y, out.z]
+    fn apply(&self, point: [f64; 3]) -> Option<[f64; 3]> {
+        let out = self.transform.apply_point(Point3::from(point))?.get();
+        Some([out.x, out.y, out.z])
     }
 
     fn turns_triangles(&self) -> bool {

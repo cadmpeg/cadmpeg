@@ -2978,7 +2978,7 @@ pub(super) fn unique_blend_support_ordinal(
 }
 
 pub(super) fn unique_blend_support_contact<'a>(
-    index: &'a cadmpeg_ir::index::ModelIndex<'_>,
+    index: &cadmpeg_ir::index::ModelIndex<'a>,
     blend: &SurfaceId,
     support: &SurfaceId,
     ctx: &DecodeContext<'_>,

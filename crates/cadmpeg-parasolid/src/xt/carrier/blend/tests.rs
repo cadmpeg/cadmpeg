@@ -216,12 +216,12 @@ fn is_ball_contact_applies_angle_floor_for_large_radius() {
     let center = Point3::new(0.0, 0.0, 0.0);
     let tangent = Vector3::new(1.0, 0.0, 0.0);
     // Offset angle is 8e-9: above tol / r (5e-9), below the 1e-8 floor.
-    let angle = 8.0e-9;
+    let angle: f64 = 8.0e-9;
     let point = Point3::new(radius * angle.sin(), radius * angle.cos(), 0.0);
     assert!(super::is_ball_contact(
         center, point, tangent, radius, tolerance
     ));
-    let far_angle = 2.0e-8;
+    let far_angle: f64 = 2.0e-8;
     let far_point = Point3::new(radius * far_angle.sin(), radius * far_angle.cos(), 0.0);
     assert!(!super::is_ball_contact(
         center, far_point, tangent, radius, tolerance

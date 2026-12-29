@@ -3862,7 +3862,7 @@ fn transferred_pcurve_sample_with_budget(
         source_surface,
         source_geometry,
         curve,
-        source_uv,
+        *source_uv,
         parameter,
         geometry_budget,
     )?
@@ -4199,7 +4199,7 @@ fn blend_boundary_spine_geometry_matches_with_index_and_budget(
     Ok(super::blend::is_ball_contact(
         center.get(),
         point,
-        tangent,
+        *tangent,
         radius,
         tolerance,
     ))
@@ -4333,7 +4333,7 @@ fn append_transferred_pcurve_segment_with_budget(
                     source_surface,
                     source_geometry,
                     curve,
-                    source_uv,
+                    *source_uv,
                     parameter,
                     geometry_budget,
                 )?
