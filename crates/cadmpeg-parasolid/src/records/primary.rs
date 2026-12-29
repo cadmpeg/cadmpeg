@@ -674,7 +674,7 @@ fn step(
             let Some(count) = view.u8() else {
                 return Ok(Step::Stop(StopReason::InvalidDefinition));
             };
-            read_definition(view, header.version, kind, count)?
+            read_definition(view, header.version, kind, count)
         } else {
             super::base_plan(
                 header.version,

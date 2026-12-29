@@ -265,7 +265,7 @@ fn first_definition(
         let Some(count) = view.u8() else {
             return Ok(None);
         };
-        read_definition(view, BaseVersion::V13006, kind, count)?
+        read_definition(view, BaseVersion::V13006, kind, count)
     } else {
         super::base_plan(BaseVersion::V13006, None, kind)?
     };

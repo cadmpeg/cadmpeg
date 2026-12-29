@@ -559,9 +559,9 @@ fn read_definition(
     version: BaseVersion,
     kind: u16,
     count: u8,
-) -> Result<Option<SchemaPlan>, CodecError> {
+) -> Option<SchemaPlan> {
     match read_edit_program(view, version, kind, count) {
-        Ok(plan) => Ok(plan),
+        Ok(plan) => plan,
         Err(never) => match never {},
     }
 }

@@ -1642,15 +1642,6 @@ impl StreamEmitter<'_, '_, '_> {
                     subtype: blend.subtype,
                 });
             }
-            const BLEND_SITE: crate::xt::project::ProceduralSurfaceSite =
-                crate::xt::project::ProceduralSurfaceSite {
-                    surface_kind: XtIdentityKind::BlendSurface,
-                    construction_kind: XtIdentityKind::BlendConstruction,
-                    annotation: XtAnnotationSite::BlendSurface,
-                    surface_projection: XtProjectionSite::BlendSurface,
-                    construction_projection: XtProjectionSite::BlendConstruction,
-                    record_name: "blend-surface",
-                };
             let (surface_id, procedural_id) = crate::xt::project::CarrierEmitter {
                 ir,
                 annotations,
@@ -1660,7 +1651,19 @@ impl StreamEmitter<'_, '_, '_> {
                 profiles: host.profiles,
                 projection,
             }
-            .procedural_surface(&BLEND_SITE, bi, blend.xmt, blend.pos)?;
+            .procedural_surface(
+                &crate::xt::project::ProceduralSurfaceSite {
+                    surface_kind: XtIdentityKind::BlendSurface,
+                    construction_kind: XtIdentityKind::BlendConstruction,
+                    annotation: XtAnnotationSite::BlendSurface,
+                    surface_projection: XtProjectionSite::BlendSurface,
+                    construction_projection: XtProjectionSite::BlendConstruction,
+                    record_name: "blend-surface",
+                },
+                bi,
+                blend.xmt,
+                blend.pos,
+            )?;
             let procedural_index = ir.geometry.procedural_surfaces.len();
 
             let attached = procedural_admission.add(
@@ -2888,15 +2891,6 @@ impl StreamEmitter<'_, '_, '_> {
                 });
                 continue;
             };
-            const SWEPT_SITE: crate::xt::project::ProceduralSurfaceSite =
-                crate::xt::project::ProceduralSurfaceSite {
-                    surface_kind: XtIdentityKind::SweptSurface,
-                    construction_kind: XtIdentityKind::SweptConstruction,
-                    annotation: XtAnnotationSite::SweptSurface,
-                    surface_projection: XtProjectionSite::SweptSurface,
-                    construction_projection: XtProjectionSite::SweptConstruction,
-                    record_name: "swept-surface",
-                };
             let (surface_id, procedural_id) = crate::xt::project::CarrierEmitter {
                 ir,
                 annotations,
@@ -2906,7 +2900,19 @@ impl StreamEmitter<'_, '_, '_> {
                 profiles: host.profiles,
                 projection,
             }
-            .procedural_surface(&SWEPT_SITE, wi, swept.xmt, swept.pos)?;
+            .procedural_surface(
+                &crate::xt::project::ProceduralSurfaceSite {
+                    surface_kind: XtIdentityKind::SweptSurface,
+                    construction_kind: XtIdentityKind::SweptConstruction,
+                    annotation: XtAnnotationSite::SweptSurface,
+                    surface_projection: XtProjectionSite::SweptSurface,
+                    construction_projection: XtProjectionSite::SweptConstruction,
+                    record_name: "swept-surface",
+                },
+                wi,
+                swept.xmt,
+                swept.pos,
+            )?;
             let construction =
                 cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
                     profile,
@@ -2997,15 +3003,6 @@ impl StreamEmitter<'_, '_, '_> {
             let axis = spun.axis.as_raw();
             let construction = spun_construction(profile, spun.base, [axis.x, axis.y, axis.z])
                 .ok_or_else(|| CodecError::malformed("SPUN_SURF states no axis of revolution"))?;
-            const SPUN_SITE: crate::xt::project::ProceduralSurfaceSite =
-                crate::xt::project::ProceduralSurfaceSite {
-                    surface_kind: XtIdentityKind::SpunSurface,
-                    construction_kind: XtIdentityKind::SpunConstruction,
-                    annotation: XtAnnotationSite::SpunSurface,
-                    surface_projection: XtProjectionSite::SpunSurface,
-                    construction_projection: XtProjectionSite::SpunConstruction,
-                    record_name: "spun-surface",
-                };
             let (surface_id, procedural_id) = crate::xt::project::CarrierEmitter {
                 ir,
                 annotations,
@@ -3015,7 +3012,19 @@ impl StreamEmitter<'_, '_, '_> {
                 profiles: host.profiles,
                 projection,
             }
-            .procedural_surface(&SPUN_SITE, ri, spun.xmt, spun.pos)?;
+            .procedural_surface(
+                &crate::xt::project::ProceduralSurfaceSite {
+                    surface_kind: XtIdentityKind::SpunSurface,
+                    construction_kind: XtIdentityKind::SpunConstruction,
+                    annotation: XtAnnotationSite::SpunSurface,
+                    surface_projection: XtProjectionSite::SpunSurface,
+                    construction_projection: XtProjectionSite::SpunConstruction,
+                    record_name: "spun-surface",
+                },
+                ri,
+                spun.xmt,
+                spun.pos,
+            )?;
             let _attached = procedural_admission.add(
                 &mut ir.geometry,
                 &surface_id.clone(),

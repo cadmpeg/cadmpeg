@@ -154,7 +154,7 @@ mod tests {
     fn seam_wrapped_values_array_keeps_chart_rows() {
         let values = SupportUvValues::new(
             SupportUvPacking::Form2,
-            vec![0.0, 1.0, 2.0, 3.0, 6.283185307179586, 1.0],
+            vec![0.0, 1.0, 2.0, 3.0, std::f64::consts::TAU, 1.0],
         )
         .unwrap();
         let lanes = values.support_uv(2);

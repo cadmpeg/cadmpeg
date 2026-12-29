@@ -18,7 +18,7 @@ pub(super) fn read(
     })() else {
         return Ok(None);
     };
-    let Some(plan) = read_definition(&mut view, BaseVersion::V13006, kind, count)? else {
+    let Some(plan) = read_definition(&mut view, BaseVersion::V13006, kind, count) else {
         return Ok(None);
     };
     Ok(Some((plan, view.position())))
