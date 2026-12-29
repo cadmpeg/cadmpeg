@@ -3,6 +3,7 @@
 
 use cadmpeg_test_support::bytes::{push_fields, set_fields};
 
+mod appearance;
 mod construction_planes;
 mod cylinder_rows;
 mod general_tolerance;

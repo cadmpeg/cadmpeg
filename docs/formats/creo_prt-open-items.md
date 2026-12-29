@@ -1742,13 +1742,13 @@ row grammar binds the channels to an appearance and its model-item uses?
 **Known.** `creo_prt.md` §1.2 defines RGB `0f = 1` and bounded predecessor
 replay within three channels. The non-RGB transmission field stores
 `18 = 0`; that field does not define RGB `18`. Complete `NeuPrtSld` bytes
-are retained without a typed `color_tab` parser or appearance-binding
-projection. Explicit positive RGB values remain separate from unresolved
-compact constants.
+are retained with a typed `color_tab` parser and reference-based appearance
+bindings (§1.2, §8.6). The RGB constants remain unresolved in those rows.
+Explicit positive RGB values remain separate from unresolved compact constants.
 
 **Need.** Establish each unresolved constant with independently paired RGB
-definitions or controlled RGB changes. Define complete named and positional
-row ownership and model-item binding before emitting colors and their uses.
+definitions or controlled RGB changes. Compare all three channels and their
+physical tokens without using a shading lane to supply an RGB constant.
 
 **Conflict.** STEP green `.4` covariance does not identify native RGB `0d`.
 A component value in another lane does not establish the RGB value. A STEP
@@ -1758,9 +1758,9 @@ color fit cannot replace the native value without an independent row identity.
 
 **Question.** What scalar value does each undefined token in a non-RGB appearance component lane encode?
 
-**Known.** `creo_prt.md` §1.2 defines field-qualified `diffuse:0f=1`, `transmission:18=0`, and the highlight-vector repeat control. Those meanings do not transfer to other component fields. Complete `NeuPrtSld` bytes preserve the remaining scalar images without establishing their values, appearance ownership, or surface side.
+**Known.** `creo_prt.md` §1.2 defines field-qualified `diffuse:0f=1`, `transmission:18=0`, and the highlight-vector repeat control. Those meanings do not transfer to other component fields. Complete `NeuPrtSld` bytes preserve the remaining scalar images. The decoder retains established component values on referenced appearance rows (§8.6); unresolved values and directional surface sides remain separate.
 
-**Need.** Define complete owned appearance rows, retain unresolved component bodies, and establish each value independently with an exact field/component oracle. API ranges and values in another lane do not identify a token. Keep appearance binding and side selection separate from scalar decoding.
+**Need.** Establish each unresolved value independently with an exact field/component oracle. API ranges and values in another lane do not identify a token. Keep appearance binding and side selection separate from scalar decoding.
 
 ### TP-18. Complete modification-audit event grammar
 
