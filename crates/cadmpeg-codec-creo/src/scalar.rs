@@ -2093,23 +2093,34 @@ pub(crate) fn rotation_plane_axes(values: &[f64; 12]) -> Option<([f64; 3], [f64;
     ))
 }
 
+fn plane_rotation_direction(
+    body: &[u8],
+    offset: usize,
+    slot: usize,
+    cache: &ScalarCache,
+) -> Option<(f64, usize)> {
+    match *body.get(offset)? {
+        0x41 | 0x45 | 0x71 | 0xb9 => decode_plane_support_coordinate(body, offset, slot, cache),
+        0xa4 => ieee7_dict(body, offset, 0xbfc0),
+        head => {
+            let dict = dict_head(head)?;
+            ieee7_dict(body, offset, dict)
+        }
+    }
+}
+
 fn rotation_plane_prefix(body: &[u8], cache: &ScalarCache) -> Option<([f64; 9], usize)> {
-    let explicit_direction = |offset| matches!(body.get(offset), Some(0x41 | 0x45 | 0x71 | 0xb9));
-    explicit_direction(0).then_some(())?;
-    let (a, cursor) = decode_plane_support_coordinate(body, 0, 0, cache)?;
+    let (a, cursor) = plane_rotation_direction(body, 0, 0, cache)?;
     (body.get(cursor) == Some(&0x18)).then_some(())?;
-    explicit_direction(cursor + 1).then_some(())?;
-    let (b, cursor) = decode_plane_support_coordinate(body, cursor + 1, 2, cache)?;
+    let (b, cursor) = plane_rotation_direction(body, cursor + 1, 2, cache)?;
     let middle = match body.get(cursor..cursor + 3)? {
         [0x18, 0x0f, 0x18] => 1.0,
         [0x18, 0x10, 0x18] => -1.0,
         _ => return None,
     };
-    explicit_direction(cursor + 3).then_some(())?;
-    let (c, cursor) = decode_plane_support_coordinate(body, cursor + 3, 6, cache)?;
+    let (c, cursor) = plane_rotation_direction(body, cursor + 3, 6, cache)?;
     (body.get(cursor) == Some(&0x18)).then_some(())?;
-    explicit_direction(cursor + 1).then_some(())?;
-    let (d, cursor) = decode_plane_support_coordinate(body, cursor + 1, 8, cache)?;
+    let (d, cursor) = plane_rotation_direction(body, cursor + 1, 8, cache)?;
     [a, b, c, d]
         .into_iter()
         .all(|value| value != 0.0)
@@ -2641,6 +2652,7 @@ pub(crate) fn two_chart_constant_literal(body: &[u8], cursor: usize) -> Option<(
         0x14 => 3.0 * std::f64::consts::FRAC_PI_2,
         0x15 => -std::f64::consts::PI,
         0x16 => -std::f64::consts::FRAC_PI_2,
+        0x17 => -std::f64::consts::TAU,
         0x18 => 0.0,
         _ => return None,
     };
@@ -2792,12 +2804,28 @@ pub(crate) fn decode_stateful_scalar_run(
         let value = f64::from_be_bytes(image);
         return value.is_finite().then_some((value, 1, cursor + 4));
     }
-    if matches!(kind, StatefulScalarKind::Plane) && token == 0xec {
+    if matches!(kind, StatefulScalarKind::Plane | StatefulScalarKind::Pcurve) && token == 0xec {
         let mut image = [0; 8];
         image[..7].copy_from_slice(body.get(cursor + 1..cursor + 8)?);
         // endian-exception: reconstructed-scalar
         let value = f64::from_be_bytes(image);
         return value.is_finite().then_some((value, 1, cursor + 8));
+    }
+    if matches!(kind, StatefulScalarKind::Pcurve) && token == 0xa4 {
+        let (value, end) = ieee7_dict(body, cursor, 0xbfc0)?;
+        return value.is_finite().then_some((value, 1, end));
+    }
+    if matches!(kind, StatefulScalarKind::Pcurve) {
+        if let Some(angle) = sweep::angle(token) {
+            return Some((angle, 1, cursor + 1));
+        }
+        if token == 0x00 {
+            if let Some(base) = body.get(cursor + 1).copied().and_then(sweep::angle) {
+                let low = *body.get(cursor + 2)?;
+                let value = f64::from_bits((base.to_bits() & !0xff) | u64::from(low));
+                return value.is_finite().then_some((value, 1, cursor + 3));
+            }
+        }
     }
     if matches!(
         kind,

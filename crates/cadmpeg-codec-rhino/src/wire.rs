@@ -10,7 +10,8 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::chunks::{
-    bounded_count, checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError,
+    bounded_count, checked_count_bytes, open_long_chunk, ArchiveVersion, BoundedReader,
+    FramingError,
 };
 use crate::geometry_error::GeometryError;
 use crate::layout::uuid_wire_form as uuid_wire;
@@ -165,17 +166,13 @@ pub(crate) fn anonymous_record<'a>(
     archive: ArchiveVersion,
     family: &str,
 ) -> Result<(BoundedReader<'a>, usize, i32, i32), GeometryError> {
-    const ANONYMOUS: u32 = 0x4000_8000;
-    let chunk = chunk_at(data, offset, end, archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(GeometryError::malformed(
-            offset,
-            format!("{family} is not anonymous"),
-        ));
-    }
-    let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
+    let (chunk, reader, (major, minor)) = crate::chunks::open_versioned_anonymous(
+        data,
+        offset,
+        end,
+        archive,
+        format!("{family} is not anonymous"),
+    )?;
     Ok((reader, chunk.next_offset(), major, minor))
 }
 
@@ -202,21 +199,14 @@ pub(crate) fn read_uuid_list(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
 ) -> Result<Vec<Uuid>, FramingError> {
-    let chunk = chunk_at(
+    let (chunk, mut payload) = open_long_chunk(
         reader.backing_bytes(),
         reader.position(),
         reader.end(),
         archive,
-        false,
+        ANONYMOUS,
+        "UUID list wrapper is invalid",
     )?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            reader.position(),
-            "UUID list wrapper is invalid",
-        ));
-    }
-    let mut payload =
-        BoundedReader::new(reader.backing_bytes(), chunk.body().start, chunk.body().end)?;
     let version = (payload.i32()?, payload.i32()?);
     if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
@@ -231,7 +221,7 @@ pub(crate) fn read_uuid_list(
         values.push(uuid(&mut payload)?);
     }
     payload.skip_remaining()?;
-    reader.skip(chunk.next_offset() - reader.position())?;
+    reader.advance_past(&chunk)?;
     Ok(values)
 }
 

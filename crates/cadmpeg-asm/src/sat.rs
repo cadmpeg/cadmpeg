@@ -1860,7 +1860,8 @@ fn cache_first_curve_context(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) ->
 }
 
 /// Surface approximation payload shared by unstamped ACIS tails and
-/// revision-gated surface tails: `full <bs_surface> <tol>` or
+/// revision-gated surface tails: `full <bs_surface> <tol>`,
+/// `summary <u_array> <v_array> <tol> <2 closures> <2 singularities>`, or
 /// `none <4 opt_bounds> <2 closures> <2 singularities>`, followed by six
 /// discontinuity arrays.
 fn surface_approx_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
@@ -1870,6 +1871,17 @@ fn surface_approx_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Optio
             bs_surface_block(cur, out)?;
             let tolerance = cur.num()?;
             push_token!(cur, out, Token::Double(cur.length(tolerance)?));
+        }
+        "summary" => {
+            push_token!(cur, out, Token::Enum(1));
+            cur.float_array(out)?;
+            cur.float_array(out)?;
+            let tolerance = cur.num()?;
+            push_token!(cur, out, Token::Double(cur.length(tolerance)?));
+            cur.enum_word(CLOSURE, out)?;
+            cur.enum_word(CLOSURE, out)?;
+            cur.enum_word(SINGULARITY, out)?;
+            cur.enum_word(SINGULARITY, out)?;
         }
         "none" => {
             push_token!(cur, out, Token::Enum(2));
@@ -2061,6 +2073,7 @@ fn type_subtype_tabled(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Optio
         "sweep_spl_sur" | "sweepsur" => legacy_subtypes::sweepsur_tail(cur, out),
         "skin_spl_sur" | "skinsur" => legacy_subtypes::skinsur_tail(cur, out),
         "pipe_spl_sur" | "pipesur" => legacy_subtypes::pipesur_tail(cur, out),
+        "rb_blend_spl_sur" | "rbblnsur" => legacy_subtypes::rbblnsur_tail(cur, out),
         _ => None,
     };
     let legacy_mark = cur.used_legacy_cache_tail;
