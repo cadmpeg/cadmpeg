@@ -1627,7 +1627,7 @@ fn attach_feature_operations(
 
         if !projects_neutral_feature(&label.value)
             || features.feature_delete_stand_ins.contains(&label.id)
-            || hole_packages.internal_operations.contains(&label.id)
+            || hole_packages.internal_operations.contains_key(&label.id)
         {
             continue;
         }
@@ -1713,11 +1713,21 @@ fn attach_feature_operations(
             .map(|frame| frame.operation_record.as_str()),
     );
     let offset_columns = crate::native::segments::offset_store_columns(data_blocks);
+    let mut absorbed_writes_by_owner =
+        BTreeMap::<&str, Vec<&crate::native::features::FeatureOperationBodyWrite>>::new();
+    for (internal_op, owner_op) in &hole_packages.internal_operations {
+        if let Some(writes) = body_writes_by_operation.get(internal_op.as_str()) {
+            absorbed_writes_by_owner
+                .entry(owner_op.as_str())
+                .or_default()
+                .extend(writes.iter().copied());
+        }
+    }
     for label in chronological_labels.iter().copied() {
         let source_id = feature_ids_by_operation
             .get(label.id.as_str())
             .filter(|_| projects_neutral_feature(&label.value))
-            .filter(|_| !hole_packages.internal_operations.contains(&label.id));
+            .filter(|_| !hole_packages.internal_operations.contains_key(&label.id));
         let combined = feature_bodies
             .get(&label.id)
             .filter(|_| label.chain_place.is_some())
@@ -2441,74 +2451,35 @@ fn attach_feature_operations(
             combined,
         };
         history.operations.push(operation);
-        if !deletes_body && !operation_body_writes.is_empty() {
-            let mut members = ResultMembers::default();
-            let mut members_valid = true;
-            for write in operation_body_writes {
-                let result_members = operation_body_write_result_group_members(
-                    write.id.as_str(),
+        let absorbed_writes = absorbed_writes_by_owner
+            .get(label.id.as_str())
+            .map_or([].as_slice(), Vec::as_slice);
+        if !deletes_body && (!operation_body_writes.is_empty() || !absorbed_writes.is_empty()) {
+            let writes = operation_body_writes
+                .iter()
+                .copied()
+                .chain(absorbed_writes.iter().copied())
+                .map(|write| write.id.as_str());
+            if let Some(result) = collect_feature_result_state(
+                ctx,
+                (&id, label.id.as_str()),
+                writes,
+                (
                     operation_body_partition_uses,
                     body_write_group_partition_uses,
                     &parasolid_group_members,
-                )?;
-                for (target, incoming) in [
-                    (&mut members.faces, result_members.faces),
-                    (&mut members.edges, result_members.edges),
-                    (&mut members.vertices, result_members.vertices),
-                ] {
-                    members_valid &= append_distinct_result_members(ctx, target, incoming);
-                }
-            }
-            if members_valid {
-                history.results.push(ResultState {
-                    feature: id.clone(),
-                    members,
-                });
-            } else {
-                let message = format!(
-                    "The result of feature {id} has repeated GROUP member claims; native operation {} is retained",
-                    label.id
-                );
-                losses.push(NxLossCode::FeatureOutputLineageIncomplete.note(message));
+                ),
+                losses,
+            )? {
+                history.results.push(result);
             }
         }
     }
-    if !hole_packages.internal_operations.is_empty() {
-        let mut internal_member_sets = Vec::new();
-        for label in chronological_labels.iter().copied() {
-            if !hole_packages.internal_operations.contains(&label.id) {
-                continue;
-            }
-            let Some(writes) = body_writes_by_operation.get(label.id.as_str()) else {
-                continue;
-            };
-            let mut members = ResultMembers::default();
-            for write in writes {
-                let write_members = operation_body_write_result_group_members(
-                    write.id.as_str(),
-                    operation_body_partition_uses,
-                    body_write_group_partition_uses,
-                    &parasolid_group_members,
-                )?;
-                members.faces.extend(write_members.faces);
-                members.edges.extend(write_members.edges);
-                members.vertices.extend(write_members.vertices);
-            }
-            internal_member_sets.push((label.id.as_str(), members));
-        }
-        report_unclaimed_internal_hole_members(&history.results, &internal_member_sets, losses);
-    }
-    let writers_by_operation: BTreeMap<_, _> = history
-        .operations
-        .iter()
-        .map(|operation| {
-            let writer = lineage::Writer {
-                feature: operation.id.clone(),
-                family: lineage::WriterFamily::of_label(&operation.label),
-            };
-            (operation.native_ref.as_str(), writer)
-        })
-        .collect();
+    let writers_by_operation = build_writers_by_operation(
+        &history.operations,
+        &hole_packages.internal_operations,
+        &feature_ids_by_operation,
+    );
     let writers = features
         .feature_operation_body_writes
         .iter()
@@ -2544,59 +2515,74 @@ fn append_distinct_result_members(
     true
 }
 
-fn report_unclaimed_internal_hole_members(
-    results: &[ResultState],
-    internal_members: &[(&str, ResultMembers)],
+fn collect_feature_result_state<'a>(
+    ctx: &DecodeContext<'_>,
+    (id, operation_label): (&FeatureId, &str),
+    writes: impl IntoIterator<Item = &'a str>,
+    (image_partition_uses, group_partition_uses, group_members): (
+        &[crate::native::features::FeatureOperationBodyPartitionUse],
+        &[crate::native::features::FeatureBodyWriteGroupPartitionUse],
+        &HashMap<&str, Option<&crate::native::parasolid::ParasolidGroupMember>>,
+    ),
     losses: &mut Vec<LossNote>,
-) {
-    let mut claimed_faces = BTreeSet::new();
-    let mut claimed_edges = BTreeSet::new();
-    let mut claimed_vertices = BTreeSet::new();
-    for result in results {
-        claimed_faces.extend(
-            result
-                .members
-                .faces
-                .iter()
-                .map(cadmpeg_core::text::NonBlankString::as_str),
-        );
-        claimed_edges.extend(
-            result
-                .members
-                .edges
-                .iter()
-                .map(cadmpeg_core::text::NonBlankString::as_str),
-        );
-        claimed_vertices.extend(
-            result
-                .members
-                .vertices
-                .iter()
-                .map(cadmpeg_core::text::NonBlankString::as_str),
-        );
-    }
-    for (operation_id, members) in internal_members {
-        let dropped_faces = members
-            .faces
-            .iter()
-            .filter(|m| !claimed_faces.contains(m.as_str()))
-            .count();
-        let dropped_edges = members
-            .edges
-            .iter()
-            .filter(|m| !claimed_edges.contains(m.as_str()))
-            .count();
-        let dropped_vertices = members
-            .vertices
-            .iter()
-            .filter(|m| !claimed_vertices.contains(m.as_str()))
-            .count();
-        if dropped_faces > 0 || dropped_edges > 0 || dropped_vertices > 0 {
-            losses.push(NxLossCode::FeatureOutputLineageIncomplete.note(format!(
-                "Internal hole-package operation {operation_id} was absorbed without projecting its unclaimed GROUP members ({dropped_faces} face(s), {dropped_edges} edge(s), {dropped_vertices} vertex(es))."
-            )));
+) -> Result<Option<ResultState>, CodecError> {
+    let mut members = ResultMembers::default();
+    let mut members_valid = true;
+    for write in writes {
+        let result_members = operation_body_write_result_group_members(
+            write,
+            image_partition_uses,
+            group_partition_uses,
+            group_members,
+        )?;
+        for (target, incoming) in [
+            (&mut members.faces, result_members.faces),
+            (&mut members.edges, result_members.edges),
+            (&mut members.vertices, result_members.vertices),
+        ] {
+            members_valid &= append_distinct_result_members(ctx, target, incoming);
         }
     }
+    if members_valid {
+        Ok(Some(ResultState {
+            feature: id.clone(),
+            members,
+        }))
+    } else {
+        losses.push(NxLossCode::FeatureOutputLineageIncomplete.note(format!(
+            "The result of feature {id} has repeated GROUP member claims; native operation {operation_label} is retained"
+        )));
+        Ok(None)
+    }
+}
+
+fn build_writers_by_operation<'a>(
+    operations: &'a [Operation],
+    internal_operations: &'a BTreeMap<String, String>,
+    feature_ids_by_operation: &BTreeMap<&str, FeatureId>,
+) -> BTreeMap<&'a str, lineage::Writer> {
+    let mut writers_by_operation: BTreeMap<&'a str, lineage::Writer> = operations
+        .iter()
+        .map(|operation| {
+            let writer = lineage::Writer {
+                feature: operation.id.clone(),
+                family: lineage::WriterFamily::of_label(&operation.label),
+            };
+            (operation.native_ref.as_str(), writer)
+        })
+        .collect();
+    for (internal_op, owner_op) in internal_operations {
+        if let Some(owner_id) = feature_ids_by_operation.get(owner_op.as_str()) {
+            writers_by_operation.insert(
+                internal_op.as_str(),
+                lineage::Writer {
+                    feature: owner_id.clone(),
+                    family: lineage::WriterFamily::Hole,
+                },
+            );
+        }
+    }
+    writers_by_operation
 }
 
 fn operation_body_write_result_group_members(

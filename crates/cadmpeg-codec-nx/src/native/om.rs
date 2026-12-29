@@ -3331,13 +3331,33 @@ fn parse_part_attributes(
     )
 }
 
+fn find_root_start_tag(xml: &str, tag: &str) -> Option<usize> {
+    let mut offset = 0usize;
+    while let Some(rest) = xml.get(offset..) {
+        let trimmed = rest.trim_start();
+        offset += rest.len() - trimmed.len();
+        if let Some(after_comment) = trimmed.strip_prefix("<!--") {
+            let end = after_comment.find("-->")?;
+            offset += 4 + end + 3;
+            continue;
+        }
+        if let Some(after_pi) = trimmed.strip_prefix("<?") {
+            let end = after_pi.find("?>")?;
+            offset += 2 + end + 2;
+            continue;
+        }
+        return trimmed.starts_with(tag).then_some(offset);
+    }
+    None
+}
+
 fn inject_xsi_namespace(xml: &str) -> Option<(String, usize, usize)> {
     const TAG: &str = "<UgAttributes";
     const DECL: &str = r#" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance""#;
     if xml.contains("xmlns:xsi=") {
         return None;
     }
-    let tag_start = xml.find(TAG)?;
+    let tag_start = find_root_start_tag(xml, TAG)?;
     let insert_at = tag_start + TAG.len();
     let next = xml.as_bytes().get(insert_at).copied()?;
     if !matches!(next, b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/') {
@@ -3367,7 +3387,9 @@ fn parse_part_attributes_xml(
             };
             parse_part_attributes_document(&stream, false, None)
         }
-        Err(CodecError::Malformed(message)) if message.contains("'xsi'") => {
+        Err(CodecError::Malformed(message))
+            if message.contains("unknown namespace prefix 'xsi'") =>
+        {
             let Some((patched, insert_at, inserted_len)) = inject_xsi_namespace(xml) else {
                 return Ok(Err("the table is not a well-formed XML document"));
             };
@@ -3415,7 +3437,11 @@ fn parse_part_attributes_document(
         .enumerate()
     {
         if node.tag_name().name() != "Attribute" {
-            return Ok(Err("a child element is not an Attribute"));
+            skipped.push(format!(
+                "{PART_ATTRIBUTES_ENTRY}: child element #{ordinal} ('{}') is not an Attribute.",
+                node.tag_name().name()
+            ));
+            continue;
         }
         let Some((owner, title, value, value_type, pdm_based, version)) = (|| {
             Some((
