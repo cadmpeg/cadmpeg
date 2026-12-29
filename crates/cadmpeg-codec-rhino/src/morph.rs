@@ -518,10 +518,8 @@ mod tests {
 
     fn surface_payload(x: f64) -> Vec<u8> {
         crate::surfaces::tests::surface_payload_with_poles(
-            2,
-            2,
-            2,
-            2,
+            [2, 2],
+            [2, 2],
             true,
             &[5.0, 6.0],
             &[7.0, 9.0],

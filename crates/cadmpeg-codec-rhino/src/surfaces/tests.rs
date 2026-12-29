@@ -139,15 +139,15 @@ fn push_knots(bytes: &mut Vec<u8>, knots: &[f64]) {
 }
 
 pub(crate) fn surface_payload_with_poles(
-    u_order: i32,
-    v_order: i32,
-    u_count: i32,
-    v_count: i32,
+    orders: [i32; 2],
+    counts: [i32; 2],
     rational: bool,
     u_knots: &[f64],
     v_knots: &[f64],
     poles: &[[f64; 4]],
 ) -> Vec<u8> {
+    let [u_order, v_order] = orders;
+    let [u_count, v_count] = counts;
     let mut bytes = vec![0x10];
     push_i32(&mut bytes, 3);
     push_i32(&mut bytes, i32::from(rational));
@@ -186,7 +186,12 @@ pub(crate) fn surface_payload(
         }
     }
     surface_payload_with_poles(
-        u_order, v_order, u_count, v_count, rational, u_knots, v_knots, &poles,
+        [u_order, v_order],
+        [u_count, v_count],
+        rational,
+        u_knots,
+        v_knots,
+        &poles,
     )
 }
 

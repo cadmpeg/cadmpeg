@@ -490,14 +490,18 @@ fn inactive_prototype_is_not_double_reported_as_unwritable_deactivation() {
         )
         .expect("plan inactive assembly");
     let losses = &plan.report().losses;
-    assert!(losses
-        .iter()
-        .any(|l| l.message.contains("suppressed occurrences")));
+    let omitted = crate::loss::RhinoLossCode::WriterRecordOmitted.kind();
+    let unwritable = cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable
+        .note("rhino", "", ["x"])
+        .expect("loss note")
+        .code;
     assert!(
-        !losses
-            .iter()
-            .any(|l| l.message.contains("cannot store the deactivation")),
-        "unexpected duplicate deactivation loss: {losses:?}"
+        losses.iter().any(|l| l.code == omitted),
+        "expected omitted occurrence loss ({omitted:?}): {losses:?}"
+    );
+    assert!(
+        !losses.iter().any(|l| l.code == unwritable),
+        "unexpected duplicate unwritable-value loss ({unwritable:?}): {losses:?}"
     );
 }
 

@@ -565,7 +565,13 @@ fn sphere_single_loop_cap_extends_domain_to_enclosed_pole() {
             fit_tolerance: None,
         }),
     )];
-    let hull = sphere_cap_hull(&sphere, Sense::Forward, &pcurves, &[0..1]).expect("cap hull");
+    let hull = sphere_cap_hull(
+        &sphere,
+        Sense::Forward,
+        &pcurves,
+        std::slice::from_ref(&(0..1)),
+    )
+    .expect("cap hull");
     assert_eq!(hull.0, [0.0, TAU]);
     assert_eq!(hull.1, [v, FRAC_PI_2]);
 }
