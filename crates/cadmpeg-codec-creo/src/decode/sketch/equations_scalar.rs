@@ -58,29 +58,21 @@ where
     Some(component)
 }
 
-pub(super) struct CompleteEquationInputs<'a> {
-    pub(super) incidences: JoinedIncidences<'a>,
-    pub(super) variables: &'a crate::feature::definitions::FeatureVariableTable,
-    pub(super) equations: crate::feature::definitions::FeatureEquationTable,
-    pub(super) scalar_equality_values: BTreeMap<SectionScalarVariable, Result<Option<f64>, ()>>,
-}
-
-impl<'a> CompleteEquationInputs<'a> {
-    pub(super) fn new(definition: &'a FeatureDefinition) -> Option<Self> {
-        let (variables, equations) = complete_section_equations(definition)?;
-        Some(Self {
-            incidences: equation_incidences(definition),
-            variables,
-            equations,
-            scalar_equality_values: section_equation_scalar_equality_values(definition),
-        })
-    }
-
-    pub(super) fn rows(
-        &self,
-    ) -> impl Iterator<Item = &crate::feature::definitions::FeatureEquation> {
-        self.equations.rows_without_opaque_values(self.variables)
-    }
+pub(super) fn complete_equation_inputs(
+    definition: &FeatureDefinition,
+) -> Option<(
+    JoinedIncidences<'_>,
+    &crate::feature::definitions::FeatureVariableTable,
+    crate::feature::definitions::FeatureEquationTable,
+    BTreeMap<SectionScalarVariable, Result<Option<f64>, ()>>,
+)> {
+    let (variables, equations) = complete_section_equations(definition)?;
+    Some((
+        equation_incidences(definition),
+        variables,
+        equations,
+        section_equation_scalar_equality_values(definition),
+    ))
 }
 
 pub(super) fn section_equation_coordinate_equalities(
@@ -216,21 +208,21 @@ pub(in crate::decode) fn section_equation_coordinate_equality_rows(
     definition: &crate::feature::definitions::FeatureDefinition,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionEquationCoordinateEquality> {
-    let Some(inputs) = CompleteEquationInputs::new(definition) else {
+    let Some((incidences, variables, equations, scalar_equality_values)) =
+        complete_equation_inputs(definition)
+    else {
         return Vec::new();
     };
-    let (incidences, variables, scalar_equality_values) = (
-        &inputs.incidences,
-        inputs.variables,
-        &inputs.scalar_equality_values,
-    );
-    let function_ten_points = if inputs.rows().any(|row| row.function_id == 10) {
+    let function_ten_points = if equations
+        .rows_without_opaque_values(variables)
+        .any(|row| row.function_id == 10)
+    {
         Some(variables.reconciled_points().points)
     } else {
         None
     };
-    inputs
-        .rows()
+    equations
+        .rows_without_opaque_values(variables)
         .filter_map(|equation| {
             if equation.function_id == 10 {
                 let (first, second, axis) = section_equation_function_ten_axis_alignment(
@@ -495,14 +487,16 @@ pub(in crate::decode) fn section_equation_function_forty_two_midpoint_coordinate
     coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionFunctionFortyTwoMidpointCoordinate> {
-    let Some(inputs) = CompleteEquationInputs::new(definition) else {
+    let Some((incidences, variables, equations, scalar_equality_values)) =
+        complete_equation_inputs(definition)
+    else {
         return Vec::new();
     };
-    inputs
-        .rows()
+    equations
+        .rows_without_opaque_values(variables)
         .filter_map(|equation| {
             let (first, second, result, coordinate) =
-                midpoint_rows(equation, inputs.variables, ambiguous_point_ids)?;
+                midpoint_rows(equation, variables, ambiguous_point_ids)?;
             let solved = coordinates
                 .get(&first.key)
                 .and_then(|point| point[coordinate.index()])
@@ -512,7 +506,7 @@ pub(in crate::decode) fn section_equation_function_forty_two_midpoint_coordinate
                         .and_then(|point| point[coordinate.index()]),
                 )
                 .map(|(first, second)| f64::midpoint(first, second));
-            let stored = equation_scalar_value(&inputs.scalar_equality_values, result).ok()?;
+            let stored = equation_scalar_value(&scalar_equality_values, result).ok()?;
             let value = reconcile_equation_value(stored, solved).ok()?;
             Some(SectionFunctionFortyTwoMidpointCoordinate {
                 first: first.key,
@@ -521,7 +515,7 @@ pub(in crate::decode) fn section_equation_function_forty_two_midpoint_coordinate
                 value,
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: inputs.incidences.activity(equation.equation_id),
+                active: incidences.activity(equation.equation_id),
             })
         })
         .collect::<Vec<_>>()
@@ -532,23 +526,25 @@ pub(in crate::decode) fn section_equation_function_thirty_one_point_coordinate_r
     coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionFunctionThirtyOnePointCoordinates> {
-    let Some(inputs) = CompleteEquationInputs::new(definition) else {
+    let Some((incidences, variables, equations, scalar_equality_values)) =
+        complete_equation_inputs(definition)
+    else {
         return Vec::new();
     };
-    inputs
-        .rows()
+    equations
+        .rows_without_opaque_values(variables)
         .filter_map(|equation| {
             let (first_u, second_u, second_v) =
-                point_binding_rows(equation, inputs.variables, ambiguous_point_ids)?;
+                point_binding_rows(equation, variables, ambiguous_point_ids)?;
             let point = coordinates.get(&first_u.key).copied().unwrap_or([None; 2]);
             let values = [
                 reconcile_equation_value(
-                    equation_scalar_value(&inputs.scalar_equality_values, second_u).ok()?,
+                    equation_scalar_value(&scalar_equality_values, second_u).ok()?,
                     point[0],
                 )
                 .ok()?,
                 reconcile_equation_value(
-                    equation_scalar_value(&inputs.scalar_equality_values, second_v).ok()?,
+                    equation_scalar_value(&scalar_equality_values, second_v).ok()?,
                     point[1],
                 )
                 .ok()?,
@@ -558,7 +554,7 @@ pub(in crate::decode) fn section_equation_function_thirty_one_point_coordinate_r
                 values,
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: inputs.incidences.activity(equation.equation_id),
+                active: incidences.activity(equation.equation_id),
             })
         })
         .collect::<Vec<_>>()
@@ -1188,16 +1184,13 @@ fn section_equation_radial_constraint_rows_with_scalar_values(
     ambiguous_point_ids: &BTreeSet<u32>,
     scalar_values: Option<&BTreeMap<SectionScalarVariable, Option<f64>>>,
 ) -> Vec<SectionRadialConstraint> {
-    let Some(inputs) = CompleteEquationInputs::new(definition) else {
+    let Some((incidences, variables, equations, scalar_equality_values)) =
+        complete_equation_inputs(definition)
+    else {
         return Vec::new();
     };
-    let (incidences, variables, scalar_equality_values) = (
-        &inputs.incidences,
-        inputs.variables,
-        &inputs.scalar_equality_values,
-    );
-    inputs
-        .rows()
+    equations
+        .rows_without_opaque_values(variables)
         .filter(|equation| equation.function_id == 0 && equation.arguments.len() == 6)
         .filter_map(|equation| {
             let [first_u, first_v, second_u, second_v, radius, angle] =
@@ -1387,16 +1380,13 @@ pub(in crate::decode) struct SectionFunctionFiveScalarEquality {
 pub(in crate::decode) fn section_equation_function_five_scalar_equality_rows(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Vec<SectionFunctionFiveScalarEquality> {
-    let Some(inputs) = CompleteEquationInputs::new(definition) else {
+    let Some((incidences, variables, equations, scalar_equality_values)) =
+        complete_equation_inputs(definition)
+    else {
         return Vec::new();
     };
-    let (incidences, variables, scalar_equality_values) = (
-        &inputs.incidences,
-        inputs.variables,
-        &inputs.scalar_equality_values,
-    );
-    inputs
-        .rows()
+    equations
+        .rows_without_opaque_values(variables)
         .filter(|equation| {
             equation.function_id == 5
                 && equation.arguments.len() == 3
@@ -1452,16 +1442,13 @@ fn section_equation_function_sixteen_angle_difference_values(
 pub(in crate::decode) fn section_equation_function_sixteen_angle_difference_rows(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Vec<SectionFunctionSixteenAngleDifference> {
-    let Some(inputs) = CompleteEquationInputs::new(definition) else {
+    let Some((incidences, variables, equations, scalar_equality_values)) =
+        complete_equation_inputs(definition)
+    else {
         return Vec::new();
     };
-    let (incidences, variables, scalar_equality_values) = (
-        &inputs.incidences,
-        inputs.variables,
-        &inputs.scalar_equality_values,
-    );
-    inputs
-        .rows()
+    equations
+        .rows_without_opaque_values(variables)
         .filter_map(|equation| {
             if equation.function_id != 16 || equation.arguments.len() != 4 {
                 return None;
@@ -1553,16 +1540,13 @@ pub(in crate::decode) fn section_equation_function_forty_three_axis_distance_row
     coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionFunctionFortyThreeAxisDistance> {
-    let Some(inputs) = CompleteEquationInputs::new(definition) else {
+    let Some((incidences, variables, equations, scalar_equality_values)) =
+        complete_equation_inputs(definition)
+    else {
         return Vec::new();
     };
-    let (incidences, variables, scalar_equality_values) = (
-        &inputs.incidences,
-        inputs.variables,
-        &inputs.scalar_equality_values,
-    );
-    inputs
-        .rows()
+    equations
+        .rows_without_opaque_values(variables)
         .filter_map(|equation| {
             if equation.function_id != 43 || equation.arguments.len() != 8 {
                 return None;

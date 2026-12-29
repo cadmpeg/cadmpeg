@@ -96,6 +96,23 @@ fn positive(length: Length, message: &'static str) -> Result<PositiveLength, &'s
 
 const CIRCULAR: &str = "section circular geometry requires a finite center and a positive radius";
 
+/// The two endpoints when their separation exceeds `1e-12` at the section scale.
+pub(in crate::decode) fn distinct_section_endpoints(
+    start: Point2,
+    end: Point2,
+) -> Option<(Point2, Point2)> {
+    const EPS_POINT_NONZERO: f64 = 1.0e-12;
+    let scale = start
+        .u
+        .abs()
+        .max(start.v.abs())
+        .max(end.u.abs())
+        .max(end.v.abs())
+        .max(1.0);
+    (((end.u - start.u) / scale).hypot((end.v - start.v) / scale) > EPS_POINT_NONZERO)
+        .then_some((start, end))
+}
+
 impl SectionGeometry {
     pub(super) fn point(position: Point2) -> Result<Self, &'static str> {
         Ok(Self::Point {
@@ -105,22 +122,10 @@ impl SectionGeometry {
 
     pub(super) fn line(start: Point2, end: Point2) -> Result<Self, &'static str> {
         const FINITE: &str = "section line endpoints must be finite";
-        const SEPARATED: &str = "section line endpoints must be separated at the section scale";
-        const EPS_POINT_NONZERO: f64 = 1.0e-12;
         let start = finite(start, FINITE)?;
         let end = finite(end, FINITE)?;
-        let left = start.get();
-        let right = end.get();
-        let scale = left
-            .u
-            .abs()
-            .max(left.v.abs())
-            .max(right.u.abs())
-            .max(right.v.abs())
-            .max(1.0);
-        if ((right.u - left.u) / scale).hypot((right.v - left.v) / scale) <= EPS_POINT_NONZERO {
-            return Err(SEPARATED);
-        }
+        distinct_section_endpoints(start.get(), end.get())
+            .ok_or("section line endpoints must be separated at the section scale")?;
         Ok(Self::Line { start, end })
     }
 

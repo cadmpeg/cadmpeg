@@ -44,8 +44,14 @@ pub(super) fn source_meta(
     scan: &ContainerScan,
     classification: &crate::dialect::DialectClassification,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    mut source_carriers: Option<&mut super::super::source_carriers::SourceUnitCarriers>,
-) -> Result<(SourceMeta, cadmpeg_ir::report::decode::Coverage), cadmpeg_core::CodecError> {
+) -> Result<
+    (
+        SourceMeta,
+        cadmpeg_ir::report::decode::Coverage,
+        BTreeMap<(usize, u32), super::super::source_carriers::ResolvedSection>,
+    ),
+    cadmpeg_core::CodecError,
+> {
     losses.extend(super::super::feature_history::dimensions::diameter_projection_losses(scan));
     let mut attributes = BTreeMap::new();
     let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
@@ -697,15 +703,19 @@ pub(super) fn source_meta(
         crate::coverage::OPAQUE_SECTION_VARIABLE_LANE_COUNT,
         opaque_lanes,
     );
+    let mut resolved_sections = BTreeMap::new();
     for definition in &scan.features.definitions {
-        let coords = resolved_section_coordinates_with_losses(ctx, definition, losses)?;
-        if let Some(carriers) = source_carriers.as_deref_mut() {
-            carriers.record_resolved_section_coordinates(
-                definition.offset,
-                definition.identity.id(),
-                coords,
-            );
-        }
+        let coordinates = resolved_section_coordinates_with_losses(ctx, definition, losses)?;
+        let points = super::super::sketch::coordinates::resolved_section_points_from_coordinates(
+            &coordinates,
+        );
+        resolved_sections.insert(
+            (definition.offset, definition.identity.id()),
+            super::super::source_carriers::ResolvedSection {
+                coordinates,
+                points,
+            },
+        );
     }
     coverage.record(
         crate::coverage::DECODED_FEATURE_CIRCLE_SEGMENT_COUNT,
@@ -888,6 +898,7 @@ pub(super) fn source_meta(
             cadmpeg_core::text::named_entries("the creo container", attributes)?,
         ),
         coverage,
+        resolved_sections,
     ))
 }
 

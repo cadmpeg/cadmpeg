@@ -176,7 +176,12 @@ impl CarrierRecord<'_> {
     }
 }
 
-type ResolvedSectionValues = (BTreeMap<u32, [Option<f64>; 2]>, Option<BTreeMap<u32, f64>>);
+pub(super) struct ResolvedSection {
+    pub(super) coordinates: BTreeMap<u32, [Option<f64>; 2]>,
+    pub(super) points: BTreeMap<u32, [f64; 2]>,
+}
+
+type ResolvedSectionMap = BTreeMap<(usize, u32), ResolvedSection>;
 
 #[derive(Default)]
 pub(super) struct SourceUnitCarriers {
@@ -194,7 +199,8 @@ pub(super) struct SourceUnitCarriers {
     parameters: Vec<Parameter>,
     features: Vec<FeatureRecord>,
     body_prefix: (usize, bool),
-    resolved_sections: BTreeMap<(usize, u32), ResolvedSectionValues>,
+    resolved_sections: std::cell::OnceCell<ResolvedSectionMap>,
+    resolved_section_radii: BTreeMap<(usize, u32), BTreeMap<u32, f64>>,
     nonvisible_plane_frames:
         RefCell<Option<BTreeMap<u32, super::surfaces::prototypes::PrototypeLocalFrame>>>,
     warned_round_features: RefCell<BTreeSet<u32>>,
@@ -218,7 +224,8 @@ impl SourceUnitCarriers {
             parameters: Vec::new(),
             features: Vec::new(),
             body_prefix: (0, false),
-            resolved_sections: BTreeMap::new(),
+            resolved_sections: std::cell::OnceCell::new(),
+            resolved_section_radii: BTreeMap::new(),
             nonvisible_plane_frames: RefCell::new(None),
             warned_round_features: RefCell::new(BTreeSet::new()),
             pending_losses: RefCell::new(Vec::new()),
@@ -411,59 +418,50 @@ impl SourceUnitCarriers {
         self.length_scale_mm
     }
 
-    pub(super) fn record_resolved_section_coordinates(
-        &mut self,
-        offset: usize,
-        definition_id: u32,
-        coordinates: BTreeMap<u32, [Option<f64>; 2]>,
-    ) {
-        self.resolved_sections
-            .entry((offset, definition_id))
-            .or_insert((coordinates, None));
+    pub(super) fn init_resolved_sections(&self, sections: ResolvedSectionMap) {
+        let _ = self.resolved_sections.set(sections);
     }
 
-    pub(super) fn resolved_section_coordinates(
+    pub(super) fn resolved_section(
         &self,
         offset: usize,
         definition_id: u32,
-    ) -> Option<&BTreeMap<u32, [Option<f64>; 2]>> {
+    ) -> Option<&ResolvedSection> {
         self.resolved_sections
-            .get(&(offset, definition_id))
-            .map(|(coordinates, _)| coordinates)
+            .get()
+            .and_then(|sections| sections.get(&(offset, definition_id)))
     }
 
-    pub(super) fn resolved_section_points(
-        &self,
+    pub(super) fn resolved_section_points<'a>(
+        &'a self,
         ctx: &DecodeContext<'_>,
         definition: &crate::feature::definitions::FeatureDefinition,
-    ) -> Result<BTreeMap<u32, [f64; 2]>, CodecError> {
-        if let Some(coordinates) =
-            self.resolved_section_coordinates(definition.offset, definition.identity.id())
-        {
-            return Ok(
-                super::sketch::coordinates::resolved_section_points_from_coordinates(coordinates),
-            );
+    ) -> Result<std::borrow::Cow<'a, BTreeMap<u32, [f64; 2]>>, CodecError> {
+        if let Some(section) = self.resolved_section(definition.offset, definition.identity.id()) {
+            return Ok(std::borrow::Cow::Borrowed(&section.points));
         }
-        super::sketch::coordinates::resolved_section_points(ctx, definition)
+        Ok(std::borrow::Cow::Owned(
+            super::sketch::coordinates::resolved_section_points(ctx, definition)?,
+        ))
     }
 
-    pub(super) fn record_resolved_section(
+    pub(super) fn resolved_section_radii(
+        &self,
+        offset: usize,
+        definition_id: u32,
+    ) -> Option<&BTreeMap<u32, f64>> {
+        self.resolved_section_radii.get(&(offset, definition_id))
+    }
+
+    pub(super) fn record_resolved_section_radii(
         &mut self,
         offset: usize,
         definition_id: u32,
-        coordinates: BTreeMap<u32, [Option<f64>; 2]>,
         radii: BTreeMap<u32, f64>,
     ) {
-        self.resolved_sections
-            .insert((offset, definition_id), (coordinates, Some(radii)));
-    }
-
-    pub(super) fn take_resolved_section(
-        &mut self,
-        offset: usize,
-        definition_id: u32,
-    ) -> Option<ResolvedSectionValues> {
-        self.resolved_sections.remove(&(offset, definition_id))
+        self.resolved_section_radii
+            .entry((offset, definition_id))
+            .or_insert(radii);
     }
 
     pub(super) fn admit_section(&mut self, section: Section) {

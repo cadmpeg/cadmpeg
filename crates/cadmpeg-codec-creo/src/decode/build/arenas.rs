@@ -574,16 +574,16 @@ pub(super) fn emit_geometry_arenas(
         "visibgeom",
         &mut losses,
     );
-    let mut datum_rows = Vec::new();
-    let mut datum_parameters = Vec::new();
-    for plane in &scan.planes.datum_boundary_planes {
-        datum_rows.push(plane.row.clone());
-        datum_parameters.push(&plane.parameter);
-    }
     surface_parameters.extend(surface_parameter_records(
         scan,
-        &datum_rows,
-        datum_parameters.iter().copied(),
+        scan.planes
+            .datum_boundary_planes
+            .iter()
+            .map(|plane| &plane.row),
+        scan.planes
+            .datum_boundary_planes
+            .iter()
+            .map(|plane| &plane.parameter),
         "actdatums",
         &mut losses,
     ));

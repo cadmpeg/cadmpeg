@@ -25,16 +25,7 @@ const EPS_DIRECTION_COMPONENT: f64 = 1.0e-12;
 const AXIS_ALIGNMENT_SINE: f64 = 1.414_213_562_337_74e-5;
 const EPS_AXIS_OFFSET: f64 = 1.0e-9;
 
-#[cfg(test)]
-pub(in super::super) fn resolved_revolution_axis(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    definition: &crate::feature::definitions::FeatureDefinition,
-    transform: &crate::placement::FeatureSectionTransform,
-) -> Result<Option<RevolutionAxis>, cadmpeg_core::CodecError> {
-    resolved_revolution_axis_with_points(ctx, definition, transform, None)
-}
-
-fn resolved_revolution_axis_with_points(
+fn resolved_revolution_axis(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
     transform: &crate::placement::FeatureSectionTransform,
@@ -48,9 +39,13 @@ fn resolved_revolution_axis_with_points(
     else {
         return Ok(None);
     };
+    let owned_points;
     let points = match cached_points {
-        Some(points) => points.clone(),
-        None => resolved_section_points(ctx, definition)?,
+        Some(points) => points,
+        None => {
+            owned_points = resolved_section_points(ctx, definition)?;
+            &owned_points
+        }
     };
     // Each line on the axis of the section is on the same model line. The one
     // nearest to the axis states it, the others are rounded.
@@ -202,9 +197,7 @@ pub(in super::super) fn revolution_axis_for_transfer(
 ) -> Result<Option<RevolutionAxis>, cadmpeg_core::CodecError> {
     let (definition, transform) = section;
     let points = source_carriers.resolved_section_points(ctx, definition)?;
-    if let Some(axis) =
-        resolved_revolution_axis_with_points(ctx, definition, transform, Some(&points))?
-    {
+    if let Some(axis) = resolved_revolution_axis(ctx, definition, transform, Some(&points))? {
         Ok(Some(axis))
     } else {
         Ok(full_turn_revolution_carrier_axis(
@@ -239,7 +232,7 @@ pub(super) fn feature_revolution_axis_for_transfer(
     let axis = match definition.zip(transform) {
         Some((definition, transform)) => {
             let points = source_carriers.resolved_section_points(ctx, definition)?;
-            resolved_revolution_axis_with_points(ctx, definition, transform, Some(&points))?
+            resolved_revolution_axis(ctx, definition, transform, Some(&points))?
         }
         None => None,
     };
@@ -446,7 +439,7 @@ mod tests {
         )
         .expect("section frame");
         crate::decode::with_service_context(|ctx| {
-            resolved_revolution_axis(ctx, &definition, &transform)
+            resolved_revolution_axis(ctx, &definition, &transform, None)
         })
         .expect("axis resolve")
     }

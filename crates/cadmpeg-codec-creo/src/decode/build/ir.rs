@@ -60,7 +60,7 @@ pub(in super::super) fn build_container_ir(
     classification: &crate::dialect::DialectClassification,
 ) -> Result<BuiltIr, CodecError> {
     let mut transfer_losses = Vec::new();
-    let (meta, coverage) = source_meta(ctx, scan, classification, &mut transfer_losses, None)?;
+    let (meta, coverage, _) = source_meta(ctx, scan, classification, &mut transfer_losses)?;
     let mut ir = CadIr::decoded(meta);
     let mut annotations = AnnotationBuilder::new();
     emit_legacy_arenas(ctx, token, scan, &mut ir, &mut annotations)?;
@@ -648,13 +648,9 @@ pub(in super::super) fn build_ir(
         .principal_unit
         .and_then(crate::legacy::PrincipalUnitSystem::length_scale_mm);
     let mut source_carriers = SourceUnitCarriers::new(length_scale_mm);
-    let (meta, mut coverage) = source_meta(
-        ctx,
-        scan,
-        classification,
-        &mut transfer_losses,
-        Some(&mut source_carriers),
-    )?;
+    let (meta, mut coverage, resolved_sections) =
+        source_meta(ctx, scan, classification, &mut transfer_losses)?;
+    source_carriers.init_resolved_sections(resolved_sections);
     let mut ir = CadIr::decoded(meta);
     let mut annotations = AnnotationBuilder::new();
     let native_arenas = ctx.depth() >= DecodeDepth::Design;

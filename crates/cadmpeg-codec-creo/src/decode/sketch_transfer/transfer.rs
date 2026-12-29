@@ -177,16 +177,21 @@ pub(in super::super) fn transfer_sketches(
                 coverage.record_family_rows(family, count);
             }
         }
-        let variable_points = match source_carriers
-            .resolved_section_coordinates(definition.offset, definition.identity.id())
-        {
-            Some(cached) => cached.clone(),
-            None => resolved_section_coordinates(ctx, definition)?,
-        };
-        let points = crate::decode::sketch::coordinates::resolved_section_points_from_coordinates(
-            &variable_points,
-        );
-        let radii = section_radii_with_coordinates(definition, &variable_points);
+        let owned_coordinates;
+        let owned_points;
+        let (variable_points, points) =
+            match source_carriers.resolved_section(definition.offset, definition.identity.id()) {
+                Some(section) => (&section.coordinates, &section.points),
+                None => {
+                    owned_coordinates = resolved_section_coordinates(ctx, definition)?;
+                    owned_points =
+                    crate::decode::sketch::coordinates::resolved_section_points_from_coordinates(
+                        &owned_coordinates,
+                    );
+                    (&owned_coordinates, &owned_points)
+                }
+            };
+        let radii = section_radii_with_coordinates(definition, variable_points);
         let missing_line_geometry = saved_section_missing_line_geometry(definition);
         let solved = collect_numeric_set(
             definition
@@ -195,14 +200,14 @@ pub(in super::super) fn transfer_sketches(
                 .flat_map(|table| &table.rows)
                 .filter_map(|row| trim_segment_id(definition, row)),
         );
-        let trim_vertex_coordinates = resolved_trim_vertex_coordinates(definition, &points, &radii);
+        let trim_vertex_coordinates = resolved_trim_vertex_coordinates(definition, points, &radii);
         let mut resolved_segment_geometries = BTreeMap::new();
         for segment in &segments {
             resolved_segment_geometries.insert(
                 segment.offset,
                 resolved_section_segment_geometry_with_missing_line(
                     definition,
-                    &points,
+                    points,
                     segment,
                     missing_line_geometry.as_ref(),
                 ),
@@ -215,7 +220,7 @@ pub(in super::super) fn transfer_sketches(
             {
                 trimmed_section_segment_geometry_with_missing_line(
                     definition,
-                    &points,
+                    points,
                     &radii,
                     &trim_vertex_coordinates,
                     segment,
@@ -229,7 +234,7 @@ pub(in super::super) fn transfer_sketches(
             };
             let geometry = match geometry {
                 Some(geometry) => Some(geometry),
-                None => section_axis_reference_line_geometry(definition, &variable_points, segment),
+                None => section_axis_reference_line_geometry(definition, variable_points, segment),
             };
             segment_geometries.insert(segment.offset, geometry);
         }
@@ -239,25 +244,25 @@ pub(in super::super) fn transfer_sketches(
         let mut reference_line_geometries = BTreeMap::new();
         if let Some(table) = &definition.segments {
             for segment in table.rows.circles() {
-                if let Some(geometry) = section_circle_geometry(&points, &radii, segment) {
+                if let Some(geometry) = section_circle_geometry(points, &radii, segment) {
                     circle_geometries.insert(segment.offset, geometry);
                 }
             }
             for segment in table.rows.points() {
-                if let Some(geometry) = section_point_id_geometry(&points, segment.point_id) {
+                if let Some(geometry) = section_point_id_geometry(points, segment.point_id) {
                     point_geometries.insert(segment.offset, geometry);
                 }
             }
             for segment in table.rows.centered_lines() {
-                if let Some(geometry) = section_centered_line_geometry(&points, segment) {
+                if let Some(geometry) = section_centered_line_geometry(points, segment) {
                     centered_line_geometries.insert(segment.offset, geometry);
                 }
             }
             for segment in table.rows.reference_lines() {
                 if let Some(geometry) = resolved_section_reference_line_geometry(
                     definition,
-                    &variable_points,
-                    &points,
+                    variable_points,
+                    points,
                     segment,
                 ) {
                     reference_line_geometries.insert(segment.offset, geometry);
@@ -706,7 +711,7 @@ pub(in super::super) fn transfer_sketches(
         let incidences = relation_incidences(definition);
         for (mut constraint, offset, relation_index) in
             section_dimension_constraints_with_losses_resolved(
-                &variable_points,
+                variable_points,
                 definition,
                 &sketch_id,
                 losses,
@@ -758,13 +763,13 @@ pub(in super::super) fn transfer_sketches(
             admit_constraint_row(ctx, &mut constraints, constraint)?;
         }
         let equation_constraints = section_equation_axis_distance_constraints_resolved(
-            &variable_points,
+            variable_points,
             definition,
             &sketch_id,
         )?
         .into_iter()
         .chain(section_equation_unsigned_distance_constraints(
-            &variable_points,
+            variable_points,
             definition,
             &sketch_id,
             losses,
@@ -777,14 +782,14 @@ pub(in super::super) fn transfer_sketches(
         )?)
         .chain(
             section_equation_function_thirty_one_point_coordinate_constraints_resolved(
-                &variable_points,
+                variable_points,
                 definition,
                 &sketch_id,
             )?,
         )
         .chain(
             section_equation_function_forty_two_midpoint_coordinate_constraints_resolved(
-                &variable_points,
+                variable_points,
                 definition,
                 &sketch_id,
             )?,
@@ -799,12 +804,12 @@ pub(in super::super) fn transfer_sketches(
             definition, &sketch_id,
         )?)
         .chain(section_equation_polar_distance_constraints_resolved(
-            &variable_points,
+            variable_points,
             definition,
             &sketch_id,
         )?)
         .chain(section_equation_function_six_distance_constraints_resolved(
-            &variable_points,
+            variable_points,
             definition,
             &sketch_id,
         )?)
@@ -870,7 +875,7 @@ pub(in super::super) fn transfer_sketches(
             definition,
             &sketch_id,
             Some(&emitted_entity_geometry),
-            Some(&points),
+            Some(points),
         )? {
             if !constraint_entities_are_emitted(&constraint.kind, &emitted_entity_ids)
                 || !constraint.kind.is_stated()
@@ -901,10 +906,9 @@ pub(in super::super) fn transfer_sketches(
             Exactness::Derived,
         )?;
         ctx.charge_entities(1, "admit Creo model sketches")?;
-        source_carriers.record_resolved_section(
+        source_carriers.record_resolved_section_radii(
             definition.offset,
             definition.identity.id(),
-            variable_points,
             radii,
         );
         let length_scale_mm = source_carriers.length_scale_mm();

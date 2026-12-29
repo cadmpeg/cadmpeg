@@ -6,7 +6,7 @@ use crate::vecmath::points_agree_within;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::decode::section::{SectionGeometry, SectionUse};
+use crate::decode::section::{distinct_section_endpoints, SectionGeometry, SectionUse};
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
@@ -33,17 +33,6 @@ const EPS_PARAMETER_AGREEMENT: f64 = 1.0e-9;
 const EPS_PARAMETER_FULL_TURN: f64 = 1.0e-9;
 const EPS_ANGLE_FULL_TURN: f64 = 1.0e-12;
 
-fn distinct_section_endpoints(start: [f64; 2], end: [f64; 2]) -> Option<([f64; 2], [f64; 2])> {
-    let scale = start[0]
-        .abs()
-        .max(start[1].abs())
-        .max(end[0].abs())
-        .max(end[1].abs())
-        .max(1.0);
-    (((end[0] - start[0]) / scale).hypot((end[1] - start[1]) / scale) > EPS_POINT_NONZERO)
-        .then_some((start, end))
-}
-
 pub(in crate::decode) fn section_line_geometry(
     points: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeatureSegment,
@@ -51,7 +40,7 @@ pub(in crate::decode) fn section_line_geometry(
     let crate::feature::definitions::FeatureSegmentKind::Line([start, end]) = segment.kind else {
         return None;
     };
-    let (start, end) = distinct_section_endpoints(*points.get(&start)?, *points.get(&end)?)?;
+    let (start, end) = (*points.get(&start)?, *points.get(&end)?);
     SectionGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1])).ok()
 }
 
@@ -117,12 +106,10 @@ pub(in crate::decode) fn section_reference_line_geometry(
     let [Some(start_id), Some(end_id)] = segment.point_ids else {
         return None;
     };
-    let (start, end) = distinct_section_endpoints(*points.get(&start_id)?, *points.get(&end_id)?)?;
-    SectionGeometry::reference_line(
-        Point2::new(start[0], start[1]),
-        Point2::new(end[0] - start[0], end[1] - start[1]),
-    )
-    .ok()
+    let (start, end) = (*points.get(&start_id)?, *points.get(&end_id)?);
+    let (start, end) =
+        distinct_section_endpoints(Point2::new(start[0], start[1]), Point2::new(end[0], end[1]))?;
+    SectionGeometry::reference_line(start, Point2::new(end.u - start.u, end.v - start.v)).ok()
 }
 
 pub(in crate::decode) fn section_axis_aligned_reference_line(
@@ -319,13 +306,31 @@ impl SectionArcCarrier {
         second: [f64; 2],
         stored_radius: Option<f64>,
     ) -> Option<Self> {
-        let radius =
-            stored_radius.unwrap_or_else(|| (first[0] - center[0]).hypot(first[1] - center[1]));
+        let first_radius = (first[0] - center[0]).hypot(first[1] - center[1]);
+        let radius = stored_radius.unwrap_or(first_radius);
         if !(radius.is_finite() && radius > EPS_POINT_NONZERO) {
             return None;
         }
+        if stored_radius.is_some() {
+            let second_radius = (second[0] - center[0]).hypot(second[1] - center[1]);
+            if !first_radius.is_finite()
+                || !second_radius.is_finite()
+                || (first_radius - second_radius).abs()
+                    > EPS_RADIUS_AGREEMENT * first_radius.max(second_radius)
+            {
+                return None;
+            }
+        }
         let carrier = Self::new(center, radius)?;
         (carrier.holds(first) && carrier.holds(second)).then_some(carrier)
+    }
+
+    fn arc_angles(self, first: [f64; 2], second: [f64; 2]) -> Option<[Angle; 2]> {
+        ccw_range(
+            self.center.get(),
+            Point2::new(second[0], second[1]),
+            Point2::new(first[0], first[1]),
+        )
     }
 
     /// The point halfway along the counterclockwise arc from `second` to `first`.
@@ -334,12 +339,7 @@ impl SectionArcCarrier {
         first: [f64; 2],
         second: [f64; 2],
     ) -> Option<FiniteVector<2>> {
-        (self.holds(first) && self.holds(second)).then_some(())?;
-        let [start, end] = ccw_range(
-            self.center.get(),
-            Point2::new(second[0], second[1]),
-            Point2::new(first[0], first[1]),
-        )?;
+        let [start, end] = self.arc_angles(first, second)?;
         let angle = f64::midpoint(start.get(), end.get());
         let (center, radius) = self.raw();
         FiniteVector::new([
@@ -352,11 +352,7 @@ impl SectionArcCarrier {
     /// from the second to the first. `None` where an end is off the circle.
     pub(super) fn arc(self, first: [f64; 2], second: [f64; 2]) -> Option<SectionGeometry> {
         (self.holds(first) && self.holds(second)).then_some(())?;
-        let [start_angle, end_angle] = ccw_range(
-            self.center.get(),
-            Point2::new(second[0], second[1]),
-            Point2::new(first[0], first[1]),
-        )?;
+        let [start_angle, end_angle] = self.arc_angles(first, second)?;
         Some(SectionGeometry::Arc {
             center: self.center,
             radius: self.radius,
