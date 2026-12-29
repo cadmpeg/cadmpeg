@@ -70,6 +70,7 @@ pub(crate) mod body_recipe_operands;
 pub(crate) mod brep_source;
 mod cache;
 pub(crate) mod chamfer_blends;
+pub(crate) mod combine_tool_entity;
 pub(crate) mod combine_tools;
 mod compact;
 pub(crate) mod compact_lineage;

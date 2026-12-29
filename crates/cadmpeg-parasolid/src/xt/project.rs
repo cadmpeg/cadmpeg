@@ -51,7 +51,7 @@ type Membership<K> = std::collections::HashSet<K, cadmpeg_ir::identity_hash::Fas
 use super::carrier::geometry_work::GeometryWorkBudget;
 use super::carrier::pcurves::{
     attach_tolerant_edge_intersections_with_budget, check_fin_endpoints_with_workers,
-    complete_exact_boundary_intersection_pcurves_with_budget_and_workers,
+    complete_exact_boundary_intersection_pcurves_with_budget,
     complete_tolerant_intersection_pcurves_from_serialized_branches_for_stream_with_budget,
     ordered_parameter_range, pcurve_closes_on_ring,
     pcurve_matches_edge_range_with_index_and_budget, pcurve_parameter_range, DeferredFinPcurve,
@@ -2425,14 +2425,15 @@ pub(crate) fn emit_topology(
         completion_geometry_budget,
     )?;
     if host.derive_intersection_lanes {
-        complete_exact_boundary_intersection_pcurves_with_budget_and_workers(
-            ir,
-            annotations,
-            (procedural_start, completion_ledger),
-            exact_transfer_budget,
-            completion_geometry_budget,
-            topology_workers,
-        )?;
+        completion_geometry_budget.with_workers(topology_workers, || {
+            complete_exact_boundary_intersection_pcurves_with_budget(
+                ir,
+                annotations,
+                (procedural_start, completion_ledger),
+                exact_transfer_budget,
+                completion_geometry_budget,
+            )
+        })?;
     }
     intersection_index.complete_new_pcurves_from_stream(ir, intersection_starts.pcurves);
 

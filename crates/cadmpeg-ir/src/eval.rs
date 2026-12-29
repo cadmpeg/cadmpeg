@@ -127,6 +127,8 @@ pub mod swept;
 mod test_support;
 /// Boundary-based spindle torus sheet selection.
 pub mod torus_sheet;
+/// Transfinite evaluation of native vertex-blend patches.
+pub mod vertex_blend;
 mod witness;
 use admission::EvaluationRefusal;
 use analytic_partials::{analytic_surface_partials, analytic_surface_second_partials};
