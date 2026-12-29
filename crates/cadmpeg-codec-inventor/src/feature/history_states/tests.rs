@@ -680,3 +680,18 @@ fn each_reader_that_a_work_limit_cut_charges_one_loss() {
         ]
     );
 }
+
+#[test]
+fn schema_44_split_naming_tags_bind_their_sources() {
+    for family in [
+        "INV_NMX_SPLIT_VERTEX_TAG",
+        "INV_NMX_SPLIT_EDGE_TAG",
+        "INV_NMX_SPLIT_FACE_TAG",
+    ] {
+        assert_eq!(
+            naming_tag(&custom(family, &[1, 44, 1, 60, -1])),
+            Some((44, vec![60])),
+            "{family}"
+        );
+    }
+}

@@ -267,4 +267,14 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn snapshot_start_skips_trailing_bodyless_delta_state_marker() {
+        let mut bytes = empty_chain();
+        bytes.extend_from_slice(DELTA_STATE_MARKER);
+        assert_eq!(
+            snapshot_start(&bytes, 1, RefWidth::Four).expect("trailing bodyless marker"),
+            bytes.len()
+        );
+    }
 }

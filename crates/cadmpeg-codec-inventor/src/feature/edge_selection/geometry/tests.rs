@@ -692,3 +692,69 @@ fn a_fitted_procedural_cache_samples_its_approximation_within_the_fit_tolerance(
         Some(false)
     );
 }
+
+#[test]
+fn line_refuses_reversed_parameter_interval() {
+    let mut records = line_edge_records();
+    records[0].tokens.with_mut(|tokens| {
+        tokens[4] = Token::Double(11.0);
+        tokens[6] = Token::Double(3.0);
+    });
+    records[3].tokens.with_mut(|tokens| {
+        tokens[3] = Token::Position([11.0, 0.0, 0.0]);
+    });
+    records[4].tokens.with_mut(|tokens| {
+        tokens[3] = Token::Position([3.0, 0.0, 0.0]);
+    });
+    assert!(sample(&records).is_none());
+}
+
+#[test]
+fn selected_samples_ellipse_edge_revision() {
+    let half = std::f64::consts::FRAC_PI_2;
+    let mut records = ellipse_records(&circle(
+        [0.0, half],
+        false,
+        [3.0, 2.0, 3.0],
+        [1.0, 4.0, 3.0],
+    ));
+    records.push(record(
+        7,
+        "ATTRIB_CUSTOM-attrib",
+        vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Ref(-1),
+            Token::Ref(1),
+            Token::Str("INV_NMX_MATCHED_ATTRIB".to_owned()),
+            Token::Long(1),
+            Token::Long(44),
+            Token::Long(1),
+            Token::Long(10),
+            Token::Long(-1),
+            Token::Long(20),
+            Token::Long(0),
+        ],
+    ));
+    let key = EdgeKey {
+        item: 5,
+        source: 10,
+    };
+    let selector = Selector {
+        edge: key,
+        generator: 1,
+        key: 20,
+    };
+    let names = HashMap::from([(
+        key,
+        Some(EdgeName {
+            generator: 1,
+            family: "INV_NMX_GEN_TAG".to_owned(),
+            associative_id: 1,
+            role: 10,
+        }),
+    )]);
+    let sampled = selected(&records, &[selector], &names, 44);
+    assert!(sampled.contains_key(&key));
+}

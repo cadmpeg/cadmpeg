@@ -364,3 +364,88 @@ fn end_options(
     }
     Some(options)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::feature::tests::{reference, test_feature, test_property};
+    use crate::feature::{PmDcFeatureEnumFamily, BOUNDARY_PATCH_TYPE, PART_OPERATION_TYPE};
+    use crate::pmdc::PmDcReferenceList;
+    use crate::record_identity::RecordTypeId;
+    use crate::sketch::spatial::WORK_AXIS_TYPE;
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    fn typed_property(
+        ordinal: u32,
+        type_id: [u8; 16],
+        kind: PmDcFeaturePropertyKind,
+    ) -> PmDcFeatureProperty {
+        let mut property = test_property(ordinal, kind);
+        property.identity.type_id = RecordTypeId::from_bytes(type_id);
+        property
+    }
+
+    fn coil_with_op(op: u16) -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
+        let mut slots = [(0, 0); 20];
+        for (i, slot) in slots.iter_mut().enumerate() {
+            *slot = (i, u32::try_from(i + 1).expect("slot"));
+        }
+        let feature = test_feature(0, 20, &slots);
+        let properties = vec![
+            typed_property(
+                1,
+                PART_OPERATION_TYPE,
+                PmDcFeaturePropertyKind::Enumeration {
+                    family: PmDcFeatureEnumFamily::PartOperation,
+                    type_value: 5,
+                    value: op,
+                },
+            ),
+            typed_property(
+                2,
+                BOUNDARY_PATCH_TYPE,
+                PmDcFeaturePropertyKind::References {
+                    family: PmDcFeatureReferenceFamily::BoundaryPatch,
+                    items: PmDcReferenceList::new(2, None, vec![reference(0x8000_0020)])
+                        .expect("reference list"),
+                },
+            ),
+            typed_property(
+                3,
+                WORK_AXIS_TYPE,
+                PmDcFeaturePropertyKind::WorkAxis {
+                    entity_flags: 0,
+                    values: vec![0, 0],
+                    origin: [FiniteReal::new(0.0).unwrap(); 3],
+                    span: [
+                        FiniteReal::new(0.0).unwrap(),
+                        FiniteReal::new(0.0).unwrap(),
+                        FiniteReal::new(1.0).unwrap(),
+                    ],
+                    references: PmDcReferenceList::new(2, None, vec![]).expect("reference list"),
+                    marker: false,
+                    state: 0,
+                },
+            ),
+        ];
+        (feature, properties)
+    }
+
+    #[test]
+    fn admission_accepts_all_body_boolean_operations_and_does_not_report_polarity() {
+        for op in [1_u16, 2, 3, 4] {
+            let (feature, properties) = coil_with_op(op);
+            let reason = admission(&feature, |ordinal| {
+                properties
+                    .iter()
+                    .find(|p| p.identity.record_ordinal == ordinal)
+            })
+            .err()
+            .expect("missing extent refuses coil");
+            assert!(
+                !matches!(reason, NativeReason::Polarity | NativeReason::Operation),
+                "op {op} misreported as {reason:?}"
+            );
+        }
+    }
+}

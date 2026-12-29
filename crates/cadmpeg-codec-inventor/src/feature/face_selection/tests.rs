@@ -1015,3 +1015,36 @@ fn a_shell_that_joins_a_state_two_face_states_the_assumption() {
         }
     }
 }
+
+#[test]
+fn surface_signature_matches_live_and_wrapped_history_plane() {
+    let mut live_records = archive(44);
+    live_records[0] = face_on(1, 3, false);
+    live_records.push(plane(3));
+    let mut wrapped_records = live_records.clone();
+    let last = wrapped_records.len() - 1;
+    wrapped_records[last] = snapshot(&plane(3));
+    let live_index = unique_index(
+        live_records
+            .iter()
+            .map(|r| (i64::try_from(r.index).unwrap(), r)),
+    );
+    let wrapped_index = unique_index(
+        wrapped_records
+            .iter()
+            .map(|r| (i64::try_from(r.index).unwrap(), r)),
+    );
+    let live = surface_signature(&live_records[0], &live_index);
+    let wrapped = surface_signature(&wrapped_records[0], &wrapped_index);
+    assert_eq!(live, wrapped);
+}
+
+#[test]
+fn shell_with_native_faces_emits_loss() {
+    let ctx = context();
+    let (inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
+    let native = inventory.properties[0].id();
+    retarget(&mut feature, "shell", shell(native));
+    let notes = native_losses(std::slice::from_ref(&feature));
+    assert!(!notes.is_empty());
+}
