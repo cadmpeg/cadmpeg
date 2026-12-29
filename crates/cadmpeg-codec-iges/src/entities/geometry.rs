@@ -1385,7 +1385,7 @@ pub(crate) fn resolve_transform(
     path.insert(sequence);
     let result: Result<Transform, TransformResolutionError> = (|| {
         let entry = entries
-            .get(&sequence)
+            .get(sequence)
             .copied()
             .ok_or(TransformFailure::MissingEntry(sequence))?;
         if entry.entity_type != 124 || !matches!(entry.form, 0 | 1) {
@@ -1589,7 +1589,7 @@ fn consumed_support_sequences(
     for entry in directory {
         if let Some(sequence) = stated_sequence(entry.transform).filter(|sequence| {
             entries
-                .get(sequence)
+                .get(*sequence)
                 .is_some_and(|target| target.entity_type == 124)
         }) {
             transform_sequences.insert(sequence);
@@ -1611,7 +1611,7 @@ fn consumed_support_sequences(
                 .and_then(stated_sequence)
                 .filter(|sequence| {
                     entries
-                        .get(sequence)
+                        .get(*sequence)
                         .is_some_and(|target| target.entity_type == 124)
                 })
             {
@@ -1642,7 +1642,7 @@ fn consumed_support_sequences(
                     .and_then(stated_sequence)
                     .filter(|sequence| {
                         entries
-                            .get(sequence)
+                            .get(*sequence)
                             .is_some_and(|target| target.entity_type == 123 && target.form == 0)
                     })
             {
@@ -1661,7 +1661,7 @@ fn consumed_support_sequences(
         };
         if let Some(parent) = stated_sequence(entry.transform).filter(|parent| {
             entries
-                .get(parent)
+                .get(*parent)
                 .is_some_and(|target| target.entity_type == 124)
         }) {
             transform_sequences.insert(parent);

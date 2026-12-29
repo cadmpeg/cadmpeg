@@ -5,7 +5,7 @@ pub(super) mod offset_side;
 
 use super::composite::{
     bounded_nurbs_for_curve, bounded_parameter_range_for_curve, curve_carrier_id,
-    curve_carrier_sequence, reverse_nurbs, CompositeIndex, ModelCurve,
+    curve_carrier_sequence, reverse_nurbs, CompositeIndex, Type142CurveSpace,
 };
 use super::curve_conversion::turn_arc;
 use super::directrix_file_interval;
@@ -13,6 +13,7 @@ use super::geometry::{
     declared_unit_vector, source_object, unit_vector, DeclaredInterval, ProjectionOutcome,
 };
 use cadmpeg_ir::unknown::part::Cause;
+use Type142CurveSpace::Model as ModelCurve;
 
 use super::spline_extension::extended_surface;
 use crate::directory::{stated_sequence, DirectoryEntry};
@@ -1379,7 +1380,7 @@ pub(super) fn project(
             continue;
         };
         let boundary_pointer = stated_sequence(boundary);
-        let boundary_sequence = boundary_pointer.filter(|sequence| entries.contains_key(sequence));
+        let boundary_sequence = boundary_pointer.filter(|sequence| entries.contains_key(*sequence));
         if (entry.form == 0 && boundary != 0) || (entry.form != 0 && boundary_sequence.is_none()) {
             super::push_geometry_loss_needing(&mut losses, entry, boundary_pointer.filter(|_| entry.form != 0), Cause::Unreadable, format_args!("plane form and boundary pointer are inconsistent or the boundary target is missing"));
             continue;

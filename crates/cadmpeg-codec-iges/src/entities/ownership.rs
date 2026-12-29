@@ -231,7 +231,7 @@ fn model_curves(
     visit_support_fields(owner, record, &mut |index, space| {
         let target = super::pointer(record, index).filter(|target| {
             space == SupportSpace::Model
-                && entries.get(target).is_some_and(|entry| {
+                && entries.get(*target).is_some_and(|entry| {
                     matches!(
                         entry.entity_type,
                         100 | 102 | 104 | 106 | 110 | 112 | 126 | 130 | 142

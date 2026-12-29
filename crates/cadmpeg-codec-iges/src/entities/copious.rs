@@ -15,7 +15,6 @@ use cadmpeg_ir::geometry::{
     nurbs::{KnotVector, NurbsCurve},
     CurveGeometry, SolvedCurveGeometry,
 };
-use cadmpeg_ir::ids::{EdgeId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;

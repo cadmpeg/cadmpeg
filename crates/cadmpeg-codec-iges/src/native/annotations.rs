@@ -336,7 +336,7 @@ impl Subject<'_> {
         })
         .map(|sequence| {
             self.entries
-                .get(&sequence)
+                .get(sequence)
                 .filter(|target| target.entity_type == 214)
                 .map_or_else(
                     || directory_entity(sequence),

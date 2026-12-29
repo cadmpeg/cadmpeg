@@ -50,7 +50,7 @@ pub(crate) fn attached_property<'a>(
     let mut read = PropertyRead::Absent;
     for property in properties.iter().copied().filter(|property| {
         entries
-            .get(property)
+            .get(*property)
             .is_some_and(|entry| entry.entity_type == 406 && entry.form == form)
     }) {
         let stated = records

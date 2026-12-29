@@ -317,7 +317,7 @@ pub(crate) fn give_up_entities(
             continue;
         };
         let (entry, before) = entries
-            .get(&sequence)
+            .get(sequence)
             .zip(why_at(losses, at, sequence))
             .ok_or_else(|| {
                 CodecError::malformed(format_args!(
@@ -469,7 +469,7 @@ fn settle_needs(
     }
     let entity_id = |sequence: u32| {
         entries
-            .get(&sequence)
+            .get(sequence)
             .ok_or_else(|| {
                 CodecError::malformed(format_args!(
                     "IGES entity D{sequence} needed by the projection has no Directory Entry"
@@ -844,7 +844,7 @@ fn existing_pointer(
     index: usize,
     entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> Option<u32> {
-    pointer(record, index).filter(|sequence| entries.contains_key(sequence))
+    pointer(record, index).filter(|sequence| entries.contains_key(*sequence))
 }
 
 fn point_position(index: &ModelIndex<'_>, id: &VertexId) -> Option<FinitePoint3> {

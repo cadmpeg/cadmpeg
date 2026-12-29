@@ -359,7 +359,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(source_entry) = entries.get(&source_sequence).copied() else {
+        let Some(source_entry) = entries.get(source_sequence).copied() else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,

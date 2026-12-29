@@ -222,7 +222,7 @@ fn boolean_tree_is_valid(
             term,
             BooleanTerm::Operand(target)
                 if entries
-                    .get(target)
+                    .get(*target)
                     .is_some_and(|target| target.entity_type == 186)
         )
     });
@@ -230,7 +230,7 @@ fn boolean_tree_is_valid(
     for term in terms {
         let valid = match term {
             BooleanTerm::Operation => true,
-            BooleanTerm::Operand(target_sequence) => match entries.get(target_sequence) {
+            BooleanTerm::Operand(target_sequence) => match entries.get(*target_sequence) {
                 Some(target) if target.entity_type == 180 => boolean_tree_is_valid(
                     *target_sequence,
                     entries,
@@ -594,7 +594,9 @@ pub(super) fn project(
     let cyclic: BTreeSet<u32> = keyed_cycles(named_by_boolean).unordered().collect();
     let mut boolean_validity = BTreeMap::new();
     for sequence in boolean_definitions.keys() {
-        let entry = entries[sequence];
+        let Some(entry) = entries.get(*sequence).copied() else {
+            continue;
+        };
         let operands_valid = boolean_tree_is_valid(
             *sequence,
             &entries,
@@ -643,7 +645,7 @@ pub(super) fn project(
         let Some(tree) = pointer(record, 1).filter(|sequence| {
             decoded.contains(sequence)
                 && entries
-                    .get(sequence)
+                    .get(*sequence)
                     .is_some_and(|target| target.entity_type == 180)
         }) else {
             super::push_retained_geometry_loss(
@@ -677,7 +679,9 @@ pub(super) fn project(
     }
 
     for sequence in decoded.difference(&operands) {
-        let entry = entries[sequence];
+        let Some(entry) = entries.get(*sequence).copied() else {
+            continue;
+        };
         super::push_attributed_loss(
             &mut losses,
             entry,

@@ -4,7 +4,7 @@
 use super::SourceSequences;
 use crate::directory::{DirectoryEntry, Subordinate};
 use cadmpeg_ir::{ids::ShellId, topology::ShellMember, CadIr};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 pub(super) fn retain_independent(
     ir: &mut CadIr,

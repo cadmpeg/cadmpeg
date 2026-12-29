@@ -243,15 +243,18 @@ fn described_levels<'a>(
 ) -> impl Iterator<Item = (&'a DirectoryEntry, &'a [u8])> {
     sources
         .entries
-        .iter()
-        .filter(|(sequence, entry)| {
-            entry.entity_type == 406 && entry.form == 3 && sources.admitted.contains(sequence)
+        .values()
+        .copied()
+        .filter(|entry| {
+            entry.entity_type == 406
+                && entry.form == 3
+                && sources.admitted.contains(&entry.sequence)
         })
-        .filter_map(|(sequence, entry)| {
-            let record = sources.records.get(sequence)?;
+        .filter_map(|entry| {
+            let record = sources.records.get(&entry.sequence)?;
             match crate::entities::properties::property_value(3, record)? {
                 crate::entities::properties::PropertyValue::LevelFunction(text) => {
-                    Some((*entry, text))
+                    Some((entry, text))
                 }
                 _ => None,
             }

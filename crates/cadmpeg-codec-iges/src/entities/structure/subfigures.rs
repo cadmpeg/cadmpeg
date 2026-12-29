@@ -282,7 +282,7 @@ pub(super) fn project(
                     pointer(record, 1).filter(|target| {
                         definition.is_none()
                             && entries
-                                .get(target)
+                                .get(*target)
                                 .is_none_or(|target| target.entity_type == kind.definition_type())
                             && network.connect_points.is_some()
                             && !placement_damaged
@@ -538,7 +538,7 @@ fn project_neutral_subfigures(
     for (&def_seq, def) in definitions {
         for &member in &def.members {
             if entries
-                .get(&member)
+                .get(member)
                 .is_some_and(|entry| entry.entity_type == 408)
             {
                 instance_parents.entry(member).or_default().push(def_seq);

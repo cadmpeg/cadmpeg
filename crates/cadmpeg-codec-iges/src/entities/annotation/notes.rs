@@ -216,7 +216,7 @@ fn owners(
             }
             for stroke in parts.strokes() {
                 if entries
-                    .get(stroke)
+                    .get(*stroke)
                     .is_some_and(|curve| is_line_display(curve))
                 {
                     owners
@@ -490,7 +490,7 @@ impl Pass<'_, '_> {
         };
         let owner = named_by
             .first()
-            .and_then(|owner| self.source.entries.get(owner).copied());
+            .and_then(|owner| self.source.entries.get(*owner).copied());
         let transform = match factor {
             Some(factor) => self.transform(entry, owner, factor)?,
             None => None,
@@ -595,7 +595,7 @@ impl Pass<'_, '_> {
         let owners = self
             .named_by(entry.sequence)
             .iter()
-            .filter_map(|owner| self.source.entries.get(owner).copied())
+            .filter_map(|owner| self.source.entries.get(*owner).copied())
             .collect::<Vec<_>>();
         let visible =
             entry.status.is_visible() && owners.iter().all(|owner| owner.status.is_visible());
@@ -740,7 +740,7 @@ impl Pass<'_, '_> {
             entry.status.is_visible()
                 && named_by
                     .iter()
-                    .filter_map(|owner| self.source.entries.get(owner))
+                    .filter_map(|owner| self.source.entries.get(*owner))
                     .all(|owner| owner.status.is_visible()),
         );
         annotation.native_options = options;
@@ -783,7 +783,7 @@ impl Pass<'_, '_> {
                     let levels = self
                         .source
                         .entries
-                        .get(&sequence)
+                        .get(sequence)
                         .map_or_else(Vec::new, |entry| self.levels(entry));
                     drawn.draw(curves, levels, self.source.line_colors.get(&sequence));
                 }
@@ -805,7 +805,7 @@ impl Pass<'_, '_> {
         let Some((entry, record)) = self
             .source
             .entries
-            .get(&sequence)
+            .get(sequence)
             .copied()
             .filter(|entry| is_line_display(entry) && self.source.earlier.contains(&sequence))
             .zip(self.source.records.get(&sequence).copied())
@@ -1071,7 +1071,7 @@ impl Note<'_> {
             let Some(property) = self
                 .source
                 .entries
-                .get(sequence)
+                .get(*sequence)
                 .filter(|property| property.entity_type == 406)
             else {
                 continue;

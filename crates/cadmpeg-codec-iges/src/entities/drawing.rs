@@ -412,7 +412,7 @@ pub(super) fn project(
                 let start = 2 + index * 6;
                 let view = super::pointer(record, start).filter(|sequence| {
                     entries
-                        .get(sequence)
+                        .get(*sequence)
                         .is_some_and(|target| target.entity_type == 410)
                 });
                 if view != last_view {
@@ -968,7 +968,7 @@ impl Drawings<'_> {
             Some(TrailingPointerAnalysis::Ambiguous { candidates: 0, .. }) => {
                 let form = self
                     .entries
-                    .get(&record.directory_sequence)
+                    .get(record.directory_sequence)
                     .map_or(0, |entry| entry.form);
                 (record.tokens().len() <= crate::parameter::drawing_primary_end(record, form))
                     .then_some(&[][..])

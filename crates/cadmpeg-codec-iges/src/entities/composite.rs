@@ -34,7 +34,7 @@ use cadmpeg_ir::topology::{Point, Sense};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 const EPS_COMPOSITE_DEGENERATE: f64 = 1.0e-10;
@@ -128,7 +128,7 @@ struct CompositePointContext<'map, 'directory, 'parameter, 'decode> {
 impl CompositePointContext<'_, '_, '_, '_> {
     fn is_point(&self, sequence: u32) -> bool {
         self.entries
-            .get(&sequence)
+            .get(sequence)
             .is_some_and(|entry| composite_point_member(entry))
     }
 
@@ -359,25 +359,24 @@ fn select_checked_range<I, T>(
     ctx: &DecodeContext<'_>,
     geometry: &SolvedCurveGeometry,
     edges: impl Fn() -> I,
-) -> impl FnOnce(f64) -> Result<Option<(FiniteVector<2>, T)>, ResourceLimit>
+    tolerance: f64,
+) -> Result<Option<(FiniteVector<2>, T)>, ResourceLimit>
 where
     I: Iterator<Item = (FiniteVector<2>, Option<[Point3; 2]>, T)>,
 {
-    move |tolerance| {
-        let agreed = agreed_range(ctx, geometry, edges(), tolerance)?;
-        if matches!(agreed, super::curve_uses::AgreedRange::Unstated)
-            && !matches!(geometry, SolvedCurveGeometry::Line(_))
-        {
-            return Ok(agreed_range(
-                ctx,
-                geometry,
-                edges().map(|(range, _, value)| (range, None, value)),
-                tolerance,
-            )?
-            .stated());
-        }
-        Ok(agreed.stated())
+    let agreed = agreed_range(ctx, geometry, edges(), tolerance)?;
+    if matches!(agreed, super::curve_uses::AgreedRange::Unstated)
+        && !matches!(geometry, SolvedCurveGeometry::Line(_))
+    {
+        return Ok(agreed_range(
+            ctx,
+            geometry,
+            edges().map(|(range, _, value)| (range, None, value)),
+            tolerance,
+        )?
+        .stated());
     }
+    Ok(agreed.stated())
 }
 
 fn select_composite_edge<'edges>(
@@ -402,7 +401,7 @@ fn select_composite_edge<'edges>(
             Some((edge.param_range?, points, edge))
         })
     };
-    select_checked_range(ctx, geometry, edges)(tolerance)
+    select_checked_range(ctx, geometry, edges, tolerance)
 }
 
 impl CompositeIndex {
@@ -424,7 +423,7 @@ impl CompositeIndex {
                     Some((edge.param_range?, Some(points), ()))
                 })
         };
-        Ok(select_checked_range(ctx, geometry, edges)(tolerance)?.map(|(range, ())| range))
+        Ok(select_checked_range(ctx, geometry, edges, tolerance)?.map(|(range, ())| range))
     }
 }
 
@@ -1583,7 +1582,7 @@ pub(super) fn project(
         let is_logical_connector = child_sequences.len() == 2
             && child_sequences.iter().all(|sequence| {
                 entries
-                    .get(sequence)
+                    .get(*sequence)
                     .is_some_and(|child| child.entity_type == 132 && child.form == 0)
             });
         if !composite_logical_connector_use_valid(
@@ -1619,14 +1618,14 @@ pub(super) fn project(
             None
         };
         if let Some(child) = child_sequences.iter().find(|sequence| {
-            entries.get(sequence).is_none_or(|child| {
+            entries.get(**sequence).is_none_or(|child| {
                 !composite_child_type_allowed(child.entity_type, child.form, global.global_table())
             })
         }) {
             super::push_geometry_loss_needing(
                 &mut losses,
                 entry,
-                (!entries.contains_key(child)).then_some(*child),
+                (!entries.contains_key(*child)).then_some(*child),
                 Cause::Unreadable,
                 format_args!(
                     "composite child is missing or outside the effective specification family"
@@ -1658,7 +1657,7 @@ pub(super) fn project(
         };
         let is_curve_sequence = |sequence: &u32| {
             entries
-                .get(sequence)
+                .get(*sequence)
                 .is_none_or(|entry| !composite_point_member(entry))
         };
         let mut curve_carriers = BTreeMap::new();

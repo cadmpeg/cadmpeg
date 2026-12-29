@@ -376,7 +376,7 @@ pub(super) fn project(
             matches!(record.integer(1), Some(0 | 1))
                 && template.is_some_and(|sequence| {
                     entries
-                        .get(&sequence)
+                        .get(sequence)
                         .is_some_and(|target| target.entity_type == 308 && target.form == 0)
                 })
                 && record
@@ -631,9 +631,7 @@ pub(super) fn project(
         let Some(sequence) = sequences.body(&body.id) else {
             continue;
         };
-        body.visible = entries
-            .get(&sequence)
-            .map(|entry| entry.status.is_visible());
+        body.visible = entries.get(sequence).map(|entry| entry.status.is_visible());
         match attached_property(
             attached_properties(trailing_pointer_analysis, sequence),
             15,

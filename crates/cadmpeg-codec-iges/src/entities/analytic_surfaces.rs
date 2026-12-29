@@ -135,7 +135,7 @@ fn direction(
     records: &BTreeMap<u32, &ParameterRecord>,
 ) -> Result<UnitVector3, DirectionError> {
     let entry = entries
-        .get(&sequence)
+        .get(sequence)
         .copied()
         .ok_or(DirectionError::MissingEntry(sequence))?;
     if entry.entity_type != 123 || entry.form != 0 {

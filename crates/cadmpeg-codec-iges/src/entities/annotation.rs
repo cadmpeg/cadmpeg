@@ -471,7 +471,7 @@ struct Children<'a> {
 impl<'a> Children<'a> {
     fn entry(&self, index: usize) -> Option<&'a DirectoryEntry> {
         self.entries
-            .get(&existing_pointer(self.record, index, self.entries)?)
+            .get(existing_pointer(self.record, index, self.entries)?)
             .copied()
     }
 
@@ -563,7 +563,7 @@ fn dimension_children_valid(
     (parent.transform == 0 || first_transform == 0)
         && children.all(|sequence| {
             entries
-                .get(&sequence)
+                .get(sequence)
                 .is_some_and(|entry| entry.transform == first_transform)
         })
 }
@@ -842,7 +842,7 @@ fn sectioned_area_valid(
     let boundary_valid = boundary_sequence.is_some_and(|sequence| {
         sequence.is_none_or(|sequence| {
             entries
-                .get(&sequence)
+                .get(sequence)
                 .copied()
                 .is_some_and(section_boundary_type)
         })
@@ -856,7 +856,7 @@ fn sectioned_area_valid(
     let islands_valid = (0..island_count).all(|offset| {
         existing_pointer(record, 9 + offset, entries).is_some_and(|sequence| {
             entries
-                .get(&sequence)
+                .get(sequence)
                 .is_some_and(|entry| section_boundary_type(entry))
         })
     });

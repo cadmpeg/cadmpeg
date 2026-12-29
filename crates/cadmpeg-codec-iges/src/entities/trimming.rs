@@ -3287,7 +3287,7 @@ fn expand_degraded_boundary_segments(
                         if paired
                             && segment.pcurves.len() == 1
                             && entries
-                                .get(&segment.pcurves[0])
+                                .get(segment.pcurves[0])
                                 .is_some_and(|entry| entry.transform == 0)
                         {
                             if let Some(pc_children) = type102_child_curve_ids(
@@ -3550,7 +3550,7 @@ fn stage_trimmed_entry_reading<'entry>(
                 });
             };
             if entries
-                .get(&outer)
+                .get(outer)
                 .is_none_or(|target| target.entity_type != 142 || target.form != 0)
             {
                 super::push_geometry_loss_needing(
@@ -3606,7 +3606,7 @@ fn stage_trimmed_entry_reading<'entry>(
                 continue;
             };
             if entries
-                .get(&sequence)
+                .get(sequence)
                 .is_none_or(|target| target.entity_type != 142 || target.form != 0)
             {
                 super::push_geometry_loss_needing(
@@ -3689,7 +3689,7 @@ fn stage_trimmed_entry_reading<'entry>(
                 break;
             };
             if entries
-                .get(&sequence)
+                .get(sequence)
                 .is_none_or(|target| target.entity_type != 141 || target.form != 0)
             {
                 super::push_geometry_loss_needing(
@@ -5283,7 +5283,7 @@ pub(super) fn project(
             continue;
         }
         if let (Some(entry), true, Some(senses)) =
-            (entries.get(sequence), consistent_reversal, reversed_senses)
+            (entries.get(*sequence), consistent_reversal, reversed_senses)
         {
             let reversed = senses
                 .iter()
@@ -5296,7 +5296,7 @@ pub(super) fn project(
                 senses.len(),
             );
             reversed_composites.push((*sequence, senses));
-        } else if let Some(entry) = entries.get(sequence) {
+        } else if let Some(entry) = entries.get(*sequence) {
             super::composite::charge_unjoined_composite(&mut losses, entry);
         }
     }
