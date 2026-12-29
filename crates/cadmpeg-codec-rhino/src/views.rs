@@ -502,7 +502,7 @@ fn view_record_id(kind: ViewListKind, index: usize) -> String {
 fn give_up_presentation(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
-    part_kind: &str,
+    part_kind: &'static str,
     range: std::ops::Range<usize>,
     cause: Cause,
     message: std::fmt::Arguments<'_>,
