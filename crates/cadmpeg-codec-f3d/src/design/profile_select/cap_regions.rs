@@ -1036,6 +1036,7 @@ impl MaterialChange {
     }
 }
 
+#[cfg(test)]
 fn changed_planes(
     sketch: &crate::design::sketches::Sketch,
     topologies: (&AsmHistoricalTopology, &AsmHistoricalTopology),
