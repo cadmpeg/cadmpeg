@@ -1445,6 +1445,28 @@ pub enum XtCompletionLoss {
     IntersectionsRejected(String),
 }
 
+impl XtCompletionLoss {
+    /// Unwraps the report message of this completion loss.
+    #[must_use]
+    pub fn into_message(self) -> String {
+        match self {
+            Self::PhasesBounded(message)
+            | Self::LanesUnresolved(message)
+            | Self::IntersectionsRejected(message) => message,
+        }
+    }
+}
+
+impl fmt::Display for XtCompletionLoss {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::PhasesBounded(message)
+            | Self::LanesUnresolved(message)
+            | Self::IntersectionsRejected(message) => formatter.write_str(message),
+        }
+    }
+}
+
 /// Each loss of the geometric completion of one decode, in report order.
 pub fn completion_losses(ir: &CadIr, stats: &XtStats) -> impl Iterator<Item = XtCompletionLoss> {
     let facts = completion_bound_facts(ir, stats);

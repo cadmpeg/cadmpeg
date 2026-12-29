@@ -19,7 +19,7 @@ use cadmpeg_parasolid::records::primary::bare;
 use cadmpeg_parasolid::records::text::{self, TextStream};
 use cadmpeg_parasolid::records::transcode::TransmitStopReason;
 use cadmpeg_parasolid::xt::attribute::attribute_facts_with_primary;
-use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
+use cadmpeg_parasolid::xt::driver::{XtDecode, XtHost, XtHostHooks};
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
     ParasolidAnnotationProfile, ParasolidIdentityProfile, XtIdentityKind, XtProfiles, XtScopeRole,
@@ -179,6 +179,23 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             return Ok(self::decoded(ctx, ir, source_fidelity, losses, false));
         }
     };
+    losses.extend(decoded.finish_carriers(
+        ctx,
+        None,
+        false,
+        &cadmpeg_ir::identity_namespace!("xt", "brep", "torus-sheet"),
+        |loss| match loss {
+            cadmpeg_parasolid::xt::driver::CarrierLoss::SupportPcurvesCleared(msg) => {
+                XtLossCode::GeometryPcurveNotTransferred.note(msg)
+            }
+            cadmpeg_parasolid::xt::driver::CarrierLoss::TorusSheetUnresolved(msg) => {
+                XtLossCode::SurfaceTorusSheetUnresolved.note(msg)
+            }
+            cadmpeg_parasolid::xt::driver::CarrierLoss::TorusSheetAssumed(msg) => {
+                XtLossCode::SurfaceTorusSheetAssumed.note(msg)
+            }
+        },
+    )?);
     cadmpeg_parasolid::xt::project::retain_live_annotations(
         &decoded.ir,
         &decoded.unknowns,
@@ -215,9 +232,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     losses.extend(decoded.losses.transfer.iter().filter_map(xt_loss));
     losses.append(&mut host.notes);
     losses.extend(completion_losses(&decoded.ir, &decoded.stats));
-    let model = &decoded.ir.geometry;
-    let transferred =
-        !(model.surfaces.is_empty() && model.points.is_empty() && model.faces.is_empty());
+    let transferred = decoded.ir.has_transferred_geometry();
     if !transferred && !stopped {
         losses.push(framed_without_carriers());
     }
@@ -232,7 +247,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 
 fn framed_without_carriers() -> LossNote {
     XtLossCode::GeometryFramedWithoutCarriers
-        .note("the transmit stream framed but its nodes decoded no surfaces, points, or faces")
+        .note("the transmit stream framed but its nodes decoded no geometry carriers")
 }
 
 fn decoded(
@@ -374,16 +389,13 @@ impl XtHostHooks for XtFileHost<'_> {
         _stream: &XtStream<'_>,
         unknown: &mut UnknownRecord,
     ) -> Result<(), CodecError> {
-        if unknown.data().is_some() || self.source_stream_retained {
-            return Ok(());
-        }
-        ctx.retain_bytes(
-            u64_from_index(self.source_stream.len()),
+        XtDecode::retain_stream_once(
+            ctx,
+            &mut self.source_stream_retained,
+            self.source_stream,
             "retain XT transmit stream bytes",
-        )?;
-        unknown.retain_data(self.source_stream.to_vec());
-        self.source_stream_retained = true;
-        Ok(())
+            unknown,
+        )
     }
 }
 
