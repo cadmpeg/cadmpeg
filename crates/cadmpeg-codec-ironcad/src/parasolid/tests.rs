@@ -34,7 +34,13 @@ fn decode_nodes(nodes: &XtNodes) -> TransmitGeometry {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    transmit(&ctx, &bytes, &cadmpeg_ir::stream_name!("ironcad:test")).unwrap()
+    transmit(
+        &ctx,
+        &bytes,
+        &cadmpeg_ir::stream_name!("ironcad:test"),
+        None,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -147,7 +153,7 @@ fn a_support_pcurve_whose_ends_miss_its_curve_is_removed_and_counted() {
 #[test]
 fn a_cut_native_transmit_keeps_earlier_nodes_and_reports_stop() {
     let description = b": TRANSMIT FILE (partition)";
-    let schema = b"SCH_999_999_13006";
+    let schema = b"SCH_3401176_13006";
     let mut native = vec![0x41];
     native.extend_from_slice(&u16::try_from(description.len()).unwrap().to_le_bytes());
     native.extend_from_slice(description);

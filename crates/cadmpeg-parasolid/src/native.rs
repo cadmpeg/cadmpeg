@@ -5,6 +5,28 @@
 use cadmpeg_core::CodecError;
 
 use crate::records::transcode::little_endian::{self, LittleEndianForm};
+use crate::records::transcode::TransmitStop;
+
+/// One native binary transmit stream read into its neutral-binary encoding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeStream {
+    /// The neutral-binary stream: the header and every node read before the
+    /// terminator or the stop, and the bytes after the terminator.
+    pub binary: Vec<u8>,
+    /// Where reading stopped before the terminator.
+    pub stop: Option<TransmitStop>,
+}
+
+/// Reads a native binary transmit (`parasolid.md` §9) into the neutral-binary
+/// encoding of §1, keeping the nodes read before a stop.
+///
+/// # Errors
+///
+/// Returns an error when an embedded field name is outside printable ASCII.
+pub fn read(bytes: &[u8]) -> Result<NativeStream, CodecError> {
+    let (binary, stop) = little_endian::transcode_to_vec(bytes, LittleEndianForm::Native)?;
+    Ok(NativeStream { binary, stop })
+}
 
 /// Rewrites a native binary transmit as the neutral-binary encoding of §1.
 ///
@@ -15,14 +37,14 @@ use crate::records::transcode::little_endian::{self, LittleEndianForm};
 /// header states user fields, or when a node index exceeds the neutral
 /// pointer range.
 pub fn to_neutral(bytes: &[u8]) -> Result<Vec<u8>, CodecError> {
-    let (out, stop) = little_endian::transcode_to_vec(bytes, LittleEndianForm::Native)?;
-    if let Some(stop) = stop {
+    let stream = read(bytes)?;
+    if let Some(stop) = stream.stop {
         return Err(CodecError::malformed(format_args!(
             "Parasolid native transmit at byte {}: {}",
             stop.offset, stop.reason
         )));
     }
-    Ok(out)
+    Ok(stream.binary)
 }
 
 #[cfg(test)]
