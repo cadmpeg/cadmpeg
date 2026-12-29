@@ -49,8 +49,8 @@ impl SketchFrame {
             normal: FiniteVector3::new(normal)?,
             u_axis: FiniteVector3::new(u_axis)?,
         };
-        let [normal, u_axis] = [frame.normal.unit_nonzero()?, frame.u_axis.unit_nonzero()?];
-        (normal.dot(u_axis).abs() <= EPS_FRAME_ORTHOGONALITY).then_some(frame)
+        let unit = frame.unit()?;
+        (unit.normal.get().dot(unit.u_axis.get()).abs() <= EPS_FRAME_ORTHOGONALITY).then_some(frame)
     }
 
     pub(crate) fn unit(&self) -> Option<Self> {

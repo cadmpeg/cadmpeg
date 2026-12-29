@@ -64,7 +64,7 @@ use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::{sole_owners, KeyedRows, Several};
 use cadmpeg_f3d_native::history_records::states::unique_history_state;
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
+    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCone, AsmHistoricalCurveAxis,
     AsmHistoricalCylinder, AsmHistoricalEdge, AsmHistoricalEdgeSample,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
     AsmHistoricalTransition, AsmHistory,
@@ -1238,26 +1238,31 @@ fn share_a_piece(
     work: &ProfileGeometryWork,
     tolerance: f64,
 ) -> bool {
-    let uses_of = |regions: &[usize]| {
-        regions
-            .iter()
-            .flat_map(|index| ring_uses(sampled, *index))
-            .map(|(usage, _)| (usage, boundary_use_carrier(usage, entities, Some(work))))
-            .collect::<Vec<_>>()
-    };
-    let some = uses_of(some);
-    let others = uses_of(others);
-    some.iter().any(|(left, left_carrier)| {
-        others.iter().any(|(right, right_carrier)| {
-            if left.entity != right.entity {
+    let mut by_entity: FastMap<_, Vec<(&SketchProfileBoundaryUse, Option<PlanarSegment>)>> =
+        FastMap::default();
+    for &index in some {
+        for (usage, _) in ring_uses(sampled, index) {
+            by_entity
+                .entry(&usage.entity)
+                .or_default()
+                .push((usage, boundary_use_carrier(usage, entities, Some(work))));
+        }
+    }
+    others
+        .iter()
+        .flat_map(|&index| ring_uses(sampled, index))
+        .any(|(right, _)| {
+            let Some(candidates) = by_entity.get(&right.entity) else {
                 return false;
-            }
-            match (left_carrier, right_carrier) {
-                (Some(a), Some(b)) => a.same_points(b, |p, q| distance(p, q) <= tolerance),
-                _ => left.sorted_interval_key() == right.sorted_interval_key(),
-            }
+            };
+            let right_carrier = boundary_use_carrier(right, entities, Some(work));
+            candidates
+                .iter()
+                .any(|(left, left_carrier)| match (left_carrier, right_carrier) {
+                    (Some(a), Some(b)) => a.same_points(b, |p, q| distance(p, q) <= tolerance),
+                    _ => left.sorted_interval_key() == right.sorted_interval_key(),
+                })
         })
-    })
 }
 
 fn chosen_regions(
@@ -1523,16 +1528,17 @@ impl<'a> CoedgesByEdge<'a> {
 }
 
 pub(crate) struct HistoricalTopologyIndex<'a> {
-    topology: &'a AsmHistoricalTopology,
-    face_surfaces: KeyedRows<'a, AsmHistoricalCarrierBinding>,
     surface_planes: KeyedRows<'a, AsmHistoricalPlane>,
+    face_surfaces: KeyedRows<'a, AsmHistoricalCarrierBinding>,
     surface_cylinders: KeyedRows<'a, AsmHistoricalCylinder>,
+    surface_cones: KeyedRows<'a, AsmHistoricalCone>,
     points: cadmpeg_f3d_native::history_records::face_points::FacePoints<'a>,
     edge_curves: KeyedRows<'a, AsmHistoricalOptionalCarrierBinding>,
     edge_samples: KeyedRows<'a, AsmHistoricalEdgeSample>,
     curve_axes: KeyedRows<'a, AsmHistoricalCurveAxis>,
     loop_owner_face: std::cell::OnceCell<FastMap<i64, Option<i64>>>,
     coedges_by_edge: std::cell::OnceCell<CoedgesByEdge<'a>>,
+    topology: &'a AsmHistoricalTopology,
 }
 
 impl<'a> HistoricalTopologyIndex<'a> {
@@ -1542,6 +1548,7 @@ impl<'a> HistoricalTopologyIndex<'a> {
             face_surfaces: KeyedRows::new(&topology.face_surfaces),
             surface_planes: KeyedRows::new(&topology.surface_planes),
             surface_cylinders: KeyedRows::new(&topology.surface_cylinders),
+            surface_cones: KeyedRows::new(&topology.surface_cones),
             points: cadmpeg_f3d_native::history_records::face_points::FacePoints::new(topology),
             edge_curves: KeyedRows::new(&topology.edge_curves),
             edge_samples: KeyedRows::new(&topology.edge_samples),
@@ -1783,7 +1790,15 @@ fn face_cap_reading(
                 corners.push(start);
                 continue;
             }
-            let (piece, points) = edge_piece(frame, index, face, edge, (from, to), tolerance)?;
+            let (piece, points) = edge_piece_with_endpoints(
+                frame,
+                index,
+                face,
+                edge,
+                (from, to),
+                (start, end, interior, closed),
+                tolerance,
+            )?;
             measured.push(points);
             corners.push(start);
             push_polyline(&piece, &mut ring);
@@ -1915,7 +1930,6 @@ fn edge_piece(
     (from, to): (Point3, Point3),
     tolerance: f64,
 ) -> Option<(PlanarSegment, Option<Vec<Point2>>)> {
-    let normal = frame.normal;
     let start = frame.project(from);
     let end = frame.project(to);
     let interior = index
@@ -1924,6 +1938,27 @@ fn edge_piece(
         .ok()?
         .map(|row| frame.project(row.interior));
     let closed = edge_is_closed(index, edge)?;
+    edge_piece_with_endpoints(
+        frame,
+        index,
+        face,
+        edge,
+        (from, to),
+        (start, end, interior, closed),
+        tolerance,
+    )
+}
+
+fn edge_piece_with_endpoints(
+    frame: &PlaneFrame,
+    index: &HistoricalTopologyIndex<'_>,
+    face: i64,
+    edge: i64,
+    (from, to): (Point3, Point3),
+    (start, end, interior, closed): (Point2, Point2, Option<Point2>, bool),
+    tolerance: f64,
+) -> Option<(PlanarSegment, Option<Vec<Point2>>)> {
+    let normal = frame.normal;
     let curve = index.edge_curve(edge).ok()?.and_then(|row| row.carrier);
     let axis = match curve {
         Some(curve) => index.curve_axis(curve).ok()?,
@@ -1954,11 +1989,10 @@ fn edge_piece(
         })
         .map(|cylinder| (frame.project(cylinder.origin), cylinder.radius))
         .chain(
-            index
-                .topology
-                .surface_cones
+            surfaces
                 .iter()
-                .filter(|cone| surfaces.contains(&cone.surface) && cone.half_angle.is_finite())
+                .flat_map(|&surface| index.surface_cones.each(surface))
+                .filter(|cone| cone.half_angle.is_finite())
                 .filter_map(|cone| {
                     let cone_axis = cone.axis.unit()?;
                     if (cone_axis.dot(normal).abs() - 1.0).abs() > PARALLEL_CAP {

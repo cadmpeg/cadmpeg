@@ -62,20 +62,20 @@ pub(super) fn boundaries_agree(
     }
 }
 
-fn is_periodic(entities: &[SketchEntity], id: &SketchEntityId) -> bool {
-    entities.iter().any(|entity| {
-        entity.id() == id
-            && matches!(
-                entity.geometry,
-                SketchGeometry::Curve(PlanarCurve::Circle { .. })
-            )
-    })
-}
-
 fn outline(
     regions: &[SketchProfileRegion],
     entities: &[SketchEntity],
 ) -> Option<Vec<SketchProfileBoundaryUse>> {
+    let periodic_ids: HashSet<&SketchEntityId> = entities
+        .iter()
+        .filter(|entity| {
+            matches!(
+                entity.geometry,
+                SketchGeometry::Curve(PlanarCurve::Circle { .. })
+            )
+        })
+        .map(SketchEntity::id)
+        .collect();
     let bounds = |use_: &SketchProfileBoundaryUse| {
         let [start, end] = use_.parameter_range.endpoints();
         (start.min(end), start.max(end), end < start)
@@ -84,7 +84,7 @@ fn outline(
         .into_iter()
         .map(|use_| {
             let mut use_ = use_.clone();
-            if is_periodic(entities, &use_.entity) {
+            if periodic_ids.contains(&use_.entity) {
                 let [start, end] = use_.parameter_range.endpoints();
                 let shift = -(start.min(end) / TAU).floor() * TAU;
                 if let Ok(range) = DirectedParameterRange::new([start + shift, end + shift]) {
@@ -128,34 +128,36 @@ fn outline(
         }
         joined.push(use_);
     }
+    let eps = 4.0 * TAU * f64::EPSILON;
     let mut merged = Vec::with_capacity(joined.len());
     for group in joined.chunk_by(|a, b| {
         a.entity == b.entity && a.reversed == b.reversed && bounds(a).2 == bounds(b).2
     }) {
-        if is_periodic(entities, &group[0].entity) {
-            let (first_low, first_high, descends) = bounds(&group[0]);
-            let (last_low, last_high, _) = bounds(&group[group.len() - 1]);
-            if group.len() >= 2 && first_low + TAU == last_high {
-                let range = if descends {
-                    [first_high + TAU, last_low]
-                } else {
-                    [last_low, first_high + TAU]
-                };
-                let mut wrapped = group[group.len() - 1].clone();
-                wrapped.parameter_range = DirectedParameterRange::new(range).ok()?;
-                merged.extend_from_slice(&group[1..group.len() - 1]);
-                merged.push(wrapped);
-                continue;
-            }
-            if group.len() == 1 && last_high - last_low == TAU {
-                let mut full = group[0].clone();
+        let periodic = periodic_ids.contains(&group[0].entity);
+        let (first_low, first_high, descends) = bounds(&group[0]);
+        let (last_low, last_high, _) = bounds(&group[group.len() - 1]);
+        let wrapped = periodic && group.len() >= 2 && ((last_high - first_low) - TAU).abs() <= eps;
+        if wrapped {
+            let mut joined_use = group[group.len() - 1].clone();
+            let range = if descends {
+                [first_high + TAU, last_low]
+            } else {
+                [last_low, first_high + TAU]
+            };
+            joined_use.parameter_range = DirectedParameterRange::new(range).ok()?;
+            merged.extend_from_slice(&group[1..group.len() - 1]);
+            merged.push(joined_use);
+        } else {
+            merged.extend_from_slice(group);
+        }
+        if periodic && (wrapped || group.len() == 1) {
+            let last = merged.last_mut()?;
+            let (low, high, descends) = bounds(last);
+            if ((high - low) - TAU).abs() <= eps {
                 let range = if descends { [TAU, 0.0] } else { [0.0, TAU] };
-                full.parameter_range = DirectedParameterRange::new(range).ok()?;
-                merged.push(full);
-                continue;
+                last.parameter_range = DirectedParameterRange::new(range).ok()?;
             }
         }
-        merged.extend_from_slice(group);
     }
     Some(merged)
 }

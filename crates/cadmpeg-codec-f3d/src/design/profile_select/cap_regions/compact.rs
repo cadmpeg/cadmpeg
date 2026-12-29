@@ -466,6 +466,7 @@ pub(in crate::design::profile_select) fn removed_candidate(
         state_ids,
         travel,
     )? {
+        // Record island absence only after the transition certifies the cut candidate.
         if selected
             .iter()
             .any(|index| sampled[*index].region.island_absence_assumed)

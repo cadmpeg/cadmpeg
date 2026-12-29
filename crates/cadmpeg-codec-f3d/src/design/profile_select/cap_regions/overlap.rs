@@ -109,34 +109,6 @@ pub(in crate::design::profile_select) fn curve_enters_region_interior(
     }))
 }
 
-fn sampled_chord_error(
-    use_: &crate::design::profiles::SketchProfileBoundaryUse,
-    entity: &SketchEntity,
-) -> Option<f64> {
-    let [from, to] = use_.parameter_range.endpoints();
-    let step = (to - from).abs() / f64::from(CURVE_SAMPLES);
-    match &entity.geometry {
-        SketchGeometry::Curve(PlanarCurve::Line { .. }) => Some(0.0),
-        SketchGeometry::Curve(
-            PlanarCurve::Circle { radius, .. } | PlanarCurve::Arc { radius, .. },
-        ) => Some(radius.get() * (1.0 - (step / 2.0).cos())),
-        _ => None,
-    }
-}
-
-fn longest_sample_chord(rings: &[Vec<Point2>]) -> f64 {
-    rings
-        .iter()
-        .flat_map(|ring| {
-            (0..ring.len()).map(|index| {
-                let next = ring[(index + 1) % ring.len()];
-                let point = ring[index];
-                (next.u - point.u).hypot(next.v - point.v)
-            })
-        })
-        .fold(0.0, f64::max)
-}
-
 fn interior_margin(
     region: &SketchProfileRegion,
     rings: &[Vec<Point2>],
@@ -146,11 +118,29 @@ fn interior_margin(
 ) -> f64 {
     let mut error = 0.0f64;
     for use_ in region.trimmed_uses() {
-        let Some(piece) = work
-            .find_entity(entities, &use_.entity)
-            .and_then(|entity| sampled_chord_error(use_, entity))
-        else {
-            return longest_sample_chord(rings).max(tolerance);
+        let [from, to] = use_.parameter_range.endpoints();
+        let step = (to - from).abs() / f64::from(CURVE_SAMPLES);
+        let piece =
+            work.find_entity(entities, &use_.entity)
+                .and_then(|entity| match &entity.geometry {
+                    SketchGeometry::Curve(PlanarCurve::Line { .. }) => Some(0.0),
+                    SketchGeometry::Curve(
+                        PlanarCurve::Circle { radius, .. } | PlanarCurve::Arc { radius, .. },
+                    ) => Some(radius.get() * (1.0 - (step / 2.0).cos())),
+                    _ => None,
+                });
+        let Some(piece) = piece else {
+            return rings
+                .iter()
+                .flat_map(|ring| {
+                    (0..ring.len()).map(|index| {
+                        let next = ring[(index + 1) % ring.len()];
+                        let point = ring[index];
+                        (next.u - point.u).hypot(next.v - point.v)
+                    })
+                })
+                .fold(0.0, f64::max)
+                .max(tolerance);
         };
         error = error.max(piece);
     }

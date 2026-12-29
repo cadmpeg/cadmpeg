@@ -140,3 +140,49 @@ fn circle_pieces_crossing_zero_join_modulo_one_turn() {
         "non-periodic curves must not join modulo one turn"
     );
 }
+
+#[test]
+fn full_circle_split_across_zero_normalizes_to_zero_tau() {
+    use cadmpeg_ir::design::ids::SketchId;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::Length;
+    use std::f64::consts::TAU;
+    let circle = SketchEntity::new(
+        edge("arc", [0.0, 1.0], false).entity,
+        SketchId::mint("synthetic:test:sketch#full-wrap").unwrap(),
+        SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(2.0).unwrap()).unwrap(),
+    );
+    let split_fwd = [region(vec![
+        edge("arc", [5.0, 0.3 + TAU], false),
+        edge("arc", [0.3, 5.0], false),
+    ])];
+    let zero_tau = [region(vec![edge("arc", [0.0, TAU], false)])];
+    let shifted_fwd = [region(vec![edge("arc", [5.0, 5.0 + TAU], false)])];
+    assert!(boundaries_agree(
+        &split_fwd,
+        &zero_tau,
+        std::slice::from_ref(&circle)
+    ));
+    assert!(boundaries_agree(
+        &split_fwd,
+        &shifted_fwd,
+        std::slice::from_ref(&circle)
+    ));
+    let split_desc = [region(vec![
+        edge("arc", [0.3 + TAU, 5.0], false),
+        edge("arc", [5.0, 0.3], false),
+    ])];
+    let tau_zero = [region(vec![edge("arc", [TAU, 0.0], false)])];
+    let shifted_desc = [region(vec![edge("arc", [5.0 + TAU, 5.0], false)])];
+    assert!(boundaries_agree(
+        &split_desc,
+        &tau_zero,
+        std::slice::from_ref(&circle)
+    ));
+    assert!(boundaries_agree(
+        &split_desc,
+        &shifted_desc,
+        std::slice::from_ref(&circle)
+    ));
+    assert!(!boundaries_agree(&split_fwd, &tau_zero, &[circle]));
+}

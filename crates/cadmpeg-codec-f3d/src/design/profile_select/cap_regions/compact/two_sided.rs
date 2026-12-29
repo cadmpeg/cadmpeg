@@ -203,8 +203,9 @@ pub(super) fn added_candidate(
     {
         return Ok(None);
     }
+    // Exact end caps and lateral carriers exclude possible islands inside the selected profile.
     let Some(ResolvedProfileSelection::Regions(regions)) =
-        super::super::chosen_regions(&sampled, &selected, tolerance, resolution.profile_work)
+        super::super::trimmed_selection(&sampled, &selected, tolerance)
     else {
         return Ok(None);
     };
