@@ -957,6 +957,14 @@ impl OrthonormalFrame3 {
             reference: self.binormal(),
         }
     }
+    /// Reverse the reference and keep the axis, a half turn about the axis.
+    #[must_use]
+    pub fn with_reference_reversed(self) -> Self {
+        Self {
+            axis: self.axis,
+            reference: self.reference.reversed(),
+        }
+    }
     /// Borrow the admitted first direction. A caller that moves it into
     /// another model object keeps the unit-length guarantee and performs no
     /// new admission.

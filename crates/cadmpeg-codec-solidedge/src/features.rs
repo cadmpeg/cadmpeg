@@ -31,7 +31,8 @@ use crate::feature_list::{
     SHEET_CUTOUT_FUNCTION,
 };
 use crate::layout::{
-    folder_object, function_object, group_feature_object, navigator_prefix, part_owner_bodies,
+    construction_object, folder_object, function_object, group_feature_object, navigator_prefix,
+    part_owner_bodies,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::part_groups;
@@ -857,6 +858,8 @@ fn listed(cluster: &Cluster<'_>, types: &TypeTable, entries: &[u32]) -> Vec<List
         };
         let suppressed = match class {
             PART_CLASS => part_state(&object).map(PartState::is_inactive),
+            CONSTRUCTION_CLASS => View::u32_le_at(object.bytes, construction_object::STATE)
+                .map(|state| state & SUPPRESSED_BIT != 0),
             GROUP_CLASS => View::u32_le_at(object.bytes, group_feature_object::SUPPRESSED)
                 .and_then(|state| match state {
                     0 => Some(false),

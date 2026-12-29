@@ -37,6 +37,7 @@ use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeOperandRole;
 use cadmpeg_f3d_native::records::topology::sketch_profile::{
     valid_member_form, DesignSketchProfileAtomicRegion, DesignSketchProfileOperand,
@@ -796,7 +797,6 @@ pub(super) fn parse_profile_curve_selection_prefix(
     usize,
     &'static [u32],
 )> {
-    use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection;
     let Ok(start) = usize::try_from(header.byte_offset) else {
         return None;
     };
@@ -1234,10 +1234,11 @@ fn sketchless_profile_selection(
     Some((asset_guid, owner_text))
 }
 
-/// The selection of an Extrude whose sole profile member names no Sketch, with
-/// its stored rings.
+/// The selection of an Extrude whose sole profile member names no Sketch, or
+/// one that the Design does not register, with its stored rings.
 pub(crate) struct SketchlessProfile {
     pub(crate) scope_id: String,
+    /// Empty for a Sketch that the Design does not register.
     pub(crate) asset_guid: String,
     /// Whether the asset GUID is not the one of the Design.
     pub(crate) is_foreign: bool,
@@ -1256,34 +1257,19 @@ pub(crate) fn sketchless_profiles(
     extrusions: &[crate::design::extrusions::Extrusion<'_>],
 ) -> Result<Vec<SketchlessProfile>, CodecError> {
     use crate::design::decode::scopes::extrude::pick_normal::pick_normal;
-    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 
     let headers = indexed_operand_headers(headers);
     let mut found = Vec::new();
     for extrusion in extrusions {
-        if !matches!(
-            extrusion.profile,
-            ProfileRef::Planar(PlanarProfileRef::Native(_))
-        ) {
-            continue;
-        }
         let scope = extrusion.scope;
         let Some((stream, prologue)) = native_stream(&scope.id).zip(scope.extrude_prologue())
         else {
             continue;
         };
-        let mut profiles = groups.iter().filter(|group| {
-            group.scope_record_index == scope.record_index
-                && group.extrude_role() == Some(DesignExtrudeOperandRole::Profile)
-                && native_stream(&group.id) == Some(stream)
-        });
-        let (Some(group), None) = (profiles.next(), profiles.next()) else {
+        let Some((_, member)) = sole_native_member(extrusion, stream, groups) else {
             continue;
         };
-        let [member] = group.members() else {
-            continue;
-        };
-        let Some(header) = headers.get(&(stream, member.value)) else {
+        let Some(header) = headers.get(&(stream, member)) else {
             continue;
         };
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
@@ -1318,8 +1304,12 @@ pub(crate) fn sketchless_profiles(
 }
 
 impl SketchlessProfile {
-    /// The stored kind of an entry whose kind is read by assumption.
+    /// The stored kind of an entry whose kind is read by assumption. The curve
+    /// selection of a Sketch that the Design does not register reports it.
     pub(crate) fn assumed_kind(&self) -> Option<u32> {
+        if self.asset_guid.is_empty() {
+            return None;
+        }
         self.groups
             .iter()
             .flat_map(|group| std::iter::once(&group.region).chain(&group.further))
@@ -1327,6 +1317,93 @@ impl SketchlessProfile {
             .flat_map(|ring| &ring.entries)
             .find_map(|entry| entry.assumed_kind)
     }
+}
+
+/// The record indices of the sole profile group of `extrusion` and of its sole
+/// member, when the profile is not read.
+fn sole_native_member(
+    extrusion: &crate::design::extrusions::Extrusion<'_>,
+    stream: &str,
+    groups: &[DesignConstructionOperandGroup],
+) -> Option<(u32, u32)> {
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+
+    if !matches!(
+        extrusion.profile,
+        ProfileRef::Planar(PlanarProfileRef::Native(_))
+    ) {
+        return None;
+    }
+    let mut profiles = groups.iter().filter(|group| {
+        group.scope_record_index == extrusion.scope.record_index
+            && group.extrude_role() == Some(DesignExtrudeOperandRole::Profile)
+            && native_stream(&group.id) == Some(stream)
+    });
+    let (Some(group), None) = (profiles.next(), profiles.next()) else {
+        return None;
+    };
+    match group.members() {
+        [member] => Some((group.record_index, member.value)),
+        _ => None,
+    }
+}
+
+/// The selections that name curves of a Sketch by an entity suffix that the
+/// Design registers for no Sketch. A Base Feature can hold such a Sketch: the
+/// chain record then names the result owner of the Base Feature.
+pub(crate) fn unregistered_sketch_profiles(
+    scan: &ContainerScan<'_>,
+    groups: &[DesignConstructionOperandGroup],
+    curves: &[DesignProfileCurveSelection],
+    entities: &[DesignEntityHeader],
+    extrusions: &[crate::design::extrusions::Extrusion<'_>],
+) -> Result<Vec<SketchlessProfile>, CodecError> {
+    use crate::design::decode::scopes::extrude::pick_normal::pick_normal;
+
+    let mut found = Vec::new();
+    for extrusion in extrusions {
+        let scope = extrusion.scope;
+        let Some((stream, prologue)) = native_stream(&scope.id).zip(scope.extrude_prologue())
+        else {
+            continue;
+        };
+        let Some((group, member)) = sole_native_member(extrusion, stream, groups) else {
+            continue;
+        };
+        let mut selections = curves.iter().filter(|selection| {
+            selection.record_index == member
+                && selection.group_record_index == group
+                && selection.scope_record_index == scope.record_index
+                && native_stream(&selection.id) == Some(stream)
+        });
+        let (Some(selection), None) = (selections.next(), selections.next()) else {
+            continue;
+        };
+        let Ok(owner) = selection.owner_text.parse::<u64>() else {
+            continue;
+        };
+        if entities.iter().any(|entity| {
+            entity.entity_id.suffix() == owner && native_stream(&entity.id) == Some(stream)
+        }) {
+            continue;
+        }
+        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
+        else {
+            continue;
+        };
+        let Some((normal, _)) = pick_normal(scan.entry_bytes(&entry.name)?, prologue) else {
+            continue;
+        };
+        found.push(SketchlessProfile {
+            scope_id: scope.id.clone(),
+            asset_guid: String::new(),
+            is_foreign: false,
+            owner_text: selection.owner_text.clone(),
+            normal,
+            groups: selection.groups.clone(),
+        });
+    }
+    Ok(found)
 }
 
 /// The region groups of the identity record behind the selection record

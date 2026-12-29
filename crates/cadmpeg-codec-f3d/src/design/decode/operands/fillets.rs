@@ -96,7 +96,9 @@ pub(crate) fn fillet_set_list_is_unadmitted(
 ) -> bool {
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Fillet)
         || scope.fixed_fillet_parameters().is_some()
-        || scope.fillet_sets().is_some()
+        || scope
+            .fillet_sets()
+            .is_some_and(|list| !list.treating_sets().is_empty())
         || scope.full_rounds().is_some()
     {
         return false;

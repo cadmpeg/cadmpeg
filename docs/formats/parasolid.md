@@ -13,7 +13,7 @@ length and its ASCII bytes, then a big-endian u32 schema-token length and its
 ASCII bytes. `SCH_<modeller>_<schema>` selects that schema directly; its final
 component is a decimal schema number.
 `SCH_<modeller>_<schema>_<base>` selects embedded schema edits relative to
-`<base>`; `<base>` is a decimal base-schema number. Bases `11000`, `11004`, and `13006` have established field lists, §2.1 gives the schema-30100 field lists, §2.2 gives the schema-26105 and schema-30000 field lists, and §2.3 gives the pre-11004 direct schema field lists for `7007`, `9003`, `9008`, and `10004`. An embedded
+`<base>`; `<base>` is a decimal base-schema number. Bases `11000`, `11004`, and `13006` have established field lists, §2.1 gives the schema-30100 field lists, §2.2 gives the schema-26105 and schema-30000 field lists, and §2.3 gives the pre-11004 direct schema field lists for `1012`, `3000`, `4035`, `4039`, `5054`, `5059`, `7007`, `9003`, `9008`, and `10004`. An embedded
 token declares its base component. An
 embedded-schema header adds the maximum node type as a big-endian u16. The
 following big-endian u32 is the user-field size.
@@ -183,8 +183,8 @@ of both schemas keeps its base-13006 field list.
 
 ### 2.3 Pre-11004 direct schema field lists
 
-Direct transmit streams for schemas `7007`, `9003`, `9008`, and `10004` derive
-from base 11004 by omitting fields added in later schemas:
+Direct transmit streams for schemas `1012`, `3000`, `4035`, `4039`, `5054`,
+`5059`, `7007`, `9003`, `9008`, and `10004` derive from base 11004:
 
 | Schema | Differences from base 11004 |
 | ---: | --- |
@@ -192,6 +192,10 @@ from base 11004 by omitting fields added in later schemas:
 | 9008 | schema 10004 with `BODY` (12) omitting `nom_geom_state` (22 fields) |
 | 9003 | schema 9008 with `LIST` (70) omitting `notransmit` (11 fields) |
 | 7007 | schema 9003 with `BODY` (12) also omitting `owner` (21 fields) |
+| 5054, 5059 | `BODY` (12) holds 18 fields with `res_size`, `res_linear`, `key`, integer `state`, `ref_instance`, `next`, `previous`, integer `body_type`, `shell`, `boundary_surface`, `boundary_curve`, `boundary_point`; `SHELL` (13) omits `region` and `front_face` (7 fields); `FACE` (14) omits `next_front`, `previous_front`, `front_shell` and moves `tolerance`, `next_on_surface`, `previous_on_surface` after `sense` (11 fields); `EDGE` (16) omits `owner` and moves `tolerance`, `next_on_curve`, `previous_on_curve` after `curve` (9 fields); `FIN` (17) holds 7 pointers (`loop`, `forward`, `backward`, `vertex`, `other`, `edge`, `curve`); `VERTEX` (18) omits `owner` (7 fields); `CHART` (40) omits `base_scale` (6 fields); `LIST` (70) omits `notransmit` (11 fields); `ATTRIB_DEF` (80) carries 13 `legal_owners` flags |
+| 4035, 4039 | schema 3000 with `BODY` (12) adding trailing `tolerance`, `boundary_surface`, and `boundary_curve` (18 fields); `FIN` (17) adding `curve` (7 pointers); and `LINE` (30), `CIRCLE` (31), `ELLIPSE` (32), `B_CURVE` (35), `INTERSECTION` (38), and `CP_CURVE` (48) inserting `tolerance` after `sense` |
+| 3000 | `BODY` (12) holds 15 fields (`highest_node_id`, `attributes_features`, `attribute_chains`, `surface`, `curve`, `point`, `res_size`, `res_linear`, `key`, byte `state`, `ref_instance`, `next`, `previous`, byte `body_type`, `shell`); `SHELL` (13) holds 10 fields (`node_id`, `attributes_features`, `body`, `next`, `face`, `edge`, `vertex`, `surface`, `curve`, `point`); `FACE` (14) holds 8 fields (to `sense`); `EDGE` (16) holds 6 fields (`node_id`, `attributes_features`, `halfedge`, `previous`, `next`, `curve`); `FIN` (17) holds 6 pointers (`loop`, `forward`, `backward`, `vertex`, `other`, `edge`); `VERTEX` (18) holds 6 fields (to `point`); `CHART` (40) omits `base_scale` (6 fields); `LIST` (70) omits `notransmit` (11 fields); `ATTRIB_DEF` (80) places `type_id` before `identifier` and carries 12 `legal_owners` flags |
+| 1012 | schema 3000 with `CIRCLE` (31), `PLANE` (50), `CYLINDER` (51), `CONE` (52), and `TORUS` (54) omitting `x_axis`; `SPHERE` (53) omitting `axis` and `x_axis`; `INTERSECTION` (38) omitting `chart` (10 fields); and `ATTRIB_DEF` (80) carrying `node_id` and `type_id` without `next` or `identifier` (12 `legal_owners` flags) |
 
 ## 3. Host stream extraction
 
@@ -252,6 +256,7 @@ A node states these tokens in the binary order of §2:
 | Declared field name and type name | String. |
 | Declared pointer class | Decimal. |
 | Declared extent | Decimal extent: `0` scalar, `1` variable, a greater value a fixed array. |
+| Declared variable-field transmit flag | Logical (`T` for one, `F` for zero), with no separator. |
 | Variable count | Decimal. |
 | Node index and pointer `p` | Decimal logical index: the encoded index minus one. `0` is the null reference. |
 | `u`, `n`, `w`, `d` | Decimal. A negative decimal holds the two's-complement value of the field width. |
@@ -261,8 +266,9 @@ A node states these tokens in the binary order of §2:
 | `i`, `v`, `h`, `b` | The component reals in order. A null token in place of a vector states a vector whose three reals are the null real. |
 
 A real token holds at most 16 significant digits. It reads as the binary64
-value nearest to its decimal value. The terminator is the node type `1` and the
-null index `0`.
+value nearest to its decimal value. When the header declares a nonzero
+`user_fields` count, each non-terminator node is followed by that many decimal
+integer words. The terminator is the node type `1` and the null index `0`.
 
 Example: `70 11 CI9 list_type0 0 1 uI10 notransmit0 0 1 lCCCDCCDI12
 finger_index0 0 1 dI12 finger_block1012 0 CZ5 0 4 T2 0 0 2 20 1 9 9` is the
@@ -862,7 +868,7 @@ Topology node layouts (logical offsets, pre-shift):
 | Type        | Fields                                                                                                                                                                                                                           |
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | BODY (12)   | `node_id +4`; owner of shells/faces/edges/vertices                                                                                                                                                                               |
-| SHELL (13)  | `node_id +4`, `attributes +8`, `body_ref +10`, `next_shell +12`, `first_face +14`, sentinels `+16/+18` (=1), `region_ref +20`, `face_anchor +22` (`1` or `first_face`)                                                 |
+| SHELL (13)  | `node_id +4`, `attributes +8`, `body_ref +10`, `next_shell +12`, `first_face +14`, sentinels `+16/+18` (=1), `region_ref +20`, `face_anchor +22` (`1` or a FACE)                                                 |
 | FACE (14)   | `attributes +8`, `tolerance:f64 +10`, `next_face +18`, `prev_face +20`, `loop +22`, `shell +24`, `surface +26`, `sense +28`, `next_on_surface +29`, `prev_on_surface +31`, `next_front +33`, `prev_front +35`, `front_shell +37` |
 | LOOP (15)   | `attributes +8`, `fin +10`, `face +12`, `next_loop +14`                                                                                                                                                                          |
 | EDGE (16)   | `attributes +8`, `tolerance:f64 +10`, `fin +18`, `prev_edge +20`, `next_edge +22`, `curve +24`, `next_on_curve +26`, `prev_on_curve +28`, `owner +30`                                                                            |
@@ -953,7 +959,7 @@ surface are a ring through `next` and `previous`. A ring of one names itself.
 of several bodies without an ASSEMBLY, node 2 is a POINTER_LIS_BLOCK (74) whose
 `entries` name the BODYs.
 
-A **body-shape SHELL** requires the invariant fields `+16/+18` to equal `1`, non-null `body_ref` and `region_ref`, and a resolvable `first_face`. With null `face_anchor`, `FACE.next_face` defines a finite ownership chain whose members back-reference the SHELL. With non-null `face_anchor == first_face`, every FACE that back-references the SHELL belongs to it. The body and region references remain ownership identities when the stream omits the corresponding BODY or REGION record. The `attributes` field is the null reference or names the attribute list of the SHELL, and takes no part in the ownership. FACE and EDGE `tolerance` decode as the sentinel `-3.14158e13` (`c2 bc 92 8f 99 6e 00 00`) or a positive finite meter value whose converted millimeter value is finite. The format imposes no magnitude bound on a tolerance. `FIN.curve` is non-null only on tolerant edges (tolerant-edge trims use TRIMMED_CURVE→SP_CURVE). A corner of a LOOP at a pole of its surface is a VERTEX between two FINs. No EDGE states the pole.
+A **body-shape SHELL** requires the invariant fields `+16/+18` to equal `1`, non-null `body_ref` and `region_ref`, and a resolvable `first_face`. With null `face_anchor`, `FACE.next_face` defines a finite ownership chain whose members back-reference the SHELL. With a non-null `face_anchor`, the SHELL is that of a sheet: `first_face` heads the chain of its back faces and `face_anchor` that of its front faces, so each FACE is in both chains, and the two can start at different faces. Every FACE that back-references the SHELL belongs to it. The body and region references remain ownership identities when the stream omits the corresponding BODY or REGION record. The `attributes` field is the null reference or names the attribute list of the SHELL, and takes no part in the ownership. FACE and EDGE `tolerance` decode as the sentinel `-3.14158e13` (`c2 bc 92 8f 99 6e 00 00`) or a positive finite meter value whose converted millimeter value is finite. The format imposes no magnitude bound on a tolerance. `FIN.curve` is non-null only on tolerant edges (tolerant-edge trims use TRIMMED_CURVE→SP_CURVE). A corner of a LOOP at a pole of its surface is a VERTEX between two FINs. No EDGE states the pole.
 
 In a SHELL with wire or free-vertex members, field `+16` (`edge`) heads the shell's wireframe-edge chain and field `+18` (`vertex`) heads its free-vertex chain, each linked through `next`. When the vertex that `SHELL.vertex` names has `owner` equal to the shell, its `next` chain can continue through the enclosing body's vertex list into vertices owned by another shell or by the body. Only vertices in that chain whose `owner` equals the shell transfer as free vertices of that shell.
 
@@ -1070,7 +1076,7 @@ parameter-space interior; endpoint inversion does not define that interior.
 A coedge pcurve taken from an intersection side carries the intersection
 parameter range as its pcurve range when that range differs from the pcurve's
 knot domain.
-The BODY `body_type` byte is the kind of the body: `1` solid, `2` wire, `3` sheet, and `6` general. A body whose BODY record states another value, or whose BODY record is not stored, is solid when every assembled EDGE has exactly two FIN uses in that body. A body with faces and any other edge-use count is a sheet body.
+The BODY `body_type` byte is the kind of the body: `1` solid, `2` wire, `3` sheet, and `6` general. A body whose BODY record states another value, or whose BODY record is not stored, is solid when each assembled EDGE has as many `+` FIN uses as `-` FIN uses in that body. A body with faces and any other balance of edge uses is a sheet body. A body without faces is a wire body.
 
 A SHELL, LOOP, FIN, or EDGE reference that stores node `0` names no node: it is the null reference. An EDGE whose FIN reference is null takes the first FIN, in physical order, that names the EDGE.
 
@@ -1080,7 +1086,7 @@ A SHELL whose BODY reference is null belongs to the BODY that its REGION names. 
 
 BODY, REGION, and SHELL records contain no placement reference. POINT coordinates and the origins and axes stored by curve and surface carriers are part-model coordinates. An inline Parasolid body's part placement is therefore the identity transform.
 
-Body-shape SHELL validation: invariant/ref predicate passes; `body_ref` and `region_ref` are non-null; `first_face`→FACE in the SHELL's stream. A null `face_anchor` requires the `FACE.next` walk to close at null with visited faces back-referencing the SHELL. A non-null `face_anchor` equals `first_face` and selects all FACE records that back-reference the SHELL.
+Body-shape SHELL validation: invariant/ref predicate passes; `body_ref` and `region_ref` are non-null; `first_face`→FACE in the SHELL's stream. A null `face_anchor` requires the `FACE.next` walk to close at null with visited faces back-referencing the SHELL. A non-null `face_anchor` names a FACE that back-references the SHELL, as `first_face` does, and selects all FACE records that back-reference it.
 
 **Periodic faces / closed edges.** Parasolid stores a periodic surface as one face. A full-circle/ellipse edge stores no trim interval or wrap-count field and references the bare CIRCLE/ELLIPSE. Its one-FIN loop has `forward_fin == backward_fin == self`. The FIN vertex is either a VERTEX shared by both edge ends or the null reference; the null form's canonical topological point is the analytic curve point at parameter zero. On a closed edge whose carrier is a procedural parametric surface curve, that point is the support surface at the start of the surface curve domain. A BLEND_SURF support gives that point by the canal law of §6.5 at the support parameters of the pcurve start. A pcurve can go on past the end of a spine that closes within the linear resolution but states no period; for the start of a ring EDGE and the ends of its TRIMMED_CURVE, the canal law then takes `u` a whole number of turns back in the domain of the spine. The pcurve of a FIN with a null vertex can start elsewhere on the ring than at that point; it fits the EDGE when its two ends meet on the curve of the EDGE. The full revolution has parameter identity `[0, 2π]`. A vertexless ring EDGE has two FINs with opposite senses and null vertex references, and both FINs name the EDGE. The interval of a TRIMMED_CURVE that bounds a ring EDGE, with its limits in ascending order, spans one revolution of a CIRCLE or ELLIPSE within `1e-9` rad, which allows for the rounding of each limit, or exactly the closed domain of another curve; an EDGE with any other interval, for example a half or a double revolution, is withheld. A FACE that loses a ring EDGE in this way is partial. Each face-owned FIN forms a one-FIN LOOP. On a sheet boundary, the partner of the face-owned FIN is a dummy FIN whose `loop`, `forward_fin`, and `backward_fin` are null. A standalone wireframe ring EDGE has two reciprocal partner FINs with opposite senses whose `loop`, `forward_fin`, `backward_fin`, and `vertex` references are all null and that both name the EDGE. A rangeless B_CURVE ring traverses its effective knot domain, whose evaluated ends coincide. Its canonical topological point is the B_CURVE point at the first knot. The EDGE's curve range is one period from the first knot on a periodic B_CURVE, and the knot domain on another B_CURVE whose domain starts at the first knot. A TRIMMED_CURVE interval that spans one revolution of a CIRCLE or ELLIPSE also forms a ring, and the low limit of the interval fixes its closure point. An EDGE with `curve == 1` has no curve record and is the surface-intersection locus of its incident faces. A FACE that stores no loop on a NURBS surface periodic in both parameters, or on an offset of such a support, covers the complete closed surface; a body whose faces are all such closed whole faces with no edges classifies as solid. Its BODY, REGION, and SHELL links retain their ownership roles.
 

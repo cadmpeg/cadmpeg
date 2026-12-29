@@ -1923,4 +1923,5 @@ fn jt9_topology_packets_skip_single_bad_element_and_keep_valid_sibling() {
     assert_eq!(unread.losses().len(), 1);
 }
 
+mod high_degree_masks;
 mod scene_admission;

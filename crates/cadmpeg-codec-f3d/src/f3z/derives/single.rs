@@ -3,20 +3,17 @@
 //! that its reference table names
 //! ([spec §1.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#14-external-references)).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation, StoredOrigin};
-use cadmpeg_ir::design::selection::{PickContext, Picks};
-use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ExternalDocument;
 
-use super::Followed;
+use super::{unique_path, Followed};
 use crate::container::ContainerScan;
 use crate::design::decode::external_derive::{decode_external_derives, DesignExternalDerive};
 use crate::loss::F3dLossCode;
@@ -47,7 +44,7 @@ pub(in crate::f3z) fn resolve(
 }
 
 fn source_path<'a>(table: &'a XrefTable, guid: &str) -> Option<&'a str> {
-    let mut paths = table
+    let paths = table
         .derived_references
         .iter()
         .filter(|reference| {
@@ -57,34 +54,7 @@ fn source_path<'a>(table: &'a XrefTable, guid: &str) -> Option<&'a str> {
                 .is_some_and(|asset| asset.eq_ignore_ascii_case(guid))
         })
         .map(|reference| reference.relative_path.as_str());
-    let path = paths.next()?;
-    paths.all(|other| other == path).then_some(path)
-}
-
-fn linked_definitions(features: &[Feature]) -> BTreeSet<ProductDefinitionId> {
-    let mut linked = BTreeSet::new();
-    for feature in features {
-        let FeatureOperation::Stored {
-            origin: StoredOrigin::Linked(link),
-            ..
-        } = &feature.definition.operation
-        else {
-            continue;
-        };
-        linked.extend(link.document.iter().map(|named| named.definition.clone()));
-        if let Some(Picks::Named(picks)) = link.source.as_ref().map(|source| &source.picks) {
-            linked.extend(
-                picks
-                    .as_slice()
-                    .iter()
-                    .filter_map(|pick| match &pick.context {
-                        Some(PickContext::Definition(named)) => Some(named.definition.clone()),
-                        _ => None,
-                    }),
-            );
-        }
-    }
-    linked
+    unique_path(paths)
 }
 
 fn follow(derives: Vec<DesignExternalDerive>, table: &XrefTable) -> Followed {
@@ -121,14 +91,7 @@ pub(in crate::f3z) fn apply(
     if followed.documents.is_empty() {
         return Ok(());
     }
-    let held = decoded
-        .ir
-        .model
-        .product_definitions
-        .iter()
-        .map(|definition| definition.id.clone())
-        .collect::<BTreeSet<_>>();
-    super::apply(
+    let linked = super::apply(
         ctx,
         token,
         &mut decoded.ir,
@@ -136,12 +99,6 @@ pub(in crate::f3z) fn apply(
         &mut decoded.body.losses,
         &mut decoded.body.notes,
     )?;
-    let linked = linked_definitions(&decoded.ir.design.features);
-    decoded
-        .ir
-        .model
-        .product_definitions
-        .retain(|definition| held.contains(&definition.id) || linked.contains(&definition.id));
     for (derive, path) in followed.documents.values().flatten() {
         if linked.contains(&document_definition_id(path))
             && followed

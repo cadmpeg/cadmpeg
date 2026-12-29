@@ -252,11 +252,11 @@ pub(super) fn decode(
                 .iter()
                 .flat_map(|partial| &partial.parameters)
             {
-                super::for_each_reference(
+                super::reference::each_entity(
                     value,
                     ctx,
                     "step_validation_reference_walk",
-                    &mut |id| {
+                    |id| {
                         if validation_points.contains(&id) {
                             referenced_validation_points.insert(id);
                         }
@@ -770,5 +770,9 @@ fn collect_unit_records(id: u64, exchange: &Exchange, typed: &mut HashSet<u64>) 
 
 mod materials;
 
+#[cfg(test)]
+mod ap242_rules;
+#[cfg(test)]
+mod ap242_rules_tests;
 #[cfg(test)]
 mod tests;

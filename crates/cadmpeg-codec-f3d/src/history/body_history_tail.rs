@@ -410,7 +410,7 @@ impl<'a, 'h> InvertedTouchIndex<'a, 'h> {
                 let cost = (hit_rank - lo + 1)
                     + (self.work_prefix[hit_rank] - self.work_prefix[lo])
                     + usize::from(hit_cost);
-                if cost <= work.remaining() && work.charge_by(cost) {
+                if work.charge_if_affordable(cost) {
                     return GapLookup::Found(
                         start_id,
                         states[self.order[hit_rank]].state_id,
@@ -438,7 +438,7 @@ impl<'a, 'h> InvertedTouchIndex<'a, 'h> {
                 );
             }
             let cost = (r_b - lo) + (self.work_prefix[r_b] - self.work_prefix[lo]);
-            if cost <= work.remaining() && work.charge_by(cost) {
+            if work.charge_if_affordable(cost) {
                 continue;
             }
             for rank in lo..r_b {
@@ -643,12 +643,10 @@ fn eval_group_with_precompute(
 ) -> Option<Vec<(usize, BodyHistoryTail)>> {
     let history = &histories[history_index];
     let unique_history = unique_histories[history_index];
-    let states = cadmpeg_f3d_native::history_records::states::history_state_index(history);
     let mut touch_cache = precompute_touch_cache(
         changes,
         history_index,
         history,
-        &states,
         group_jobs,
         (pool, limit, workers),
     )?;
@@ -682,7 +680,6 @@ fn eval_group_with_precompute(
                             unique_history,
                             (history_index, history, body, change),
                             &local,
-                            &states,
                             (&mut store, &mut revisions, Some(&inverted)),
                         ) {
                             tails.push((job_index, tail));
@@ -705,7 +702,6 @@ fn eval_group_with_precompute(
                     unique_history,
                     (history_index, history, body, change),
                     &local,
-                    &states,
                     (&mut store, &mut revisions, Some(&inverted)),
                 ) {
                     group_tails.push((job_index, tail));
@@ -728,7 +724,7 @@ fn eval_group_with_precompute(
                 .placement
                 .filter(|placement| placement.history == history_index)
                 .and_then(|placement| {
-                    let state = states.get(&placement.state_id).copied().flatten()?;
+                    let state = history.state_by_id(placement.state_id)?;
                     win.position_of(state)
                 })
                 .map(|pos| {
@@ -759,7 +755,6 @@ fn eval_group_with_precompute(
             unique_history,
             (history_index, history, body, change),
             &local,
-            &states,
             (&mut store, &mut revisions, None),
         ) {
             group_tails.push((job_index, tail));
@@ -773,7 +768,6 @@ fn precompute_touch_cache<'h>(
     changes: &[Change<'_>],
     history_index: usize,
     history: &'h AsmHistory,
-    states: &FastMap<i64, Option<&'h AsmDeltaState>>,
     group_jobs: &[(usize, &BodyId, &Change<'_>)],
     (pool, limit, workers): (
         &std::sync::Arc<cadmpeg_core::decode::AtomicWorkPool>,
@@ -789,11 +783,6 @@ fn precompute_touch_cache<'h>(
         return Some(FastMap::default());
     }
     let state_slice = history.states();
-    let ptr_to_index: FastMap<*const AsmDeltaState, usize> = state_slice
-        .iter()
-        .enumerate()
-        .map(|(i, s)| (std::ptr::from_ref(s), i))
-        .collect();
     let mut rank_of: FastMap<i64, usize> =
         FastMap::with_capacity_and_hasher(len, std::hash::BuildHasherDefault::default());
     for (pos, &state_index) in order.iter().enumerate() {
@@ -816,7 +805,7 @@ fn precompute_touch_cache<'h>(
         let Some(placement) = change.placement.filter(|p| p.history == history_index) else {
             continue;
         };
-        if matches!(states.get(&placement.state_id), Some(None)) {
+        if history.links().repeats(placement.state_id) {
             continue;
         }
         let Some(&cur_rank) = rank_of.get(&placement.state_id) else {
@@ -854,10 +843,7 @@ fn precompute_touch_cache<'h>(
         let Some(prev_id) = transition.previous_state_id else {
             continue;
         };
-        let Some(Some(before)) = states.get(&prev_id) else {
-            continue;
-        };
-        let Some(&before_index) = ptr_to_index.get(&std::ptr::from_ref(*before)) else {
+        let Some(before_index) = history.links().state(prev_id) else {
             continue;
         };
         transitions.push((pos, state_index, before_index));
@@ -1113,15 +1099,11 @@ fn collect_group(
     work: &WorkBudget,
 ) -> Vec<BodyHistoryTail> {
     let mut tails = Vec::new();
-    let mut state_maps = FastMap::default();
     let mut revision_maps = FastMap::default();
     let mut touch_cache = FastMap::default();
     for &(history_index, body, change) in jobs {
         let history = &histories[history_index];
         let unique_history = unique_histories[history_index];
-        let states = state_maps.entry(history_index).or_insert_with(|| {
-            cadmpeg_f3d_native::history_records::states::history_state_index(history)
-        });
         let mut touch_store = TouchStore::Local(&mut touch_cache);
         let mut revisions = revision_maps.remove(&history_index);
         if let Some(tail) = eval_job(
@@ -1129,7 +1111,6 @@ fn collect_group(
             unique_history,
             (history_index, history, body, change),
             work,
-            states,
             (&mut touch_store, &mut revisions, None),
         ) {
             tails.push(tail);
@@ -1146,7 +1127,6 @@ fn eval_job<'h>(
     unique_history: bool,
     (history_index, history, body, change): (usize, &'h AsmHistory, &BodyId, &Change<'_>),
     work: &WorkBudget,
-    states: &FastMap<i64, Option<&AsmDeltaState>>,
     (touch_store, revisions, inverted): (
         &mut TouchStore<'_, 'h>,
         &mut Option<Revisions<'h>>,
@@ -1174,7 +1154,7 @@ fn eval_job<'h>(
         return Some(unproved(TailStart::Unread, Some(head.state_id), false));
     };
     let current = placement.state_id;
-    if matches!(states.get(&current), Some(None)) {
+    if history.links().repeats(current) {
         return Some(unproved(
             TailStart::Repeated(current),
             Some(head.state_id),
@@ -2913,7 +2893,6 @@ mod cached_closure_tests {
 
         // Verify precompute_touch_cache does NOT clear rank 5 needed by body 0!
         let heavy = &histories[0];
-        let heavy_states = cadmpeg_f3d_native::history_records::states::history_state_index(heavy);
         let heavy_jobs: Vec<(usize, &BodyId, &Change<'_>)> = changes
             .iter()
             .enumerate()
@@ -2922,15 +2901,8 @@ mod cached_closure_tests {
             })
             .collect();
         let pool = std::sync::Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(1 << 20, 4));
-        let cache = precompute_touch_cache(
-            &changes,
-            0,
-            heavy,
-            &heavy_states,
-            &heavy_jobs,
-            (&pool, 1 << 20, 4),
-        )
-        .expect("precompute_touch_cache");
+        let cache = precompute_touch_cache(&changes, 0, heavy, &heavy_jobs, (&pool, 1 << 20, 4))
+            .expect("precompute_touch_cache");
         let order = heavy.states_oldest_first().unwrap();
         let inverted = InvertedTouchIndex::build(heavy, order.clone(), &cache, true, &changes, 0);
         let head_state = &heavy.states()[*order.last().unwrap()];

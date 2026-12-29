@@ -483,3 +483,176 @@ fn patch_headers_report_fields_only_when_present() {
         );
     }
 }
+
+fn patch_data_record(len: usize, value: f32) -> Vec<u8> {
+    let mut payload = vec![0_u8; len];
+    payload[4..8].copy_from_slice(&value.to_le_bytes());
+    tlv(0x0100_0017, &payload)
+}
+
+fn patch_index_record(first: u32, ordinal: u32, tail: [u8; 3]) -> Vec<u8> {
+    let mut payload = first.to_le_bytes().to_vec();
+    payload.extend(ordinal.to_le_bytes());
+    payload.extend(tail);
+    tlv(0x0100_0018, &payload)
+}
+
+#[test]
+fn shaded_patch_scope_records_are_validated_and_stay_reported() {
+    let bytes = surface_member(
+        &[],
+        &[
+            tlv(0x0100_000b, &[]),
+            tlv(0x0100_000c, &[1, 0, 0, 0, 0, 0, 0, 0]),
+            raw_patch_header(0xffff_ffff, 0xffff_ffff, 0, &[]),
+            vertex_block(&SQUARE, None),
+            patch_data_record(10, -1.0),
+            patch_index_record(0, 0, [0, 0, 1]),
+            primitive(0x1b, &[0, 1, 2]),
+            tlv(0, &[]),
+            tlv(0, &[]),
+            tlv(0, &[]),
+            tlv(0, &[]),
+            raw_patch_header(0xffff_ffff, 0xffff_ffff, 0, &[]),
+            vertex_block(&SQUARE, None),
+            patch_data_record(22, 0.5),
+            patch_index_record(0, 1, [0, 0, 1]),
+            primitive(0x1b, &[1, 3, 2]),
+            tlv(0, &[]),
+            tlv(0, &[]),
+            tlv(0, &[]),
+            tlv(0, &[]),
+            tlv(0, &[]),
+            tlv(0, &[]),
+            tlv(0, &[]),
+        ],
+    );
+    let decoded = geometry(&bytes).unwrap();
+    assert_eq!(decoded.meshes.len(), 1);
+    assert_eq!(decoded.meshes[0].triangles, [[0, 1, 2], [5, 7, 6]]);
+    let scope = decoded.residue.surface_scope;
+    assert_eq!(scope.stream_scopes, 1);
+    assert_eq!(scope.group_scopes, 1);
+    assert_eq!(scope.patch_data, 2);
+    assert_eq!(scope.patch_indices, 2);
+    assert_eq!(scope.patch_ordinal_matches, 2);
+    assert_eq!(scope.scopes_balanced, Some(true));
+    assert_eq!(
+        losses(&decoded),
+        [PvzLossCode::TessellationRecordsUndecoded.kind()]
+    );
+    let mut residue = PackageResidue::default();
+    residue.absorb("member.ol", &decoded.residue);
+    let message = &residue.losses()[0].message;
+    assert!(
+        message.contains("6 §6.5 scope records decoded")
+            && message.contains("0x1000018 x2 (2 matching patch ordinals)")
+            && message.contains("scopes balanced"),
+        "{message}"
+    );
+}
+
+#[test]
+fn alternate_and_malformed_scope_records_do_not_drop_geometry() {
+    let alternate = surface_member(
+        &[],
+        &[
+            tlv(0x0100_000b, &[]),
+            tlv(0x0100_000c, &[1, 0, 0, 0]),
+            raw_patch_header(0xffff_ffff, 0xffff_ffff, 0, &[]),
+            vertex_block(&SQUARE, None),
+            patch_data_record(10, -1.0),
+            patch_index_record(0, 7, [0, 0, 1]),
+            primitive(0x1b, &[0, 1, 2]),
+            tlv(0, &[]),
+            tlv(0, &[]),
+            tlv(0, &[]),
+            tlv(0, &[]),
+            tlv(0, &[]),
+            tlv(0, &[]),
+            tlv(0, &[]),
+        ],
+    );
+    let decoded = geometry(&alternate).unwrap();
+    assert_eq!(decoded.meshes[0].triangles, [[0, 1, 2]]);
+    let scope = decoded.residue.surface_scope;
+    assert_eq!(scope.group_scopes, 1);
+    assert_eq!(scope.patch_indices, 1);
+    assert_eq!(scope.patch_ordinal_matches, 0);
+    assert_eq!(scope.scopes_balanced, Some(true));
+
+    let bad = surface_member(
+        &[],
+        &[
+            tlv(0x0100_000b, &[1]),
+            tlv(0x0100_000c, &[1, 2, 3]),
+            raw_patch_header(0xffff_ffff, 0xffff_ffff, 0, &[]),
+            vertex_block(&SQUARE, None),
+            patch_data_record(10, f32::NAN),
+            tlv(0x0100_0018, &[0; 10]),
+            primitive(0x1b, &[0, 1, 2]),
+        ],
+    );
+    let decoded = geometry(&bad).unwrap();
+    assert_eq!(decoded.meshes[0].triangles, [[0, 1, 2]]);
+    assert!(decoded.residue.surface_scope.is_empty());
+    assert_eq!(decoded.residue.surface_scope.scopes_balanced, None);
+    assert_eq!(
+        losses(&decoded),
+        [PvzLossCode::TessellationRecordsUndecoded.kind()]
+    );
+
+    let unbalanced = surface_member(
+        &[],
+        &[
+            tlv(0x0100_000b, &[]),
+            tlv(0x0100_000c, &[1, 0, 0, 0, 0, 0, 0, 0]),
+            raw_patch_header(0xffff_ffff, 0xffff_ffff, 0, &[]),
+            vertex_block(&SQUARE, None),
+            patch_data_record(10, -1.0),
+            patch_index_record(0, 0, [0, 0, 1]),
+            primitive(0x1b, &[0, 1, 2]),
+        ],
+    );
+    let decoded = geometry(&unbalanced).unwrap();
+    assert_eq!(decoded.meshes[0].triangles, [[0, 1, 2]]);
+    assert_eq!(decoded.residue.surface_scope.scopes_balanced, Some(false));
+    let mut residue = PackageResidue::default();
+    residue.absorb("member.ol", &decoded.residue);
+    assert!(residue.losses()[0].message.contains("scopes unbalanced"));
+
+    let underflow = surface_member(
+        &[],
+        &[tlv(0x0100_000b, &[]), tlv(0, &[]), tlv(0, &[]), tlv(0, &[])],
+    );
+    let decoded = geometry(&underflow).unwrap();
+    assert_eq!(decoded.residue.surface_scope.scopes_balanced, Some(false));
+
+    let unknown_in_scope = surface_member(
+        &[],
+        &[
+            tlv(0x0100_000b, &[]),
+            tlv(0x0100_000c, &[1, 0, 0, 0, 0, 0, 0, 0]),
+            tlv(0x26, &[0, 1]),
+            tlv(0, &[]),
+            tlv(0, &[]),
+            tlv(0, &[]),
+        ],
+    );
+    let decoded = geometry(&unknown_in_scope).unwrap();
+    assert_eq!(decoded.residue.surface_scope.scopes_balanced, None);
+
+    let line_group_scope = surface_member(
+        &[],
+        &[
+            edge_header(0),
+            vertex_block(&SQUARE[..2], None),
+            patch_index_record(0, 0, [0, 0, 1]),
+            primitive(0x1d, &[0, 1]),
+        ],
+    );
+    let decoded = geometry(&line_group_scope).unwrap();
+    assert_eq!(decoded.residue.surface_scope.patch_indices, 1);
+    assert_eq!(decoded.residue.surface_scope.patch_ordinal_matches, 0);
+    assert_eq!(decoded.residue.surface_scope.scopes_balanced, None);
+}

@@ -190,15 +190,51 @@ pub(crate) struct Projected {
     pub(crate) loaded_records: Option<records::Records>,
 }
 
+pub(crate) use extrude::absent_limit::{take as take_absent_limits, AbsentLimit};
+pub(crate) use output_states::StatedOutputs;
+pub(crate) use stored::consumed::{rewrite_omitted_operands, Restated};
+
+pub(crate) struct RestateState<'a> {
+    pub(crate) absent_limits: &'a mut BTreeMap<FeatureId, AbsentLimit>,
+    pub(crate) marks: &'a mut Vec<exactness::Mark>,
+    pub(crate) incomplete: &'a mut BTreeSet<FeatureId>,
+    pub(crate) native_incomplete: &'a mut BTreeSet<FeatureId>,
+    pub(crate) cleared: &'a mut BTreeSet<FeatureId>,
+}
+
+pub(crate) fn finish_restating(
+    records: &records::Records,
+    design: &mut cadmpeg_ir::document::Design,
+    state: &mut RestateState<'_>,
+    restated: Option<&Restated>,
+    charge_profiles: bool,
+    losses: &mut Vec<LossNote>,
+) {
+    take_absent_limits(design, state.absent_limits, state.marks, losses);
+    if let Some(restated) = restated {
+        restated.note(losses, state.incomplete, state.cleared);
+    }
+    restate_incomplete(
+        records,
+        design,
+        (state.incomplete, state.native_incomplete),
+        state.cleared,
+        losses,
+    );
+    body::restate_split_tool_faces(design, losses);
+    sketch::restate_derivation_sources(design, losses);
+    if charge_profiles {
+        crate::design::decode::operands::native_profiles::charge_unheld_profiles(
+            &design.features,
+            losses,
+        );
+    }
+}
+
 /// Restate `feature.definition-incomplete` in `losses` once pick resolution
 /// has stated every native operand field of the features in `cleared`, and
 /// remove them from `native_incomplete`. A feature in `incomplete` stays
 /// incomplete.
-pub(crate) use body::restate_split_tool_faces;
-pub(crate) use extrude::absent_limit::{take as take_absent_limits, AbsentLimit};
-pub(crate) use output_states::StatedOutputs;
-pub(crate) use sketch::restate_derivation_sources as restate_sketch_derivation_sources;
-pub(crate) use stored::consumed::Restated;
 pub(crate) fn restate_incomplete(
     records: &Records,
     design: &cadmpeg_ir::document::Design,
@@ -1015,25 +1051,20 @@ pub(crate) fn project(
                 &mut marks,
                 losses,
             )?;
-            take_absent_limits(&mut ir.design, &mut absent_limits, &mut marks, losses);
-            projection
-                .restated
-                .note(losses, &mut incomplete, &mut cleared);
-            restate_incomplete(
+            finish_restating(
                 records,
-                &ir.design,
-                (&incomplete, &mut native_incomplete),
-                &cleared,
+                &mut ir.design,
+                &mut RestateState {
+                    absent_limits: &mut absent_limits,
+                    marks: &mut marks,
+                    incomplete: &mut incomplete,
+                    native_incomplete: &mut native_incomplete,
+                    cleared: &mut cleared,
+                },
+                Some(&projection.restated),
+                !retain_member_scopes,
                 losses,
             );
-            body::restate_split_tool_faces(&ir.design, losses);
-            sketch::restate_derivation_sources(&ir.design, losses);
-            if !retain_member_scopes {
-                crate::design::decode::operands::native_profiles::charge_unheld_profiles(
-                    &ir.design.features,
-                    losses,
-                );
-            }
             extrude::resolve_symmetric_measures(
                 ir,
                 records,
@@ -1102,7 +1133,6 @@ fn drop_pre_state_records(records: &mut Records) {
     records.design_decal_images = Vec::new();
     records.design_mesh_features = Vec::new();
     records.design_inline_meshes = Vec::new();
-    records.design_component_naming_spaces = Vec::new();
     records.xref_references = Vec::new();
     records.body_visibilities = Vec::new();
     records.design_dimension_locus_pairs =
