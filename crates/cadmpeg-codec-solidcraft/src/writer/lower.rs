@@ -322,20 +322,7 @@ fn refuse(message: impl Into<String>) -> CodecError {
 }
 
 fn identifier(name: &str) -> String {
-    let mut result = String::new();
-    for c in name.chars() {
-        result.push(if c.is_ascii_alphanumeric() || c == '_' {
-            c
-        } else {
-            '_'
-        });
-    }
-    if !result.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        || crate::history::is_reserved_name(result.as_str())
-    {
-        result.insert(0, '_');
-    }
-    result
+    cadmpeg_ir::codec::taken_names::legal_identifier(name, crate::history::is_reserved_name)
 }
 
 fn parameter_names(parameters: &[&DesignParameter]) -> (Names, Names) {

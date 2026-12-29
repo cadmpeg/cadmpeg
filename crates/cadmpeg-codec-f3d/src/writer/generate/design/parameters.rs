@@ -1428,18 +1428,5 @@ impl Names {
 }
 
 fn legal_name(name: &str) -> String {
-    let mut legal = name
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || character == '_' {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect::<String>();
-    if reserved(&legal) || legal.starts_with(|character: char| character.is_ascii_digit()) {
-        legal.insert(0, '_');
-    }
-    legal
+    cadmpeg_ir::codec::taken_names::legal_identifier(name, reserved)
 }

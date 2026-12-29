@@ -18,7 +18,6 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityForm, PlanarCurve, SketchPlane, SketchText, TextLayout,
 };
-use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::regions::EPS_CUT_MM;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
@@ -1093,7 +1092,6 @@ fn push_named(constraints: &mut Vec<Value>, mut value: Value) {
 struct SketchIndex {
     entities: BTreeMap<SketchId, Vec<usize>>,
     constraints: BTreeMap<SketchId, Vec<usize>>,
-    values: std::cell::OnceCell<BTreeMap<ParameterId, ParameterValue>>,
     text: std::cell::OnceCell<Result<TextReferences, CodecError>>,
 }
 
@@ -1126,31 +1124,7 @@ impl<'a> SketchSource<'a> {
         })
     }
 }
-fn configured_value(source: &SketchSource<'_>, id: &ParameterId) -> Option<ParameterValue> {
-    let ir = source.ir;
-    source
-        .index()
-        .values
-        .get_or_init(|| {
-            let mut values = BTreeMap::new();
-            for scope in &ir.design.scopes {
-                if let Ok(params) =
-                    ir.configured_parameters(&scope.definition, scope.active_configuration.as_ref())
-                {
-                    for (id, param) in params {
-                        if let Some(value) = param.value {
-                            values.entry(id).or_insert(value);
-                        }
-                    }
-                }
-            }
-            values
-        })
-        .get(id)
-        .cloned()
-}
-
-fn scalar<T: Copy>(
+fn scalar<T: Copy + serde::de::DeserializeOwned>(
     source: &SketchSource<'_>,
     lineage: &super::lower::Lineage,
     value: &Dimension<T>,
@@ -1160,11 +1134,11 @@ fn scalar<T: Copy>(
     let expression = super::expr::dimension(Some(value), &lineage.parameters, &get, unit)?;
     match value {
         Dimension::Literal(value) => Ok((get(*value), None)),
-        Dimension::Parameter(id) => {
-            let Some(ParameterValue::Number(value)) = configured_value(source, id) else {
+        Dimension::Parameter(_) => {
+            let Some(value) = source.ir.dimension_value(value).ok().flatten() else {
                 return Err(refuse("dimension has no cached value"));
             };
-            Ok((value.get(), Some(expression)))
+            Ok((get(value), Some(expression)))
         }
         Dimension::Negated(_) => Err(refuse(
             "has a negated dimension which needs a model parameter",

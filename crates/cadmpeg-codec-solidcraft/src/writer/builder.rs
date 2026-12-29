@@ -78,11 +78,7 @@ fn operation_kind(operation: &FeatureOperation) -> String {
     match operation {
         FeatureOperation::Native { kind, .. } => format!("Native:{}", kind.as_str()),
         FeatureOperation::Unresolved { family, .. } => format!("Unresolved:{family:?}"),
-        other => format!("{other:?}")
-            .split(['(', '{', ' '])
-            .next()
-            .unwrap_or("Feature")
-            .to_owned(),
+        other => other.variant_name().to_owned(),
     }
 }
 
@@ -577,15 +573,20 @@ impl<'a> OmittedBodies<'a> {
             |after: Option<&ToolDisposition>| matches!(after, Some(ToolDisposition::Kept));
         match operation {
             FeatureOperation::Stored { .. } => Ok(true),
-            FeatureOperation::Extrude(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::Revolve(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::Sweep(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::HelicalSweep(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::Primitive(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::Loft(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::ImplicitSweep(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::Rib(op) => self.hold_boolean(op.boolean.as_ref()),
-            FeatureOperation::Thicken(op) => self.hold_boolean(op.boolean.as_ref()),
+            FeatureOperation::Extrude(_)
+            | FeatureOperation::Revolve(_)
+            | FeatureOperation::Sweep(_)
+            | FeatureOperation::HelicalSweep(_)
+            | FeatureOperation::Primitive(_)
+            | FeatureOperation::Loft(_)
+            | FeatureOperation::ImplicitSweep(_)
+            | FeatureOperation::Rib(_)
+            | FeatureOperation::Thicken(_) => match operation.boolean() {
+                cadmpeg_ir::design::feature::BooleanField::Stated(boolean) => {
+                    self.hold_boolean(Some(boolean))
+                }
+                _ => Ok(false),
+            },
             FeatureOperation::BoundaryFill(op) => Ok(self.hold_boolean(op.boolean.as_ref())?
                 && (kept_tools(op.tools_after.as_ref()) || self.hold(&op.tools)?)),
             FeatureOperation::Hole(op) if op.series.is_empty() => {
