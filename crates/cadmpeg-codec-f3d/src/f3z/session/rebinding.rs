@@ -41,7 +41,7 @@ fn contains_core_space_error(message: &str) -> bool {
 mod tests {
     use super::rebind_member;
     use crate::loss::F3dLossCode;
-    use cadmpeg_core::decode::{ByteRange, DecodeArena, DecodeContext, DecodePolicy, SpaceId};
+    use cadmpeg_core::decode::{ByteRange, DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::codec::Decoded;
     use cadmpeg_ir::CadIr;
@@ -106,13 +106,13 @@ mod tests {
 
     #[test]
     fn rebind_member_rejects_stale_space_errors_in_losses_and_wrapped_malformed() {
-        let truncated = CodecError::truncated(
-            cadmpeg_core::error::SourceLocation {
-                space: SpaceId::from_index(1),
-                offset: 8,
-            },
-            "parse header",
-        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&[0; 16], &arena, &policy).unwrap();
+        let child = ctx
+            .register_slice(root, ByteRange { start: 0, end: 4 })
+            .unwrap();
+        let truncated = CodecError::truncated(child.location_at(8), "parse header");
         let mut in_loss = decoded_with_loss(format!("CAM document \"a\": {truncated}"));
         with_non_identity_rebind(&mut in_loss, |accepted| {
             assert!(
