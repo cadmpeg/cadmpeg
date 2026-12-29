@@ -23,6 +23,8 @@ mod pair_supports;
 
 mod stored_spine_fit;
 
+mod section_order;
+
 mod shared_blend;
 
 mod periodic_loop;

@@ -169,9 +169,21 @@ impl<'a> Records<'a> {
                 .map(EntityRef::Face),
             [first, second, ends @ ..] => {
                 let mut edges = self.between(self.faces(first), self.faces(second));
-                if let (2.., [start, end]) = (edges.len(), ends) {
-                    let (start, end) = (self.faces(start), self.faces(end));
-                    edges.retain(|edge| self.ends_at(edge, start, end));
+                match (edges.len(), ends) {
+                    (2.., [end]) => {
+                        let end = self.faces(end);
+                        edges.retain(|edge| {
+                            self.ends(edge).is_some_and(|ends| {
+                                self.vertex_meets(&ends.start, end)
+                                    || self.vertex_meets(&ends.end, end)
+                            })
+                        });
+                    }
+                    (2.., [start, end]) => {
+                        let (start, end) = (self.faces(start), self.faces(end));
+                        edges.retain(|edge| self.ends_at(edge, start, end));
+                    }
+                    _ => {}
                 }
                 sole(edges).cloned().map(EntityRef::Edge)
             }
@@ -226,13 +238,14 @@ impl<'a> Records<'a> {
         self.topology.edges(edge.as_str())?.ends.as_ref()
     }
 
+    fn vertex_meets(&self, vertex: &VertexId, faces: &[&FaceId]) -> bool {
+        self.around()
+            .get(vertex)
+            .is_some_and(|around| faces.iter().any(|face| around.contains(face)))
+    }
+
     fn ends_at(&self, edge: &EdgeId, first: &[&FaceId], second: &[&FaceId]) -> bool {
-        let around = self.around();
-        let meets = |vertex: &VertexId, faces: &[&FaceId]| {
-            around
-                .get(vertex)
-                .is_some_and(|around| faces.iter().any(|face| around.contains(face)))
-        };
+        let meets = |vertex: &VertexId, faces: &[&FaceId]| self.vertex_meets(vertex, faces);
         self.ends(edge)
             .is_some_and(|ends| same_ends([&ends.start, &ends.end], [first, second], meets))
     }
@@ -388,7 +401,16 @@ pub(super) fn resolve_operation_in(
     let mut derived = Vec::new();
     if resolve.derived {
         let value = json::to_value(&operation).map_err(CodecError::malformed)?;
-        derived_paths(&value, "definition.operation", &mut derived);
+        collect_paths(
+            None,
+            &value,
+            "definition.operation",
+            &mut derived,
+            &|_, name, field| {
+                let entity = field.get(0).and_then(|first| first.get("kind")?.as_str());
+                name == "resolved" && matches!(entity, Some("edge" | "vertex"))
+            },
+        );
         operation.walk_mut(ctx, &mut EdgeWitnesses(resolve.records()))?;
     }
     for pick in blend_picks(&operation) {
@@ -495,24 +517,42 @@ fn geometry_only(
     let before = json::to_value(stated).map_err(CodecError::malformed)?;
     let after = json::to_value(&operation).map_err(CodecError::malformed)?;
     let mut derived = Vec::new();
-    witness_paths(&before, &after, "definition.operation", &mut derived);
+    collect_paths(
+        Some(&before),
+        &after,
+        "definition.operation",
+        &mut derived,
+        &|before, name, _| name == "witness" && before.is_some_and(|b| b.get(name).is_none()),
+    );
     Ok(Some((operation, derived)))
 }
 
-fn witness_paths(before: &Value, after: &Value, at: &str, paths: &mut Vec<FieldName>) {
+fn collect_paths(
+    before: Option<&Value>,
+    after: &Value,
+    at: &str,
+    paths: &mut Vec<FieldName>,
+    matches: &impl Fn(Option<&Value>, &str, &Value) -> bool,
+) {
     match after {
         Value::Array(items) => {
             for (index, item) in items.iter().enumerate() {
-                witness_paths(&before[index], item, &format!("{at}.{index}"), paths);
+                collect_paths(
+                    before.map(|b| &b[index]),
+                    item,
+                    &format!("{at}.{index}"),
+                    paths,
+                    matches,
+                );
             }
         }
         Value::Object(fields) => {
             for (name, field) in fields {
                 let path = format!("{at}.{name}");
-                if name == "witness" && before.get(name).is_none() {
+                if matches(before, name, field) {
                     paths.extend(FieldName::try_from(path));
                 } else {
-                    witness_paths(&before[name], field, &path, paths);
+                    collect_paths(before.map(|b| &b[name]), field, &path, paths, matches);
                 }
             }
         }
@@ -582,30 +622,6 @@ pub(super) fn blend_picks(operation: &FeatureOperation) -> Vec<&Picked> {
     }
     picks.retain(|pick| matches!(pick.target, PickTarget::Entity(_)));
     picks
-}
-
-/// The paths below `at` of the `resolved` fields of `value` that name an edge
-/// or a vertex. The state stores no name of its own for either.
-fn derived_paths(value: &Value, at: &str, paths: &mut Vec<FieldName>) {
-    match value {
-        Value::Array(items) => {
-            for (index, item) in items.iter().enumerate() {
-                derived_paths(item, &format!("{at}.{index}"), paths);
-            }
-        }
-        Value::Object(fields) => {
-            for (name, field) in fields {
-                let path = format!("{at}.{name}");
-                let entity = field.get(0).and_then(|first| first.get("kind")?.as_str());
-                if name == "resolved" && matches!(entity, Some("edge" | "vertex")) {
-                    paths.extend(FieldName::try_from(path));
-                } else {
-                    derived_paths(field, &path, paths);
-                }
-            }
-        }
-        _ => {}
-    }
 }
 
 /// States the source geometry of each resolved edge whose pick states none.
@@ -769,7 +785,7 @@ impl<'a> Resolve<'a, '_> {
         if edges.is_empty() {
             return "no edge lies between the bounding faces in the stored input state";
         }
-        if ends.len() < 2 {
+        if ends.is_empty() {
             return "multiple edges lie between the bounding faces without end faces";
         }
         "the end faces do not select one edge in the stored input state"

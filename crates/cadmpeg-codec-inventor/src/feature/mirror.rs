@@ -128,7 +128,7 @@ pub(crate) struct MirrorIndex<'a> {
     planes: HashMap<(&'a str, u32), Option<&'a PmDcWorkPlane>>,
     plane_references: HashMap<(&'a str, u32), Option<&'a PmDcFeatureProperty>>,
     parents: HashMap<(&'a str, u32), Option<&'a super::sheet_metal::flange::Flange>>,
-    generated_nodes: Option<(&'a [super::PmDcFeature], &'a [PmDcFeatureLabel])>,
+    generated_features: Option<HashMap<(&'a str, u32), Option<&'a super::PmDcFeature>>>,
     labels: HashMap<(&'a str, u32), Option<&'a PmDcFeatureLabel>>,
 }
 
@@ -171,7 +171,7 @@ impl<'a> MirrorIndex<'a> {
         planes: &'a [PmDcWorkPlane],
     ) -> Self {
         Self {
-            generated_nodes: None,
+            generated_features: None,
             labels: HashMap::new(),
             parents: HashMap::new(),
             properties: crate::record_identity::record_index(properties),
@@ -246,7 +246,7 @@ impl<'a> MirrorIndex<'a> {
         features: &'a [super::PmDcFeature],
         labels: &'a [PmDcFeatureLabel],
     ) -> Self {
-        self.generated_nodes = Some((features, labels));
+        self.generated_features = Some(crate::record_identity::record_index(features));
         self.labels = crate::label::labels_by_owner(labels);
         self
     }
