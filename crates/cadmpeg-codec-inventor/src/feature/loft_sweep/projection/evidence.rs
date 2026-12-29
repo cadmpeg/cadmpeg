@@ -37,7 +37,7 @@ const EPS_SWEEP_APEX_MM: f64 = 1.0e-5;
 const EPS_SWEEP_RATIO: f64 = 1.0e-6;
 
 #[derive(Clone, Copy)]
-struct ResultGeometry<'a> {
+pub(in crate::feature::loft_sweep) struct ResultGeometry<'a> {
     geometry: &'a Topology,
     attributes: &'a [SourceAttribute],
 }
