@@ -106,6 +106,7 @@ fn part_studio_flattening_keeps_occurrences_referenced_in_design() {
                 let op = FeatureOperation::Native {
                     kind: CodecName::new(&codec, "native").unwrap(),
                     marker: None,
+                    geometry: None,
                     native_options: opts,
                     source_settings: NativeOptions::new(),
                 };
@@ -354,7 +355,7 @@ fn part_studio_flattening_keeps_insertion_state_and_nested_ownership() {
                     .find(|d| d.id.as_str() == child)
                     .unwrap();
                 definition.storage = cadmpeg_ir::products::Storage::External(
-                    cadmpeg_ir::products::ExternalDocument::default(),
+                    cadmpeg_ir::ExternalDocument::default(),
                 );
             }
             _ => panic!("unknown synthetic insertion state"),

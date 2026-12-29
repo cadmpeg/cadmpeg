@@ -10,11 +10,10 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::ids::IdScope;
 use crate::loss::NxLossCode;
@@ -206,6 +205,9 @@ pub(super) fn attach(
     model: &NativeModel,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    if let Some((cause, why)) = model.structure.roster_loss {
+        losses.push(cause.note(why));
+    }
     let placements = &model.om.assembly_placements;
     let refused = &model.om.refused_assembly_placements;
     if !refused.is_empty() {

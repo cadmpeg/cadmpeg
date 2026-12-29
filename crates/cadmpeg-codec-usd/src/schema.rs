@@ -31,6 +31,12 @@ pub(crate) struct Issues {
 }
 
 impl Issues {
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.malformed.extend(other.malformed);
+        self.animated.extend(other.animated);
+        self.color_spaces.extend(other.color_spaces);
+    }
+
     pub(crate) fn malformed(&mut self, prim: &Prim<'_>, name: &str, reason: impl Into<String>) {
         self.malformed
             .push((format!("{}.{name}", prim.path), reason.into()));
@@ -97,6 +103,22 @@ fn scalar<T: Clone>(
 
 pub(crate) fn token(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<String> {
     scalar(prim, name, issues, "expected one token", Typed::texts)
+}
+
+/// Reads a token that must be one of `choices`, and names one that is not.
+pub(crate) fn choice<T: Copy>(
+    prim: &Prim<'_>,
+    name: &str,
+    choices: &[(&str, T)],
+    issues: &mut Issues,
+    unread: &mut Vec<String>,
+) -> Option<T> {
+    let stated = token(prim, name, issues)?;
+    let found = choices.iter().find(|(token, _)| *token == stated);
+    if found.is_none() {
+        unread.push(format!("{name} ({stated})"));
+    }
+    found.map(|(_, value)| *value)
 }
 
 pub(crate) fn tokens(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<Vec<String>> {

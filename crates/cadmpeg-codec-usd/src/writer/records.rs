@@ -11,8 +11,8 @@ use cadmpeg_ir::math::portable::Portable;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::eval::edge_range::{is_full_turn, whole_range};
-use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::periods::LoopWalk;
@@ -23,12 +23,13 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, FaceId, LoopId, ShellId, SurfaceId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{FiniteVector3, UnitVector3};
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, FaceBoundary, IncreasingParameterInterval,
-    LoopBoundary, LoopRing, PcurveUse, Sense,
+    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, FaceBoundary, LoopBoundary, LoopRing,
+    PcurveUse, Sense,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FiniteVector3, UnitVector3};
 
 use cadmpeg_tessellate::{CoedgeTrace, DerivedPcurve, FaceBatch};
 
@@ -807,7 +808,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             .and_then(|curve| self.index.curves(curve.as_str(), StandardIndex));
         let range = edge
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::finite_components)
+            .map(cadmpeg_ir::scalar::FiniteVector::finite_components)
             .map(|range| [range[0].get(), range[1].get()]);
         let whole = carrier
             .filter(|_| edge.start() == edge.end())
@@ -1595,35 +1596,27 @@ pub(super) fn use_range(
     sense: Sense,
     edge: Option<[f64; 2]>,
 ) -> UseRange {
-    let stated = pcurve.stated_range_of(use_);
-    if use_.parameter_range.is_some() {
-        return stated.map_or(UseRange::Missing, UseRange::Range);
+    if let Some(range) = pcurve.directed_range_of(use_, sense) {
+        return UseRange::Range(range.endpoints());
     }
-    let [start, end] = if let Some(range) = stated {
-        range
-    } else {
-        let Some([start, end]) = edge else {
-            return UseRange::Missing;
-        };
-        if let Some([first, last]) = bounded_domain(&pcurve.geometry) {
-            let (low, high) = (first.min(last), first.max(last));
-            let tol = DOMAIN_ROUNDING * (high - low);
-            if start.min(end) < low - tol || start.max(end) > high + tol {
-                return UseRange::OutsideDomain;
-            }
-            let clamped = [start.clamp(low, high), end.clamp(low, high)];
-            if start != end && clamped[0] == clamped[1] {
-                return UseRange::OutsideDomain;
-            }
-            clamped
-        } else {
-            [start, end]
-        }
+    let Some([start, end]) = edge else {
+        return UseRange::Missing;
     };
-    UseRange::Range(match sense {
-        Sense::Forward => [start, end],
-        Sense::Reversed => [end, start],
-    })
+    let range = if let Some([first, last]) = bounded_domain(&pcurve.geometry) {
+        let (low, high) = (first.min(last), first.max(last));
+        let tol = DOMAIN_ROUNDING * (high - low);
+        if start.min(end) < low - tol || start.max(end) > high + tol {
+            return UseRange::OutsideDomain;
+        }
+        let clamped = [start.clamp(low, high), end.clamp(low, high)];
+        if start != end && clamped[0] == clamped[1] {
+            return UseRange::OutsideDomain;
+        }
+        clamped
+    } else {
+        [start, end]
+    };
+    UseRange::Range(sense.along(range))
 }
 
 fn bounded_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {

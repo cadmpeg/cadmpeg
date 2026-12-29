@@ -14,9 +14,9 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
-use cadmpeg_ir::math::planar::segment::angle_in_sweep;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 
 use super::{
@@ -548,7 +548,8 @@ fn incident_circles(
             Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle))) => {
                 circles.push((
                     *circle,
-                    edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+                    edge.param_range()
+                        .map(cadmpeg_ir::scalar::FiniteVector::get),
                 ));
             }
             Some(CurveGeometry::Procedural { .. }) => return None,

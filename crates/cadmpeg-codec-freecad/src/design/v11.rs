@@ -17,7 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use cadmpeg_core::decode::{DecodeContext, Product};
+use cadmpeg_core::decode::{DecodeContext, Product, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue, PostStep};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
@@ -40,10 +40,11 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::NonZeroReal;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::Tolerances;
 
 use crate::design::clone::ReadClone;
 use crate::design::curve::ReadCurve;
@@ -82,6 +83,7 @@ pub(crate) struct Document<'a> {
     pub(crate) graph: &'a crate::persistence::Graph,
     pub(crate) read: &'a crate::design::FileParameters,
     pub(crate) features: &'a [ReadFeature],
+    pub(crate) entries: &'a BTreeMap<String, View<'a>>,
 }
 
 #[derive(Default)]
@@ -437,7 +439,7 @@ pub(crate) fn project(
         &mut sketches.sketches,
         &history.features,
         &parameters,
-        &document.read.parameters,
+        document,
         &source,
         losses,
     );
@@ -564,7 +566,13 @@ fn places(
                                 .any(|occurrence| occurrence.id.as_str() == own)
                         })
                     });
-                FeatureOperation::Place(Box::new(place(link, occurrence, own, losses)))
+                FeatureOperation::Place(Box::new(place(
+                    link,
+                    occurrence,
+                    own,
+                    ir.tolerances,
+                    losses,
+                )))
             }
             several => FeatureOperation::PlaceSet(Box::new(PlaceSet {
                 occurrences: several
@@ -620,28 +628,35 @@ fn unresolved_places(source: &Source<'_>, unresolved: &[UnresolvedLink]) -> Vec<
 /// occurrence where it is true and the scope holds that occurrence (`own`).
 /// Where it is true and the scope holds no such occurrence, the `Place`
 /// states neither, with a design loss where the product occurrence
-/// already states a transform. The identity is absent under `Parent` with no
-/// scale (§2.4).
+/// already states a transform. The same holds where it is false and the linked
+/// object is a link whose scale or content placement still applies. The identity
+/// is absent under `Parent` with no scale (§2.4).
 fn place(
     link: &ProductNodeRecord,
     occurrence: &Occurrence,
     own: bool,
+    tolerances: Tolerances,
     losses: &mut Vec<LossNote>,
 ) -> Place {
     let scalar = link.element_count().unwrap_or(0) == 0
         && link.element_objects().is_empty()
         && link.element_transforms().is_empty()
         && link.element_scales().is_empty();
-    let base = if link.link_transform() == Some(true) {
+    let follows = link.link_transform() == Some(true);
+    let base = if follows {
         own.then_some(PlacementBase::OwnOccurrence)
     } else {
-        Some(PlacementBase::Parent)
+        (!scalar || places_alone(link, occurrence, tolerances)).then_some(PlacementBase::Parent)
     };
     if scalar && base.is_none() && occurrence.transform.is_some() {
+        let before = if follows {
+            "the linked object's own placement, which the scope holds no occurrence of"
+        } else {
+            "the scale or the content placement of the link it targets"
+        };
         losses.push(
             FreecadLossCode::FeatureLinkPlacementUnresolved.note(format!(
-                "link {} composes its Placement after the linked object's own placement, \
-             which the scope holds no occurrence of; its Place states no placement, and \
+                "link {} composes its Placement after {before}; its Place states no placement, and \
              its Placement and LinkTransform stay in its native record",
                 link.object
             )),
@@ -664,6 +679,24 @@ fn place(
         placement,
         ..Place::new(occurrence.id.clone())
     }
+}
+
+/// Whether the placement and scale of `link` are the whole transform of its
+/// `occurrence`.
+fn places_alone(link: &ProductNodeRecord, occurrence: &Occurrence, tolerances: Tolerances) -> bool {
+    let Some(transform) = occurrence.transform else {
+        return true;
+    };
+    let placement = link
+        .local_transform()
+        .map(FiniteFrame::transform)
+        .unwrap_or_default();
+    let [x, y, z] = link.scale().unwrap_or([1.0; 3]);
+    Transform::affine([[x, 0.0, 0.0, 0.0], [0.0, y, 0.0, 0.0], [0.0, 0.0, z, 0.0]])
+        .and_then(|scale| placement.compose(scale).ok())
+        .is_some_and(|own| {
+            transform.agrees_with(own, tolerances.linear.get(), tolerances.angular.get())
+        })
 }
 
 /// The scale of factors `factors`: `None` at one on every axis or with a
@@ -972,10 +1005,13 @@ fn feature(
     source: &Source<'_>,
     sheets: &BTreeMap<&FeatureId, Spreadsheet>,
 ) -> Feature {
-    let operation = match sheets.get(&read.id) {
+    let mut operation = match sheets.get(&read.id) {
         Some(sheet) => FeatureOperation::Spreadsheet(sheet.id.clone()),
         None => operation(read),
     };
+    if let FeatureOperation::Native { geometry, .. } = &mut operation {
+        *geometry = read.geometry;
+    }
     let placed = read.kind.starts_with("Part::")
         && !matches!(
             read.operation,

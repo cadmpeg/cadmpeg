@@ -14,11 +14,11 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::presentation::hidden_layers;
 use cadmpeg_ir::products::ProductDefinitionKind;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Point, Region, Sense, Shell,
     Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::CadIr;
 

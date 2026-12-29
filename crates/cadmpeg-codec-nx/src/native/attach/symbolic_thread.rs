@@ -9,13 +9,14 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::dressup::StandardSize;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{FaceId, ShellId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::{Face, LoopBoundary, Sense};
-use cadmpeg_ir::units::UnitVector3;
 use std::collections::BTreeMap;
 
 const EPS_AXIS_DISTANCE_MM: f64 = 1.0e-6;
@@ -314,7 +315,7 @@ fn cylinder_face(
     native: &str,
 ) -> FaceOperand {
     let point = Point3::new(point[0], point[1], point[2]);
-    let mut candidates = groups.iter().filter(|group| {
+    let candidates = groups.iter().filter(|group| {
         let axis = *group.axis.as_raw();
         let t = point.vector_from(Point3::new(0.0, 0.0, 0.0)).dot(axis);
         let axis_distance = point.vector_from(group.origin).cross(axis).norm();
@@ -323,8 +324,8 @@ fn cylinder_face(
             && t <= group.interval[1] + EPS_AXIS_DISTANCE_MM
             && group.radius <= diameter.get() / 2.0 + EPS_NOMINAL_RADIUS_MM
     });
-    match (candidates.next(), candidates.next()) {
-        (Some(group), None) if !group.ambiguous => FaceOperand::Resolved {
+    match crate::om::unique_candidate(candidates) {
+        Some(group) if !group.ambiguous => FaceOperand::Resolved {
             faces: group.faces.clone(),
             native: native.to_owned(),
         },

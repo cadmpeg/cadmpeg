@@ -18,9 +18,9 @@ use cadmpeg_ir::design::selection::{Anchor, Members, Picked, Picks, Selection};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::units::FiniteVector;
-use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
 use super::{
@@ -134,6 +134,7 @@ pub(crate) fn project(
                 FeatureOperation::Native {
                     kind: codec_name(&record.command_id.to_string())?,
                     marker: None,
+                    geometry: None,
                     native_options: options.into_map(),
                     source_settings: source_settings(record)?,
                 },
@@ -173,6 +174,7 @@ pub(crate) fn project(
                 FeatureOperation::Native {
                     kind: pending.kind.clone(),
                     marker: None,
+                    geometry: None,
                     native_options,
                     source_settings: NativeOptions::default(),
                 },

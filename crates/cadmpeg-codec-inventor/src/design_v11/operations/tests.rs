@@ -33,22 +33,22 @@ fn positive(value: f64) -> PositiveLength {
 const SELECTION: &str = "inventor:pmdc:selection#synthetic";
 const PROFILE_NAME: &str = "inventor:pmdc:profile#synthetic";
 
-fn direction(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::NonzeroVector3 {
-    cadmpeg_ir::units::NonzeroVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+fn direction(x: f64, y: f64, z: f64) -> cadmpeg_ir::scalar::NonzeroVector3 {
+    cadmpeg_ir::scalar::NonzeroVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
         .expect("direction")
 }
-fn unit(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::UnitVector3 {
-    cadmpeg_ir::units::UnitVector3::normalized_nonzero(
-        cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+fn unit(x: f64, y: f64, z: f64) -> cadmpeg_ir::scalar::UnitVector3 {
+    cadmpeg_ir::scalar::UnitVector3::normalized_nonzero(
+        cadmpeg_ir::scalar::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
             .expect("vector"),
     )
     .expect("unit")
 }
-fn vector(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FiniteVector3 {
-    cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z)).expect("vector")
+fn vector(x: f64, y: f64, z: f64) -> cadmpeg_ir::scalar::FiniteVector3 {
+    cadmpeg_ir::scalar::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z)).expect("vector")
 }
-fn point(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FinitePoint3 {
-    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).expect("point")
+fn point(x: f64, y: f64, z: f64) -> cadmpeg_ir::scalar::FinitePoint3 {
+    cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).expect("point")
 }
 fn feature_id(name: &str) -> FeatureId {
     FeatureId::mint(name).expect("id")
@@ -732,7 +732,7 @@ fn unread_second_termination_keeps_the_first_limit() {
 }
 
 fn rotated_move_steps(
-    translation: cadmpeg_ir::units::FiniteVector3,
+    translation: cadmpeg_ir::scalar::FiniteVector3,
 ) -> Vec<body_ops::TransformStep> {
     let FeatureOperation::TransformBodies(value) = admit(&operation::Operation::MoveBody {
         bodies: body_name(SELECTION),
@@ -820,10 +820,8 @@ fn unread_trimmed_profile_keeps_other_extrusion_operands_and_loss() {
     let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("inventor:design:sketch#synthetic");
     let boundary = maps::BoundaryPiece {
         entity: mint::<cadmpeg_ir::design::ids::SketchEntityId>("inventor:design:entity#synthetic"),
-        parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
-            0.25, 0.75,
-        ])
-        .expect("interval"),
+        parameter_range: cadmpeg_ir::scalar::DirectedParameterRange::new([0.25, 0.75])
+            .expect("interval"),
         reversed: true,
     };
     let mut recorded = extrude_record();

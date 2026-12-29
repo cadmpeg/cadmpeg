@@ -5,7 +5,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::native::unknown::UnknownRecord;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::{Annotations, CadIr};
 
 use crate::families::scan::FamilyScan;
@@ -160,7 +160,7 @@ pub(in crate::families) fn attach_unbound_point_owner(
         admission.charge()?;
     }
     ir.geometry.push_wire_body(
-        cadmpeg_ir::topology::wire_body::WireBodyIds {
+        cadmpeg_ir::brep::wire_body::WireBodyIds {
             body: body_id,
             region: region_id,
             shell: shell_id,

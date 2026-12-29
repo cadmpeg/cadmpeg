@@ -22,9 +22,9 @@ use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Anchor, Picked, Selection};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
 
 use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::layout::component_mirror_plane as stored_plane;
@@ -330,6 +330,7 @@ pub(super) fn project(
                     FeatureOperation::Native {
                         kind: CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), KEYWORD_TYPE)?,
                         marker: None,
+                        geometry: None,
                         native_options: NativeOptions::new(),
                         source_settings: NativeOptions::new(),
                     },

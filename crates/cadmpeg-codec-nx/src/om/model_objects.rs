@@ -16,7 +16,8 @@ use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, Tolerances, UnitVector2, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
+use cadmpeg_ir::units::Tolerances;
 
 use super::pattern::PatternAtom;
 
@@ -1587,19 +1588,10 @@ pub(crate) fn resolve_unique_model<T>(
     oid: u32,
     mut decode: impl FnMut(&ModelObjectTable<'_>, usize) -> Option<T>,
 ) -> Option<T> {
-    let mut found = None;
-    for table in tables {
-        let Some(index) = table.index_by_oid(oid) else {
-            continue;
-        };
-        if let Some(value) = decode(table, index) {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(value);
-        }
-    }
-    found
+    super::unique_candidate(tables.iter().filter_map(|table| {
+        let index = table.index_by_oid(oid)?;
+        decode(table, index)
+    }))
 }
 
 #[cfg(test)]

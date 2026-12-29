@@ -33,8 +33,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::OrthonormalFrame3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::OrthonormalFrame3;
 
 use crate::xt::carrier::geometry_work::projections::Projections;
 use crate::xt::carrier::intersection::SupportUv;
@@ -53,7 +53,7 @@ use crate::xt::emitted::project::nurbs::inverse::{
 };
 use crate::xt::emitted::project::{nurbs_parameter_at_point, InverseResolution};
 use crate::xt::emitted::{fit, support};
-use crate::xt::flight::{lock, Claim, Flights, Landing};
+use crate::xt::flight::{evict_oldest_until, lock, run_recorded_flight, Claim, Flights};
 
 type ChartEdgeRange = ([f64; 2], bool, f64);
 
@@ -542,29 +542,24 @@ impl<K: Eq + std::hash::Hash, V: Copy> CompactMemo<K, V> {
         if self.entries.contains_key(&key) {
             return;
         }
-        while self.entries.len() >= COMPACT_CACHE_ENTRIES {
-            if self.exhausted == Some(state) {
-                return;
-            }
-            let oldest = self
-                .entries
-                .values()
-                .map(|entry| entry.used.load(Ordering::Relaxed))
-                .filter(|&used| used < min_active)
-                .min()
-                .or_else(|| {
-                    self.entries
-                        .values()
-                        .map(|entry| entry.used.load(Ordering::Relaxed))
-                        .filter(|&used| used < state)
-                        .min()
-                });
-            let Some(oldest) = oldest else {
-                self.exhausted = Some(state);
-                return;
-            };
-            self.entries
-                .retain(|_, entry| entry.used.load(Ordering::Relaxed) != oldest);
+        if !evict_oldest_until(
+            &mut self.entries,
+            state,
+            &mut self.exhausted,
+            &[min_active, state],
+            |entries| entries.len() >= COMPACT_CACHE_ENTRIES,
+            |entries, bound| {
+                entries
+                    .values()
+                    .map(|entry| entry.used.load(Ordering::Relaxed))
+                    .filter(|&used| used < bound)
+                    .min()
+            },
+            |entries, oldest| {
+                entries.retain(|_, entry| entry.used.load(Ordering::Relaxed) != oldest);
+            },
+        ) {
+            return;
         }
         if self.entries.try_reserve(1).is_ok() {
             self.entries.insert(
@@ -768,25 +763,20 @@ impl ReplaySolves {
             .fetch_add(1, Ordering::Relaxed)
     }
 
-    pub(crate) fn is_fin_endpoint_running(&self, key: &CompactInputKey) -> bool {
-        read_lock(&self.shared.fin_endpoints)
-            .running
-            .runs_elsewhere(key)
-    }
-
-    pub(crate) fn fin_endpoint(
+    pub(crate) fn store_fin_endpoint(
         &self,
         ctx: &DecodeContext<'_>,
-        key: Option<CompactInputKey>,
-        run: impl FnOnce() -> Result<Option<[Point3; 2]>, cadmpeg_core::decode::ResourceLimit>,
-    ) -> Result<Option<[Point3; 2]>, cadmpeg_core::decode::ResourceLimit> {
-        self.shared.fin_budget.solve_with_wait(
-            (ctx, Some(&self.shared.waiting_flights)),
-            (&[&self.shared.fin_endpoints], &self.shared.fin_endpoints),
-            key,
-            run,
+        key: CompactInputKey,
+        result: Option<[Point3; 2]>,
+        trace: DecodeTrace,
+    ) {
+        self.shared.fin_budget.store(
+            ctx,
+            &[&self.shared.fin_endpoints],
+            &self.shared.fin_endpoints,
+            (key, result, trace),
             |_| Some(u64_from_index(std::mem::size_of::<Option<[Point3; 2]>>())),
-        )
+        );
     }
 
     pub(crate) fn lookup_restate_chart_edge(
@@ -926,7 +916,7 @@ impl ReplaySolves {
             Projections::scoped(shared_projections, || read(ctx, item))
         };
         let (speculated, rest) = items.split_at(speculative);
-        let schedule = if speculated.len() >= 8 {
+        let schedule = if speculated.len() >= 2 {
             Schedule::at_once(fork_workers)
         } else {
             Schedule {
@@ -977,6 +967,7 @@ impl ReplaySolves {
     }
 
     fn advance_state(&self, ordinal: u64, min_active: u64) {
+        self.shared.projections.set_min_active(min_active);
         self.shared
             .compact_state
             .fetch_max(ordinal, Ordering::Relaxed);
@@ -990,6 +981,7 @@ impl ReplaySolves {
     }
 
     fn set_min_active(&self, min_active: u64) {
+        self.shared.projections.set_min_active(min_active);
         self.shared
             .compact_min_active
             .store(min_active, Ordering::Relaxed);
@@ -1014,6 +1006,7 @@ impl ReplaySolves {
             &self.shared.parsed_nurbs_budget,
             &self.shared.intersection_support_uv_budget,
             &self.shared.point_chart_budget,
+            self.shared.spines.budget(),
         ] {
             visit(budget);
         }
@@ -1275,6 +1268,28 @@ impl ReplaySolves {
         self.fit(ctx, &self.shared.charts, key, run, |chart| {
             chart_bytes(chart.as_deref())
         })
+    }
+
+    pub(crate) fn try_warm_chart_arc_shared(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: &CompactInputKey,
+        run: impl FnOnce() -> Result<Option<Arc<RefinedChart>>, CodecError>,
+    ) -> Result<bool, CodecError> {
+        let mut key = *key;
+        if key.add([1].into_iter()).is_none() {
+            return Ok(false);
+        }
+        let members: [&dyn Generations; 3] = [
+            &self.shared.sections,
+            &self.shared.rolling,
+            &self.shared.charts,
+        ];
+        self.shared
+            .fits
+            .try_warm(ctx, (&members, &self.shared.charts), key, run, |chart| {
+                chart_bytes(chart.as_deref())
+            })
     }
 
     pub(crate) fn pcurve_on_cache(
@@ -1596,13 +1611,18 @@ impl Budget {
             return None;
         }
         let state = self.state.load(Ordering::Relaxed);
-        let hit = read_lock(memo).entries.get(key).map(|entry| {
+        let hit = read_lock(memo)
+            .entries
+            .get(key)
+            .map(|entry| (entry.result.clone(), Arc::clone(&entry.trace)));
+        let (result, trace) = hit?;
+        if !admits(&result) || !ctx.accept_trace(&trace) {
+            return None;
+        }
+        if let Some(entry) = read_lock(memo).entries.get(key) {
             entry.used.store(state, Ordering::Relaxed);
-            (entry.result.clone(), Arc::clone(&entry.trace))
-        });
-        hit.and_then(|(result, trace)| {
-            (admits(&result) && ctx.accept_trace(&trace)).then_some(result)
-        })
+        }
+        Some(result)
     }
 
     fn insert_entry<T, K: MemoKey>(
@@ -1622,6 +1642,9 @@ impl Budget {
             return;
         };
         let mut held = lock(&self.held);
+        if read_lock(memo).entries.contains_key(&key) {
+            return;
+        }
         if self.make_room(&mut held, group, bytes) {
             let mut memo = write_lock(memo);
             if !memo.entries.contains_key(&key) && memo.entries.try_reserve(1).is_ok() {
@@ -1704,12 +1727,15 @@ impl Budget {
             return run();
         };
         let state = self.state.load(Ordering::Relaxed);
-        let hit = read_lock(memo).entries.get(&key).map(|entry| {
-            entry.used.store(state, Ordering::Relaxed);
-            (entry.result.clone(), Arc::clone(&entry.trace))
-        });
+        let hit = read_lock(memo)
+            .entries
+            .get(&key)
+            .map(|entry| (entry.result.clone(), Arc::clone(&entry.trace)));
         if let Some((result, trace)) = hit {
             if accept(&result, &trace) {
+                if let Some(entry) = read_lock(memo).entries.get(&key) {
+                    entry.used.store(state, Ordering::Relaxed);
+                }
                 return Ok(result);
             }
             return run();
@@ -1717,13 +1743,19 @@ impl Budget {
         let claim = {
             let mut memo = write_lock(memo);
             if let Some(entry) = memo.entries.get(&key) {
-                entry.used.store(state, Ordering::Relaxed);
                 Err((entry.result.clone(), Arc::clone(&entry.trace)))
             } else {
                 Ok(memo.running.claim(key.clone()))
             }
         };
-        let accept_shared = |(result, trace): Shared<T>| accept(&result, &trace).then_some(result);
+        let accept_shared = |(result, trace): Shared<T>| {
+            accept(&result, &trace).then(|| {
+                if let Some(entry) = read_lock(memo).entries.get(&key) {
+                    entry.used.store(state, Ordering::Relaxed);
+                }
+                result
+            })
+        };
         let flight = match claim {
             Err(stored) => return accept_shared(stored).map_or_else(run, Ok),
             Ok(Claim::Direct) => return run(),
@@ -1745,15 +1777,57 @@ impl Budget {
             Ok(Claim::Run(flight)) => flight,
         };
         let release = key.clone();
-        let mut landing = Landing::new(flight, || write_lock(memo).running.release(&release));
-        let (result, trace) = ctx.record_trace(run);
-        let result = result?;
-        if ctx.resource_refusal().is_none() {
-            let trace = Arc::new(trace);
-            landing.share((result.clone(), Arc::clone(&trace)));
-            self.insert_entry(state, group, memo, (key, result.clone(), trace), heap_bytes);
+        run_recorded_flight(
+            ctx,
+            flight,
+            || write_lock(memo).running.release(&release),
+            run,
+            |result, trace| {
+                let shared = (result.clone(), Arc::clone(&trace));
+                self.insert_entry(state, group, memo, (key, result.clone(), trace), heap_bytes);
+                Some(shared)
+            },
+        )
+    }
+
+    pub(super) fn try_warm<T: Clone, K: MemoKey, E>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        (group, memo): (&[&dyn Generations], &RwLock<Memo<T, K>>),
+        key: K,
+        run: impl FnOnce() -> Result<T, E>,
+        heap_bytes: impl FnOnce(&T) -> Option<u64>,
+    ) -> Result<bool, E> {
+        let state = self.state.load(Ordering::Relaxed);
+        {
+            let memo = read_lock(memo);
+            if memo.entries.contains_key(&key) || memo.running.runs_elsewhere(&key) {
+                return Ok(false);
+            }
         }
-        Ok(result)
+        let flight = {
+            let mut memo = write_lock(memo);
+            if memo.entries.contains_key(&key) {
+                return Ok(false);
+            }
+            match memo.running.claim(key.clone()) {
+                Claim::Run(flight) => flight,
+                Claim::Wait(_) | Claim::Direct => return Ok(false),
+            }
+        };
+        let release = key.clone();
+        run_recorded_flight(
+            ctx,
+            flight,
+            || write_lock(memo).running.release(&release),
+            run,
+            |result, trace| {
+                let shared = (result.clone(), Arc::clone(&trace));
+                self.insert_entry(state, group, memo, (key, result.clone(), trace), heap_bytes);
+                Some(shared)
+            },
+        )?;
+        Ok(true)
     }
 
     fn make_room(&self, held: &mut Held, group: &[&dyn Generations], bytes: u64) -> bool {
@@ -1762,31 +1836,29 @@ impl Budget {
         }
         let state = self.state.load(Ordering::Relaxed);
         let min_active = self.min_active.load(Ordering::Relaxed);
-        while held.entries >= self.max_entries || held.bytes > self.max_bytes - bytes {
-            if held.exhausted == Some(state) {
-                return false;
-            }
-            let oldest = group
-                .iter()
-                .filter_map(|memo| memo.oldest_before(min_active))
-                .min()
-                .or_else(|| {
-                    group
-                        .iter()
-                        .filter_map(|memo| memo.oldest_before(state))
-                        .min()
-                });
-            let Some(oldest) = oldest else {
-                held.exhausted = Some(state);
-                return false;
-            };
-            for memo in group {
-                let (bytes, count) = memo.evict(oldest);
-                held.bytes -= bytes;
-                held.entries -= count;
-            }
-        }
-        true
+        let mut counters = (&mut held.bytes, &mut held.entries);
+        evict_oldest_until(
+            &mut counters,
+            state,
+            &mut held.exhausted,
+            &[min_active, state],
+            |(held_bytes, held_entries)| {
+                **held_entries >= self.max_entries || **held_bytes > self.max_bytes - bytes
+            },
+            |_, bound| {
+                group
+                    .iter()
+                    .filter_map(|memo| memo.oldest_before(bound))
+                    .min()
+            },
+            |(held_bytes, held_entries), oldest| {
+                for memo in group {
+                    let (bytes, count) = memo.evict(oldest);
+                    **held_bytes -= bytes;
+                    **held_entries -= count;
+                }
+            },
+        )
     }
 }
 
@@ -2264,6 +2336,7 @@ impl CompactInputKey {
         cache_fit_tolerance: Option<f64>,
     ) -> Option<Self> {
         let mut key = Self::default();
+        let mut aliases = HashMap::with_hasher(FastBuildHasher::default());
         key.solved_curve(owner.geometry.solved()?)?;
         key.numbers(&[index.ir().tolerances.linear.get()])?;
         key.optional(cache_fit_tolerance)?;
@@ -2281,28 +2354,116 @@ impl CompactInputKey {
                 continue;
             };
             key.add([2].into_iter())?;
-            let solved = surface.geometry.solved()?;
-            key.surface(solved)?;
+            support_endpoint_surface(&mut key, index, surface_id, &mut aliases, 0)?;
             let surface_fit = index
                 .procedural_surface_for_surface(
                     surface_id.as_str(),
                     cadmpeg_ir::index::StandardIndex,
                 )
                 .and_then(cadmpeg_ir::geometry::ProceduralSurface::cache_fit_tolerance)
-                .or_else(|| match solved {
-                    SolvedSurfaceGeometry::Nurbs(nurbs) => nurbs.cache_fit_tolerance(),
+                .or_else(|| match surface.geometry.solved() {
+                    Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => nurbs.cache_fit_tolerance(),
                     _ => None,
                 })
                 .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
             key.optional(surface_fit)?;
             key.optional_range(
-                side.pcurve_parameter_range().map(
-                    cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
-                ),
+                side.pcurve_parameter_range()
+                    .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints),
             )?;
             key.pcurve(&pcurve.geometry)?;
         }
         Some(key)
+    }
+}
+
+/// The deepest support chain an endpoint-check key encodes; a deeper chain
+/// has no key and is checked without the memo.
+const SUPPORT_ENDPOINT_CHAIN_DEPTH: usize = 16;
+
+/// Every input the model evaluation of support `id` reads, as the model
+/// surface walk takes it: the solved geometry where the walk evaluates the
+/// solved cache, and the construction and its supports where the walk
+/// evaluates the construction. A surface reached twice is keyed by the order
+/// it was first reached, so two keys agree only on the same support graph. A
+/// construction the key does not encode leaves the check without a key.
+fn support_endpoint_surface(
+    key: &mut CompactInputKey,
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    id: &cadmpeg_ir::ids::SurfaceId,
+    aliases: &mut HashMap<usize, usize, FastBuildHasher>,
+    depth: usize,
+) -> Option<()> {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition as Definition;
+    if depth > SUPPORT_ENDPOINT_CHAIN_DEPTH {
+        return None;
+    }
+    let Some(carrier) = index.surfaces(id.as_str(), cadmpeg_ir::index::StandardIndex) else {
+        return key.add([0].into_iter());
+    };
+    let next = aliases.len();
+    match aliases.entry(std::ptr::from_ref(carrier).addr()) {
+        std::collections::hash_map::Entry::Occupied(entry) => {
+            return key.add([1, u64_from_index(*entry.get())].into_iter());
+        }
+        std::collections::hash_map::Entry::Vacant(entry) => {
+            entry.insert(next);
+        }
+    }
+    let solved = carrier.geometry.solved();
+    let has_cache = !matches!(solved, None | Some(SolvedSurfaceGeometry::Unknown { .. }));
+    let cached = |key: &mut CompactInputKey| {
+        key.add([2].into_iter())?;
+        key.surface(solved?)
+    };
+    let Some(owner) =
+        index.procedural_surface_for_surface(id.as_str(), cadmpeg_ir::index::StandardIndex)
+    else {
+        return cached(key);
+    };
+    let definition = owner.definition();
+    match definition {
+        Definition::Sweep(payload) if payload.native().as_deref().is_none() => cached(key),
+        Definition::Blend(payload) if payload.native().is_none() && has_cache => cached(key),
+        Definition::Helix { .. } if has_cache => cached(key),
+        Definition::CurveBounded { support, .. } => {
+            key.add([3].into_iter())?;
+            support_endpoint_surface(key, index, support, aliases, depth + 1)
+        }
+        Definition::Subset(payload) => {
+            key.add([4].into_iter())?;
+            for range in payload.parameter_ranges() {
+                key.numbers(
+                    &range
+                        .finite_endpoints()
+                        .map(cadmpeg_ir::scalar::FiniteReal::get),
+                )?;
+            }
+            for sense in [*payload.u_sense(), *payload.v_sense()] {
+                key.add([sense.map_or(0, |sense| 1 + u64::from(sense))].into_iter())?;
+            }
+            support_endpoint_surface(key, index, payload.support(), aliases, depth + 1)
+        }
+        Definition::AxisRevolution(_)
+        | Definition::Extrusion(_)
+        | Definition::LinearSweep(_)
+        | Definition::Revolution(_)
+        | Definition::Helix { .. }
+        | Definition::Ruled { .. }
+        | Definition::Sum(_)
+        | Definition::Sweep(_)
+        | Definition::VariableBlend(_)
+        | Definition::Blend(_)
+        | Definition::RollingBallJet(_)
+        | Definition::Replica { .. } => None,
+        _ => match definition.uniform_offset() {
+            Some((support, distance)) => {
+                key.add([5].into_iter())?;
+                key.numbers(&[distance.get()])?;
+                support_endpoint_surface(key, index, support, aliases, depth + 1)
+            }
+            None => cached(key),
+        },
     }
 }
 

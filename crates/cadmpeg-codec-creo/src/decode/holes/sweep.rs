@@ -256,6 +256,23 @@ pub(in crate::decode) struct CircularSweepGeometry<'a> {
     pub(in crate::decode) geometry: CylinderSurface,
 }
 
+/// Whether a cap outline can state the radius of the swept cylinder.
+///
+/// A round or chamfer between the two faces shrinks the cap. The cap's edges
+/// then bound that face and not the cylinder. A cap without edge rows states
+/// no contradiction.
+fn cap_meets_cylinder(
+    topology_rows: &[crate::curve::CurveTopologyRow],
+    cap_id: u32,
+    cylinder_id: u32,
+) -> bool {
+    let mut edges = topology_rows
+        .iter()
+        .filter(|row| row.bounds_face(cap_id))
+        .peekable();
+    edges.peek().is_none() || edges.any(|row| row.bounds_face(cylinder_id))
+}
+
 pub(in crate::decode) fn single_cap_circular_sweep_geometry<'a>(
     scan: &'a ContainerScan<'_>,
     feature_id: u32,
@@ -304,6 +321,12 @@ pub(in crate::decode) fn single_cap_circular_sweep_geometry<'a>(
         .filter(|row| {
             row.feature_id == feature_id && row.kind == crate::surface::SurfaceKind::Cylinder
         })?;
+        cap_meets_cylinder(
+            &scan.curves.topology_rows,
+            cap_id.entity_id,
+            cylinder_row.id,
+        )
+        .then_some(())?;
         let plane = feature_outline_plane(scan, feature_id, cap_id.entity_id)?;
         let axis = normalize(plane.2)?;
         let aligned_axis = axis_aligned_with(axis)?;
@@ -414,6 +437,8 @@ pub(in crate::decode) fn two_cap_circular_sweep_geometry<'a>(
         let extent = ExtrudeExtent::OneSided(termination);
         let aligned_axis = axis_aligned_with(direction)?;
         let squares = [first, second].into_iter().filter_map(|(surface_id, ..)| {
+            cap_meets_cylinder(&scan.curves.topology_rows, surface_id, cylinder_row.id)
+                .then_some(())?;
             cap_square_center_radius(cap_corners(scan, surface_id)?, aligned_axis)
         });
         let geometry = cylinder_from_cap_circles(direction, aligned_axis, squares)?;
@@ -541,3 +566,31 @@ pub(in crate::decode) fn extrusion_extent(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod cap_tests {
+    use super::cap_meets_cylinder;
+    use crate::curve::CurveTopologyRow;
+    use std::num::NonZeroU32;
+
+    fn edge(id: u32, faces: [u32; 2]) -> CurveTopologyRow {
+        CurveTopologyRow {
+            id,
+            type_byte: 0,
+            feature_id: 7,
+            directions: [0xf6, 1],
+            faces: faces.map(NonZeroU32::new),
+            next_edges: [id, id],
+            offset: 0,
+        }
+    }
+
+    #[test]
+    fn a_blended_cap_does_not_state_the_cylinder_radius() {
+        let shared = [edge(1, [10, 20])];
+        let blended = [edge(1, [10, 30]), edge(2, [20, 30])];
+        assert!(cap_meets_cylinder(&shared, 10, 20));
+        assert!(!cap_meets_cylinder(&blended, 10, 20));
+        assert!(cap_meets_cylinder(&[], 10, 20));
+    }
+}

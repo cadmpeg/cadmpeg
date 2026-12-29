@@ -18,9 +18,10 @@ use cadmpeg_ir::geometry::nurbs::{bezier::value, NurbsSurface};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::math::minimum::{self, Minimum};
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::minimum;
+use cadmpeg_ir::numeric::minimum::Minimum;
 
 use super::blend_patches::{
     build_surface, section_arc, spline_closes, BlendPatch, Contacts, SectionPoles, SpineExtent,
@@ -41,7 +42,7 @@ const CHECK_FRACTIONS: [f64; 3] = [0.25, 0.5, 0.75];
 const ANGLE_TURN: [f64; 2] = [-std::f64::consts::PI, std::f64::consts::PI];
 /// Equal steps over the local window around the last inverted spine parameter.
 const LOCAL_SPINE_STEPS: u32 = 16;
-const SOLVED_SPINE_BYTES: u64 = 16 * 1024 * 1024;
+pub(super) const SOLVED_SPINE_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone)]
 pub(crate) struct BlendFit {
@@ -300,6 +301,45 @@ impl Default for SolvedSpines {
             memo: RwLock::default(),
             budget: Budget::with_caps(SOLVED_SPINE_BYTES, usize::MAX),
         }
+    }
+}
+
+impl SolvedSpines {
+    pub(super) fn budget(&self) -> &Budget {
+        &self.budget
+    }
+
+    #[cfg(test)]
+    pub(super) fn remember(
+        &self,
+        ctx: &DecodeContext<'_>,
+        word: u64,
+        bytes: u64,
+        calls: &Cell<usize>,
+    ) -> Result<(), CodecError> {
+        let mut key = CompactInputKey::default();
+        if key.add(std::iter::once(word)).is_none() {
+            return Ok(());
+        }
+        self.budget
+            .solve_guarded(
+                (ctx, None),
+                (&[&self.memo], &self.memo),
+                Some(key),
+                |_, trace| ctx.accept_trace(trace),
+                || {
+                    calls.set(calls.get() + 1);
+                    Ok(Arc::new(SolvedSpine {
+                        spine: None,
+                        center_solves: 0,
+                        foot_miss: None,
+                        member_nurbs_seeds: [None, None],
+                        side_blends: Vec::new(),
+                    }))
+                },
+                |_| Some(bytes),
+            )
+            .map(drop)
     }
 }
 
@@ -637,7 +677,8 @@ fn spine_samples(
 ) -> Result<Vec<Point3>, CodecError> {
     let knots = match spine {
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs) else {
+            let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+            else {
                 return Ok(Vec::new());
             };
             let [lower, upper] = domain.endpoints();
@@ -701,7 +742,7 @@ fn closed_spline(ctx: &DecodeContext<'_>, spine: &CurveGeometry) -> Result<bool,
     let CurveGeometry::Solved(solved @ SolvedCurveGeometry::Nurbs(nurbs)) = spine else {
         return Ok(false);
     };
-    let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs) else {
+    let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs) else {
         return Ok(false);
     };
     Ok(spline_closes(ctx, solved, nurbs, domain.endpoints())? == Some(true))
@@ -1028,7 +1069,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         let parameter = match (seed, self.spine) {
             (Some(seed), CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs))) => {
                 let [lower, upper] =
-                    cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints();
+                    cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?.endpoints();
                 let window = (upper - lower) * LOCAL_SEARCH_FRACTION;
                 let w_lo = (seed - window).max(lower);
                 let w_hi = (seed + window).min(upper);
@@ -1118,7 +1159,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
     ) -> Option<(f64, Point3, cadmpeg_ir::math::Vector3)> {
         let [lower, upper] = match self.spine {
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints()
+                cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?.endpoints()
             }
             _ => [f64::NEG_INFINITY, f64::INFINITY],
         };
@@ -1746,7 +1787,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
     fn spline_domain(&self) -> Option<[f64; 2]> {
         match self.spine {
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                Some(cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints())
+                Some(cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?.endpoints())
             }
             _ => None,
         }
@@ -2033,7 +2074,8 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
         members: [&Side<'a, 'ctx>; 2],
     ) -> Option<ExactSpine> {
-        let [lower, upper] = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints();
+        let [lower, upper] =
+            cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?.endpoints();
         let mut knots: Vec<f64> = nurbs.knots().as_slice().to_vec();
         knots.dedup();
         knots.retain(|knot| (lower..=upper).contains(knot));
@@ -2327,7 +2369,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             return polyline.point(s);
         }
         match super::evaluate::finite(decode::curve_point(self.ctx, self.spine, s)) {
-            Ok(point) => point.map(cadmpeg_ir::units::FinitePoint3::get),
+            Ok(point) => point.map(cadmpeg_ir::scalar::FinitePoint3::get),
             Err(error) => {
                 self.refusal.borrow_mut().get_or_insert(error);
                 None
@@ -2445,7 +2487,7 @@ fn offset_foot(
         return None;
     }
     let shifted = point.translated(normal, distance);
-    let shifted = cadmpeg_ir::units::FinitePoint3::new(shifted)?.get();
+    let shifted = cadmpeg_ir::scalar::FinitePoint3::new(shifted)?.get();
     offset_stays_on_sheet(base, point, shifted, normal).then_some((shifted, normal))
 }
 
@@ -2560,8 +2602,8 @@ mod tests {
         CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
     };
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::FinitePoint3;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::scalar::UnitVector3;
 
     use std::rc::Rc;
 

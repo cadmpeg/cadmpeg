@@ -83,6 +83,10 @@ pub(super) struct Plan {
     colliders: BTreeMap<BodyId, PrimPhysics>,
     /// What only the mesh prims of a body state of its collider.
     approximations: BTreeMap<BodyId, PrimPhysics>,
+    /// Approximations targeting an occurrence or a definition placed on it.
+    occurrence_approximations: BTreeMap<OccurrenceId, (PrimPhysics, Vec<ColliderId>)>,
+    /// Second, conflicting collider approximations dropped for the same target.
+    pub(super) dropped_approximations: BTreeSet<ColliderId>,
     materials: BTreeMap<PhysicalMaterialId, String>,
     primitives: BTreeMap<ColliderId, Primitive>,
     occurrence_primitives: BTreeMap<OccurrenceId, Vec<ColliderId>>,
@@ -355,6 +359,9 @@ impl Plan {
             BTreeMap::new();
         let mut unshaped_primitives = Vec::new();
         let mut approximations: BTreeMap<BodyId, PrimPhysics> = BTreeMap::new();
+        let mut occurrence_approximations: BTreeMap<OccurrenceId, (PrimPhysics, Vec<ColliderId>)> =
+            BTreeMap::new();
+        let mut dropped_approximations: BTreeSet<ColliderId> = BTreeSet::new();
         for collider in &model.colliders {
             let approximation = match &collider.shape {
                 ColliderShape::Exact => None,
@@ -407,15 +414,43 @@ impl Plan {
             }
             add(&collider.target.entity, "PhysicsCollisionAPI", lines);
             if let Some(approximation) = approximation {
-                let lines = vec![format!(
-                    "uniform token physics:approximation = {}",
-                    quoted(approximation)
-                )];
-                if let PhysicsTarget::Body { body } = &collider.target.entity {
-                    let stated = (vec![api_schemas(&[MESH_COLLISION])], lines);
-                    approximations.entry(body.clone()).or_insert(stated);
-                } else {
-                    add(&collider.target.entity, MESH_COLLISION, lines);
+                let stated = (
+                    vec![api_schemas(&[MESH_COLLISION])],
+                    vec![format!(
+                        "uniform token physics:approximation = {}",
+                        quoted(approximation)
+                    )],
+                );
+                let mut record = |occurrence: &OccurrenceId| {
+                    let entry = occurrence_approximations
+                        .entry(occurrence.clone())
+                        .or_default();
+                    if entry.0 .0.is_empty() {
+                        entry.0 = stated.clone();
+                        entry.1.push(collider.id.clone());
+                    } else if entry.0 == stated {
+                        entry.1.push(collider.id.clone());
+                    } else {
+                        dropped_approximations.insert(collider.id.clone());
+                    }
+                };
+                match &collider.target.entity {
+                    PhysicsTarget::Body { body } => match approximations.entry(body.clone()) {
+                        std::collections::btree_map::Entry::Vacant(entry) => {
+                            entry.insert(stated);
+                        }
+                        std::collections::btree_map::Entry::Occupied(entry) => {
+                            if entry.get() != &stated {
+                                dropped_approximations.insert(collider.id.clone());
+                            }
+                        }
+                    },
+                    PhysicsTarget::Occurrence { occurrence } => record(occurrence),
+                    PhysicsTarget::Definition { definition } => match by_definition.get(definition)
+                    {
+                        Some(placed) => placed.iter().for_each(|&occ| record(occ)),
+                        None => add(&collider.target.entity, MESH_COLLISION, Vec::new()),
+                    },
                 }
             }
             if let Some(material) = collider.material.as_ref().and_then(|id| materials.get(id)) {
@@ -497,6 +532,8 @@ impl Plan {
             body_velocities,
             colliders,
             approximations,
+            occurrence_approximations,
+            dropped_approximations,
             materials,
             primitives,
             occurrence_primitives,
@@ -548,6 +585,24 @@ impl Plan {
 
     pub(super) fn body(&self, id: &BodyId, turn: Option<f64>) -> PrimPhysics {
         prim_physics(&self.bodies, &self.body_velocities, id, turn)
+    }
+
+    pub(super) fn has_occurrence(
+        &self,
+        id: &OccurrenceId,
+        prototype: &ProductDefinitionId,
+    ) -> bool {
+        self.occurrences.contains_key(id)
+            || self.occurrence_velocities.contains_key(id)
+            || self.occurrence_approximations.contains_key(id)
+            || self.has_primitives(Some(id), Some(prototype))
+    }
+
+    pub(super) fn occurrence_approximation(
+        &self,
+        id: &OccurrenceId,
+    ) -> Option<&(PrimPhysics, Vec<ColliderId>)> {
+        self.occurrence_approximations.get(id)
     }
 
     pub(super) fn has_primitives(

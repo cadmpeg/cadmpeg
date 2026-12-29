@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::write_at;
 use crate::test_support::decode;
 use crate::test_support::test_curves_and_surfaces::conic_arc_file;
+use crate::test_support::write_at;
 use crate::IgesVersion;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::CurveGeometry;
@@ -137,7 +137,7 @@ fn the_type_126_closed_flag_follows_the_stated_parameter_range() {
         let mut entities = [crate::writer::encode_nurbs(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &circle,
-            cadmpeg_ir::units::FiniteVector::new(range).expect("a finite range"),
+            cadmpeg_ir::scalar::FiniteVector::new(range).expect("a finite range"),
             "circle",
         )
         .expect("the curve is written")];

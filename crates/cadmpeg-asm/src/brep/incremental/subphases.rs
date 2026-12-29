@@ -12,13 +12,13 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
     Curve, ProceduralCurve, ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
     CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId, VertexId,
 };
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Color, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
@@ -1487,10 +1487,7 @@ fn compute_pcurve_restate_inner(
         let Some(ends) = &edge.ends else {
             continue;
         };
-        let [start_v, end_v] = match raw_coedge.sense {
-            Sense::Forward => [&ends.start, &ends.end],
-            Sense::Reversed => [&ends.end, &ends.start],
-        };
+        let (start_v, end_v) = ends.along(raw_coedge.sense);
         let (Some(start_v), Some(end_v)) =
             (lookups.vertex_by_id(start_v), lookups.vertex_by_id(end_v))
         else {

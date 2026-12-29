@@ -86,9 +86,9 @@ fn a_solver_setting_names_a_joint_feature() {
 #[test]
 fn a_primitive_collider_has_a_capsule_axis_and_a_rigid_box_placement() {
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::scalar::PositiveReal;
     use cadmpeg_ir::transform::Transform;
-    use cadmpeg_ir::units::FinitePoint3;
     let mut ir = unit_cube().expect("valid unit cube fixture");
     let body = ir.geometry.bodies[0].id.clone();
     let point = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();

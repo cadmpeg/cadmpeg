@@ -5,17 +5,18 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::record_unreadable_kind;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_measure::test_support::round_trip::measured;
 use cadmpeg_measure::value::Quantity;
 use serde_json::Value;
 
 use crate::loss::IgesLossCode;
-use crate::test_support::{assert_valid_model, decode, plan_at};
+use crate::test_support::{assert_valid_model, decode, write_at};
 use crate::IgesVersion;
 
 fn definition_id(key: &str) -> ProductDefinitionId {
@@ -73,9 +74,7 @@ fn assembly() -> CadIr {
 }
 
 fn written(ir: &CadIr, version: IgesVersion) -> (Vec<u8>, Vec<LossNote>, DecodeResult) {
-    let plan = plan_at(version, ir, None).unwrap();
-    let mut bytes = Vec::new();
-    let report = plan.write_to(&mut bytes).unwrap();
+    let (report, bytes) = write_at(ir, version);
     let read = decode(bytes.clone());
     (bytes, report.losses, read)
 }

@@ -29,10 +29,10 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::frame::Frame;
 use super::{CsgData, Item, Operator, Shape};
@@ -194,6 +194,7 @@ fn operation(item: &Item, csg: &CsgData) -> FeatureOperation {
     typed_operation(item, csg).unwrap_or_else(|| FeatureOperation::Native {
         kind: native_kind(item.entity),
         marker: None,
+        geometry: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })

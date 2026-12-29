@@ -7,9 +7,9 @@ use super::{
     AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalTopology,
 };
-use cadmpeg_ir::geometry::parallel;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::UnitVector3;
 
 #[derive(Clone, Copy)]
 pub enum Carrier<'a> {
@@ -37,7 +37,7 @@ impl Carrier<'_> {
                     UnitVector3::normalized(right.axis)?,
                     sine,
                 )?;
-                if sense != Sense::Forward || !close(right.half_angle - left.half_angle) {
+                if sense != Sense::Forward || (right.half_angle - left.half_angle).abs() > sine {
                     return None;
                 }
                 (sense, right.apex.vector_from(left.apex).norm())

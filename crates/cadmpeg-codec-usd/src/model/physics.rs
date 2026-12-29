@@ -24,9 +24,10 @@ use cadmpeg_ir::physics::{
     PrincipalInertia, RigidBody,
 };
 use cadmpeg_ir::products::{sole, JointId, Occurrence, Placements};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
+use cadmpeg_ir::transform::ProperRigidTransform;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, ProperRigidTransform};
 
 use cadmpeg_ir::physics::solver::SolverTarget;
 
@@ -350,6 +351,12 @@ impl super::Builder<'_, '_, '_, '_> {
                     let schema = crate::design::MATERIAL_DATA_API;
                     self.issues.malformed(material, schema, reason);
                     None
+                })
+                .map(|(data, unread)| {
+                    for name in unread {
+                        *self.tallies.unread_properties.entry(name).or_default() += 1;
+                    }
+                    data
                 });
             let density = data
                 .density
@@ -551,24 +558,59 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
             }
             let mut dropped = data.dropped.clone();
-            if matches!(data.kind, JointType::Revolute | JointType::Prismatic) && data.limit.locks()
-            {
-                dropped.push("physics:lowerLimit and physics:upperLimit (reversed)".to_owned());
-            }
-            if data.kind == JointType::Distance {
-                if data.distance.locks() {
+            let mut report_limit =
+                |names: [&str; 2], limit: &crate::schema::physics::Limit, factor: f64| {
+                    for (name, value) in names.into_iter().zip(limit.range()) {
+                        if value.is_some_and(|v| !(v * factor).is_finite()) {
+                            self.tallies
+                                .joint_properties
+                                .push(format!("{path}: {name}"));
+                        }
+                    }
+                };
+            let deg = std::f64::consts::PI / 180.0;
+            match data.kind {
+                JointType::Revolute | JointType::Prismatic if data.limit.locks() => {
+                    dropped.push("physics:lowerLimit and physics:upperLimit (reversed)".to_owned());
+                }
+                JointType::Revolute | JointType::Prismatic => {
+                    let factor = if data.kind == JointType::Revolute {
+                        deg
+                    } else {
+                        self.scale
+                    };
+                    report_limit(
+                        ["physics:lowerLimit", "physics:upperLimit"],
+                        &data.limit,
+                        factor,
+                    );
+                }
+                JointType::Distance if data.distance.locks() => {
                     dropped
                         .push("physics:minDistance and physics:maxDistance (reversed)".to_owned());
-                } else {
-                    for (name, value) in ["physics:minDistance", "physics:maxDistance"]
-                        .into_iter()
-                        .zip(data.distance.range())
-                    {
-                        if value.is_some_and(|value| !(value * self.scale).is_finite()) {
-                            dropped.push(name.to_owned());
+                }
+                JointType::Distance => {
+                    report_limit(
+                        ["physics:minDistance", "physics:maxDistance"],
+                        &data.distance,
+                        self.scale,
+                    );
+                }
+                JointType::Generic => {
+                    for freedom in DriveAxis::ALL {
+                        let dof = crate::joint::instance(freedom);
+                        if let Some(limit) = data.limits.get(dof).filter(|limit| !limit.locks()) {
+                            let factor = match freedom {
+                                DriveAxis::Rotation { .. } => deg,
+                                DriveAxis::Translation { .. } => self.scale,
+                            };
+                            let [low, high] =
+                                ["low", "high"].map(|end| format!("limit:{dof}:physics:{end}"));
+                            report_limit([&low, &high], limit, factor);
                         }
                     }
                 }
+                _ => {}
             }
             let feature = if design {
                 let feature = self.joint_feature(&path, &data, drives, component);

@@ -5,12 +5,12 @@ use super::blend::{
     blend_boundary_parameter_from_contact_pcurve, blend_support_parameter_from_source_pcurve,
     blend_surface_definition_with_index, blend_surface_parameter_grid_with_index_and_budget,
     blend_surface_parameters_for_fit_with_grid_and_budget,
-    blend_surface_parameters_for_fit_with_source_continuation_and_budget,
     blend_surface_parameters_from_grid_for_fit_and_budget,
     blend_surface_parameters_from_point_with_index_and_budget,
-    decoded_surface_point_with_geometry_and_budget, spine_contact_pcurve_with_index,
-    BlendContactSeedCache, BlendParameterGrid, BlendSectionDomain, BoundaryInverseTarget,
-    CircularBlendDefinition, ContactCurveSample, SourcePcurveSample,
+    decoded_surface_point_with_geometry_and_budget, lane_leaves_blend_section,
+    pcurve_surface_point_with_budget, spine_contact_pcurve_with_index, BlendContactSeedCache,
+    BlendParameterGrid, BlendSectionDomain, BoundaryInverseTarget, CircularBlendDefinition,
+    ContactCurveSample, SourcePcurveSample,
 };
 use super::geometry_work::GeometryWorkBudget;
 use super::intersection::chart_samples::ChartSamples;
@@ -22,14 +22,13 @@ use super::offset::{
     offset_surface_parameters_with_tolerance_with_index_and_budget,
     refine_offset_surface_parameters_with_index_and_budget, support_parameter_map_with_index,
     support_surface_parameters, surface_parameter_domain_with_index,
-    surface_parameter_periods_with_index,
 };
 use super::pcurves::{
     blend_boundary_parameter_from_support_spine_with_index_and_budget,
     blend_boundary_parameter_on_section_circle_with_index_and_budget,
     linear_nurbs_curve_endpoint_witness_with_index, pcurve_edge_endpoint_contract_with_index,
     pcurve_matches_edge_endpoint_contract, pcurve_surface_endpoints_with_index_and_budget,
-    surface_parameters_for_fit_with_index_and_budget, EndpointWitnesses,
+    surface_parameters_for_fit_with_index_and_budget, CacheCheck, EndpointWitnesses,
 };
 use crate::xmt::NonNullXmt;
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
@@ -41,6 +40,7 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::swept::model_surface_periods;
 use cadmpeg_ir::eval::{analytic_surface_parameters, finite_or_refusal};
 use cadmpeg_ir::geometry::{
     pcurve::{Pcurve, PcurveGeometry, PcurveNurbs},
@@ -54,7 +54,7 @@ use cadmpeg_ir::ids::{CurveId, PcurveId, ProceduralCurveId, SurfaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 #[cfg(test)]
@@ -141,6 +141,7 @@ pub struct CompletionLedger {
     transferred: std::cell::RefCell<BTreeSet<(ProceduralCurveId, usize)>>,
     off_edge_boundaries: std::cell::RefCell<BTreeSet<(ProceduralCurveId, usize)>>,
     departures: std::cell::RefCell<Vec<(PcurveId, DepartureStatement)>>,
+    cache_checks: std::cell::RefCell<Vec<CacheCheck>>,
 }
 
 /// Where one lane completion attempt stopped.
@@ -237,6 +238,14 @@ impl CompletionLedger {
 
     pub(crate) fn take_departures(&self) -> Vec<(PcurveId, DepartureStatement)> {
         self.departures.take()
+    }
+
+    pub(super) fn hold_cache_checks(&self, checks: Vec<CacheCheck>) {
+        self.cache_checks.borrow_mut().extend(checks);
+    }
+
+    pub(crate) fn take_cache_checks(&self) -> Vec<CacheCheck> {
+        self.cache_checks.take()
     }
 
     pub(super) fn note_off_edge_boundary(&self, procedural: &ProceduralCurveId, side: usize) {
@@ -516,6 +525,8 @@ fn lane_lies_on_chart(
 /// chart `points` by more than `tolerance`. Both distances hold the error of a
 /// coarse blend spine, which the choice of a lane does not change. So a solved
 /// lane within `tolerance` takes the place only when it gains more than remains.
+/// A solved lane that leaves the section of a blend is not on the blend: it only
+/// makes up for that error.
 /// A lane that is solved in one part and stored in another can leave the chart
 /// between two points that it meets, so the distances count there too. The
 /// stored lane stays where the work ends before both are measured.
@@ -527,6 +538,9 @@ fn solved_lane_is_nearer(
     tolerance: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
+    if lane_leaves_blend_section(index, surface, solved) {
+        return Ok(false);
+    }
     let miss = |uv: Point2, point: Point3| {
         let at = decoded_surface_point_with_geometry_and_budget(
             index,
@@ -973,25 +987,10 @@ fn serialized_support_uv_seed_for_side(
     None
 }
 
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn complete_ext11_support_uv_with_budget(
     ir: &mut CadIr,
     pending: &[PendingExt11SupportUv],
     geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    complete_ext11_support_uv_with_budget_and_workers(
-        ir,
-        pending,
-        geometry_budget,
-        cadmpeg_core::parallelism(),
-    )
-}
-
-pub(crate) fn complete_ext11_support_uv_with_budget_and_workers(
-    ir: &mut CadIr,
-    pending: &[PendingExt11SupportUv],
-    geometry_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
 ) -> Result<(), cadmpeg_core::CodecError> {
     struct Ext11Task<'a> {
         procedural_id: &'a ProceduralCurveId,
@@ -1002,10 +1001,14 @@ pub(crate) fn complete_ext11_support_uv_with_budget_and_workers(
         surfaces: [&'a SurfaceId; 2],
         missing: [bool; 2],
     }
+    let workers = geometry_budget.workers();
     if pending.is_empty() {
         return Ok(());
     }
     let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    if workers > 1 && pending.len() >= 4 {
+        model_index.warm_procedural();
+    }
     let mut tasks = Vec::new();
     for (procedural_id, samples, fit_tolerance, serialized) in pending {
         let fit_tolerance = fit_tolerance.max(LINEAR_RESOLUTION_MM);
@@ -1104,7 +1107,7 @@ pub(crate) fn complete_ext11_support_uv_with_budget_and_workers(
             if valid {
                 side_lanes[side] = Some((
                     controls,
-                    surface_parameter_periods_with_index(&model_index, task.surfaces[side]),
+                    model_surface_periods(&model_index, task.surfaces[side]),
                 ));
             }
         }
@@ -1540,6 +1543,9 @@ pub(crate) fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status
             blend_frames: super::blend::BlendSurfaceFrameCache,
         }
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        if workers > 1 && pending.len() >= 4 {
+            index.warm_procedural();
+        }
         let owners = ir.geometry.procedural_curve_owners();
         let mut invalid = Vec::new();
         let mut endpoint_witnesses: EndpointWitnesses = BTreeMap::new();
@@ -2089,6 +2095,9 @@ fn complete_support_uv_wave(
     let geometry_exhausted = geometry_budget.exhausted();
     if !support_uv_budget_exhausted(support_budget) && !geometry_exhausted {
         let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        if workers > 1 && pending.len() >= 4 {
+            model_index.warm_procedural();
+        }
         let owners = ir.geometry.procedural_curve_owners();
         let mut tasks = Vec::new();
         for (procedural_id, samples, fit_tolerance, serialized) in pending {
@@ -2730,6 +2739,8 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
     let projections = super::geometry_work::projections::Projections::current();
     let mut cursor = 0usize;
     let mut prefetched: VecDeque<PrefetchedSlot<R>> = VecDeque::with_capacity(window);
+    let mut unwarmed: HashSet<&SurfaceId, FastBuildHasher> =
+        HashSet::with_hasher(FastBuildHasher::default());
 
     while cursor < tasks.len() {
         while matches!(prefetched.front(), Some(PrefetchedSlot::Ready(_))) {
@@ -2774,7 +2785,7 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
             HashSet::with_hasher(FastBuildHasher::default());
         launch.push(0);
         for surface in conflict_surfaces(&tasks[cursor]).into_iter().flatten() {
-            if !is_warm(grids, surface) {
+            if !is_warm(grids, surface) && !unwarmed.contains(surface) {
                 claimed_cold.insert(surface);
             }
         }
@@ -2798,7 +2809,10 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
                 let surfaces = conflict_surfaces(&tasks[cursor + off]);
                 let mut conflict = false;
                 for surface in surfaces.into_iter().flatten() {
-                    if !is_warm(grids, surface) && claimed_cold.contains(surface) {
+                    if !is_warm(grids, surface)
+                        && !unwarmed.contains(surface)
+                        && claimed_cold.contains(surface)
+                    {
                         conflict = true;
                         break;
                     }
@@ -2807,7 +2821,7 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
                     continue;
                 }
                 for surface in surfaces.into_iter().flatten() {
-                    if !is_warm(grids, surface) {
+                    if !is_warm(grids, surface) && !unwarmed.contains(surface) {
                         claimed_cold.insert(surface);
                     }
                 }
@@ -2815,7 +2829,8 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
             }
         }
 
-        if launch.len() < 4 {
+        if launch.len() < 2 {
+            let checked = conflict_surfaces(&tasks[cursor]);
             prefetched.pop_front();
             if !commit_conflict_aware_step(
                 grids,
@@ -2826,6 +2841,11 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
                 &mut take,
             )? {
                 return Ok(());
+            }
+            for surface in checked.into_iter().flatten() {
+                if !is_warm(grids, surface) {
+                    unwarmed.insert(surface);
+                }
             }
             cursor += 1;
             continue;
@@ -3202,11 +3222,6 @@ fn attempt_support_uv_lane(
                             }
                         }
                         SurfaceGeometry::Procedural { .. } => {
-                            let solve_blend_parameters = if source_chart_available {
-                                blend_surface_parameters_for_fit_with_source_continuation_and_budget
-                            } else {
-                                blend_surface_parameters_for_fit_with_grid_and_budget
-                            };
                             let grid_section_domain = if source_chart_available {
                                 BlendSectionDomain::SourceContinuation
                             } else {
@@ -3314,13 +3329,13 @@ fn attempt_support_uv_lane(
                                 };
                             }
                             if parameters.is_none() {
-                                parameters = solve_blend_parameters(
+                                parameters = blend_surface_parameters_for_fit_with_grid_and_budget(
                                     model_index,
                                     surface_id,
                                     *point,
                                     seed,
                                     solve_tolerance,
-                                    BlendParameterGrid::Disabled,
+                                    (BlendParameterGrid::Disabled, grid_section_domain),
                                     geometry_budget,
                                 )?;
                             }
@@ -3487,7 +3502,7 @@ fn solved_lane_solution(
         certified: all_parameters_certified,
         off_edge_boundaries,
     } = lane;
-    let periods = surface_parameter_periods_with_index(model_index, surface_id);
+    let periods = model_surface_periods(model_index, surface_id);
     unwrap_lane(periods, &mut uv);
     let mut endpoint_values = [None, None];
     let reproduces_chart = if !support_uv_spans_chart(&uv, points) {
@@ -4510,7 +4525,7 @@ fn attempt_coupled_lanes(
                 None
             };
             let parameter_range = samples.parameter_range();
-            let periods = surface_parameter_periods_with_index(model_index, surfaces[side]);
+            let periods = model_surface_periods(model_index, surfaces[side]);
             let pcurve = linear_pcurve_geometry(parameters, &lanes[side], periods)?;
             if let Some([Some(first), Some(last)]) = endpoint_values {
                 lane_witnesses.push((
@@ -4786,22 +4801,7 @@ pub fn attach_completed_intersection_pcurves_for_stream_with_budget(
     annotations: &mut AnnotationBuilder,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    attach_completed_intersection_pcurves_for_stream_with_budget_and_workers(
-        ir,
-        intersection_stream,
-        annotations,
-        geometry_budget,
-        cadmpeg_core::parallelism(),
-    )
-}
-
-pub(crate) fn attach_completed_intersection_pcurves_for_stream_with_budget_and_workers(
-    ir: &mut CadIr,
-    intersection_stream: IntersectionStream<'_>,
-    annotations: &mut AnnotationBuilder,
-    geometry_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
-) -> Result<(), cadmpeg_core::CodecError> {
+    let workers = geometry_budget.workers();
     let IntersectionStream {
         graph,
         scope,
@@ -4841,24 +4841,7 @@ pub fn attach_completed_intersection_pcurves_for_model_with_budget(
     proofs: (&EndpointWitnesses, &CompletionLedger),
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    attach_completed_intersection_pcurves_for_model_with_budget_and_workers(
-        ir,
-        sources,
-        annotations,
-        proofs,
-        geometry_budget,
-        cadmpeg_core::parallelism(),
-    )
-}
-
-pub(crate) fn attach_completed_intersection_pcurves_for_model_with_budget_and_workers(
-    ir: &mut CadIr,
-    sources: &[IntersectionCompletionSource<'_>],
-    annotations: &mut AnnotationBuilder,
-    proofs: (&EndpointWitnesses, &CompletionLedger),
-    geometry_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
-) -> Result<(), cadmpeg_core::CodecError> {
+    let workers = geometry_budget.workers();
     attach_completed_intersection_pcurves_for_sources_with_budget(
         ir,
         sources,
@@ -5407,6 +5390,10 @@ pub(super) fn restate_departures(
             })
             .collect();
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let workers = cadmpeg_core::parallelism();
+        if workers > 1 && held.len() >= 2 {
+            index.warm_procedural();
+        }
         let budget =
             GeometryWorkBudget::from_context(ctx, super::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK);
         let measured = |lanes: &[(&DepartureStatement, &PcurveGeometry)]| {
@@ -5414,11 +5401,16 @@ pub(super) fn restate_departures(
                 .iter()
                 .map(|(statement, geometry)| statement.lane(geometry))
                 .collect();
+            let schedule = if lanes.len() >= 2 {
+                Schedule::at_once(workers)
+            } else {
+                Schedule::default()
+            };
             measure_departures(
                 &index,
                 &budget,
                 &mut matched,
-                Schedule::default(),
+                schedule,
                 Some(std::time::Instant::now()),
             )?;
             Ok::<_, ResourceLimit>(
@@ -5602,7 +5594,7 @@ impl MatchedPcurve<'_> {
         Some(cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
             None,
             parameter_range
-                .map(|range| cadmpeg_ir::units::FiniteVector::new(range).ok_or(()))
+                .map(|range| cadmpeg_ir::scalar::FiniteVector::new(range).ok_or(()))
                 .transpose()
                 .ok()?,
             fit_tolerance
@@ -5620,7 +5612,16 @@ impl MatchedPcurve<'_> {
         let ends = match self.ends {
             Some(ends) if !self.trimmed => Some(ends),
             _ => {
-                let at = |t| pcurve_surface_point(index, self.surface, self.geometry, t, budget);
+                let at = |t| {
+                    pcurve_surface_point_with_budget(
+                        index,
+                        self.surface,
+                        None,
+                        self.geometry,
+                        t,
+                        budget,
+                    )
+                };
                 let first = at(self.interval[0])?;
                 let last = at(self.interval[1])?;
                 first.zip(last).map(|(a, b)| [a, b])
@@ -5665,7 +5666,13 @@ fn measure_departures(
         done += 1;
     }
     let rest = &mut statements[done..];
-    let min_parallel = if started.is_none() { 8 } else { 4 };
+    let min_parallel = if started.is_none() {
+        8
+    } else if schedule.serial_span.is_zero() {
+        2
+    } else {
+        4
+    };
     if rest.len() < min_parallel || schedule.workers <= 1 {
         for statement in rest {
             statement.finish(index, budget)?;
@@ -5706,31 +5713,6 @@ fn measure_departures(
         }
     }
     Ok(())
-}
-
-fn pcurve_surface_point(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    surface: &SurfaceId,
-    pcurve: &PcurveGeometry,
-    parameter: f64,
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
-    let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-        geometry_budget.ctx,
-        pcurve,
-        parameter,
-    ))?
-    else {
-        return Ok(None);
-    };
-    super::blend::decoded_surface_point_inner_with_budget(
-        index,
-        surface,
-        uv.u,
-        uv.v,
-        0,
-        geometry_budget,
-    )
 }
 
 fn completed_pcurve_departure(
@@ -5788,32 +5770,9 @@ fn completed_pcurve_departure(
         let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
             / cadmpeg_core::convert::f64_from_index(COMPLETED_PCURVE_SAMPLES).unwrap_or(1.0);
         let t = low + (high - low) * fraction;
-        let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-            geometry_budget.ctx,
-            pcurve,
-            t,
-        ))?
+        let Some(point) =
+            pcurve_surface_point_with_budget(index, surface, None, pcurve, t, geometry_budget)?
         else {
-            return Ok(None);
-        };
-        let point = super::blend::direct_surface_point_or(
-            index,
-            surface,
-            uv.u,
-            uv.v,
-            geometry_budget,
-            || {
-                super::blend::blend_surface_point_inner_with_index_and_budget(
-                    index,
-                    surface,
-                    uv.u,
-                    uv.v,
-                    1,
-                    geometry_budget,
-                )
-            },
-        )?;
-        let Some(point) = point else {
             return Ok(None);
         };
         let Some(t) = FiniteReal::new(t) else {

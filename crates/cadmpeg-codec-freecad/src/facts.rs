@@ -18,9 +18,9 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::pmi::PmiTarget;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
-use cadmpeg_ir::units::FiniteVector;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use crate::enumeration::Enumeration;
 use crate::native::{
@@ -439,6 +439,15 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
             Some(NativeOption::text(text))
         }),
         "App::PropertyIntegerList" => items("I", "v", &integer),
+        "App::PropertyMap" => {
+            let [root] = property.values() else {
+                return None;
+            };
+            (root.tag == "Map"
+                && root.attributes.len() == 1
+                && root.attributes.get("count").map(String::as_str) == Some("0"))
+            .then_some(NativeOption::List(Vec::new()))
+        }
         _ => None,
     }
 }

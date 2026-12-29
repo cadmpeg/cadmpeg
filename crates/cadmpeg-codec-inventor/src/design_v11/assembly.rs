@@ -295,7 +295,7 @@ mod tests {
         use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
         use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchRelation};
         use cadmpeg_ir::math::{Point2, Point3, Vector3};
-        use cadmpeg_ir::units::FinitePoint2;
+        use cadmpeg_ir::scalar::FinitePoint2;
 
         let owner = mint::<FeatureId>("inventor:design:feature#sketch");
         let sketch = mint::<SketchId>("inventor:design:sketch#sketch");
@@ -395,7 +395,7 @@ mod tests {
             &mut losses
         )
         .expect("projection"));
-        cadmpeg_ir::design::projection::name_sketch_owners(
+        cadmpeg_ir::changes::projection::name_sketch_owners(
             &mut ir.design,
             &cadmpeg_ir::codec_id!("inventor"),
         );
@@ -447,10 +447,10 @@ mod tests {
             inputs: Vec::new(),
             shown: None,
             kind: NodeKind::WorkPlane(Some(cadmpeg_ir::design::construction::PlaneValue {
-                origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("origin"),
-                normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-                x_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+                normal: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+                x_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             })),
         };
         let nodes = [plane];
@@ -489,7 +489,7 @@ mod tests {
             &mut Vec::new()
         )
         .expect("datum projection"));
-        cadmpeg_ir::design::projection::name_sketch_owners(
+        cadmpeg_ir::changes::projection::name_sketch_owners(
             &mut plane_ir.design,
             &cadmpeg_ir::codec_id!("inventor"),
         );
@@ -508,7 +508,7 @@ mod tests {
         };
         assert_eq!(
             construction.resolved.as_ref().expect("frame").normal,
-            cadmpeg_ir::units::UnitVector3::Z_AXIS
+            cadmpeg_ir::scalar::UnitVector3::Z_AXIS
         );
         assert_eq!(plane_ir.design.sketches[0].id, sketch);
         let errors = cadmpeg_check::validate::validate_neutral(&plane_ir)

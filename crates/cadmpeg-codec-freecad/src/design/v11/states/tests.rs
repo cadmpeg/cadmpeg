@@ -7,10 +7,10 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::curve_offsets::OffsetSide;
 use cadmpeg_ir::geometry::curve_payloads::OffsetCurveConstruction;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -19,7 +19,7 @@ use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
 use cadmpeg_ir::geometry::{ProceduralCurve, ProceduralSurface};
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
 use super::{Owners, Resolved, Restate, Rows, Snapshot};

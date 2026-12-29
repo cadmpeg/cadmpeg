@@ -24,14 +24,13 @@ use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::parameter::{
     DesignParameter, Deviations, FitDeviations, ParameterDefinition, ParameterValue, Tolerance,
 };
+use crate::design::parameter::{FitZone, LimitsAndFits};
 use crate::design::refs::{Evaluated, Member, Position};
 use crate::design::scope::DesignScope;
 use crate::design::selection::{Anchor, Picks, Selection};
 use crate::design::units::{Quantity, ValueKind};
 use crate::ids::{BodyId, ProductDefinitionId};
-use crate::pmi::{
-    FitZone, LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
-};
+use crate::pmi::{PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind};
 use crate::process::groups::{ProcessDefinition, ProcessOwner, ProcessParameter};
 use crate::process::operation::Operation;
 use crate::process::setup::Setup;
@@ -189,6 +188,7 @@ fn machined() -> CadIr {
             FeatureOperation::Native {
                 kind: crate::codec_name!("test:op"),
                 marker: None,
+                geometry: None,
                 native_options: NativeOptions::from([(
                     crate::codec_name!("test:depth"),
                     NativeOption::Length(Dimension::Parameter(parameter_id(1))),

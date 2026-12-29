@@ -9,6 +9,7 @@ use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::json;
 use cadmpeg_core::read_session::{self, Repair};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::release_records;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::refs::Member;
@@ -20,7 +21,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::Builder;
-use crate::design::record::{decode, Data, Element, Link, Property, Sources};
+use crate::design::record::{decode, Data, Element, Held, Link, Property, Sources};
 use crate::design::table::{self, Form, Operand};
 use crate::design::{
     factor, sketch, view, Arena, APPEARANCE, ARENAS, BODY, CONSTRAINT, DEFINITION, DESIGN, EDGE,
@@ -31,6 +32,7 @@ use crate::schema::Issues;
 use crate::stage::{Prim, Stage};
 use crate::text::value::{Components, Typed};
 
+const COMPONENT: &str = "cadmpeg:design:component";
 const UNPRODUCED: &str = "cadmpeg:design:unproducedBodies";
 
 /// The records of the elements of one B-rep prim.
@@ -101,12 +103,17 @@ struct Resolver<'r, 's, 'l> {
     keys: &'r dyn Fn(&Prim<'_>) -> String,
     elements: &'r BTreeMap<String, Elements>,
     meshes: &'r BTreeMap<String, String>,
-    /// Each identity that a record names, and where.
+    /// Each identity that the record in hand names, and where.
     named: RefCell<BTreeMap<String, String>>,
+    /// Each path that the record in hand names and that is no prim.
+    missing: RefCell<BTreeSet<String>>,
 }
 
 impl Resolver<'_, '_, '_> {
     fn identity(&self, path: &str, element: Option<&Element>) -> String {
+        if self.stage.find(path).is_none() {
+            self.missing.borrow_mut().insert(path.to_owned());
+        }
         let id = self
             .find(path, element)
             .unwrap_or_else(|| unresolved(path, element));
@@ -247,28 +254,39 @@ fn operand(form: Form, data: &Data, resolver: &Resolver<'_, '_, '_>) -> Option<O
         (Form::Text, Data::Text(text)) => Operand::Text(text.clone()),
         (Form::CountDimension, Data::Integer(value)) => Operand::Count(*value),
         (Form::BooleanDimension, Data::Bool(value)) => Operand::Bool(*value),
-        (Form::LengthDimension | Form::AngleDimension, Data::Real(value)) => Operand::Real(*value),
-        (Form::LengthDimension | Form::AngleDimension, Data::Driven(_, path)) => {
-            Operand::Driven(resolver.identity(path.rsplit_once('.')?.0, None))
-        }
+        (
+            Form::LengthDimension | Form::AngleDimension | Form::RatioDimension,
+            Data::Real(value),
+        ) => Operand::Real(*value),
+        (
+            Form::LengthDimension | Form::AngleDimension | Form::RatioDimension,
+            Data::Driven(_, path),
+        ) => Operand::Driven(resolver.identity(path.rsplit_once('.')?.0, None)),
         (Form::Point, Data::Vector(values)) => Operand::Point(triple(values)?),
         (Form::Direction, Data::Vector(values)) => Operand::Direction(triple(values)?),
         _ => return None,
     })
 }
 
-type Held = BTreeMap<String, Data>;
-
-/// The values of the properties of `prim` that a design schema can state.
-fn held(prim: &Prim<'_>, issues: &mut Issues) -> Held {
-    let mut held = Held::new();
+/// The values of the properties of `prim` that a design schema can state, and
+/// the names of its own properties and relationships.
+fn held<'p>(prim: &'p Prim<'_>, issues: &mut Issues) -> (Held, Vec<&'p str>) {
+    let mut held = Held::default();
+    let mut stated = Vec::new();
     for name in prim.property_names() {
-        if !name.starts_with("cadmpeg:") && name != "xformOp:transform" {
+        let own = name.starts_with("cadmpeg:");
+        if !own && name != "xformOp:transform" {
             continue;
         }
         let Some(typed) = crate::schema::attribute(prim, name, issues) else {
+            if own && !prim.relationship_targets(name).is_empty() {
+                stated.push(name);
+            }
             continue;
         };
+        if own {
+            stated.push(name);
+        }
         let mut data = data(typed);
         if let Some(path) = prim.connections(name).into_iter().next() {
             data = Some(match data {
@@ -277,10 +295,10 @@ fn held(prim: &Prim<'_>, issues: &mut Issues) -> Held {
             });
         }
         if let Some(data) = data {
-            held.insert(name.to_owned(), data);
+            held.insert(name, data);
         }
     }
-    held
+    (held, stated)
 }
 
 /// The operands of a prim whose records name no prim.
@@ -298,27 +316,28 @@ impl Sources for Unlinked {
 
 fn operands(held: &Held, sources: &mut dyn Sources) -> Result<Value, String> {
     let prefix = format!("{OPERANDS}:");
-    let properties = held.iter().filter_map(|(name, data)| {
+    let properties = held.names().filter_map(|name| {
         Some(Property {
             name: name.strip_prefix(&prefix)?.to_owned(),
-            data: data.clone(),
+            data: held.take(name, |data| Some(data.clone()))?,
         })
     });
     decode(properties, sources)
 }
 
-/// The engineering data of a physical material (spec §16.6).
+/// The engineering data of a physical material (spec §16.6), and the names of
+/// the properties of the prim that it does not hold.
 pub(super) fn material_data(
     prim: &Prim<'_>,
     issues: &mut Issues,
-) -> Result<Option<MaterialData>, String> {
+) -> Result<Option<(MaterialData, Vec<String>)>, String> {
     if !prim.api_schemas().contains(MATERIAL_DATA_API) {
         return Ok(None);
     }
-    let held = held(prim, issues);
+    let (held, stated) = held(prim, issues);
     let mut record = operands(&held, &mut Unlinked)?;
     for (field, _, name) in MATERIAL_DATA {
-        if let Some(text) = token(&held, name) {
+        if let Some(text) = held.text(name) {
             table::put(&mut record, field, Value::from(text));
         }
     }
@@ -327,18 +346,13 @@ pub(super) fn material_data(
             table::put(&mut record, list, Value::Array(Vec::new()));
         }
     }
-    typed(record).map(Some)
-}
-
-fn token<'h>(held: &'h Held, name: &str) -> Option<&'h str> {
-    match held.get(name)? {
-        Data::Text(text) => Some(text),
-        _ => None,
-    }
+    let unread = stated.into_iter().filter(|name| !held.is_taken(name));
+    let unread = unread.map(str::to_owned).collect();
+    Ok(Some((typed(record)?, unread)))
 }
 
 fn put_token(record: &mut Value, held: &Held, name: &str, path: &str) {
-    if let Some(token) = token(held, name) {
+    if let Some(token) = held.text(name) {
         table::put(record, path, Value::from(table::snake(token)));
     }
 }
@@ -350,12 +364,14 @@ struct Reading<'r> {
     /// The definition whose design holds the prim.
     owner: String,
     units: f64,
-    /// The camera of the `Camera` prim below a record.
-    camera: Option<Value>,
+    /// The first `Camera` prim below the prim.
+    camera: Option<&'r Prim<'r>>,
+    camera_issues: RefCell<Issues>,
 }
 
 impl Reading<'_> {
     fn targets(&self, name: &str) -> Vec<String> {
+        self.held.note(name);
         self.prim.relationship_targets(name)
     }
 
@@ -384,6 +400,18 @@ impl Reading<'_> {
                 targets: self.targets(REFERENCES),
             },
         )
+    }
+
+    fn view_camera(&self, camera: &Prim<'_>) -> Result<Value, String> {
+        let mut issues = self.camera_issues.borrow_mut();
+        let read = view::read(camera, self.units, &mut issues)?;
+        if issues.malformed.is_empty() {
+            return Ok(read);
+        }
+        let malformed = issues.malformed.iter();
+        Err(super::joined(malformed.map(|(property, reason)| {
+            format!("{property}: {reason}")
+        })))
     }
 
     fn name(&self, record: &mut Value, path: &str) {
@@ -422,6 +450,7 @@ impl Reading<'_> {
     }
 
     fn design(&self, record: &mut Value) {
+        self.held.note(COMPONENT);
         table::put(record, "definition", Value::from(self.owner.clone()));
         for (name, field, element) in [
             ("cadmpeg:design:histories", "roots", None),
@@ -471,21 +500,32 @@ impl Reading<'_> {
         }
     }
 
-    fn parameter(&self, record: &mut Value) {
+    fn parameter(&self, record: &mut Value) -> Result<(), String> {
         self.name(record, "name");
         self.scope(record);
         let held = &self.held;
         put_token(record, held, "cadmpeg:parameter:kind", "kind/kind");
         let mut exponents = None;
-        if let Some(Data::Integers(dimension)) = held.get("cadmpeg:parameter:dimension") {
-            if let [length, mass, angle, time] = dimension.as_slice() {
-                table::put(
-                    record,
-                    "kind/value",
-                    json!({ "length": length, "mass": mass, "angle": angle, "time": time }),
-                );
-            }
+        let dimension = held.take("cadmpeg:parameter:dimension", |data| match data {
+            Data::Integers(dimension) => <[i64; 4]>::try_from(dimension.as_slice()).ok(),
+            _ => None,
+        });
+        if let Some([length, mass, angle, time]) = dimension {
+            table::put(
+                record,
+                "kind/value",
+                json!({ "length": length, "mass": mass, "angle": angle, "time": time }),
+            );
             exponents = crate::design::exponents(record);
+        }
+        if table::at(record, "unit").is_none() {
+            let unit = held.take("cadmpeg:parameter:displayUnit", |data| match data {
+                Data::Text(symbol) => table::display_unit(symbol, exponents?),
+                _ => None,
+            });
+            if let Some(unit) = unit {
+                table::put(record, "unit", unit);
+            }
         }
         let factor = factor(exponents, self.units);
         for (name, kind) in [
@@ -494,22 +534,36 @@ impl Reading<'_> {
             ("booleanValue", "boolean"),
             ("textValue", "text"),
         ] {
-            let value = match held.get(&format!("cadmpeg:parameter:{name}")) {
-                Some(Data::Real(value)) => Value::from(value * factor),
-                Some(Data::Integer(value)) => Value::from(*value),
-                Some(Data::Bool(value)) => Value::from(*value),
-                Some(Data::Text(text)) => Value::from(text.clone()),
-                _ => continue,
-            };
-            table::put(record, "value", json!({ "kind": kind, "value": value }));
+            let value = held.take(&format!("cadmpeg:parameter:{name}"), |data| {
+                Some(match (kind, data) {
+                    ("number", Data::Real(value)) => Value::from(value * factor),
+                    ("integer", Data::Integer(value)) => Value::from(*value),
+                    ("boolean", Data::Bool(value)) => Value::from(*value),
+                    ("text", Data::Text(text)) => Value::from(text.clone()),
+                    _ => return None,
+                })
+            });
+            if let Some(value) = value {
+                table::put(record, "value", json!({ "kind": kind, "value": value }));
+            }
         }
-        put_token(
-            record,
-            held,
-            "cadmpeg:parameter:definition",
-            "definition/kind",
-        );
-        if let Some(text) = token(held, "cadmpeg:expression:value:text") {
+        let unset = matches!(held.peek("cadmpeg:parameter:definition"),
+            Some(Data::Text(definition)) if definition == "unset");
+        if !(unset && table::at(record, "value").is_some()) {
+            put_token(
+                record,
+                held,
+                "cadmpeg:parameter:definition",
+                "definition/kind",
+            );
+        }
+        if held
+            .text("cadmpeg:expression:value:language")
+            .is_some_and(|name| name != "cadmpeg")
+        {
+            return Err("the formula is in a language that has no reading".to_owned());
+        }
+        if let Some(text) = held.text("cadmpeg:expression:value:text") {
             let refs: Vec<Value> = self
                 .identities("cadmpeg:expression:value:inputs", None)
                 .into_iter()
@@ -525,12 +579,12 @@ impl Reading<'_> {
             );
         }
         if table::at(record, "definition").is_none() {
-            table::put_literal_definition(record);
+            table::put_literal_definition(record)?;
         }
         if let Some(owner) = self.first("cadmpeg:parameter:owner", None) {
             table::put(record, "owner/value", owner);
         }
-        if let Some(comment) = token(held, "cadmpeg:parameter:comment") {
+        if let Some(comment) = held.text("cadmpeg:parameter:comment") {
             table::put(record, "comment", Value::from(comment));
         }
         for field in ["native_options", "source_settings"] {
@@ -538,6 +592,7 @@ impl Reading<'_> {
                 table::put(record, field, json!({}));
             }
         }
+        Ok(())
     }
 
     fn feature(&self, record: &mut Value) {
@@ -546,7 +601,11 @@ impl Reading<'_> {
         }
         self.name(record, "name");
         let held = &self.held;
-        if let Some(Data::Bool(suppressed)) = held.get("cadmpeg:feature:suppressed") {
+        let suppressed = held.take("cadmpeg:feature:suppressed", |data| match data {
+            Data::Bool(suppressed) => Some(suppressed),
+            _ => None,
+        });
+        if let Some(suppressed) = suppressed {
             let value = table::restored(
                 Form::BooleanDimension,
                 Operand::Bool(*suppressed),
@@ -560,7 +619,7 @@ impl Reading<'_> {
         if let Some(component) = self.first("cadmpeg:feature:component", Some(DEFINITION)) {
             table::put(record, "component", component);
         }
-        let Some(operation) = token(held, "cadmpeg:feature:operation").map(table::snake) else {
+        let Some(operation) = held.text("cadmpeg:feature:operation").map(table::snake) else {
             return;
         };
         table::put(
@@ -568,7 +627,7 @@ impl Reading<'_> {
             "definition/operation/kind",
             Value::from(operation.clone()),
         );
-        if let Some(kind) = token(held, "cadmpeg:feature:sourceType") {
+        if let Some(kind) = held.text("cadmpeg:feature:sourceType") {
             table::put(record, "definition/operation/value/kind", Value::from(kind));
         }
         let base = table::OPERATION;
@@ -576,7 +635,11 @@ impl Reading<'_> {
         if let Some(row) = table::selector(&operation) {
             self.row(&mut value, row, 0);
         }
-        if self.held.contains_key("cadmpeg:extrude:symmetry") && table::at(&value, "span").is_none()
+        if self
+            .held
+            .names()
+            .any(|name| name == "cadmpeg:extrude:symmetry")
+            && table::at(&value, "span").is_none()
         {
             table::put(&mut value, "span/kind", Value::from("symmetric"));
         }
@@ -584,21 +647,51 @@ impl Reading<'_> {
         if table::at(record, "unstated").is_none() {
             table::complete(&operation, sets, &mut value);
         }
-        for row in table::rows(&operation, &value) {
+        self.rows(&operation, &mut value);
+        table::complete_sets(&operation, &mut value);
+        // A member that the sets imply selects more rows.
+        self.rows(&operation, &mut value);
+        if operation == "fillet" {
+            self.stations(&mut value, sets);
+        }
+        if value != json!({}) {
+            table::put(record, base, value);
+        }
+    }
+
+    fn rows(&self, operation: &str, value: &mut Value) {
+        for row in table::rows(operation, value) {
             let sets = if row.path.contains('#') {
-                table::at(&value, row.path.split('/').next().unwrap_or_default())
+                table::at(value, row.path.split('/').next().unwrap_or_default())
                     .and_then(Value::as_array)
                     .map_or(0, Vec::len)
             } else {
                 1
             };
             for index in 0..sets {
-                self.row(&mut value, row, index);
+                self.row(value, row, index);
             }
         }
-        table::complete_sets(&operation, &mut value);
-        if value != json!({}) {
-            table::put(record, base, value);
+    }
+
+    /// Reads the stations of the variable fillet sets.
+    fn stations(&self, value: &mut Value, sets: usize) {
+        for index in 0..sets {
+            let name = |member: &str| format!("cadmpeg:fillet:set{index}:{member}");
+            let reals = |member: &str| {
+                self.held.peek(&name(member)).and_then(|data| match data {
+                    Data::Reals(values) => Some(values.as_slice()),
+                    _ => None,
+                })
+            };
+            let (Some(stations), Some(radii)) = (reals("stations"), reals("stationRadii")) else {
+                continue;
+            };
+            let radii: Vec<f64> = radii.iter().map(|radius| radius * self.units).collect();
+            if table::put_stations(value, index, stations, &radii) {
+                self.held.note(&name("stations"));
+                self.held.note(&name("stationRadii"));
+            }
         }
     }
 
@@ -606,11 +699,13 @@ impl Reading<'_> {
     fn sets(&self, operation: &str) -> usize {
         let named = |index: usize| {
             let prefix = format!("cadmpeg:{operation}:set{index}:");
-            self.held.keys().any(|name| name.starts_with(&prefix))
+            self.held.names().any(|name| name.starts_with(&prefix))
         };
-        (0..self.held.len())
-            .take_while(|index| named(*index))
-            .count()
+        let mut count = 0;
+        while named(count) {
+            count += 1;
+        }
+        count
     }
 
     fn row(&self, value: &mut Value, row: &table::Row, index: usize) {
@@ -620,10 +715,9 @@ impl Reading<'_> {
                 return;
             }
         }
-        let held = self
-            .held
-            .get(&named(row.property))
-            .and_then(|data| operand(row.form, data, self.resolver));
+        let held = self.held.take(&named(row.property), |data| {
+            operand(row.form, data, self.resolver)
+        });
         if let Some(operand) = held {
             table::put(
                 value,
@@ -641,7 +735,7 @@ impl Reading<'_> {
             identity[5 * at] = 1.0;
         }
         let stated = table::at(record, "plane").is_some();
-        let matrix = match self.held.get("xformOp:transform") {
+        let matrix = match self.held.peek("xformOp:transform") {
             Some(Data::Vector(matrix)) => matrix,
             _ if stated => return,
             _ => &identity,
@@ -670,7 +764,7 @@ impl Reading<'_> {
         if table::at(record, "owner").is_none() || table::at(record, "name").is_some() {
             self.name(record, "name");
         }
-        if token(&self.held, "cadmpeg:sketch:space") != Some("spatial") {
+        if self.held.text("cadmpeg:sketch:space") != Some("spatial") {
             self.sketch_plane(record);
         }
         let ids = SketchIds {
@@ -719,6 +813,26 @@ fn lists(containers: &[Container], roots: &[ContainerId], feature: &FeatureId) -
     false
 }
 
+/// A design record that the decode has not, and the ids that went with it.
+struct Lost {
+    id: Identity,
+    path: String,
+    reason: String,
+    gone: BTreeSet<String>,
+}
+
+/// What the read of the design prims leaves for the whole design.
+#[derive(Default)]
+struct Pass {
+    lost: Vec<Lost>,
+    /// Each identity that a record names, and where.
+    named: BTreeMap<String, String>,
+    /// The definitions whose design does not state its unproduced bodies.
+    open: Vec<ProductDefinitionId>,
+    /// The features that name the component of their own design.
+    own: BTreeSet<String>,
+}
+
 impl Builder<'_, '_, '_, '_> {
     /// Whether the stage has a design prim that the depth of the decode
     /// asks for.
@@ -735,9 +849,11 @@ impl Builder<'_, '_, '_, '_> {
             .iter()
             .filter(|prim| is_design_type(prim.type_name()))
             .collect();
-        if !prims.is_empty() {
-            self.design_prims(&prims)?;
-        }
+        let pass = if prims.is_empty() {
+            Pass::default()
+        } else {
+            self.design_prims(&prims)?
+        };
         let listed: BTreeSet<&str> = self
             .ir
             .design
@@ -768,10 +884,12 @@ impl Builder<'_, '_, '_, '_> {
                 .add_scope_group(&crate::ids::stage(), crate::ids::joint_group(), loose);
             self.admit("usd_joint_scope")?;
         }
+        self.release_lost(pass.lost, pass.named)?;
+        self.settle_designs(pass.open, &pass.own);
         Ok(())
     }
 
-    fn design_prims(&mut self, prims: &[&Prim<'_>]) -> Result<(), CodecError> {
+    fn design_prims(&mut self, prims: &[&Prim<'_>]) -> Result<Pass, CodecError> {
         let stage = self.stage;
         let mut keys: BTreeMap<String, String> = BTreeMap::new();
         for prim in &stage.prims {
@@ -796,7 +914,7 @@ impl Builder<'_, '_, '_, '_> {
                 continue;
             }
             let component = prim
-                .relationship_targets("cadmpeg:design:component")
+                .relationship_targets(COMPONENT)
                 .into_iter()
                 .next()
                 .and_then(|path| stage.find(&path))
@@ -815,15 +933,14 @@ impl Builder<'_, '_, '_, '_> {
             keys: &key,
             elements: &self.elements,
             meshes: &self.fallback_ids,
-            named: RefCell::new(BTreeMap::new()),
+            named: RefCell::default(),
+            missing: RefCell::default(),
         };
-        let mut given_up = Vec::new();
-        let mut open = Vec::new();
-        let mut own = BTreeSet::new();
-        let mut read = Vec::new();
+        let mut pass = Pass::default();
+        let mut named = BTreeMap::new();
         for prim in prims {
             let since = self.issues.malformed.len();
-            let held = held(prim, &mut self.issues);
+            let (held, stated) = held(prim, &mut self.issues);
             let mut owner = None;
             let mut above = Some(*prim);
             while let Some(at) = above {
@@ -838,21 +955,18 @@ impl Builder<'_, '_, '_, '_> {
                 .children
                 .iter()
                 .filter_map(|child| stage.prims.get(*child))
-                .find(|child| child.type_name() == Some(view::CAMERA))
-                .map(|child| view::read(child, self.scale, &mut self.issues))
-                .transpose();
+                .find(|child| child.type_name() == Some(view::CAMERA));
             let reading = Reading {
                 prim,
                 held,
                 resolver: &resolver,
                 owner: owner.clone(),
                 units: self.scale,
-                camera: camera.clone().unwrap_or_default(),
+                camera,
+                camera_issues: RefCell::default(),
             };
             let malformed = self.issues.malformed.get(since..).unwrap_or_default();
-            let outcome = if let Err(reason) = camera {
-                Err(reason)
-            } else if malformed.is_empty() {
+            let outcome = if malformed.is_empty() {
                 reading.read()
             } else {
                 Err(super::joined(
@@ -861,22 +975,92 @@ impl Builder<'_, '_, '_, '_> {
                         .map(|(property, reason)| format!("{property}: {reason}")),
                 ))
             };
+            self.issues.extend(reading.camera_issues.take());
+            let names = resolver.named.take();
+            let missing = resolver.missing.take();
+            let outcome = outcome.and_then(|record| match missing.first() {
+                Some(path) => Err(format!("a reference names {path}, which is no prim")),
+                None => Ok(record),
+            });
             if let Ok(Record::Feature(record)) = &outcome {
                 let text = |path: &str| table::at(record, path).and_then(Value::as_str);
                 if text("component") == Some(owner.as_str()) {
-                    own.extend(text("id").map(str::to_owned));
+                    pass.own.extend(text("id").map(str::to_owned));
                 }
             }
-            let outcome = outcome.and_then(|record| record.add(self.ir, &mut open));
+            let outcome = outcome.and_then(|record| record.add(self.ir, &mut pass.open));
             match outcome {
-                Ok(()) => read.push(()),
-                Err(reason) => given_up.push((
-                    crate::ids::design(prim.type_name().unwrap_or_default(), &prim.path)
-                        .unwrap_or_else(|| crate::ids::unresolved(&prim.path)),
-                    reason,
-                )),
+                Ok(()) => {
+                    self.transferred = true;
+                    named.extend(names);
+                    for name in stated {
+                        if !reading.held.is_taken(name) {
+                            let count = self.tallies.unread_properties.entry(name.to_owned());
+                            *count.or_default() += 1;
+                        }
+                    }
+                    self.tallies.schemas(prim, table::reads_schema);
+                }
+                Err(reason) => {
+                    let id = crate::ids::design(prim.type_name().unwrap_or_default(), &prim.path)
+                        .unwrap_or_else(|| crate::ids::unresolved(&prim.path));
+                    pass.lost.push(Lost {
+                        path: prim.path.clone(),
+                        gone: BTreeSet::from([id.to_string()]),
+                        id,
+                        reason,
+                    });
+                }
             }
         }
+        pass.named = named;
+        self.admit("usd_design")?;
+        Ok(pass)
+    }
+
+    /// Gives up the records of `lost` and the ids of `named` that no record
+    /// has, with the records that need one of them (CADIR §3.3).
+    fn release_lost(
+        &mut self,
+        mut lost: Vec<Lost>,
+        named: BTreeMap<String, String>,
+    ) -> Result<(), CodecError> {
+        let mut held = cadmpeg_ir::codec::write::record_ids(self.ir);
+        held.extend(self.joint_paths.values().map(ToString::to_string));
+        for (id, path) in named {
+            if held.contains(&id) {
+                continue;
+            }
+            if let Some(lost) = lost.iter_mut().find(|lost| lost.path == path) {
+                lost.gone.insert(id);
+            } else if let Ok(record) = Identity::new(id.clone()) {
+                lost.push(Lost {
+                    id: record,
+                    reason: format!(
+                        "a design record names a part of {path} that the decode has no record for"
+                    ),
+                    path,
+                    gone: BTreeSet::from([id]),
+                });
+            }
+        }
+        let gone: Vec<BTreeSet<String>> = lost.iter().map(|lost| lost.gone.clone()).collect();
+        let released =
+            release_records(self.ctx, self.ir, gone.iter().flatten().cloned().collect())?;
+        for (lost, share) in lost.into_iter().zip(released.shares(&gone)) {
+            let ids = |ids: BTreeSet<String>| ids.into_iter().flat_map(Identity::new);
+            self.tallies.given_up.push(
+                GivenUpRecord::new(lost.id, Cause::Undecoded, lost.reason)
+                    .dropping(ids(share.dropped))
+                    .marking(ids(share.marked)),
+            );
+        }
+        Ok(())
+    }
+
+    /// States the unproduced bodies of the designs of `open`, and takes the
+    /// component of a feature of `own` whose design has one component.
+    fn settle_designs(&mut self, open: Vec<ProductDefinitionId>, own: &BTreeSet<String>) {
         // The span of a design ends at a definition with a design of its own, so
         // this needs each design of the stage.
         for definition in open {
@@ -902,30 +1086,6 @@ impl Builder<'_, '_, '_, '_> {
                 }
             }
         }
-        let named = resolver.named.into_inner();
-        for (id, reason) in &given_up {
-            self.tallies
-                .given_up
-                .push(GivenUpRecord::new(id.clone(), Cause::Undecoded, reason));
-        }
-        let mut held = cadmpeg_ir::codec::write::record_ids(self.ir);
-        held.extend(self.joint_paths.values().map(ToString::to_string));
-        for (id, path) in named {
-            if held.contains(&id) || given_up.iter().any(|(given_up, _)| given_up.as_str() == id) {
-                continue;
-            }
-            if let Ok(id) = Identity::new(id) {
-                self.tallies.given_up.push(GivenUpRecord::new(
-                    id,
-                    Cause::Undecoded,
-                    format!(
-                        "a design record names a part of {path} that the decode has no record for"
-                    ),
-                ));
-            }
-        }
-        self.transferred |= !read.is_empty();
-        self.admit("usd_design")
     }
 }
 
@@ -972,7 +1132,7 @@ impl Reading<'_> {
                     let bodies = !self.targets(UNPRODUCED).is_empty()
                         || self
                             .held
-                            .keys()
+                            .names()
                             .any(|name| name.starts_with("cadmpeg:op:unproduced"));
                     Record::Design { record, bodies }
                 }
@@ -983,7 +1143,7 @@ impl Reading<'_> {
                 Record::History(record)
             }
             PARAMETER => {
-                self.parameter(&mut record);
+                self.parameter(&mut record)?;
                 table::put(&mut record, "id", id);
                 Record::Parameter(record)
             }
@@ -1005,9 +1165,11 @@ impl Reading<'_> {
                 Record::Names(table::take(&mut record, "names").unwrap_or_else(|| json!([])))
             }
             _ => {
-                let domain = token(&self.held, "cadmpeg:record:domain").unwrap_or_default();
-                let record_type =
-                    token(&self.held, "cadmpeg:record:recordType").unwrap_or_default();
+                let domain = self.held.text("cadmpeg:record:domain").unwrap_or_default();
+                let record_type = self
+                    .held
+                    .text("cadmpeg:record:recordType")
+                    .unwrap_or_default();
                 let arena = ARENAS
                     .iter()
                     .find(|arena| arena.domain == domain && arena.record_type == record_type)
@@ -1020,9 +1182,9 @@ impl Reading<'_> {
                 if arena.scoped {
                     self.scope(&mut record);
                 }
-                if let Some(camera) = &self.camera {
-                    if arena.field == "saved_views" && table::at(&record, "camera").is_none() {
-                        table::put(&mut record, "camera", camera.clone());
+                if arena.field == "saved_views" && table::at(&record, "camera").is_none() {
+                    if let Some(camera) = self.camera {
+                        table::put(&mut record, "camera", self.view_camera(camera)?);
                     }
                 }
                 table::put(&mut record, "id", id);

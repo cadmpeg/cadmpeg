@@ -508,10 +508,7 @@ struct Session<'s, 'a> {
     studios: std::collections::BTreeMap<String, Result<std::rc::Rc<Model>, String>>,
 }
 
-fn root_document(
-    manifest: &Value,
-    element: Option<&str>,
-) -> cadmpeg_ir::products::ExternalDocument {
+fn root_document(manifest: &Value, element: Option<&str>) -> cadmpeg_ir::ExternalDocument {
     use cadmpeg_core::text::NonBlankString;
     let field = |pointer: &str| manifest.pointer(pointer).and_then(Value::as_str);
     let version = if field("/document/workspace_or_version") == Some("v") {
@@ -519,7 +516,7 @@ fn root_document(
     } else {
         field("/document/microversion")
     };
-    cadmpeg_ir::products::ExternalDocument {
+    cadmpeg_ir::ExternalDocument {
         document_id: field("/document/id").and_then(NonBlankString::new),
         version: version.and_then(NonBlankString::new),
         object: element.and_then(NonBlankString::new),
@@ -1207,7 +1204,8 @@ fn retain_derived_studios(
     sources: &design::Sources<'_>,
 ) -> Result<(), Error> {
     use cadmpeg_core::text::NonBlankString;
-    use cadmpeg_ir::products::{ExternalDocument, Storage};
+    use cadmpeg_ir::products::Storage;
+    use cadmpeg_ir::ExternalDocument;
     let mut existing_definitions: std::collections::BTreeSet<_> = model
         .ir
         .model
@@ -1277,7 +1275,7 @@ fn project_design<'a>(
     history: &history::History,
     inputs: &topology::Inputs<'a>,
 ) -> Result<(), Error> {
-    let refused = cadmpeg_ir::design::projection::project_layer(
+    let refused = cadmpeg_ir::changes::projection::project_layer(
         ctx,
         &cadmpeg_ir::codec_id!("onshape"),
         ir,

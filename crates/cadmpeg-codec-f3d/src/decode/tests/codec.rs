@@ -82,7 +82,7 @@ fn generated_f3d_rewrites_binaryfile4_geometry() {
     let (mut edited, _, fidelity) = decoded.into_parts();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 2.5,
             moved.y,
             moved.z,
@@ -126,7 +126,7 @@ fn generated_f3d_rewrites_binaryfile4_geometry() {
             .iter()
             .find(|edge| edge.curve().is_some())
             .and_then(cadmpeg_ir::topology::Edge::param_range)
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some(expected_range)
     );
     assert_eq!(round_trip.ir().geometry.faces[0].sense, expected_face_sense);
@@ -269,6 +269,7 @@ fn generated_f3d_rewrites_fixed_delta_state_header() {
         assert!(history.states()[0].byte_offset > 0);
         history.preamble = Some(cadmpeg_f3d_native::history_records::AsmPreamble {
             stream_size: 8,
+            larger_duplicate: Some(11),
             history_entry_count: 120,
         });
         history.states_mut()[0].state_id = 8;
@@ -302,6 +303,10 @@ fn generated_f3d_rewrites_fixed_delta_state_header() {
     assert_eq!(
         f3d_native(round_trip.ir()).asm_histories[0].stream_size(),
         Some(8)
+    );
+    assert_eq!(
+        f3d_native(round_trip.ir()).asm_histories[0].larger_stream_size(),
+        Some(11)
     );
     assert_eq!(
         f3d_native(round_trip.ir()).asm_histories[0].history_entry_count(),

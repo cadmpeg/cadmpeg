@@ -10,13 +10,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::geometry::pcurve::Pcurve;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Coedge, Edge, Loop, LoopBoundary, LoopRing, PcurveUse, Sense,
+    AnchoredVertexUse, Coedge, Edge, Loop, LoopBoundary, LoopRing, PcurveUse,
 };
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::point_uses::uses_stay_at_point;
@@ -93,18 +91,8 @@ fn traversed_uses(
     for use_ in &coedge.pcurves {
         let mut use_ = use_.clone();
         if use_.parameter_range.is_none() {
-            let range = index
-                .records
-                .pcurves(use_.pcurve.as_str())
-                .and_then(Pcurve::parameter_range)
-                .and_then(|range| {
-                    let [start, end] = range.get();
-                    DirectedParameterRange::new(match coedge.sense {
-                        Sense::Forward => [start, end],
-                        Sense::Reversed => [end, start],
-                    })
-                    .ok()
-                });
+            let range = (index.records.pcurves(use_.pcurve.as_str()))
+                .and_then(|pcurve| pcurve.directed_range_of(&use_, coedge.sense));
             if range.is_none() {
                 losses.push(IgesLossCode::WriterPcurveOmitted.note(format!(
                     "parameter curve {} of coedge {} was not written: the curve states no interval at the pole of its surface",

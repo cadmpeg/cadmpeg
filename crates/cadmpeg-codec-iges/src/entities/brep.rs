@@ -15,16 +15,17 @@ use crate::parameter::{pointers::CurveUses, ParameterRecord};
 use cadmpeg_check::draft::{CommitSession, ModelDraft};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, Identity, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     radial_rings, AnchoredVertexUse, Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundary,
     PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -237,20 +238,19 @@ fn project_pcurve_uses(
 ) -> Result<Vec<PcurveUse>, PcurveProjectionError> {
     let mut projected = Vec::new();
     for (index, ((isoparametric, _), (geometry, range))) in uses.iter().zip(resolved).enumerate() {
-        let parameter_range = cadmpeg_ir::units::FiniteVector::new(range).ok_or(
+        let parameter_range = cadmpeg_ir::scalar::FiniteVector::new(range).ok_or(
             PcurveProjectionError::Invalid(PcurveMetadata::NON_FINITE_PARAMETER_RANGE),
         )?;
         let use_range = match traversal {
             Sense::Forward => None,
             Sense::Reversed => Some(
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
-                    range[1], range[0],
-                ])
-                .map_err(|_| {
-                    PcurveProjectionError::Invalid(
-                        "a parameter curve has no interval whose reversal a use can state",
-                    )
-                })?,
+                cadmpeg_ir::scalar::DirectedParameterRange::new([range[1], range[0]]).map_err(
+                    |_| {
+                        PcurveProjectionError::Invalid(
+                            "a parameter curve has no interval whose reversal a use can state",
+                        )
+                    },
+                )?,
             ),
         };
         let checked_tolerance = fit_tolerance
@@ -345,12 +345,22 @@ fn resolve_pcurve(
         shared.precision,
     );
     let periodic = super::trimming::periodic_surface_parameters(support.geometry);
-    let outside_support = super::trimming::pcurve_bounds_on_support(
+    let pcurve_curve_id = crate::ids::curve(&crate::ids::Stem::directory(sequence));
+    let outside_support = super::trimming::pcurve_bounds_on_support_with_source(
         index,
-        support.id,
+        &super::trimming::PcurveSupport {
+            surface_id: support.id,
+            geometry: support.geometry,
+            factor: support.factor,
+        },
+        &pcurve_curve_id,
         (&use_.0, use_.1),
-        (intervals, periodic),
-        tolerance,
+        (intervals, periodic, tolerance),
+        &super::trimming::PcurveSource {
+            entries: shared.entries,
+            records: shared.records,
+            precision: shared.precision,
+        },
         ctx,
     )? != super::trimming::PcurveBounds::Within;
     Ok(Some(ResolvedPcurve {
@@ -494,16 +504,17 @@ fn resolve_pcurve_uses<'a>(
     let Some((start, end)) = chain_ends(&mapped, tolerance) else {
         return Ok(None);
     };
-    if start.distance(expected_start) <= tolerance && end.distance(expected_end) <= tolerance {
-        return Ok(Some((resolved, Sense::Forward, outside_support)));
-    }
-    if allow_reversed
-        && start.distance(expected_end) <= tolerance
-        && end.distance(expected_start) <= tolerance
-    {
-        return Ok(Some((resolved, Sense::Reversed, outside_support)));
-    }
-    Ok(None)
+    let order = EndMisses::new(
+        [start, end].map(FinitePoint3::get),
+        [expected_start, expected_end],
+    )
+    .within(tolerance);
+    let sense = match order {
+        Some(EndOrder::Along | EndOrder::Either) => Sense::Forward,
+        Some(EndOrder::Against) if allow_reversed => Sense::Reversed,
+        _ => return Ok(None),
+    };
+    Ok(Some((resolved, sense, outside_support)))
 }
 
 struct BrepSharedContext<'a, 'entry> {

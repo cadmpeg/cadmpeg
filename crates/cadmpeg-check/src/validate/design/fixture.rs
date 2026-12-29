@@ -8,9 +8,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, Sketch, SketchPlane, SketchSolve};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::test_support::design::{document, feature, id, parameter, stored, unresolved};
 use cadmpeg_ir::test_support::scope_records::scope_records;
-use cadmpeg_ir::units::FinitePoint2;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::configuration::{Arrangement, ArrangementKind, Overrides};

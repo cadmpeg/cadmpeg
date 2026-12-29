@@ -9,8 +9,8 @@ use super::revision_forms::{RevisionCacheForm, RevisionSurfaceParameterization};
 use super::variable_blends::VariableBlendSupportKind;
 use crate::ids::{CurveId, SurfaceId};
 use crate::math::{Point3, Vector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::scalar::{FiniteReal, PositiveI64};
-use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -801,6 +801,20 @@ pub enum VertexBlendBoundaryGeometry<R = f64, V = Vector3, P = Point3> {
         /// Optional native curve parameter endpoints stored by the
         /// revision-gated layout.
         curve_endpoints: [Option<R>; 2],
+    },
+    /// Exact 3D boundary curve paired with its unit-offset normal curve.
+    Exact {
+        /// Boundary curve.
+        curve: CurveId,
+        /// Optional native curve parameter endpoints stored by the
+        /// revision-gated layout.
+        curve_endpoints: [Option<R>; 2],
+        /// Offset curve displaced along the adjacent surface normal
+        /// (`curve + normal`).
+        offset_curve: CurveId,
+        /// Optional native offset-curve parameter endpoints stored by the
+        /// revision-gated layout.
+        offset_curve_endpoints: [Option<R>; 2],
     },
 }
 

@@ -3,7 +3,7 @@
 //! parameter segment.
 use cadmpeg_ir::geometry::nurbs::bezier::HomogeneousBezierSpan;
 use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
-use cadmpeg_ir::math::minimum::{narrowed, Minimum};
+use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
 
 const NEAREST_ITERATIONS: u32 = 80;
 const DISTANCE_ITERATIONS: u32 = 44;
@@ -664,7 +664,7 @@ impl<const N: usize> Nurbs<N> {
         let [first, last] = [*self.knots.first()?, *self.knots.last()?];
         Some(Self {
             degree: self.degree,
-            knots: cadmpeg_ir::math::reflected_knots(&self.knots, [first, last]),
+            knots: cadmpeg_ir::scalar::reflected_knots(&self.knots, [first, last]),
             points: self.points.iter().rev().copied().collect(),
             weights: self.weights.iter().rev().copied().collect(),
         })

@@ -3,6 +3,7 @@
 
 use crate::ids::{key_word, kind};
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::{
@@ -14,14 +15,15 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::edge_range::{forward_range, model_curve_period, vertex_parameters};
+use cadmpeg_ir::eval::nurbs_curve_parameter_near_point;
 use cadmpeg_ir::eval::offset_nurbs::{offset_nurbs, OffsetFit};
-use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, nurbs_curve_parameter_near_point};
 use cadmpeg_ir::geometry::legacy_cache::{LegacyCache, ProceduralGeometryError};
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::{
     index_knots, KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis,
 };
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
-use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
 use cadmpeg_ir::geometry::{
@@ -34,13 +36,15 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::topology::{IncreasingParameterInterval, Point};
+use cadmpeg_ir::scalar::{HypotDirection2, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{HypotDirection2, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::geometry::knot_domain;
@@ -556,8 +560,7 @@ pub(super) fn decode(
     ir: &mut CadIr,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
 ) -> Result<(StageOutcome<GeometryData>, CarrierIndex), CodecError> {
-    let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
+    let mut procedural_admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
 
     let mut losses = Vec::new();
     let units::DocumentLengthUnitOutcome {
@@ -860,7 +863,9 @@ pub(super) fn decode(
                         &directions,
                     ) {
                         Some(reference) => {
-                            if let Some(reference) = orthogonal_reference(axis, reference) {
+                            if let Some(reference) =
+                                axis.perpendicular_direction(*reference.as_raw())
+                            {
                                 reference
                             } else {
                                 inferred_reference = true;
@@ -4261,7 +4266,7 @@ fn trimmed_curve_parameter_range(
 ) -> [f64; 2] {
     let period = geometry
         .period()
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints);
     directed_parameter_range(period, start, end, sense).0
 }
 
@@ -4370,19 +4375,8 @@ fn select_trim_parameter(
     Ok(other)
 }
 
-fn orthogonal_reference(axis: UnitVector3, reference: UnitVector3) -> Option<UnitVector3> {
-    let axis = axis.as_raw();
-    let reference = reference.as_raw();
-    let projection = axis.dot(*reference);
-    normalize(Vector3::new(
-        reference.x - projection * axis.x,
-        reference.y - projection * axis.y,
-        reference.z - projection * axis.z,
-    ))
-}
-
 fn first_projected_axis(axis: UnitVector3) -> Option<UnitVector3> {
-    project_axis(default_reference_axis(axis), axis)
+    axis.perpendicular_direction(*default_reference_axis(axis).as_raw())
 }
 
 fn curve_parameter_at_point(
@@ -4422,7 +4416,7 @@ fn curve_parameter_at_point(
         }
         SolvedCurveGeometry::Nurbs(curve) => {
             let Some(domain) = nurbs_curve_parameter_domain(curve)
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             else {
                 return Ok(None);
             };
@@ -5011,9 +5005,9 @@ fn decode_pcurve_geometry(
                     records.insert(placement);
                     PcurveGeometry::Circle(geometry_or_none!(
                         cadmpeg_ir::geometry::pcurve::CirclePcurve::from_parts(
-                            geometry_or_none!(cadmpeg_ir::units::FinitePoint2::new(center)),
-                            cadmpeg_ir::units::FinitePoint2::from(x_axis),
-                            cadmpeg_ir::units::FinitePoint2::from(y_axis),
+                            geometry_or_none!(cadmpeg_ir::scalar::FinitePoint2::new(center)),
+                            cadmpeg_ir::scalar::FinitePoint2::from(x_axis),
+                            cadmpeg_ir::scalar::FinitePoint2::from(y_axis),
                             geometry_or_none!(PositiveReal::new(radius)),
                         )
                     ))
@@ -5033,9 +5027,9 @@ fn decode_pcurve_geometry(
                     records.insert(placement);
                     PcurveGeometry::Ellipse(geometry_or_none!(
                         cadmpeg_ir::geometry::pcurve::EllipsePcurve::from_parts(
-                            geometry_or_none!(cadmpeg_ir::units::FinitePoint2::new(center)),
-                            cadmpeg_ir::units::FinitePoint2::from(x_axis),
-                            cadmpeg_ir::units::FinitePoint2::from(y_axis),
+                            geometry_or_none!(cadmpeg_ir::scalar::FinitePoint2::new(center)),
+                            cadmpeg_ir::scalar::FinitePoint2::from(x_axis),
+                            cadmpeg_ir::scalar::FinitePoint2::from(y_axis),
                             geometry_or_none!(PositiveReal::new(major_radius)),
                             geometry_or_none!(PositiveReal::new(minor_radius)),
                         )
@@ -5054,8 +5048,8 @@ fn decode_pcurve_geometry(
                     PcurveGeometry::Parabola(geometry_or_none!(
                         cadmpeg_ir::geometry::pcurve::ParabolaPcurve::with_curve_parameter(
                             vertex,
-                            cadmpeg_ir::units::FinitePoint2::from(x_axis).get(),
-                            cadmpeg_ir::units::FinitePoint2::from(y_axis).get(),
+                            cadmpeg_ir::scalar::FinitePoint2::from(x_axis).get(),
+                            cadmpeg_ir::scalar::FinitePoint2::from(y_axis).get(),
                             focal_distance,
                         )
                         .ok()
@@ -5076,9 +5070,9 @@ fn decode_pcurve_geometry(
                     records.insert(placement);
                     PcurveGeometry::Hyperbola(geometry_or_none!(
                         cadmpeg_ir::geometry::pcurve::HyperbolaPcurve::from_parts(
-                            geometry_or_none!(cadmpeg_ir::units::FinitePoint2::new(center)),
-                            cadmpeg_ir::units::FinitePoint2::from(x_axis),
-                            cadmpeg_ir::units::FinitePoint2::from(y_axis),
+                            geometry_or_none!(cadmpeg_ir::scalar::FinitePoint2::new(center)),
+                            cadmpeg_ir::scalar::FinitePoint2::from(x_axis),
+                            cadmpeg_ir::scalar::FinitePoint2::from(y_axis),
                             geometry_or_none!(PositiveReal::new(major_radius)),
                             geometry_or_none!(PositiveReal::new(minor_radius)),
                         )
@@ -5916,24 +5910,6 @@ pub(super) fn normalize(vector: Vector3) -> Option<UnitVector3> {
     UnitVector3::normalized_by_reciprocal(scaled)
 }
 
-fn project_axis(vector: UnitVector3, normal: UnitVector3) -> Option<UnitVector3> {
-    let vector = *vector.recharted_by_reciprocal().as_raw();
-    let normal = *normal.recharted_by_reciprocal().as_raw();
-    normalize(vector - normal.scale(vector.dot(normal)))
-}
-
-fn second_project_axis(
-    z_axis: UnitVector3,
-    x_axis: UnitVector3,
-    vector: UnitVector3,
-) -> Option<UnitVector3> {
-    let vector = *vector.recharted_by_reciprocal().as_raw();
-    let z_axis = *z_axis.recharted_by_reciprocal().as_raw();
-    let x_axis = *x_axis.recharted_by_reciprocal().as_raw();
-    let projected = (vector - z_axis.scale(vector.dot(z_axis))) - x_axis.scale(vector.dot(x_axis));
-    normalize(projected)
-}
-
 fn base_axis_3d(
     axis1: Option<UnitVector3>,
     axis2: Option<UnitVector3>,
@@ -5943,8 +5919,14 @@ fn base_axis_3d(
         .unwrap_or(UnitVector3::Z_AXIS)
         .recharted_by_reciprocal();
     let default_x = default_reference_axis(z_axis);
-    let x_axis = project_axis(axis1.unwrap_or(default_x), z_axis)?;
-    let y_axis = second_project_axis(z_axis, x_axis, axis2.unwrap_or(UnitVector3::Y_AXIS))?;
+    let x_axis = z_axis.perpendicular_direction(*axis1.unwrap_or(default_x).as_raw())?;
+    let across = OrthonormalFrame3::from_units(z_axis, x_axis)?.binormal();
+    let stated = axis2.unwrap_or(UnitVector3::Y_AXIS);
+    let y_axis = match stated.as_raw().dot(*across.as_raw()).partial_cmp(&0.0)? {
+        Ordering::Greater => across,
+        Ordering::Less => across.negated(),
+        Ordering::Equal => return None,
+    };
     Some([x_axis, y_axis, z_axis])
 }
 

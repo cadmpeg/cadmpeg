@@ -109,6 +109,18 @@ pub(crate) fn plan_at(
     )
 }
 
+/// The file that `version` states for `ir`, and the report of the write.
+#[track_caller]
+pub(crate) fn write_at(
+    ir: &cadmpeg_ir::CadIr,
+    version: crate::IgesVersion,
+) -> (cadmpeg_ir::report::export::ExportReport, Vec<u8>) {
+    let plan = plan_at(version, ir, None).expect("the document is writable");
+    let mut written = Vec::new();
+    let report = plan.write_to(&mut written).expect("the file is written");
+    (report, written)
+}
+
 pub(crate) fn strict_options() -> cadmpeg_ir::codec::DecodeOptions {
     let mut options = cadmpeg_ir::codec::DecodeOptions::default();
     options.strictness.pinned = true;
@@ -198,7 +210,7 @@ pub(crate) fn nurbs_surface_at(
         u,
         v,
     )
-    .map(cadmpeg_ir::units::FinitePoint3::get)
+    .map(cadmpeg_ir::scalar::FinitePoint3::get)
 }
 
 pub(crate) fn nurbs_curve_at(
@@ -211,7 +223,7 @@ pub(crate) fn nurbs_curve_at(
         curve,
         parameter,
     )
-    .map(cadmpeg_ir::units::FinitePoint3::get)
+    .map(cadmpeg_ir::scalar::FinitePoint3::get)
 }
 
 #[track_caller]

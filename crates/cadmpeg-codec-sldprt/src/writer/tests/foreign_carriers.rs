@@ -6,8 +6,8 @@ use super::{loss, plan_losses};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{LoopId, PointId, VertexId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{BodyKind, FaceLoops, Loop, LoopBoundary, Point, Vertex};
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::solids::source_less_cube;
 

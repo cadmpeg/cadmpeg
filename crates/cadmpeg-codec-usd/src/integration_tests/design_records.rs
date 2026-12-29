@@ -45,7 +45,7 @@ def Xform "Plate"
                 double cadmpeg:parameter:value = 90
                 uniform int4 cadmpeg:parameter:dimension = (0, 0, 1, 0)
                 uniform token cadmpeg:parameter:kind = "quantity"
-                uniform token cadmpeg:parameter:definition = "unset"
+                uniform token cadmpeg:parameter:definition = "driven"
             }
         }
         def CadmpegHistory "Timeline"
@@ -120,6 +120,20 @@ fn given_up(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<&str> {
         .losses
         .iter()
         .filter(|loss| gives_up(&loss.code))
+        .map(|loss| loss.message.as_str())
+        .collect()
+}
+
+fn assert_valid(ir: &CadIr) {
+    let check = cadmpeg_check::validate::validate_neutral(ir).expect("validate");
+    assert!(check.is_ok(), "{:#?}", check.findings);
+}
+
+/// The messages of the losses of `code`.
+fn charged(result: &cadmpeg_ir::codec::DecodeResult, code: UsdLossCode) -> Vec<&str> {
+    let losses = result.report().losses.iter();
+    losses
+        .filter(|loss| loss.code == code.kind())
         .map(|loss| loss.message.as_str())
         .collect()
 }
@@ -214,7 +228,11 @@ fn a_malformed_design_prim_is_given_up_with_what_needs_it() {
     let losses = given_up(&result);
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert!(losses[0].contains("entityScalars"), "{losses:?}");
+    for changed in ["/Plate/Design/Profile", "/Plate/Design/Extrude"] {
+        assert!(losses[0].contains(changed), "{changed}: {losses:?}");
+    }
     assert_eq!(design.parameters.len(), 2);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -235,6 +253,254 @@ fn a_design_that_names_a_missing_prim_is_reported() {
     let losses = given_up(&result);
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert!(losses[0].contains("/Plate/Design/Gone"), "{losses:?}");
+    assert!(result.ir().design.sketches.is_empty());
+    assert_valid(result.ir());
+}
+
+/// Spec §19.2: a value with no definition is a literal, of any kind and
+/// dimension.
+#[test]
+fn a_parameter_value_without_a_definition_is_a_literal_of_its_kind() {
+    use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
+
+    let quantity = |dimension: &str, value: &str| {
+        format!(
+            "uniform token cadmpeg:parameter:kind = \"quantity\"\n\
+             uniform int4 cadmpeg:parameter:dimension = {dimension}\n\
+             double cadmpeg:parameter:value = {value}"
+        )
+    };
+    let of = |kind: &str, property: &str| {
+        format!("uniform token cadmpeg:parameter:kind = \"{kind}\"\n{property}")
+    };
+    for (body, area) in [
+        (
+            of("boolean", "bool cadmpeg:parameter:booleanValue = true"),
+            None,
+        ),
+        (
+            of(
+                "text",
+                "string cadmpeg:parameter:textValue = \"A \\\"b\\\"\"",
+            ),
+            None,
+        ),
+        (
+            of("integer", "int64 cadmpeg:parameter:integerValue = -4"),
+            None,
+        ),
+        (quantity("(1, 0, 0, 0)", "-2.5"), None),
+        (quantity("(2, 0, 0, 0)", "3"), Some(300.0)),
+        (quantity("(1, 1, 0, -2)", "7"), None),
+        (quantity("(0, 0, 0, 0)", "0.5"), None),
+    ] {
+        let text = PLATE.replace(
+            "def CadmpegParameter \"Turn\"",
+            &format!(
+                "def CadmpegParameter \"Flag\"\n{{\n{body}\n}}\ndef CadmpegParameter \"Turn\""
+            ),
+        );
+        let result = decode(&text);
+        assert_eq!(given_up(&result), Vec::<&str>::new(), "{body}");
+        let mut parameters = result.ir().design.parameters.iter();
+        let flag = parameters
+            .find(|parameter| {
+                parameter
+                    .name
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str)
+                    == Some("Flag")
+            })
+            .expect("the parameter reads");
+        let Some(Expression::Neutral(Neutral(node))) = flag.definition.expression() else {
+            panic!("{body}: {:?}", flag.definition);
+        };
+        if let Some(area) = area {
+            assert!(
+                matches!(node, Node::Number { value, .. } if (value.get() - area).abs() < 1e-9)
+            );
+        }
+        assert_valid(result.ir());
+    }
+}
+
+/// Each property of a design prim is read or reported.
+#[test]
+fn a_property_that_no_record_holds_is_reported() {
+    assert_eq!(
+        charged(&decode(PLATE), UsdLossCode::PropertyNotTransferred),
+        Vec::<&str>::new()
+    );
+    let text = PLATE.replace(
+        "uniform token cadmpeg:extrude:directionType = \"profileNormal\"",
+        "uniform token cadmpeg:extrude:directionType = \"profileNormal\"\n\
+         uniform token cadmpeg:feature:status = \"stale\"\n\
+         rel cadmpeg:feature:outputs = </Plate/Blank>\n\
+         uniform token cadmpeg:limit:start:amount = \"far\"",
+    );
+    let result = decode(&text);
+    let losses = charged(&result, UsdLossCode::PropertyNotTransferred);
+    for name in [
+        "cadmpeg:feature:status",
+        "cadmpeg:feature:outputs",
+        "cadmpeg:limit:start:amount",
+    ] {
+        assert!(
+            losses.iter().any(|loss| loss.contains(name)),
+            "{name}: {losses:?}"
+        );
+    }
+}
+
+#[test]
+fn a_value_of_an_unset_parameter_stays_and_the_definition_is_reported() {
+    let text = PLATE.replace(
+        "cadmpeg:parameter:definition = \"driven\"",
+        "cadmpeg:parameter:definition = \"unset\"",
+    );
+    let result = decode(&text);
+    let losses = charged(&result, UsdLossCode::PropertyNotTransferred);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(
+        losses[0].contains("cadmpeg:parameter:definition"),
+        "{losses:?}"
+    );
+    let mut parameters = result.ir().design.parameters.iter();
+    let literal = parameters.any(|parameter| {
+        parameter
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str)
+            == Some("Turn")
+            && parameter.value.is_some()
+            && parameter.definition.expression().is_some()
+    });
+    assert!(literal);
+    assert_valid(result.ir());
+}
+
+#[test]
+fn the_display_unit_of_a_parameter_survives_a_round_trip() {
+    let text = PLATE.replace(
+        "uniform int4 cadmpeg:parameter:dimension = (1, 0, 0, 0)",
+        "uniform int4 cadmpeg:parameter:dimension = (1, 0, 0, 0)\n\
+         uniform string cadmpeg:parameter:displayUnit = \"in\"",
+    );
+    let first = decode(&text);
+    let unit = |ir: &CadIr| {
+        let mut parameters = ir.design.parameters.iter();
+        parameters.find_map(|parameter| parameter.unit.clone())
+    };
+    assert!(unit(first.ir()).is_some());
+    let (written, _) = crate::test_support::encode(first.ir());
+    assert!(
+        written.contains("uniform string cadmpeg:parameter:displayUnit = \"in\""),
+        "{written}"
+    );
+    assert_eq!(unit(decode(&written).ir()), unit(first.ir()));
+}
+
+/// A layer that the writer makes states no property that the reader leaves.
+#[test]
+fn the_reader_takes_each_property_that_the_writer_makes() {
+    for text in [PLATE, include_str!("../../schemas/examples/plate.usda")] {
+        let (written, _) = crate::test_support::encode(decode(text).ir());
+        let again = decode(&written);
+        assert_eq!(given_up(&again), Vec::<&str>::new());
+        assert_eq!(
+            charged(&again, UsdLossCode::PropertyNotTransferred),
+            Vec::<&str>::new()
+        );
+    }
+}
+
+#[test]
+fn an_applied_schema_that_the_design_does_not_read_is_reported() {
+    let plate = decode(include_str!("../../schemas/examples/plate.usda"));
+    let hinge = decode(include_str!("../../schemas/examples/hinge.usda"));
+    for (result, name) in [
+        (&plate, "CadmpegSelectionAPI:profile"),
+        (&plate, "CadmpegSelectionAPI:set0"),
+        (&hinge, "CadmpegMateAPI"),
+    ] {
+        let losses = charged(result, UsdLossCode::ApiSchemaNotTransferred);
+        assert!(
+            losses.iter().any(|loss| loss.contains(name)),
+            "{name}: {losses:?}"
+        );
+        assert!(
+            !losses.iter().any(|loss| loss.contains("CadmpegFilletAPI")),
+            "{losses:?}"
+        );
+    }
+}
+
+fn fillet_section(properties: &str) -> cadmpeg_ir::design::ops::dressup::FilletSection {
+    use cadmpeg_ir::design::ops::dressup::FilletSet;
+
+    const PROFILE: &str = "            uniform token cadmpeg:fillet:set0:sizeType = \"radius\"
+            double cadmpeg:fillet:set0:radius = 2
+            uniform token cadmpeg:fillet:set0:profile = \"circular\"
+";
+    let plate = include_str!("../../schemas/examples/plate.usda");
+    assert!(plate.contains(PROFILE));
+    let result = decode(&plate.replace(PROFILE, &format!("{properties}\n")));
+    assert_eq!(given_up(&result), Vec::<&str>::new(), "{properties}");
+    let charged = charged(&result, UsdLossCode::PropertyNotTransferred);
+    assert!(
+        !charged.iter().any(|loss| loss.contains("cadmpeg:fillet")),
+        "{charged:?}"
+    );
+    let mut features = result.ir().design.features.iter();
+    features
+        .find_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Fillet(fillet) => match &fillet.sets[0] {
+                FilletSet::Edges { section, .. } => Some(section.clone()),
+                other => panic!("{other:?}"),
+            },
+            _ => None,
+        })
+        .expect("a fillet")
+}
+
+#[test]
+fn the_profile_and_the_stations_of_a_fillet_read_from_the_schema() {
+    use cadmpeg_ir::design::ops::dressup::{ConicShape, FilletProfile, FilletSize};
+
+    let circular = fillet_section(
+        "uniform token cadmpeg:fillet:set0:sizeType = \"radius\"\n\
+         double cadmpeg:fillet:set0:radius = 2\n\
+         uniform token cadmpeg:fillet:set0:profile = \"circular\"",
+    );
+    assert!(matches!(circular.profile, Some(FilletProfile::Circular)));
+    let smooth = fillet_section(
+        "uniform token cadmpeg:fillet:set0:sizeType = \"radius\"\n\
+         double cadmpeg:fillet:set0:radius = 2\n\
+         uniform token cadmpeg:fillet:set0:profile = \"curvatureContinuous\"",
+    );
+    assert!(matches!(
+        smooth.profile,
+        Some(FilletProfile::CurvatureContinuous { shape: None })
+    ));
+    let conic = fillet_section(
+        "uniform token cadmpeg:fillet:set0:sizeType = \"radius\"\n\
+         double cadmpeg:fillet:set0:radius = 2\n\
+         uniform token cadmpeg:fillet:set0:profile = \"conic\"\n\
+         double cadmpeg:fillet:set0:conicRho = 0.4",
+    );
+    let Some(FilletProfile::Conic(ConicShape::Rho { rho: Some(rho) })) = &conic.profile else {
+        panic!("{conic:?}");
+    };
+    assert!((rho.literal().expect("a literal").get() - 0.4).abs() < 1e-12);
+    let varying = fillet_section(
+        "uniform token cadmpeg:fillet:set0:sizeType = \"variable\"\n\
+         uniform double[] cadmpeg:fillet:set0:stations = [0, 1]\n\
+         uniform double[] cadmpeg:fillet:set0:stationRadii = [1, 2]",
+    );
+    let Some(FilletSize::Variable(stations)) = &varying.size else {
+        panic!("{varying:?}");
+    };
+    assert_eq!(stations.points.len(), 2);
 }
 
 #[test]

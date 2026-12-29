@@ -4,7 +4,7 @@ use crate::eval::decode::{nurbs_curve_point_at, nurbs_surface_point};
 use crate::geometry::nurbs::arc::RationalArc;
 use crate::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use crate::math::{Point3, Vector3};
-use crate::units::UnitVector3;
+use crate::scalar::UnitVector3;
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 const AGREEMENT: f64 = 1.0e-12;
@@ -170,30 +170,6 @@ fn a_sum_point_is_the_sum_of_the_curve_points_less_the_base() {
             }
         }
     }
-}
-
-#[test]
-fn a_ruled_surface_needs_two_curves_on_one_basis() {
-    let first = profile(Point3::new(1.0, 0.0, 0.0), None, false);
-    let second = profile(Point3::new(0.0, 5.0, 2.0), None, false);
-    let surface = NurbsSurface::ruled(&first, &second, [2.0, 4.0]).expect("a ruled surface");
-    let point = |curve| {
-        nurbs_curve_point_at(Standard, curve, 0.4)
-            .expect("a point")
-            .get()
-    };
-    let (start, end) = (point(&first), point(&second));
-    let found = nurbs_surface_point(Standard, &surface, 0.4, 2.5)
-        .expect("a surface point")
-        .get();
-    let expected = start.translated(end.vector_from(start), 0.25);
-    assert!(found.distance(expected) < AGREEMENT);
-
-    assert!(NurbsSurface::ruled(&first, &second, [4.0, 4.0]).is_err());
-    let closed = profile(Point3::new(0.0, 5.0, 2.0), None, true);
-    assert!(NurbsSurface::ruled(&first, &closed, [2.0, 4.0]).is_err());
-    let weighted = profile(Point3::new(0.0, 5.0, 2.0), Some(vec![1.0, 2.0, 1.0]), false);
-    assert!(NurbsSurface::ruled(&first, &weighted, [2.0, 4.0]).is_err());
 }
 
 #[test]

@@ -4,12 +4,10 @@
 //! An entity or a constraint keeps in the record what no array holds, in the
 //! `entities` and `constraints` members, by its place in the arrays.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::json;
 use serde_json::{Map, Value};
 
-use super::record::Data;
+use super::record::{Data, Held};
 use super::table::{at, camel, put, snake, take};
 
 /// The member of the sketch record that holds its entities or constraints.
@@ -738,44 +736,43 @@ pub(crate) trait Identities {
     fn parameter(&self, place: usize) -> Option<String>;
 }
 
-type Held = BTreeMap<String, Data>;
-
 struct Arrays<'h>(&'h Held);
 
 impl Arrays<'_> {
     fn integers(&self, name: &str) -> &[i64] {
-        match self.0.get(&format!("{PREFIX}{name}")) {
-            Some(Data::Integers(values)) => values,
-            _ => &[],
-        }
+        let held = self.0.take(&format!("{PREFIX}{name}"), |data| match data {
+            Data::Integers(values) => Some(values.as_slice()),
+            _ => None,
+        });
+        held.unwrap_or_default()
     }
 
     fn texts(&self, name: &str) -> &[String] {
-        match self.0.get(&format!("{PREFIX}{name}")) {
-            Some(Data::Texts(values)) => values,
-            _ => &[],
-        }
+        let held = self.0.take(&format!("{PREFIX}{name}"), |data| match data {
+            Data::Texts(values) => Some(values.as_slice()),
+            _ => None,
+        });
+        held.unwrap_or_default()
     }
 
     fn reals(&self, name: &str) -> &[f64] {
-        match self.0.get(&format!("{PREFIX}{name}")) {
-            Some(Data::Reals(values) | Data::Vectors(3, values)) => values,
-            _ => &[],
-        }
+        let held = self.0.take(&format!("{PREFIX}{name}"), |data| match data {
+            Data::Reals(values) | Data::Vectors(3, values) => Some(values.as_slice()),
+            _ => None,
+        });
+        held.unwrap_or_default()
     }
 
     fn bools(&self, name: &str) -> &[bool] {
-        match self.0.get(&format!("{PREFIX}{name}")) {
-            Some(Data::Bools(values)) => values,
-            _ => &[],
-        }
+        let held = self.0.take(&format!("{PREFIX}{name}"), |data| match data {
+            Data::Bools(values) => Some(values.as_slice()),
+            _ => None,
+        });
+        held.unwrap_or_default()
     }
 
     fn text(&self, name: &str) -> Option<&str> {
-        match self.0.get(&format!("{PREFIX}{name}")) {
-            Some(Data::Text(text)) => Some(text),
-            _ => None,
-        }
+        self.0.text(&format!("{PREFIX}{name}"))
     }
 }
 

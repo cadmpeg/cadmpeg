@@ -258,10 +258,7 @@ fn pcurve_trace<'a>(
         })?;
     let carrier = Carrier::resolve_in(owners, surface, ends.placement)?;
     let chart = &carrier.chart()?.clone().collapsing_within(ends.tau);
-    let (start, end) = match coedge.sense {
-        cadmpeg_ir::topology::Sense::Forward => (ends.start, ends.end),
-        cadmpeg_ir::topology::Sense::Reversed => (ends.end, ends.start),
-    };
+    let [start, end] = coedge.sense.along([ends.start, ends.end]);
     let frame = UseFrame {
         owners,
         chart,
@@ -270,7 +267,9 @@ fn pcurve_trace<'a>(
         end,
         closed: closed(edge),
         curve: None,
-        edge_range: edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        edge_range: edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
     };
     let resolved = frame.resolve(eval, &coedge.pcurves, true)?;
     let scale = start.distance(end).max(ends.alpha);

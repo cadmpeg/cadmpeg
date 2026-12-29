@@ -9,7 +9,7 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
 
 mod certified;
 
@@ -608,3 +608,5 @@ fn a_clockwise_exterior_loop_around_two_faces_leaves_the_selection_unread() {
         assert_eq!(exteriors.map(|exteriors| exteriors.len()), selected);
     }
 }
+
+mod coincident_rings;

@@ -20,15 +20,13 @@ use cadmpeg_ir::geometry::nurbs::solved::SplineFormError;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::math::{Point3, Vector3};
 
 pub(super) const DOMAIN_END_SLACK: f64 = 1e-12;
 const CONSTANT_COORDINATE_SPREAD: f64 = 1e-12;
 const JOIN_GAP: f64 = 1e-9;
 /// The part of the tolerance of a face that the fit of a trim may use. The rest
 /// is for the distance that the source has between the trim and its edge.
-const TRIM_FIT_SHARE: f64 = 0.1;
 // resource-cap: MAX_ARCS = N
 pub(super) const MAX_ARCS: u32 = 4096;
 
@@ -142,14 +140,6 @@ pub(super) fn analytic_patch(
     let patch = form
         .patch(turn, false, v, false)
         .map_err(|error| error.to_string())?;
-    let speeds = match form.profile {
-        RevolvedProfile::Ruled { slope, ratio, .. } => {
-            let [low, high] = v.map(|v| form.radius_at(v).abs());
-            let ratio = ratio.max(1.0);
-            [low.max(high) * ratio, (slope * ratio).hypot(1.0)]
-        }
-        RevolvedProfile::Circular { offset, radius } => [offset.abs() + radius.abs(), radius.abs()],
-    };
     Ok(AnalyticPatch {
         surface: patch.surface,
         chart: PatchChart {
@@ -157,7 +147,7 @@ pub(super) fn analytic_patch(
             v: patch
                 .profile
                 .map_or(ParameterMap::Identity, ParameterMap::Arc),
-            speeds,
+            speeds: form.speeds(v),
         },
     })
 }
@@ -267,37 +257,14 @@ pub(super) fn composed_pcurve(
                 Ok(source) => source,
                 Err(error) => return Ok(Err(error.to_string())),
             };
-            let restated = ArcChart::new(chart.u.arcs(), chart.v.arcs()).restate_within(
+            let restated = ArcChart::new(chart.u.arcs(), chart.v.arcs()).restate_trim(
                 EvaluationAdmission::Write(ctx),
                 source,
                 domain,
-                chart.speeds.map(|speed| TRIM_FIT_SHARE * tolerance / speed),
+                chart.speeds,
+                tolerance,
             )?;
-            // The fit may pass the bounds of the poles by its error, and a trim
-            // may not leave the patch.
-            let [bounds_u, bounds_v] = [0, 1].map(|axis| {
-                let [low, high] = points
-                    .iter()
-                    .map(|point| lane(point, axis))
-                    .fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], value| {
-                        [low.min(value), high.max(value)]
-                    });
-                [maps[axis].apply(low), maps[axis].apply(high)]
-            });
-            let inside = restated.and_then(|mut nurbs| {
-                nurbs
-                    .try_map_control_points(|_, pole| {
-                        let pole = pole.get();
-                        FinitePoint2::new(Point2::new(
-                            pole.u.max(bounds_u[0]).min(bounds_u[1]),
-                            pole.v.max(bounds_v[0]).min(bounds_v[1]),
-                        ))
-                        .ok_or(())
-                    })
-                    .is_ok()
-                    .then_some(nurbs)
-            });
-            return Ok(inside
+            return Ok(restated
                 .map(|nurbs| PcurveGeometry::Nurbs { nurbs })
                 .ok_or_else(|| "the pcurve has no image in the NURBS parameters".into()));
         }

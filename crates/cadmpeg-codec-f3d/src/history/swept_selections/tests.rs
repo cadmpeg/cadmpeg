@@ -258,7 +258,7 @@ fn a_selected_loop_is_a_region_where_the_sketch_has_no_further_curve() {
 #[test]
 fn a_complete_split_circle_is_a_hole_but_an_incomplete_one_is_not() {
     use crate::design::profiles::SketchProfileBoundaryUse;
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
     use std::f64::consts::{PI, TAU};
 
     let usage = |name, range, reversed| SketchProfileBoundaryUse {
@@ -405,7 +405,7 @@ fn trimmed_nurbs_region_resolves_via_fallback() {
     use crate::design::profiles::SketchProfileBoundaryUse;
     use cadmpeg_ir::design::selection::BoundaryUse;
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
 
     let mut sk = sketch(1);
     sk.profiles.clear();

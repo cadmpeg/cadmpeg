@@ -5,8 +5,8 @@ use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::f64::consts::PI;
 
 fn edge(id: &str, range: [f64; 2], reversed: bool) -> SketchProfileBoundaryUse {

@@ -11,8 +11,8 @@ use cadmpeg_ir::codec::write::target::TargetRequest;
 use std::io::Cursor;
 
 use super::super::records::TopologyIndex;
-use super::write_at;
 use crate::test_support::decode;
+use crate::test_support::write_at;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -87,7 +87,7 @@ fn extrusion(definition: &ProceduralSurfaceDefinition) -> Option<Swept> {
     match definition {
         ProceduralSurfaceDefinition::Extrusion(payload) => {
             Some(Swept(payload.parameter_interval().map(
-                cadmpeg_ir::topology::IncreasingParameterInterval::endpoints,
+                cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints,
             )))
         }
         _ => None,
@@ -98,7 +98,7 @@ fn revolution(definition: &ProceduralSurfaceDefinition) -> Option<Swept> {
     match definition {
         ProceduralSurfaceDefinition::Revolution(payload) => {
             Some(Swept(payload.parameter_interval().map(
-                cadmpeg_ir::topology::IncreasingParameterInterval::endpoints,
+                cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints,
             )))
         }
         _ => None,
@@ -262,7 +262,7 @@ fn semantic_writer_round_trips_a_normalized_line_generatrix() {
         };
         let Some(parameter_interval) = &definition_payload_0
             .parameter_interval()
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         else {
             panic!("expected a revolution definition");
         };
@@ -543,7 +543,7 @@ fn semantic_writer_round_trips_a_degree_zero_bspline_curve() {
         assert_eq!(
             round_trip.ir().geometry.edges[0]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([0.0, 1.0])
         );
         assert_projected_and_valid(&round_trip, version);

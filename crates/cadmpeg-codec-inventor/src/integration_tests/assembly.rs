@@ -3,12 +3,21 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::report::loss::{LossKind, LossNote};
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::unknown::part::record_unreadable_kind;
+use cadmpeg_test_support::bytes::push_fields;
 
 use crate::design::ASSEMBLY_ROOT_TYPE;
+use crate::external_reference::tests::{
+    fixture_for_kind, fixture_with_occurrence_patterns, fixture_with_pattern_states,
+    fixture_with_suffix_tail, stream_with_more_occurrences_without_a_table,
+    stream_without_references,
+};
 use crate::feature::WORK_PLANE_TYPE;
 use crate::label::FEATURE_LABEL_TYPE;
 use crate::loss::InventorLossCode;
+use crate::native::ufrx::UfrxRecord;
 use crate::sketch::spatial::{WORK_AXIS_TYPE, WORK_POINT_TYPE};
 use crate::test_support::base_envelope::{kind, label};
 use crate::test_support::reference_list::push_reference_list;
@@ -101,7 +110,7 @@ fn visibility_losses(
     records: &[([u8; 16], Vec<u8>)],
     version: u8,
 ) -> Vec<(InventorLossCode, usize)> {
-    let (ufrx, _) = crate::external_reference::tests::fixture_for_kind(14, true);
+    let (ufrx, _) = fixture_for_kind(14, true);
     let bytes = with_ufrx(assembly_with_design_views(records, version), &ufrx);
     let (_, report, _) = InventorCodec
         .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
@@ -172,4 +181,419 @@ fn a_schema_26_visibility_record_charges_a_loss() {
         visibility_losses(&[(kind(VISIBILITY_OFF_TYPE), record)], 10),
         [(InventorLossCode::AssemblyVisibilityUnread, 1)]
     );
+}
+
+/// The decode of an assembly whose `UFRxDoc` holds `ufrx`, and its native
+/// `UFRxDoc` record as the native reader admits it.
+fn decode_with_ufrx(ufrx: &[u8]) -> (Vec<LossNote>, UfrxRecord) {
+    let bytes = with_ufrx(assembly_with_design_views(&[], 18), ufrx);
+    let (ir, report, _) = InventorCodec
+        .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("assembly decode")
+        .into_parts();
+    let ctx = crate::native::test_ctx();
+    let namespace = ir
+        .native
+        .namespace_any("inventor")
+        .expect("Inventor native records");
+    let record = UfrxRecord::read(&ctx, namespace).expect("the native record reads back");
+    (report.losses, record)
+}
+
+fn count(losses: &[LossNote], code: &LossKind) -> usize {
+    losses.iter().filter(|loss| loss.code == *code).count()
+}
+
+#[test]
+fn an_assembly_with_occurrence_patterns_keeps_its_components() {
+    let external = InventorLossCode::AssemblyComponentExternal.kind();
+    // One pattern of extents 2 by 1 with one source and one copy, and the same
+    // table with extents that do not agree with the copy count.
+    let mut agreed = Vec::new();
+    push_fields(
+        &mut agreed,
+        "u32:1 u32:1 u32:2 u32:1 u32:1 u32:7 u32:1 u32:1 u32:1 u32:0 u32:8",
+    );
+    let mut disagreed = agreed.clone();
+    disagreed[8..12].copy_from_slice(&9_u32.to_le_bytes());
+    // The occurrence table has the source 7 and not the copy 8.
+    for (patterns, suffix_len, losses_stated) in [
+        (vec![0; 4], 81, vec![]),
+        (agreed, 121, vec![("native", 1), ("id", 1)]),
+        (disagreed, 121, vec![("native", 1), ("id", 1), ("grid", 1)]),
+    ] {
+        let (losses, record) = decode_with_ufrx(&fixture_with_occurrence_patterns(&patterns));
+        assert_eq!(pattern_losses(&losses), losses_stated);
+        assert_eq!(count(&losses, &external), 1);
+        assert_eq!(count(&losses, &record_unreadable_kind()), 0);
+        let UfrxRecord::ParsedPrefix(prefix) = record else {
+            panic!("the UFRxDoc stream is read: {record:?}");
+        };
+        assert_eq!(prefix.external_references.len(), 1);
+        assert_eq!(prefix.occurrences.len(), 1);
+        assert_eq!(prefix.occurrences[0].occurrence_id, 7);
+        let state = cadmpeg_core::serde_erase::json::to_value(&prefix.model_states[0])
+            .expect("a native record");
+        assert_eq!(state["suffix_len"], suffix_len);
+        let retained = prefix.model_states[0].occurrence_patterns();
+        assert_eq!(retained.is_empty(), losses_stated.is_empty());
+        for pattern in retained {
+            assert_eq!(pattern.sources[0].occurrence_id, 7);
+            assert_eq!(pattern.sources[0].copies[0].occurrence_id, 8);
+        }
+    }
+
+    // Section-version entry 2 of 16 stores no table; its suffix bytes at the
+    // place of the count are not zero.
+    let (ufrx, _) = fixture_for_kind(15, true);
+    let (losses, _) = decode_with_ufrx(&ufrx);
+    assert_eq!(pattern_losses(&losses), []);
+    assert_eq!(count(&losses, &external), 1);
+}
+
+/// The occurrence-pattern losses, each as a word of its code and the number
+/// that its message states first. The loss for the assumed layout is not one
+/// of them.
+fn pattern_losses(losses: &[LossNote]) -> Vec<(&'static str, usize)> {
+    [
+        ("native", InventorLossCode::AssemblyOccurrencePatternNative),
+        (
+            "count",
+            InventorLossCode::AssemblyOccurrencePatternCountAssumed,
+        ),
+        ("id", InventorLossCode::AssemblyOccurrencePatternIdUnlinked),
+        (
+            "grid",
+            InventorLossCode::AssemblyOccurrencePatternGridUnmatched,
+        ),
+        (
+            "prototype",
+            InventorLossCode::AssemblyOccurrencePatternPrototypeMismatch,
+        ),
+        (
+            "state",
+            InventorLossCode::AssemblyOccurrencePatternStateUnattributed,
+        ),
+    ]
+    .into_iter()
+    .flat_map(|(name, code)| {
+        let code = code.kind();
+        losses
+            .iter()
+            .filter(move |loss| loss.code == code)
+            .map(move |loss| {
+                let number = loss.message.split(' ').find_map(|word| word.parse().ok());
+                (name, number.expect("the message states a number"))
+            })
+    })
+    .collect()
+}
+
+/// An occurrence-pattern table. Each pattern is its two extents and its
+/// sources; the source `7:8@1,0` has the copy 8 at grid position (1, 0).
+/// A copy stores the state word 1, or the one after `/`.
+fn pattern_table(patterns: &[([u32; 2], &[&str])]) -> Vec<u8> {
+    let length = |count: usize| u32::try_from(count).expect("a short table");
+    let number = |text: &str| text.parse::<u32>().expect("a number");
+    let mut bytes = Vec::new();
+    push_u32(&mut bytes, length(patterns.len()));
+    for (extents, sources) in patterns {
+        for value in [1, extents[0], extents[1], length(sources.len())] {
+            push_u32(&mut bytes, value);
+        }
+        for source in *sources {
+            let (id, copies) = source.split_once(':').expect("a source");
+            let copies = copies.split_whitespace().collect::<Vec<_>>();
+            push_u32(&mut bytes, number(id));
+            push_u32(&mut bytes, length(copies.len()));
+            for copy in copies {
+                let (copy, state) = copy.split_once('/').unwrap_or((copy, "1"));
+                let (id, position) = copy.split_once('@').expect("a copy");
+                let (row, column) = position.split_once(',').expect("a position");
+                for value in [state, row, column, id] {
+                    push_u32(&mut bytes, number(value));
+                }
+            }
+        }
+    }
+    bytes
+}
+
+#[test]
+fn a_pattern_that_disagrees_with_the_occurrence_table_or_its_grid_is_charged() {
+    // Section-version entry 2 of these streams is 18.
+    let version_assumed = InventorLossCode::AssemblyOccurrencePatternVersionAssumed.kind();
+    let one = |extents, sources: &[&str]| vec![pattern_table(&[(extents, sources)])];
+    let none = pattern_table(&[]);
+    let native = |count, others: &[(&'static str, usize)]| [&[("native", count)], others].concat();
+    // The occurrence table has 7, 8 and 9.
+    let cases = [
+        ("no pattern", vec![none.clone()], vec![]),
+        (
+            "each id is read",
+            one([3, 1], &["7:8@1,0 9@2,0"]),
+            native(1, &[]),
+        ),
+        (
+            "copies in the other order",
+            one([1, 3], &["7:9@0,2 8@0,1"]),
+            native(1, &[]),
+        ),
+        (
+            "a source without copies",
+            one([1, 1], &["7:"]),
+            native(1, &[]),
+        ),
+        ("two sources", one([1, 1], &["7:", "8:"]), native(1, &[])),
+        (
+            "a source is not read",
+            one([2, 1], &["99:8@1,0"]),
+            native(1, &[("id", 1)]),
+        ),
+        (
+            "a copy is not read",
+            one([2, 1], &["7:99@1,0"]),
+            native(1, &[("id", 1)]),
+        ),
+        (
+            "no id is read",
+            one([2, 1], &["98:99@1,0"]),
+            native(1, &[("id", 2)]),
+        ),
+        (
+            "an id that is not read, twice",
+            one([3, 1], &["7:99@1,0 99@2,0"]),
+            native(1, &[("id", 1), ("grid", 1)]),
+        ),
+        (
+            "a copy twice",
+            one([3, 1], &["7:8@1,0 8@2,0"]),
+            native(1, &[("grid", 1)]),
+        ),
+        (
+            "its own source",
+            one([2, 1], &["7:7@1,0"]),
+            native(1, &[("grid", 1)]),
+        ),
+        (
+            "a source twice",
+            one([1, 1], &["7:", "7:"]),
+            native(1, &[("grid", 1)]),
+        ),
+        (
+            "a copy of one pattern is the source of the next",
+            vec![pattern_table(&[
+                ([2, 1], &["7:8@1,0"]),
+                ([2, 1], &["8:9@1,0"]),
+            ])],
+            native(2, &[]),
+        ),
+        (
+            "the same pattern in two model states",
+            [one([2, 1], &["7:8@1,0"]), one([2, 1], &["7:8@1,0"])].concat(),
+            native(2, &[]),
+        ),
+        (
+            "an id that only the pattern of another model state names",
+            [one([2, 1], &["7:99@1,0"]), one([2, 1], &["99:8@1,0"])].concat(),
+            native(2, &[("id", 1)]),
+        ),
+        (
+            "ids of the second model state only",
+            [vec![none], one([2, 1], &["98:99@1,0"])].concat(),
+            native(1, &[("id", 2)]),
+        ),
+        (
+            "a copy is missing",
+            one([3, 1], &["7:8@1,0"]),
+            native(1, &[("grid", 1)]),
+        ),
+        (
+            "two copies at one position",
+            one([2, 1], &["7:8@1,0 9@1,0"]),
+            native(1, &[("grid", 1)]),
+        ),
+        ("no source", one([2, 1], &[]), native(1, &[("grid", 1)])),
+        (
+            "no positions",
+            one([0, 1], &["7:"]),
+            native(1, &[("grid", 1)]),
+        ),
+        (
+            "past the first extent",
+            one([2, 1], &["7:8@2,0"]),
+            native(1, &[("grid", 1)]),
+        ),
+        (
+            "past the second extent",
+            one([2, 1], &["7:8@1,1"]),
+            native(1, &[("grid", 1)]),
+        ),
+        (
+            "at the position of the source",
+            one([2, 1], &["7:8@0,0"]),
+            native(1, &[("grid", 1)]),
+        ),
+        (
+            "extents whose product passes 32 bits",
+            one([0x8000_0001, 2], &["7:8@1,0"]),
+            native(1, &[("grid", 1)]),
+        ),
+        (
+            "state words other than 1",
+            one([4, 1], &["7:8@1,0/0 9@2,0/2 99@3,0"]),
+            native(1, &[("id", 1), ("state", 2)]),
+        ),
+    ];
+    for (case, tables, expected) in cases {
+        let (losses, record) =
+            decode_with_ufrx(&fixture_with_pattern_states(&tables, [7, 8, 9], [7; 3]));
+        assert_eq!(pattern_losses(&losses), expected, "{case}");
+        assert_eq!(count(&losses, &record_unreadable_kind()), 0, "{case}");
+        assert_eq!(
+            count(&losses, &version_assumed),
+            expected.len().min(1),
+            "{case}"
+        );
+        let UfrxRecord::ParsedPrefix(prefix) = record else {
+            panic!("{case}: the UFRxDoc stream is read: {record:?}");
+        };
+        assert_eq!(prefix.occurrences.len(), 3, "{case}");
+        assert_eq!(prefix.model_states.len(), tables.len(), "{case}");
+    }
+}
+
+#[test]
+fn a_pattern_whose_occurrences_have_other_prototypes_is_charged() {
+    let table = pattern_table(&[([2, 1], &["7:8@1,0"]), ([2, 1], &["9:99@1,0"])]);
+    // The external references are 7 and 8. An occurrence that names the
+    // reference 1 does not resolve, which has its own loss.
+    for (references, unlike) in [
+        ([7, 7, 7], 0),
+        ([8, 8, 7], 0),
+        ([7, 8, 7], 1),
+        ([8, 7, 1], 1),
+        ([1, 7, 7], 0),
+        ([7, 1, 7], 0),
+        ([1, 1, 1], 0),
+    ] {
+        let stream =
+            fixture_with_pattern_states(std::slice::from_ref(&table), [7, 8, 9], references);
+        let (losses, _) = decode_with_ufrx(&stream);
+        let mut expected = vec![("native", 2), ("id", 1)];
+        expected.extend((unlike != 0).then_some(("prototype", unlike)));
+        assert_eq!(pattern_losses(&losses), expected, "{references:?}");
+    }
+
+    // The source is the entry for the document itself, and the occurrence
+    // table does not have the copy 99.
+    let table = pattern_table(&[([2, 1], &["7:99@1,0"])]);
+    let stream = stream_without_references(&table, &[0x5a; 67], "References", [7, 42]);
+    let (losses, _) = decode_with_ufrx(&stream);
+    let version_assumed = InventorLossCode::AssemblyOccurrencePatternVersionAssumed.kind();
+    assert_eq!(count(&losses, &version_assumed), 0);
+    assert_eq!(pattern_losses(&losses), [("native", 1), ("id", 2)]);
+}
+
+#[test]
+fn an_id_that_the_occurrence_table_has_twice_is_charged_as_unlinked() {
+    let table = pattern_table(&[([2, 1], &["7:8@1,0"])]);
+    for references in [[7, 7, 7], [7, 7, 8], [7, 8, 8]] {
+        let stream =
+            fixture_with_pattern_states(std::slice::from_ref(&table), [7, 8, 8], references);
+        let (losses, _) = decode_with_ufrx(&stream);
+        assert_eq!(pattern_losses(&losses), [("native", 1), ("id", 1)]);
+    }
+}
+
+#[test]
+fn a_pattern_table_with_fewer_occurrences_than_the_other_reading_is_not_kept() {
+    let (losses, record) = decode_with_ufrx(&stream_with_more_occurrences_without_a_table());
+    assert_eq!(pattern_losses(&losses), [("count", 1)]);
+    let UfrxRecord::ParsedPrefix(prefix) = record else {
+        panic!("the UFRxDoc stream is read: {record:?}");
+    };
+    assert_eq!(prefix.occurrences.len(), 2);
+}
+
+#[test]
+fn a_model_state_that_is_not_admitted_charges_no_pattern_loss() {
+    let table = pattern_table(&[([3, 1], &["99:7@1,0/2"])]);
+    let mut stream = fixture_with_pattern_states(&[table], [7, 8, 9], [7; 3]);
+    let name = "Master"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<_>>();
+    let at = stream
+        .windows(name.len())
+        .rposition(|window| window == name)
+        .expect("the name of the model state");
+    for unit in stream[at..at + name.len()].chunks_exact_mut(2) {
+        unit.copy_from_slice(&u16::to_le_bytes(0x20));
+    }
+    let (losses, record) = decode_with_ufrx(&stream);
+    assert_eq!(pattern_losses(&losses), []);
+    let UfrxRecord::ParsedPrefix(prefix) = record else {
+        panic!("the UFRxDoc stream is read: {record:?}");
+    };
+    assert!(prefix.model_states.is_empty());
+}
+
+#[test]
+fn an_occurrence_pattern_count_past_the_stream_leaves_it_unread() {
+    let max = u32::MAX.to_le_bytes();
+    let pattern = |source_count: [u8; 4]| {
+        let mut bytes = Vec::new();
+        push_fields(&mut bytes, "u32:1 u32:1 u32:2 u32:1");
+        bytes.extend_from_slice(&source_count);
+        bytes
+    };
+    let source = |copy_count: u32| {
+        let mut bytes = pattern(1_u32.to_le_bytes());
+        push_u32(&mut bytes, 7);
+        push_u32(&mut bytes, copy_count);
+        bytes
+    };
+    // 0x1000_0000 copies of 16 bytes are 2^32 bytes.
+    for patterns in [
+        [max.as_slice(), &[0; 4]].concat(),
+        pattern(max),
+        source(u32::MAX),
+        source(0x1000_0000),
+        source(0x1000_0001),
+    ] {
+        let (losses, record) = decode_with_ufrx(&fixture_with_occurrence_patterns(&patterns));
+        assert!(matches!(record, UfrxRecord::Malformed { .. }), "{record:?}");
+        assert_eq!(count(&losses, &record_unreadable_kind()), 1);
+        assert_eq!(
+            count(
+                &losses,
+                &InventorLossCode::AssemblyOccurrencePatternNative.kind()
+            ),
+            0
+        );
+    }
+}
+
+#[test]
+fn an_occurrence_pattern_count_without_a_table_keeps_the_components() {
+    let assumed = InventorLossCode::AssemblyOccurrencePatternCountAssumed.kind();
+    let native = InventorLossCode::AssemblyOccurrencePatternNative.kind();
+    // The suffix has 81 bytes, as it has without patterns. With a tail of
+    // zeros, a count of 1 or 2 also frames patterns without sources.
+    for tail in [[0x5a; 67], [0; 67]] {
+        for (stored, charged) in [(0, 0), (1, 1), (2, 1), (0x1000_0000, 1), (u32::MAX, 1)] {
+            let stream = fixture_with_suffix_tail(&u32::to_le_bytes(stored), &tail);
+            let (losses, record) = decode_with_ufrx(&stream);
+            assert_eq!(count(&losses, &assumed), charged, "{stored}");
+            assert_eq!(count(&losses, &native), 0);
+            assert_eq!(count(&losses, &record_unreadable_kind()), 0);
+            let UfrxRecord::ParsedPrefix(prefix) = record else {
+                panic!("the UFRxDoc stream is read: {record:?}");
+            };
+            assert_eq!(prefix.occurrences.len(), 1);
+            assert_eq!(prefix.occurrences[0].occurrence_id, 7);
+            assert!(prefix.model_states[0].occurrence_patterns().is_empty());
+        }
+    }
 }

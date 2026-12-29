@@ -24,8 +24,8 @@ fn attached(fixture: &Fixture) -> TestFeature {
         |r| fixture.property(r),
         Fixture::length,
         Fixture::direction,
-        cadmpeg_ir::units::UnitVector3::Z_AXIS,
-        cadmpeg_ir::units::UnitVector3::X_AXIS,
+        cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+        cadmpeg_ir::scalar::UnitVector3::X_AXIS,
     )
     .expect("operands");
     let mut node =

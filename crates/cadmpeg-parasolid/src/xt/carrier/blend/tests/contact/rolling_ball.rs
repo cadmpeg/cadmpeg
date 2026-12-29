@@ -248,17 +248,20 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
             crate::xt::carrier::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK,
         );
         let continuation_parameters =
-        crate::xt::carrier::blend::blend_surface_parameters_for_fit_with_source_continuation_and_budget(
-            &cadmpeg_ir::index::ModelIndex::build(&ir),
-            &surface,
-            outside_boundary_point,
-            None,
-            1.0e-8,
-            BlendParameterGrid::Disabled,
-            &geometry_budget,
-        )
-        .expect("evaluation stays within session limits")
-        .expect("bounded source continuation admits the certified section point");
+            crate::xt::carrier::blend::blend_surface_parameters_for_fit_with_grid_and_budget(
+                &cadmpeg_ir::index::ModelIndex::build(&ir),
+                &surface,
+                outside_boundary_point,
+                None,
+                1.0e-8,
+                (
+                    BlendParameterGrid::Disabled,
+                    crate::xt::carrier::blend::BlendSectionDomain::SourceContinuation,
+                ),
+                &geometry_budget,
+            )
+            .expect("evaluation stays within session limits")
+            .expect("bounded source continuation admits the certified section point");
         assert!((continuation_parameters.u - expected.u).abs() < 1.0e-8);
         assert!((continuation_parameters.v - (1.0 + OUTSIDE_BLEND_SECTION_DELTA)).abs() < 1.0e-8);
 
@@ -451,7 +454,7 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
         origin.x += 1.0e12;
         origin.y += 1.0e12;
         origin.z += 1.0e12;
-        let origin = cadmpeg_ir::units::FinitePoint3::new(origin).unwrap();
+        let origin = cadmpeg_ir::scalar::FinitePoint3::new(origin).unwrap();
         *line_curve = cadmpeg_ir::geometry::analytic::LineCurve::new(origin, direction);
         *cache = geometry;
         let translated_point =

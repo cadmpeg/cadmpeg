@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Whether faces close at the edges they use, and the body kinds that follow.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use super::owners::{loops_from_faces, BodyOwners};
-use super::{Body, BodyKind, Coedge, Face, FaceBoundary, Loop, Region, Sense, Shell, ShellMember};
+use super::{Body, BodyKind, Coedge, Face, Loop, LoopBoundary, Region, Sense, Shell, ShellMember};
 use crate::identity_hash::FastBuildHasher;
-use crate::ids::{BodyId, EdgeId, FaceId};
+use crate::ids::{BodyId, EdgeId, FaceId, LoopId};
 
 /// The uses of each edge by a set of faces: the forward uses less the
 /// reversed uses.
@@ -86,14 +86,14 @@ impl Boundaries<'_> {
     /// The kind of each body by the balance of its edge uses, in the order of
     /// the bodies: a body without a face is a wire, one with faces and wire
     /// edges or free vertices is general, one whose faces close is a solid, and
-    /// any other is a sheet. A face whose stated boundary has no loop is a whole
-    /// closed surface, so it closes in itself, except where `double_sided`
-    /// holds. An edge for which `collapsed` holds is a point and bounds no
+    /// any other is a sheet. A face whose stated boundary has no loop, or only
+    /// loops of one vertex, is a whole closed surface, so it closes in itself,
+    /// except where `open` holds. An edge for which `collapsed` holds is a point and bounds no
     /// area.
     #[must_use]
     pub fn kinds(
         &self,
-        double_sided: impl Fn(&FaceId) -> bool,
+        open: impl Fn(&FaceId) -> bool,
         collapsed: impl Fn(&EdgeId) -> bool,
     ) -> Vec<BodyKind> {
         let ordinals: HashMap<&BodyId, usize, FastBuildHasher> = (self.bodies.iter())
@@ -115,13 +115,18 @@ impl Boundaries<'_> {
         }
         let mut faces: HashMap<&FaceId, usize, FastBuildHasher> =
             HashMap::with_capacity_and_hasher(self.faces.len(), FastBuildHasher::default());
+        let vertex_loops: HashSet<&LoopId, FastBuildHasher> = (self.loops.iter())
+            .filter(|loop_| matches!(loop_.boundary, LoopBoundary::Vertex { .. }))
+            .map(|loop_| &loop_.id)
+            .collect();
         for face in self.faces {
             if let Some(&body) = owners.of_face(face).and_then(|id| ordinals.get(id)) {
                 faces.insert(&face.id, body);
                 let boundary = &mut boundaries[body];
                 boundary.faces = true;
-                let whole = face.loops.boundary().is_some_and(FaceBoundary::is_empty);
-                boundary.open_faces |= !whole || double_sided(&face.id);
+                let whole = !face.loops.is_partial()
+                    && (face.loops.stated()).all(|loop_| vertex_loops.contains(loop_));
+                boundary.open_faces |= !whole || open(&face.id);
             }
         }
         let loops = loops_from_faces(&faces, self.loops);
@@ -139,15 +144,15 @@ impl Boundaries<'_> {
 #[cfg(test)]
 mod tests {
     use super::{Boundaries, EdgeBalance};
-    use crate::document::Topology;
+    use crate::brep::Topology;
     use crate::examples::unit_cube;
     use crate::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface, TorusSurface};
     use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use crate::math::{Point3, Vector3};
     use crate::topology::Sense::{self, Forward, Reversed};
-    use crate::topology::{BodyKind, FaceLoops};
+    use crate::topology::{BodyKind, FaceLoops, LoopBoundary};
 
-    fn kind(geometry: &Topology, double_sided: bool, collapsed: &str) -> BodyKind {
+    fn kind(geometry: &Topology, open: bool, collapsed: &str) -> BodyKind {
         let boundaries = Boundaries {
             bodies: &geometry.bodies,
             regions: &geometry.regions,
@@ -156,7 +161,7 @@ mod tests {
             loops: &geometry.loops,
             coedges: &geometry.coedges,
         };
-        let kinds = boundaries.kinds(|_| double_sided, |edge| edge.as_str() == collapsed);
+        let kinds = boundaries.kinds(|_| open, |edge| edge.as_str() == collapsed);
         assert_eq!(kinds.len(), 1);
         kinds[0]
     }
@@ -178,6 +183,19 @@ mod tests {
         whole.loops.clear();
         assert_eq!(kind(&whole, false, ""), BodyKind::Solid);
         assert_eq!(kind(&whole, true, ""), BodyKind::Sheet);
+
+        let mut at_a_vertex = whole.clone();
+        at_a_vertex.faces.truncate(1);
+        let mut point_loop = cube.loops[0].clone();
+        point_loop.boundary = LoopBoundary::Vertex {
+            vertex: cube.vertices[0].id.clone(),
+            pcurves: Vec::new(),
+        };
+        at_a_vertex.faces[0].loops = cube.faces[0].loops.clone();
+        at_a_vertex.loops = vec![point_loop];
+        at_a_vertex.coedges.clear();
+        assert_eq!(kind(&at_a_vertex, false, ""), BodyKind::Solid);
+        assert_eq!(kind(&at_a_vertex, true, ""), BodyKind::Sheet);
 
         let mut disagreeing = open.clone();
         disagreeing.faces.clone_from(&whole.faces);

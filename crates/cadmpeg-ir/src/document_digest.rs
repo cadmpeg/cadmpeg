@@ -13,10 +13,10 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::document::{
-    CadIr, SortedDesign, SortedModel, SortedProcess, SortedTopology, SourceMeta,
-};
+use crate::brep::SortedTopology;
+use crate::document::{CadIr, SortedDesign, SortedModel, SortedProcess};
 use crate::native::{Native, NativeConvertError, NativeRecord};
+use crate::provenance::SourceMeta;
 use crate::units::{CanonicalUnitsWire, Tolerances};
 use crate::up_axis::UpAxis;
 
@@ -885,7 +885,7 @@ mod tests {
 
     fn pinned_document_with_source() -> CadIr {
         let mut ir = pinned_document();
-        ir.source = Some(crate::document::SourceMeta::classified(
+        ir.source = Some(crate::provenance::SourceMeta::classified(
             cadmpeg_core::dialect::DialectLayers::of(
                 cadmpeg_core::dialect::DialectMatch::admitted(cadmpeg_core::dialect_id!(
                     "pin:test"
@@ -1487,7 +1487,7 @@ mod tests {
         for i in 0..1600_usize {
             ir.geometry.points.push(crate::topology::Point::new(
                 format!("test:model:pt#{i}").try_into().unwrap(),
-                crate::units::FinitePoint3::new(crate::math::Point3::new(
+                crate::scalar::FinitePoint3::new(crate::math::Point3::new(
                     f64::from(u32::try_from(i).unwrap()) * 0.25,
                     -0.0,
                     1.5,

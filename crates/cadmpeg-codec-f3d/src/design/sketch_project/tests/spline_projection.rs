@@ -224,8 +224,8 @@ fn invalid_spatial_spline_degrades_to_native_entity() {
         vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
         SketchNurbsPoles::from_checked_points(
             vec![
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 1.0)).unwrap(),
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 1.0)).unwrap(),
             ],
             vec![1.0, 1.0],
         )

@@ -25,6 +25,7 @@ pub(crate) const PLANE_CLASS: &str = "ReferencePlaneObject";
 pub(crate) const CSYS_CLASS: &str = "CLSID_JMCoordinateSystem";
 pub(crate) const EXTRUDE_FUNCTION: &str = "JMExtrudedSurfaceAssocFunc";
 pub(crate) const INTERSECTION_FUNCTION: &str = "JMIntersectionCurveAssocFunc";
+pub(crate) const LOFT_SURFACE_FUNCTION: &str = "JMLoftedSurfaceAssocFunc";
 
 /// The function of a cutout in a sheet-metal part, which the decoder reads as a
 /// cutout by assumption (§6.1).
@@ -231,6 +232,7 @@ pub(crate) fn native(name: &str, native_options: NativeOptions) -> Option<Featur
     Some(FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name)?,
         marker: None,
+        geometry: None,
         native_options,
         source_settings: BTreeMap::new(),
     })

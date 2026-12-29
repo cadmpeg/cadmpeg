@@ -11,13 +11,14 @@ use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::compare::floats_agree;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::model_curve_interval;
-use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::foot::{other_end, surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::swept::{SweepMotion, SweptSurface};
 use cadmpeg_ir::eval::{
-    analytic_surface_parameters_solved, nurbs_domain_knots, nurbs_surface_isocurve,
+    analytic_surface_parameters_solved, nurbs_surface_isocurve,
     nurbs_surface_parameter_and_point_near_point, EvaluationFailure, ModelSurfaceEvaluator,
     SurfacePartials,
 };
+use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::geometry::nurbs::sides::side_gap;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -28,12 +29,11 @@ use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::period::nearest_lift;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use crate::plane::{angle, cross, distance, length, Uv};
 use crate::refusal::Refusal;
 
-const SEAM_RATIO: f64 = 1e-9;
 const MISS_RATIO: f64 = 1e-6;
 const SEEDED_MISS_RATIO: f64 = 1e-3;
 const DENSE_GRID: u8 = 64;
@@ -73,6 +73,7 @@ pub(crate) struct Carrier<'t, 'ir> {
     pub(crate) apex: Option<f64>,
     pub(crate) pole_circles: Vec<f64>,
     sweep: Option<(SweptSurface<'ir>, [f64; 2])>,
+    vertex_blend: Option<&'ir cadmpeg_ir::geometry::surface_payloads::VertexBlendSurfacePayload>,
     points: RefCell<HashMap<[u64; 2], Option<Point3>, FastBuildHasher>>,
     partials: RefCell<HashMap<[u64; 2], Option<SurfacePartials>, FastBuildHasher>>,
 }
@@ -150,6 +151,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             apex: None,
             pole_circles: Vec::new(),
             sweep: None,
+            vertex_blend: None,
             points: RefCell::new(HashMap::default()),
             partials: RefCell::new(HashMap::default()),
         };
@@ -227,6 +229,19 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                         (end - start).abs()
                     });
                     carrier.domain = Some([[0.0, spans[0]], [0.0, spans[1]]]);
+                }
+                Some(ProceduralSurfaceDefinition::VertexBlend(blend)) => {
+                    let sides = blend.construction().boundaries.len();
+                    if sides >= 3 {
+                        carrier.domain = Some([[0.0, 1.0], [0.0, 1.0]]);
+                        carrier.vertex_blend = Some(blend);
+                        if let Some(diag) =
+                            cadmpeg_ir::eval::vertex_blend::bounds_diagonal(admission, index, blend)
+                                .map_err(Refusal::resource)?
+                        {
+                            carrier.size = diag;
+                        }
+                    }
                 }
                 _ => {
                     if let Some(sweep) = SweptSurface::of(index, id) {
@@ -360,7 +375,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             let [u, v] = self.in_domain(uv);
             self.evaluator.point(admission, u, v)
         })
-        .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
+        .map(|point| point.map(cadmpeg_ir::scalar::FinitePoint3::get))
     }
 
     pub(crate) fn partials(&self, uv: Uv) -> Result<Option<SurfacePartials>, Refusal> {
@@ -438,6 +453,9 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
     }
 
     pub(crate) fn invert(&self, point: Point3, seed: Option<Uv>) -> Result<Option<Uv>, Refusal> {
+        if let Some(payload) = self.vertex_blend {
+            return self.invert_vertex_blend(payload, point, seed);
+        }
         let seed = match seed {
             Some(uv) if self.at_pole(uv)? => None,
             seed => seed,
@@ -462,6 +480,68 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                 None => Ok(None),
             },
         }
+    }
+
+    fn invert_vertex_blend(
+        &self,
+        payload: &cadmpeg_ir::geometry::surface_payloads::VertexBlendSurfacePayload,
+        point: Point3,
+        seed: Option<Uv>,
+    ) -> Result<Option<Uv>, Refusal> {
+        let sides = payload.construction().boundaries.len();
+        let miss = MISS_RATIO * self.size;
+        let gap = |uv: Uv| -> Result<f64, Refusal> {
+            Ok(self
+                .point(uv)?
+                .map_or(f64::INFINITY, |on| distance(on, point)))
+        };
+        let mut best: Option<(f64, Uv)> = None;
+        let consider = |best: &mut Option<(f64, Uv)>, uv: Uv, d: f64| {
+            if d.is_finite() && best.is_none_or(|(nearest, _)| d < nearest) {
+                *best = Some((d, uv));
+            }
+        };
+        if let Some(seed) = seed {
+            if let Some(found) = self.project(point, seed)? {
+                if cadmpeg_ir::eval::vertex_blend::inside_domain(sides, found) {
+                    let d = gap(found)?;
+                    if d <= miss {
+                        return Ok(Some(found));
+                    }
+                    consider(&mut best, found, d);
+                }
+            }
+        }
+        if let Some((edge_uv, edge_gap)) = cadmpeg_ir::eval::vertex_blend::boundary_seed(
+            self.admission,
+            self.index,
+            payload,
+            point,
+        )
+        .map_err(Refusal::resource)?
+        {
+            if edge_gap <= miss {
+                return Ok(Some(edge_uv));
+            }
+            consider(&mut best, edge_uv, edge_gap);
+            if let Some(proj) = self.project(point, edge_uv)? {
+                if cadmpeg_ir::eval::vertex_blend::inside_domain(sides, proj) {
+                    let d = gap(proj)?;
+                    consider(&mut best, proj, d);
+                }
+            }
+        }
+        if best.is_none_or(|(d, _)| d > miss) {
+            if let Some(grid_seed) = self.coarse_seed(point)? {
+                if let Some(proj) = self.project(point, grid_seed)? {
+                    if cadmpeg_ir::eval::vertex_blend::inside_domain(sides, proj) {
+                        let d = gap(proj)?;
+                        consider(&mut best, proj, d);
+                    }
+                }
+            }
+        }
+        Ok(best.map(|(_, uv)| uv))
     }
 
     fn invert_nurbs(
@@ -521,17 +601,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             if self.periods[axis].is_none() {
                 continue;
             }
-            let [low, high] = domain[axis];
-            let scale = (high - low).abs().max(1.0);
-            let at_end = |value: f64, end: f64| (value - end).abs() <= SEAM_RATIO * scale;
-            let opposite = if at_end(found[axis], high) {
-                Some(low)
-            } else if at_end(found[axis], low) {
-                Some(high)
-            } else {
-                None
-            };
-            let Some(opposite) = opposite else {
+            let Some(opposite) = other_end(domain[axis], found[axis]) else {
                 continue;
             };
             let mut restart = found;
@@ -595,6 +665,14 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                     low + (high - low) * f64::from(step) / f64::from(steps)
                 };
                 let uv = [at(domain[0], i), at(domain[1], j)];
+                if let Some(blend) = self.vertex_blend {
+                    if !cadmpeg_ir::eval::vertex_blend::inside_domain(
+                        blend.construction().boundaries.len(),
+                        uv,
+                    ) {
+                        continue;
+                    }
+                }
                 if let Some(on) = self.point(uv)? {
                     let gap = distance(on, point);
                     if best.is_none_or(|(nearest, _)| gap < nearest) {

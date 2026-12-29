@@ -10,7 +10,14 @@ pub(super) fn check_native_links(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mu
     const RULE: cadmpeg_ir::report::check::RuleName =
         cadmpeg_ir::rule_name!("native_links.native-ref-does-not-resolve");
     native_refs::of_model(&ir.model, &mut |owner, target| {
-        super::check_native_ref(ids, Check::NativeLinks, &RULE, owner, target, findings);
+        super::check_native_ref(
+            ids,
+            Check::NativeLinks,
+            &RULE,
+            owner,
+            target.as_str(),
+            findings,
+        );
     });
 }
 
@@ -21,7 +28,8 @@ mod tests {
     use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
     use cadmpeg_ir::declared_measures::{DeclaredMeasure, DeclaredQuantity, DeclaredTarget};
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId};
+    use cadmpeg_ir::drawings::{Drawing, DrawingDefinition};
+    use cadmpeg_ir::ids::DrawingId;
     use cadmpeg_ir::ids::{DeclaredMeasureId, Identity, OccurrenceId, ProductDefinitionId};
     use cadmpeg_ir::native::NativeRecord;
     use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};

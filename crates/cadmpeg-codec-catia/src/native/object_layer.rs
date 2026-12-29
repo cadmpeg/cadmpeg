@@ -22,6 +22,7 @@ pub(crate) struct ObjectLayer {
     pub(super) bounded_catalogs: usize,
     pub(super) bounded_graphs: usize,
     pub(super) assumed_heads: usize,
+    pub(super) unread_entity_tables: usize,
 }
 
 #[derive(Default)]
@@ -56,7 +57,11 @@ impl ObjectLayer {
             mut catalogs,
             bounded_candidates,
         } = catalog::parse(bytes);
-        let entity_runs = entity_table::parse_runs(ctx, bytes)?
+        let entity_table::EntityRuns {
+            runs,
+            unread: unread_entity_tables,
+        } = entity_table::parse_runs(ctx, bytes)?;
+        let entity_runs = runs
             .into_iter()
             .filter_map(|run| {
                 let end = run.last()?.pos.checked_add(run.last()?.total_len())?;
@@ -85,6 +90,7 @@ impl ObjectLayer {
             bounded_catalogs: bounded_candidates,
             bounded_graphs,
             assumed_heads,
+            unread_entity_tables,
         };
         layer.pair(ctx, graphs, entity_runs, place)?;
         Ok(layer)

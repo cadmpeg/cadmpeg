@@ -26,7 +26,7 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::end_order::{sense_from_inside, EndOrder};
+use cadmpeg_ir::eval::end_order::{chain_follows, sense_from_inside, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::model_surface_point;
 use cadmpeg_ir::eval::EvaluationFailure;
@@ -45,21 +45,23 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::carrier_display::CarrierRef;
 use cadmpeg_ir::report::{
     export::{CensusBasis, EntityCensus},
     loss::LossNote,
 };
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector, OrthonormalFrame3};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::topology::loop_order::open_joints;
 use cadmpeg_ir::topology::radial_rings::ring;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::{
-    BodyKind, Coedge, Color, Edge, FaceBoundary, IncreasingParameterInterval, Loop,
-    LoopBoundaryRole, PcurveUse, Region, Sense, Shell,
+    BodyKind, Coedge, Color, Edge, FaceBoundary, Loop, LoopBoundaryRole, PcurveUse, Region, Sense,
+    Shell,
 };
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FinitePoint2, FiniteVector, OrthonormalFrame3};
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::edge_ranges::{edges_with_directed_uses, state_edge_ranges, EdgeRangeNotes};
 use cadmpeg_lower::solved_form_pcurves::{undrawn_message, with_redrawn_pcurves};
@@ -171,6 +173,7 @@ mod dispositions;
 use degrade::{named, naming, Unwritten};
 mod exact;
 mod mixed_shells;
+mod open_solids;
 mod placement;
 mod pole_edges;
 mod rational_support;
@@ -504,11 +507,7 @@ fn source_color(
 /// `component`, it is `component * 100`, which reads back within one unit in
 /// the last place.
 fn color_percent(component: f64) -> f64 {
-    let scaled = component * 100.0;
-    (0..17)
-        .filter_map(|digits| format!("{scaled:.digits$e}").parse::<f64>().ok())
-        .find(|percent| percent / 100.0 == component)
-        .unwrap_or(scaled)
+    cadmpeg_ir::math::shortest_decimal(component * 100.0, |percent| percent / 100.0 == component)
 }
 
 fn writable_name(name: &str) -> bool {
@@ -683,8 +682,8 @@ fn synthesize(
     Ok(synthesis)
 }
 
-/// `ir` without its cage bodies and its partial topology, with the losses of
-/// the partial topology. IGES holds no cage, so a cage body is not written
+/// `ir` without its cage bodies and its partial topology, and with each solid
+/// that does not close as a sheet, with the losses of both. IGES holds no cage, so a cage body is not written
 /// either (§5.6); the `subds` coverage charges the cage.
 fn complete_topology<'ir>(
     ctx: &DecodeContext<'_>,
@@ -700,10 +699,16 @@ fn complete_topology<'ir>(
     };
     let complete =
         cadmpeg_ir::codec::write::without_partial_topology(ctx, cageless.as_ref(), "IGES", form)?;
-    Ok(match complete {
+    let (complete, mut losses) = match complete {
         Some((complete, losses)) => (Cow::Owned(complete), losses),
         None => (cageless, Vec::new()),
-    })
+    };
+    if !version.defines_solids() {
+        return Ok((complete, losses));
+    }
+    let (complete, open) = open_solids::as_sheets(complete);
+    losses.extend(open);
+    Ok((complete, losses))
 }
 
 /// The file that holds `parts`, the written parts of `ir`, in their order.
@@ -922,6 +927,16 @@ fn written_part(
     losses.extend(pole_losses);
     losses.extend(unwritable_losses);
     losses.extend(near.vertex_losses);
+    losses.extend(
+        (ir.geometry.coedges.iter())
+            .filter(|coedge| coedge.use_curve.is_some())
+            .map(|coedge| {
+                IgesLossCode::WriterCoedgeCurveOmitted.note(format!(
+                    "IGES states one curve for each edge: the own curve of coedge {} is not written",
+                    coedge.id
+                ))
+            }),
+    );
     losses.extend(placed_near.losses.into_iter().map(|(_, loss)| loss));
     losses.extend(placed_near.vertex_losses);
     losses.extend(placement_losses);
@@ -1019,20 +1034,18 @@ fn written_part(
             &mut losses,
         )?
     } else {
-        if let Some(body) = ir
-            .geometry
-            .bodies
-            .iter()
-            .find(|body| !is_decoder_free_geometry_body(body))
-        {
-            return Err(naming(body.id.as_str())(CodecError::NotImplemented(
-                format!(
-                    "IGES semantic writer does not encode faceless body {}",
-                    body.id
-                ),
-            )));
+        let bodies = ir.geometry.bodies.iter();
+        let faceless = bodies.filter(|body| !is_decoder_free_geometry_body(body));
+        let refused = faceless.map(|body| {
+            naming(body.id.as_str())(CodecError::NotImplemented(format!(
+                "IGES semantic writer does not encode faceless body {}",
+                body.id
+            )))
+        });
+        if let Some(unwritten) = Unwritten::together(refused.collect()) {
+            return Err(unwritten);
         }
-        let ownership = ownership::SourceOwnership::build(token, ir);
+        let ownership = ownership::SourceOwnership::build(ctx, token, ir)?;
         let mut entities = Vec::new();
         let mut consumed_points = std::collections::BTreeSet::new();
         let mut consumed_curves = BTreeSet::<String>::new();
@@ -1140,9 +1153,15 @@ fn written_part(
         }
         entities
     };
-    for entity in &entities {
-        ensure_version_support(std::slice::from_ref(entity), version)
-            .map_err(|error| Unwritten::of(error, entity.restates.iter().cloned().collect()))?;
+    let unsupported = entities.iter().filter_map(|entity| {
+        let error = ensure_version_support(std::slice::from_ref(entity), version).err()?;
+        Some(Unwritten::of(
+            error,
+            entity.restates.iter().cloned().collect(),
+        ))
+    });
+    if let Some(unwritten) = Unwritten::together(unsupported.collect()) {
+        return Err(unwritten);
     }
     let minimum_resolution = match &unwired {
         Cow::Borrowed(_) => minimum_resolution_for_output(ctx, &index)?,
@@ -1943,7 +1962,7 @@ impl UsedTopology {
             id,
             format_args!("loop {}", loop_.id),
         )?;
-        if coedge.owner_loop != loop_.id || coedge.use_curve.is_some() {
+        if coedge.owner_loop != loop_.id {
             return Err(CodecError::malformed(format_args!(
                 "IGES coedge {id} is not a valid loop use"
             )));
@@ -2520,7 +2539,7 @@ fn brep_entities(
     let index = topology.index;
     let ir = index.ir;
     let display = DisplayIndex::of(ir);
-    let ownership = ownership::SourceOwnership::build(token, ir);
+    let ownership = ownership::SourceOwnership::build(ctx, token, ir)?;
     let version = topology.version;
     let mut topology_point_ids = std::collections::BTreeSet::new();
     for coedge in topology.coedges.values() {
@@ -3408,7 +3427,7 @@ fn ignored_carrier_geometry(
             let window = edge_range[0].abs().max(1.0) * EPS_WRITE_DEGENERATE * 2.0;
             let first =
                 pcurves_by_start.partition_point(|(start, _)| *start < edge_range[0] - window);
-            let mut end_cache = BTreeMap::<u64, Option<cadmpeg_ir::units::FinitePoint3>>::new();
+            let mut end_cache = BTreeMap::<u64, Option<cadmpeg_ir::scalar::FinitePoint3>>::new();
             let mut end_matches = |param: f64,
                                    vertex: Option<&cadmpeg_ir::ids::VertexId>|
              -> Result<bool, CodecError> {
@@ -3534,7 +3553,7 @@ fn topology_entities(
     let index = topology.index;
     let ir = index.ir;
     let display = DisplayIndex::of(ir);
-    let ownership = ownership::SourceOwnership::build(token, ir);
+    let ownership = ownership::SourceOwnership::build(ctx, token, ir)?;
     let version = topology.version;
     let topology_edge_ids = topology
         .coedges
@@ -4823,7 +4842,7 @@ fn source_pcurve(
     nurbs
         .try_map_control_points(|_, point| {
             let point = point.get();
-            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+            cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                 point.u.mul_add(u_factor, u_offset),
                 point.v,
             ))
@@ -4869,7 +4888,7 @@ fn reverse_nurbs(
     let non_finite =
         || CodecError::malformed("IGES reversed NURBS knot or parameter is non-finite");
     let reflect = |parameter| {
-        cadmpeg_ir::math::reflect_parameter(parameter, start, end).ok_or_else(non_finite)
+        cadmpeg_ir::scalar::reflect_parameter(parameter, start, end).ok_or_else(non_finite)
     };
     let mut reversed = nurbs.into_owned();
     reversed
@@ -5249,16 +5268,18 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         Ok(Reach { stated, written })
     }
 
-    fn end_order(&self, mapped: &[(Point3, Point3)], reach: f64) -> Option<EndOrder> {
+    fn end_order(&self, mapped: &[[Point3; 2]], reach: f64) -> Option<EndOrder> {
         let (start, end) = if self.direction.traversal == Sense::Forward {
             (self.natural_start, self.natural_end)
         } else {
             (self.natural_end, self.natural_start)
         };
-        EndOrder::of(
-            pcurve_chain_matches(mapped, start, end, reach),
-            pcurve_chain_matches(mapped, end, start, reach),
-        )
+        let follows = |ends| {
+            chain_follows(mapped, ends, |_, left, right| {
+                left.distance(right) <= reach.max(coordinate_rounding(left, right))
+            })
+        };
+        EndOrder::of(follows([start, end]), follows([end, start]))
     }
 
     fn closed_chain_direction(&self, uses: &[PcurveUse]) -> Result<Option<Sense>, CodecError> {
@@ -5332,7 +5353,7 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         Ok(None)
     }
 
-    fn map(&self, uses: &[PcurveUse]) -> Result<Vec<(Point3, Point3)>, CodecError> {
+    fn map(&self, uses: &[PcurveUse]) -> Result<Vec<[Point3; 2]>, CodecError> {
         let mut mapped = Vec::new();
         for pcurve_use in uses {
             let pcurve = required(
@@ -5404,9 +5425,9 @@ impl<'a> PcurveOrientationContext<'a, '_> {
             };
             let (start, end) = (finite(start, "start")?.get(), finite(end, "end")?.get());
             mapped.push(if use_runs_backward(pcurve_use) {
-                (end, start)
+                [end, start]
             } else {
-                (start, end)
+                [start, end]
             });
         }
         Ok(mapped)
@@ -5525,24 +5546,6 @@ fn use_runs_backward(pcurve_use: &PcurveUse) -> bool {
 /// Whether the chain runs from `expected_start` to `expected_end` without a gap
 /// wider than `reach` or the rounding of the coordinates. The gap is a
 /// distance, as Global field 19 is.
-fn pcurve_chain_matches(
-    mapped: &[(Point3, Point3)],
-    expected_start: Point3,
-    expected_end: Point3,
-    reach: f64,
-) -> bool {
-    let meets = |left: Point3, right: Point3| {
-        left.distance(right) <= reach.max(coordinate_rounding(left, right))
-    };
-    mapped
-        .first()
-        .is_some_and(|(start, _)| meets(*start, expected_start))
-        && mapped
-            .last()
-            .is_some_and(|(_, end)| meets(*end, expected_end))
-        && mapped.windows(2).all(|pair| meets(pair[0].1, pair[1].0))
-}
-
 /// The rounding of coordinates of the size of `left` and `right`.
 fn coordinate_rounding(left: Point3, right: Point3) -> f64 {
     point_coordinate_scale(left).max(point_coordinate_scale(right))
@@ -5772,7 +5775,7 @@ fn append_free_point_entity(
     losses: &mut Vec<LossNote>,
 ) -> bool {
     let status = ownership.status(point.source_object.as_ref());
-    if status.is_physically_dependent() {
+    if status.is_physically_dependent() || !ownership.stands_alone(CarrierRef::Point(&point.id)) {
         report_unowned_support(losses, point.id.as_str());
         return false;
     }
@@ -5976,8 +5979,8 @@ fn swept_profile_ends(
     profile: &SweptDirectrix<'_>,
 ) -> Result<
     (
-        cadmpeg_ir::units::FinitePoint3,
-        cadmpeg_ir::units::FinitePoint3,
+        cadmpeg_ir::scalar::FinitePoint3,
+        cadmpeg_ir::scalar::FinitePoint3,
     ),
     CodecError,
 > {
@@ -6333,7 +6336,7 @@ fn revolution_surface_entities(
         ),
     };
     let generatrix_span = CurveSpan {
-        range: FiniteVector::from(cadmpeg_ir::topology::ParameterInterval::from(
+        range: FiniteVector::from(cadmpeg_ir::scalar::ParameterInterval::from(
             parameter_interval,
         )),
         start: start.get(),
@@ -7433,6 +7436,18 @@ fn append_unowned_curves(
     let mut curves = ir.geometry.curves.iter().collect::<Vec<_>>();
     curves.sort_by_key(|curve| (listed.contains(&curve.id), curve.id.as_str()));
     let line_forms = source_line_forms(token, ir);
+    let mut standing = curves
+        .iter()
+        .map(|curve| &curve.id)
+        .filter(|curve| ownership.stands_alone(CarrierRef::Curve(curve)))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let mut composites = standing.iter().cloned().collect::<Vec<_>>();
+    while let Some(composite) = composites.pop() {
+        let parts = lookup.curve(&composite).map(wire_bodies::listed);
+        composites
+            .extend((parts.into_iter().flatten()).filter(|part| standing.insert(part.clone())));
+    }
     let mut ignored_curves = 0_usize;
     let mut dependent = Vec::new();
     for curve in curves {
@@ -7444,7 +7459,7 @@ fn append_unowned_curves(
             continue;
         }
         let status = ownership.status(curve.source_object.as_ref());
-        if status.is_physically_dependent() {
+        if status.is_physically_dependent() || !standing.contains(&curve.id) {
             dependent.push((curve, status));
             continue;
         }
@@ -7556,7 +7571,7 @@ fn append_unbounded_line(
         )));
     }
     let origin = line.origin().get();
-    let direction = cadmpeg_ir::units::UnitVector3::normalized(*line.direction().as_raw())
+    let direction = cadmpeg_ir::scalar::UnitVector3::normalized(*line.direction().as_raw())
         .map(|direction| *direction.as_raw())
         .ok_or_else(|| CodecError::NotImplemented("IGES line direction has no unit form".into()))?;
     let magnitude = point_coordinate_scale(origin);
@@ -7565,7 +7580,7 @@ fn append_unbounded_line(
         step *= 2.0;
     }
     let through = origin.translated(direction, step);
-    let stated = cadmpeg_ir::units::UnitVector3::normalized(through.vector_from(origin))
+    let stated = cadmpeg_ir::scalar::UnitVector3::normalized(through.vector_from(origin))
         .map(|stated| *stated.as_raw());
     if !stated.is_some_and(|stated| (stated - direction).norm() <= UNBOUNDED_LINE_DIRECTION) {
         return Err(CodecError::NotImplemented(
@@ -7792,7 +7807,7 @@ fn conic_coefficients(major: f64, minor: f64) -> Result<[FiniteReal; 3], CodecEr
         ));
     }
     let shift = (-(minimum + maximum) / 2).clamp(lower, upper);
-    let scale = cadmpeg_ir::math::scale_power_of_two;
+    let scale = cadmpeg_ir::scalar::scale_power_of_two;
     let coefficients = [
         scale(1.0 / (a * a), shift + exponents[0]),
         scale(1.0 / (b * b), shift + exponents[1]),
@@ -8344,8 +8359,8 @@ fn placement(origin: Point3, x_axis: Vector3, y_axis: Vector3) -> Result<Placeme
     let y_axis = divided(y_axis - x_axis.scale(x_axis.dot(y_axis)));
     let z_axis = divided(x_axis.cross(y_axis));
     let column = |axis: Vector3, field: &str| {
-        cadmpeg_ir::units::FiniteVector3::new(axis)
-            .map(cadmpeg_ir::units::FiniteVector3::components)
+        cadmpeg_ir::scalar::FiniteVector3::new(axis)
+            .map(cadmpeg_ir::scalar::FiniteVector3::components)
             .ok_or_else(|| {
                 CodecError::NotImplemented(format!(
                     "IGES writer computed the non-finite placement {field} {axis:?}, which \
@@ -8412,8 +8427,8 @@ fn hyperbola_point(
 ) -> Result<[FiniteReal; 2], CodecError> {
     (|| {
         let parameter = FiniteReal::new(parameter)?;
-        let (_, major_cosh) = cadmpeg_ir::math::scaled_sinh_cosh(major_radius, parameter).ok()?;
-        let minor_sinh = match cadmpeg_ir::math::scaled_sinh_cosh(minor_radius, parameter) {
+        let (_, major_cosh) = cadmpeg_ir::scalar::scaled_sinh_cosh(major_radius, parameter).ok()?;
+        let minor_sinh = match cadmpeg_ir::scalar::scaled_sinh_cosh(minor_radius, parameter) {
             Ok((sinh, _)) => Some(sinh),
             Err((sinh, _)) => FiniteReal::new(sinh),
         }?;

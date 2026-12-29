@@ -4,16 +4,16 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface};
-use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::section::{
     plane_cone, plane_cylinder, CylinderSection, CylinderSectionLimits,
 };
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::planar::line_circle_intersections;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::line_circle_intersections;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 
 use crate::decode::quadratic::{cancellation_bound, real_roots, Coefficient, QuadraticRoots};
 use crate::plane::PlaneEquation;
@@ -237,8 +237,8 @@ impl CarrierEquation {
                 circular(torus.major_radius, torus.minor_radius),
             ),
         };
-        let reference = axis.perpendicular_part(reference.into());
-        let x = unit_direction(reference.into()).unwrap_or_else(|| axis.derived_reference());
+        let x = (axis.perpendicular_direction(reference.into()))
+            .unwrap_or_else(|| axis.derived_reference());
         let (x, z) = (*x.as_raw(), *axis.as_raw());
         Some(RevolvedForm {
             origin: origin.into(),
@@ -1531,8 +1531,8 @@ pub(in crate::decode) fn circle_parameters(
 #[cfg(test)]
 mod tests {
     use super::{
-        BoundedCoefficient, CarrierEquation, ConeEquation, PlaneConicEquation, SphereEquation,
-        TorusEquation,
+        BoundedCoefficient, CarrierEquation, ConeEquation, CylinderEquation, PlaneConicEquation,
+        SphereEquation, TorusEquation,
     };
     use crate::decode::quadratic::Coefficient;
     use crate::plane::PlaneEquation;
@@ -1564,6 +1564,21 @@ mod tests {
             v,
             constant,
         }
+    }
+
+    #[test]
+    fn a_revolved_form_is_perpendicular_for_the_near_parallel_pair() {
+        let s = 1.0 / 3.0_f64.sqrt();
+        let form = CarrierEquation::Cylinder(CylinderEquation {
+            origin: ORIGIN,
+            axis: [s, s, s],
+            ref_direction: [s + 2.0e-9, s, s],
+            radius: 1.0,
+        })
+        .revolved_form()
+        .expect("a cylinder has a revolved form");
+        let dot = form.z.dot(form.x).abs();
+        assert!(dot <= 1.0e-15, "|dot| = {dot}");
     }
 
     #[test]

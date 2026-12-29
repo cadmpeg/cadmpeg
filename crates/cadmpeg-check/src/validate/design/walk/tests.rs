@@ -56,9 +56,9 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::units::FinitePoint3;
 
 fn id<T: DeserializeOwned>(raw: &str) -> T {
     cadmpeg_core::serde_erase::from_json_value(&Value::String(format!("test:design:id#{raw}")))
@@ -286,6 +286,7 @@ fn walk_reaches_each_native_key_and_region_of_the_json() {
         FeatureDefinition::new(FeatureOperation::Native {
             kind: CodecName::new(&codec(), "custom").unwrap(),
             marker: None,
+            geometry: None,
             native_options: opt_map(&["sel", "nat_dup"], Some(("sk_nat", "bad_e7"))),
             source_settings: opt_map(&["nat_dup"], None),
         }),
@@ -381,6 +382,7 @@ fn walk_reaches_each_native_key_and_region_of_the_json() {
                         definition: Some(FeatureDefinition::new(FeatureOperation::Native {
                             kind: CodecName::new(&codec(), "ov").unwrap(),
                             marker: None,
+                            geometry: None,
                             native_options: opt_map(&["cfg_ov_dup"], None),
                             source_settings: opt_map(&["cfg_ov_dup"], None),
                         })),
@@ -405,6 +407,7 @@ fn walk_reaches_each_native_key_and_region_of_the_json() {
                         definition: Some(FeatureDefinition::new(FeatureOperation::Native {
                             kind: CodecName::new(&codec(), "arr_ov").unwrap(),
                             marker: None,
+                            geometry: None,
                             native_options: opt_map(&["arr_ov_dup"], None),
                             source_settings: opt_map(&["arr_ov_dup"], None),
                         })),

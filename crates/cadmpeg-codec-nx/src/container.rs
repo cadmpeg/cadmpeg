@@ -31,6 +31,7 @@ use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::Part;
+use twox_hash::XxHash32;
 
 use crate::layout::directory_entry as dir_entry;
 use crate::layout::directory_file_payload as file_payload;
@@ -241,15 +242,56 @@ impl Region {
     }
 }
 
+pub(crate) fn indexed_om_search_bound_reason(entry_name: &str) -> String {
+    format!(
+        "The indexed object-model section search in {entry_name} reached its work bound of {}; \
+         its remaining sections were skipped.",
+        crate::om::MAX_INDEXED_SECTION_REGISTRY_WORK,
+    )
+}
+
 impl<'a> Container<'a> {
-    pub(crate) fn deviation_losses(&self) -> impl Iterator<Item = LossNote> + '_ {
-        let deviations: &[String] = match &self.layout {
-            ContainerLayout::LegacyCfb { deviations, .. } => deviations,
-            ContainerLayout::Modern { .. } => &[],
-        };
-        deviations
-            .iter()
-            .map(|deviation| NxLossCode::ContainerNoncanonical.note(deviation.clone()))
+    pub(crate) fn deviation_losses(&self) -> Vec<LossNote> {
+        let note = |deviation: &str| NxLossCode::ContainerNoncanonical.note(deviation.to_owned());
+        match &self.layout {
+            ContainerLayout::LegacyCfb { deviations, .. } => {
+                deviations.iter().map(|deviation| note(deviation)).collect()
+            }
+            ContainerLayout::Modern {
+                part_offset,
+                header_checksum,
+                footer,
+                ..
+            } => {
+                let offset = self
+                    .entries
+                    .iter()
+                    .find(|entry| entry.name == PART_ENTRY)
+                    .and_then(DirEntry::file_span)
+                    .filter(|(offset, _)| offset != part_offset)
+                    .map(|(offset, _)| {
+                        note(&format!(
+                            "The header states the part content at offset {part_offset}, and the directory entry states {offset}; the directory entry is used"
+                        ))
+                    });
+                let checksums = [
+                    (Region::Header, *header_checksum),
+                    (Region::Footer, footer.map(|footer| footer.checksum)),
+                ]
+                .into_iter()
+                .filter_map(|(region, checksum)| Some((region, checksum?)))
+                .filter(|(_, checksum)| checksum.stated != checksum.computed)
+                .map(|(region, checksum)| {
+                    note(&format!(
+                        "The {} directory states the checksum {:08x}, and its bytes give {:08x}; the directory is read as it stands",
+                        region.label(),
+                        checksum.stated,
+                        checksum.computed
+                    ))
+                });
+                offset.into_iter().chain(checksums).collect()
+            }
+        }
     }
 
     #[cfg(test)]
@@ -258,7 +300,8 @@ impl<'a> Container<'a> {
             data: SourceImage::Owned(Vec::new()),
             layout: ContainerLayout::Modern {
                 version: 0,
-                file_tag: 0,
+                part_offset: 0,
+                header_checksum: None,
                 footer: None,
             },
             entries: Vec::new(),
@@ -533,17 +576,42 @@ impl<'a> Container<'a> {
                         );
                     }
                 }
+                let control_forms = sections
+                    .iter()
+                    .map(|(_, section)| {
+                        section.as_offset_only().and_then(|(control, _, records)| {
+                            crate::om::offset_store_control_form(
+                                control.bytes,
+                                records.first().map(|record| record.bytes),
+                            )
+                        })
+                    })
+                    .collect();
                 IndexedSectionCache::Borrowed {
                     sections,
                     blocks,
+                    control_forms,
                     bounded_entries,
                 }
             }
             SourceImage::Owned(bytes) => {
                 let (_, layouts, bounded_entries) =
                     parse_indexed_section_cache(bytes, &self.entries, true);
+                let control_forms = layouts
+                    .iter()
+                    .map(|(_, layout)| {
+                        let section = layout.materialize();
+                        section.as_offset_only().and_then(|(control, _, records)| {
+                            crate::om::offset_store_control_form(
+                                control.bytes,
+                                records.first().map(|record| record.bytes),
+                            )
+                        })
+                    })
+                    .collect();
                 IndexedSectionCache::Owned {
                     layouts,
+                    control_forms,
                     bounded_entries,
                 }
             }
@@ -562,6 +630,24 @@ impl<'a> Container<'a> {
             .iter()
             .filter_map(|index| self.entries.get(*index))
             .collect()
+    }
+
+    pub(crate) fn bounded_indexed_om_entry_indices(&self) -> std::collections::BTreeSet<usize> {
+        let (IndexedSectionCache::Borrowed {
+            bounded_entries, ..
+        }
+        | IndexedSectionCache::Owned {
+            bounded_entries, ..
+        }) = self.indexed_section_cache();
+        bounded_entries.iter().copied().collect()
+    }
+
+    pub(crate) fn offset_store_control_forms(
+        &self,
+    ) -> &[Option<crate::om::OffsetStoreControlForm>] {
+        let (IndexedSectionCache::Borrowed { control_forms, .. }
+        | IndexedSectionCache::Owned { control_forms, .. }) = self.indexed_section_cache();
+        control_forms.as_slice()
     }
 
     pub(crate) fn indexed_om_sections(&self) -> Vec<(EntryRef<'_>, crate::om::IndexedSection<'_>)> {
@@ -603,17 +689,56 @@ impl<'a> Container<'a> {
             .collect()
     }
 
-    fn external_reference_payloads(&self) -> Vec<(&DirEntry, &[u8])> {
+    pub(crate) fn external_reference_entry_keys(&self) -> BTreeMap<usize, String> {
+        let mut indices_by_name = BTreeMap::<&str, Vec<usize>>::new();
+        let mut all_names = std::collections::BTreeSet::<&str>::new();
+        for (index, entry) in self.entries.iter().enumerate() {
+            if entry.content() != EntryContent::ExternalReferences {
+                continue;
+            }
+            all_names.insert(entry.name.as_str());
+            indices_by_name
+                .entry(entry.name.as_str())
+                .or_default()
+                .push(index);
+        }
+        let mut keys = BTreeMap::new();
+        for (name, indices) in indices_by_name {
+            if indices.len() <= 1 {
+                continue;
+            }
+            let mut next = 0usize;
+            for index in indices {
+                let candidate = loop {
+                    let s = format!("{name}-{next}");
+                    next += 1;
+                    if !all_names.contains(s.as_str()) {
+                        break s;
+                    }
+                };
+                keys.insert(index, candidate);
+            }
+        }
+        keys
+    }
+
+    fn external_reference_payloads(&self) -> Vec<(EntryRef<'_>, &[u8])> {
         self.entries
             .iter()
-            .filter(|entry| entry.content() == EntryContent::ExternalReferences)
-            .filter_map(|entry| Some((entry, entry.payload_in(&self.data)?.1)))
+            .enumerate()
+            .filter(|(_, entry)| entry.content() == EntryContent::ExternalReferences)
+            .filter_map(|(index, entry)| {
+                Some((
+                    EntryRef::new(&self.entries, index)?,
+                    entry.payload_in(&self.data)?.1,
+                ))
+            })
             .collect()
     }
 
     fn collect_external_references<'b, T, I>(
         &'b self,
-        parse: impl Fn(&'b DirEntry, &'b [u8]) -> I,
+        parse: impl Fn(EntryRef<'b>, &'b [u8]) -> I,
     ) -> Vec<T>
     where
         I: IntoIterator<Item = T>,
@@ -624,7 +749,7 @@ impl<'a> Container<'a> {
             .collect()
     }
 
-    pub(crate) fn external_reference_strings(&self) -> Vec<(&DirEntry, usize, String)> {
+    pub(crate) fn external_reference_strings(&self) -> Vec<(EntryRef<'_>, usize, String)> {
         self.collect_external_references(|entry, payload| {
             parse_extref_string_table(payload)
                 .into_iter()
@@ -633,7 +758,7 @@ impl<'a> Container<'a> {
         })
     }
 
-    pub(crate) fn external_reference_records(&self) -> Vec<(&DirEntry, ExtrefRecord)> {
+    pub(crate) fn external_reference_records(&self) -> Vec<(EntryRef<'_>, ExtrefRecord)> {
         self.collect_external_references(|entry, payload| {
             parse_extref_records(payload)
                 .into_iter()
@@ -642,14 +767,11 @@ impl<'a> Container<'a> {
     }
 
     pub(crate) fn part_external_reference_entries(&self) -> Option<(Vec<String>, Vec<[u32; 4]>)> {
-        let mut payloads = self
-            .external_reference_payloads()
-            .into_iter()
-            .filter(|(entry, _)| entry.name == PART_EXTERNAL_REFERENCES);
-        let (_, payload) = payloads.next()?;
-        if payloads.next().is_some() {
-            return None;
-        }
+        let (_, payload) = crate::om::unique_candidate(
+            self.external_reference_payloads()
+                .into_iter()
+                .filter(|(entry, _)| entry.name == PART_EXTERNAL_REFERENCES),
+        )?;
         let (_, strings) = parse_extref_string_table(payload)?;
         let mut entries = Vec::new();
         for record in parse_extref_record_index(payload)? {
@@ -668,7 +790,7 @@ impl<'a> Container<'a> {
 
     pub(crate) fn external_reference_indexed_records(
         &self,
-    ) -> Vec<(&DirEntry, ExtrefIndexedRecord)> {
+    ) -> Vec<(EntryRef<'_>, ExtrefIndexedRecord)> {
         self.collect_external_references(|entry, payload| {
             parse_extref_record_index(payload)
                 .into_iter()
@@ -973,8 +1095,10 @@ pub(crate) enum ContainerLayout {
     Modern {
         /// Version byte at file offset 8.
         version: u8,
-        /// File-specific 24-bit little-endian value at offset 9.
-        file_tag: u32,
+        /// Stated offset of the `/Root/UG_PART/UG_PART` content.
+        part_offset: u64,
+        /// Absent where the first content follows the HEADER directory.
+        header_checksum: Option<Checksum>,
         footer: Option<Footer>,
     },
     LegacyCfb {
@@ -986,7 +1110,24 @@ pub(crate) enum ContainerLayout {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Footer {
     pub(crate) offset: u64,
-    pub(crate) fingerprint: [u8; 4],
+    pub(crate) checksum: Checksum,
+}
+
+/// The checksum of one directory region.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Checksum {
+    pub(crate) stated: u32,
+    pub(crate) computed: u32,
+}
+
+impl Checksum {
+    /// The checksum at `end` of the region that starts at `start`.
+    fn read(data: &[u8], start: usize, end: usize) -> Option<Self> {
+        Some(Self {
+            stated: View::u32_le_at(data, end)?,
+            computed: XxHash32::oneshot(0, data.get(start..end)?),
+        })
+    }
 }
 
 impl ContainerLayout {
@@ -1001,10 +1142,14 @@ impl ContainerLayout {
 pub(crate) fn test_modern_layout(version: u8) -> ContainerLayout {
     ContainerLayout::Modern {
         version,
-        file_tag: 0,
+        part_offset: 0,
+        header_checksum: None,
         footer: Some(Footer {
             offset: 0,
-            fingerprint: [0; 4],
+            checksum: Checksum {
+                stated: 0,
+                computed: 0,
+            },
         }),
     }
 }
@@ -1024,10 +1169,12 @@ pub(crate) enum IndexedSectionCache<'a> {
     Borrowed {
         sections: Vec<(usize, crate::om::IndexedSection<'a>)>,
         blocks: BTreeMap<String, (&'a [u8], u64)>,
+        control_forms: Vec<Option<crate::om::OffsetStoreControlForm>>,
         bounded_entries: Vec<usize>,
     },
     Owned {
         layouts: Vec<(usize, crate::om::cache::IndexedSectionLayout)>,
+        control_forms: Vec<Option<crate::om::OffsetStoreControlForm>>,
         bounded_entries: Vec<usize>,
     },
 }
@@ -1201,23 +1348,6 @@ pub(crate) fn looks_like_legacy_nx(
     Ok(paths.has("UG_PART/UG_PART"))
 }
 
-fn u24_le(d: &[u8], at: usize) -> u32 {
-    if at + 3 > d.len() {
-        return 0;
-    }
-    u32::from(d[at]) | (u32::from(d[at + 1]) << 8) | (u32::from(d[at + 2]) << 16)
-}
-
-fn u48_le(d: &[u8], at: usize) -> u64 {
-    let mut v = 0u64;
-    for i in 0..6 {
-        if at + i < d.len() {
-            v |= u64::from(d[at + i]) << (8 * i);
-        }
-    }
-    v
-}
-
 pub(crate) fn scan_bytes<'a>(
     data: impl Into<SourceImage<'a>>,
 ) -> Result<Container<'a>, CodecError> {
@@ -1236,19 +1366,26 @@ pub(crate) fn scan_bytes<'a>(
             "SPLMSSTR version byte must be 0x06, found 0x{version:02x}"
         )));
     }
-    let file_tag = u24_le(&data, splmsstr::FILE_TAG);
-    let footer_offset = u48_le(&data, splmsstr::FOOTER_OFFSET);
-    let (entries, footer) = if footer_offset == ABSENT_FOOTER_OFFSET {
-        (header_directory(&data)?, None)
-    } else {
-        let (entries, footer) = header_and_footer_directories(&data, footer_offset)?;
-        (entries, Some(footer))
+    let offset_word = |at| {
+        View::u64_le_at(&data, at)
+            .ok_or_else(|| CodecError::Malformed("truncated SPLMSSTR header".to_string()))
     };
+    let part_offset = offset_word(splmsstr::PART_OFFSET)?;
+    let footer_offset = offset_word(splmsstr::FOOTER_OFFSET)?;
+    let (entries, header_end, footer) = if footer_offset == ABSENT_FOOTER_OFFSET {
+        let (entries, header_end) = header_directory(&data)?;
+        (entries, header_end, None)
+    } else {
+        let (entries, header_end, footer) = header_and_footer_directories(&data, footer_offset)?;
+        (entries, header_end, Some(footer))
+    };
+    let header_checksum = header_checksum(&data, header_end, &entries, footer.as_ref());
     let mut container = Container {
         data,
         layout: ContainerLayout::Modern {
             version,
-            file_tag,
+            part_offset,
+            header_checksum,
             footer,
         },
         entries,
@@ -1260,23 +1397,49 @@ pub(crate) fn scan_bytes<'a>(
     Ok(container)
 }
 
-const ABSENT_FOOTER_OFFSET: u64 = 0xffff_ffff_ffff;
+const PART_ENTRY: &str = "/Root/UG_PART/UG_PART";
+const ABSENT_FOOTER_OFFSET: u64 = u64::MAX;
 
-fn header_directory(data: &[u8]) -> Result<Vec<DirEntry>, CodecError> {
-    let (entries, _) = directory_region(
+fn header_directory(data: &[u8]) -> Result<(Vec<DirEntry>, usize), CodecError> {
+    directory_region(
         data,
         splmsstr::HEADER_MARKER,
         *b"HEADER",
         Region::Header,
         data.len(),
-    )?;
-    Ok(entries)
+    )
+}
+
+/// The checksum after the counted record that follows the HEADER directory. A
+/// file whose first content leaves no room for it has none.
+fn header_checksum(
+    data: &[u8],
+    header_end: usize,
+    entries: &[DirEntry],
+    footer: Option<&Footer>,
+) -> Option<Checksum> {
+    let first_content = entries
+        .iter()
+        .filter_map(DirEntry::file_span)
+        .map(|(offset, _)| offset)
+        .chain(footer.map(|footer| footer.offset))
+        .min()
+        .and_then(|offset| usize::try_from(offset).ok())
+        .unwrap_or(data.len());
+    let words = usize::from(View::u16_le_at(data, header_end)?);
+    let end = header_end
+        .checked_add(2)?
+        .checked_add(words.checked_mul(2)?)?;
+    if end.checked_add(4)? > first_content {
+        return None;
+    }
+    Checksum::read(data, splmsstr::HEADER_MARKER, end)
 }
 
 fn header_and_footer_directories(
     data: &[u8],
     footer_offset: u64,
-) -> Result<(Vec<DirEntry>, Footer), CodecError> {
+) -> Result<(Vec<DirEntry>, usize, Footer), CodecError> {
     let fo = usize::try_from(footer_offset)
         .map_err(|_| CodecError::Malformed("FOOTER offset exceeds address space".to_string()))?;
     if fo > data.len() {
@@ -1287,7 +1450,7 @@ fn header_and_footer_directories(
     let footer_directory_end = data
         .len()
         .checked_sub(4)
-        .ok_or_else(|| CodecError::Malformed("truncated FOOTER fingerprint".to_string()))?;
+        .ok_or_else(|| CodecError::Malformed("truncated FOOTER checksum".to_string()))?;
 
     let (mut entries, header_end) = directory_region(
         data,
@@ -1317,13 +1480,11 @@ fn header_and_footer_directories(
             "directory file span extends into the FOOTER region".to_string(),
         ));
     }
-    let fingerprint_end = footer_end
+    let checksum_end = footer_end
         .checked_add(4)
-        .ok_or_else(|| CodecError::Malformed("FOOTER fingerprint offset overflow".to_string()))?;
-    let Some(footer_fingerprint) = data
-        .last_chunk::<4>()
-        .copied()
-        .filter(|_| fingerprint_end == data.len())
+        .ok_or_else(|| CodecError::Malformed("FOOTER checksum offset overflow".to_string()))?;
+    let Some(checksum) =
+        Checksum::read(data, fo, footer_end).filter(|_| checksum_end == data.len())
     else {
         return Err(CodecError::Malformed(
             "counted FOOTER directory is not followed by exactly four bytes".to_string(),
@@ -1331,9 +1492,10 @@ fn header_and_footer_directories(
     };
     Ok((
         entries,
+        header_end,
         Footer {
             offset: footer_offset,
-            fingerprint: footer_fingerprint,
+            checksum,
         },
     ))
 }

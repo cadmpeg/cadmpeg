@@ -11,15 +11,15 @@ use cadmpeg_ir::geometry::pcurve::{
 };
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::topology::PcurveUse;
-use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::test_support::round_trip::measures_agree;
 use cadmpeg_test_support::solids::CYLINDER_RADIUS;
 
 use crate::loss::IgesLossCode;
-use crate::test_support::plan_at;
 use crate::test_support::test_closed_cylinder::solid_cylinder;
+use crate::test_support::write_at;
 use crate::{IgesCodec, IgesVersion};
 
 fn cylinder_with_cap_pcurves(geometry: &PcurveGeometry, end: f64) -> CadIr {
@@ -166,7 +166,7 @@ fn plane_uses_run_with_their_coedges(ir: &CadIr) -> bool {
                         .finite_components()
                         .map(cadmpeg_ir::scalar::FiniteReal::get)
                 },
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
+                cadmpeg_ir::scalar::DirectedParameterRange::endpoints,
             );
             let uv = pcurve_uv(
                 Standard,
@@ -186,9 +186,7 @@ fn plane_uses_run_with_their_coedges(ir: &CadIr) -> bool {
 /// cap boundary runs its parameter curve with its edge use, and the
 /// cylinder keeps its measured volume, area and centroid.
 fn assert_round_trip(ir: &CadIr) {
-    let plan = plan_at(IgesVersion::V5_3, ir, None).expect("plan the cylinder");
-    let mut output = Vec::new();
-    let report = plan.write_to(&mut output).expect("write the cylinder");
+    let (report, output) = write_at(ir, IgesVersion::V5_3);
     assert!(
         !report
             .losses

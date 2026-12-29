@@ -142,7 +142,7 @@ pub(crate) fn read(
     }
     for (stream, sketches) in assumed {
         losses.push(crate::loss::F3dLossCode::SketchOriginAssumed.note_records(&sketches, &format!(
-            "planar sketch(es) in {stream} store a 329-byte or older scope placement frame whose translation is neither the foot of the design origin nor the origin of a `WorkPlane` placement with the same normal; each takes the stored translation as the point that its coordinates start from and states no origin kind."
+            "planar sketch(es) in {stream} have no readable frame of their own and store a 329-byte or older scope placement frame whose translation is neither the foot of the design origin nor the origin of a `WorkPlane` placement with the same normal; each takes the stored translation as the point that its coordinates start from and states no origin kind."
         )));
     }
     let mut out = Sketches {
@@ -224,6 +224,22 @@ fn charge_typed_frame_conflicts(conflicts: &TypedFrameConflicts, losses: &mut Ve
         }),
         crate::loss::F3dLossCode::DimensionCompanionRelationAssumed,
         "state a relation other than the kept relation of their parameter; the companion relation is kept",
+        losses,
+    );
+    charge_frames(
+        conflicts.other_values.iter().map(|frame| {
+            format!("Typed-reference dimension frame {frame} stores a measured value other than the value that the kept relation of its parameter measures; the companion relation is kept.")
+        }),
+        crate::loss::F3dLossCode::DimensionCompanionRelationAssumed,
+        "store a measured value other than the value that the kept relation of their parameter measures; the companion relation is kept",
+        losses,
+    );
+    charge_frames(
+        conflicts.unused_sectors.iter().map(|frame| {
+            format!("Typed-reference dimension frame {frame} states the sector of an angle whose kept relation has none; the companion relation is kept.")
+        }),
+        crate::loss::F3dLossCode::DimensionCompanionRelationAssumed,
+        "state the sector of an angle whose kept relation has none; the companion relation is kept",
         losses,
     );
     charge_frames(

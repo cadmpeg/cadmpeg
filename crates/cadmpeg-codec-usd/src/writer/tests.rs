@@ -15,7 +15,9 @@ fn has_loss(report: &cadmpeg_ir::report::export::ExportReport, code: UsdLossCode
     report.losses.iter().any(|loss| loss.code == code.kind())
 }
 
-fn nested_override(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::products::NestedOverride {
+fn nested_override(
+    id: cadmpeg_ir::ids::OccurrenceId,
+) -> cadmpeg_ir::design::nested_override::NestedOverride {
     use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
     let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(id))]);
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({"path": path})).unwrap()
@@ -246,34 +248,25 @@ fn grounded_joint(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::design::feat
 }
 
 #[test]
-fn the_usd_demand_keeps_joint_output_without_history_or_native_records() {
+fn the_usd_demand_keeps_the_output_without_native_records() {
     use cadmpeg_core::decode::{DecodeDepth, NativeDemand, Product};
     use cadmpeg_ir::codec::write::EncoderBackend;
 
     let demand = crate::UsdCodec::DEMAND;
     assert_eq!(demand.depth(), DecodeDepth::Design);
     assert_eq!(demand.native(), NativeDemand::None);
-    assert!(!demand.wants(Product::ModelingHistory));
-    assert!(!demand.wants(Product::StoredStates));
+    assert!(demand.wants(Product::ModelingHistory));
+    assert!(demand.wants(Product::StoredStates));
 
     let source = decode(include_str!("../../tests/golden/fixtures/physics_arm.usda"));
     let (full, _) = encode(source.ir());
     assert!(full.contains("PhysicsRevoluteJoint"));
     let mut partial = source.ir().clone();
     partial.native = cadmpeg_ir::native::Native::default();
-    partial.omitted_mut().insert(Product::ModelingHistory);
-    partial.omitted_mut().insert(Product::StoredStates);
     let (written, report) = encode(&partial);
     assert_eq!(written, full);
-    assert_eq!(
-        report
-            .losses
-            .iter()
-            .filter(|loss| loss.code.local_code() == "product.omitted"
-                && loss.severity == cadmpeg_ir::report::Severity::Warning)
-            .count(),
-        2
-    );
+    let mut losses = report.losses.iter();
+    assert!(losses.all(|loss| loss.code.local_code() != "product.omitted"));
 }
 
 #[test]
@@ -355,10 +348,8 @@ fn a_definition_no_occurrence_places_is_a_prototype_with_no_reference() {
     );
     spare.source_name = Some("Spare".into());
     let mut mesh = ir.model.tessellations[0].clone();
-    mesh.id = cadmpeg_ir::tessellation::TessellationId::try_from(
-        "test:model:tessellation#spare".to_owned(),
-    )
-    .unwrap();
+    mesh.id = cadmpeg_ir::ids::TessellationId::try_from("test:model:tessellation#spare".to_owned())
+        .unwrap();
     mesh.of = cadmpeg_ir::tessellation::Meshed::definition(spare.id.clone());
     ir.model.tessellations.push(mesh);
     ir.model.product_definitions.push(spare);
@@ -533,7 +524,7 @@ fn push_curve(
 ) -> cadmpeg_ir::ids::CurveId {
     let id: cadmpeg_ir::ids::CurveId = format!("test:model:curve#{key}").try_into().unwrap();
     ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-        parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 1.0]),
+        parameter_range: cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, 1.0]),
         ..cadmpeg_ir::geometry::Curve::new(
             id.clone(),
             cadmpeg_ir::geometry::CurveGeometry::Solved(shape),
@@ -560,7 +551,7 @@ fn the_curve_of_a_coedge_is_a_loss_and_no_free_curve() {
     let curve = push_curve(&mut ir, "beside", unit_line(0.0));
     ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
         curve,
-        parameter_range: cadmpeg_ir::topology::ParameterInterval::new([0.0, 1.0]).unwrap(),
+        parameter_range: cadmpeg_ir::scalar::ParameterInterval::new([0.0, 1.0]).unwrap(),
     });
     let (plain, _) = encode(&cube);
     let (text, report) = encode(&ir);
@@ -587,7 +578,7 @@ fn a_free_composite_curve_is_written_as_its_pieces() {
     );
     let mut over = |end: f64| {
         let whole = ir.geometry.curves.last_mut().unwrap();
-        whole.parameter_range = cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, end]);
+        whole.parameter_range = cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, end]);
         encode(&ir)
     };
     let (text, report) = over(2.0);
@@ -696,7 +687,7 @@ fn a_hidden_layer_hides_the_meshes_at_the_top_of_the_file() {
     ir.state_root_definition(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         root.clone(),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     )
     .unwrap();
     ir.model.tessellations = vec![
@@ -751,7 +742,7 @@ fn a_document_root_is_the_layer_and_no_prim() {
         .state_root_definition(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             "test:model:product-definition#root".try_into().unwrap(),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         )
         .unwrap();
     assert_eq!(rooted.model.product_definitions[0].bodies.len(), 1);
@@ -904,7 +895,7 @@ fn native_records_are_charged_by_id_and_given_up_stubs_are_not() {
 
 #[test]
 fn occurrence_material_and_strength_round_trip() {
-    use cadmpeg_ir::appearance::AppearancePrecedence;
+    use cadmpeg_ir::design::configuration::AppearancePrecedence;
     let source = decode(&format!(
         r#"#usda 1.0
 def Mesh "Part" {{
@@ -1002,7 +993,8 @@ fn alternate_shader_context_writes_encoded_input_as_linear() {
 
 #[test]
 fn an_external_definition_with_no_path_charges_its_unwritten_reference() {
-    use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+    use cadmpeg_ir::products::{ProductDefinition, Storage};
+    use cadmpeg_ir::ExternalDocument;
     let source = decode(&format!(
         "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Xform \"B\"\n{{\n}}\n"
     ));
@@ -1188,8 +1180,8 @@ fn nurbs_patch_rejects_negative_weights() {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::FinitePoint3;
 
     let mut ir = decode(
         "#usda 1.0\n\
@@ -1249,7 +1241,7 @@ fn curve_nurbs_rejects_negative_weights() {
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::CurveId;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     let points = vec![
         FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),

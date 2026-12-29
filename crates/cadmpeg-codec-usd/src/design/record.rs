@@ -2,7 +2,8 @@
 //! The record encoding (spec §19.2): a JSON record as typed properties below
 //! one prefix, and its inverse.
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Number, Value};
 
@@ -26,6 +27,56 @@ pub(crate) enum Data {
     Vectors(usize, Vec<f64>),
     /// The value of a parameter and the path of the property that holds it.
     Driven(f64, String),
+}
+
+/// The `cadmpeg:` properties of one prim, and those that a reader took.
+#[derive(Debug, Default)]
+pub(crate) struct Held {
+    values: BTreeMap<String, Data>,
+    taken: RefCell<BTreeSet<String>>,
+}
+
+impl Held {
+    pub(crate) fn insert(&mut self, name: &str, data: Data) {
+        self.values.insert(name.to_owned(), data);
+    }
+
+    /// Reads the property `name`. A value that does not read stays untaken.
+    pub(crate) fn take<'h, T>(
+        &'h self,
+        name: &str,
+        read: impl FnOnce(&'h Data) -> Option<T>,
+    ) -> Option<T> {
+        let value = read(self.values.get(name)?)?;
+        self.note(name);
+        Some(value)
+    }
+
+    /// The value of the property `name`, which stays untaken.
+    pub(crate) fn peek(&self, name: &str) -> Option<&Data> {
+        self.values.get(name)
+    }
+
+    /// The text of the property `name`.
+    pub(crate) fn text(&self, name: &str) -> Option<&str> {
+        self.take(name, |data| match data {
+            Data::Text(text) => Some(text.as_str()),
+            _ => None,
+        })
+    }
+
+    /// Notes that a reader took the property or relationship `name`.
+    pub(crate) fn note(&self, name: &str) {
+        self.taken.borrow_mut().insert(name.to_owned());
+    }
+
+    pub(crate) fn is_taken(&self, name: &str) -> bool {
+        self.taken.borrow().contains(name)
+    }
+
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.values.keys().map(String::as_str)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

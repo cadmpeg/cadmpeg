@@ -46,7 +46,7 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::display::{DisplayIndex, Look};
-use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -54,9 +54,10 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{AppearanceBindingId, BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::products::{
-    InstanceState, Occurrence, Presence, ProductDefinition, ProductDefinitionKind, Storage,
+    InstanceState, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
+use cadmpeg_ir::queries::presence::Presence;
 use cadmpeg_ir::queries::DisplayQueries;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{
@@ -270,6 +271,8 @@ struct Unwritten {
     body_physics: BTreeSet<BodyId>,
     colliders: BTreeSet<BodyId>,
     split_approximations: BTreeSet<BodyId>,
+    approximations: BTreeSet<cadmpeg_ir::ids::ColliderId>,
+    definition_names: BTreeMap<ProductDefinitionId, String>,
     breps: Vec<String>,
     untrimmed_breps: Vec<String>,
     pole_breps: Vec<String>,
@@ -335,7 +338,7 @@ enum Geometry<'ir> {
     Mesh(&'ir Tessellation),
     Meshed(
         Option<Box<Tessellation>>,
-        cadmpeg_ir::tessellation::TessellationId,
+        cadmpeg_ir::ids::TessellationId,
         Vec<brep::FaceTriangles>,
         Option<Box<text::Finished>>,
     ),
@@ -618,7 +621,7 @@ struct Writer<'ir, 'spool> {
     positions: FastMap<&'ir str, u32>,
     definition_meshes: BTreeMap<&'ir ProductDefinitionId, Vec<&'ir Tessellation>>,
     preformatted_meshes: std::collections::HashMap<
-        &'ir cadmpeg_ir::tessellation::TessellationId,
+        &'ir cadmpeg_ir::ids::TessellationId,
         text::Finished,
         cadmpeg_ir::identity_hash::FastBuildHasher,
     >,
@@ -646,7 +649,7 @@ struct Writer<'ir, 'spool> {
 #[derive(Clone, Copy)]
 enum MeshTessellation<'a> {
     Loaded(&'a Tessellation),
-    Consumed(&'a cadmpeg_ir::tessellation::TessellationId),
+    Consumed(&'a cadmpeg_ir::ids::TessellationId),
 }
 
 impl<'ir, 'spool> Writer<'ir, 'spool> {
@@ -1298,7 +1301,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         let path = self.material_path(binding)?;
         self.written_bindings.insert(&binding.id);
         let strength = match binding.precedence {
-            Some(cadmpeg_ir::appearance::AppearancePrecedence::Outer) => "strongerThanDescendants",
+            Some(cadmpeg_ir::design::configuration::AppearancePrecedence::Outer) => {
+                "strongerThanDescendants"
+            }
             _ => "weakerThanDescendants",
         };
         Some(format!(
@@ -1368,14 +1373,12 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             .collect();
         let collapsed_single_body = !is_root
             && children.is_empty()
-            && !self
-                .physics
-                .has_primitives(Some(&occurrence.id), Some(&occurrence.prototype))
-            && self.placed_binding(occurrence, expand).is_none()
-            && single_child(
+            && self.collapsed_child(
+                occurrence,
+                definition,
                 &bodies,
                 &meshes,
-                occurrence.name.as_deref().unwrap_or("Occurrence"),
+                self.placed_binding(occurrence, expand).is_some(),
             ) == Some(SingleChild::Body);
         let inner_depth = if collapsed_single_body {
             depth
@@ -1525,16 +1528,39 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         if occurrence.suppressed == Some(true) {
             placement.metadata.push("active = false".to_owned());
         }
-        let prototype = (self.shared.get(&occurrence.prototype)).filter(|_| !expand);
+        let is_shared = self.shared.contains_key(&occurrence.prototype);
+        let prototype = self.shared.get(&occurrence.prototype).filter(|_| !expand);
         let inherited = prototype
             .zip(definition)
             .and_then(|(prototype, definition)| {
                 display_name(definition.source_name.as_deref(), prototype)
             });
-        placement.metadata.extend(
-            display_name(occurrence.name.as_deref(), &name)
-                .or_else(|| inherited.map(|_| display_name_line(&name))),
-        );
+        let occ_name = occurrence.name.as_deref().filter(|s| !s.trim().is_empty());
+        let shown_name = display_name(occurrence.name.as_deref(), &name)
+            .or_else(|| inherited.map(|_| display_name_line(&name)))
+            .or_else(|| {
+                let definition = definition.filter(|definition| {
+                    !is_shared && !matches!(definition.storage, Storage::External(_))
+                })?;
+                display_name(definition.source_name.as_deref(), &name)
+            });
+        if !is_shared {
+            if let (Some(occ_name), Some(definition)) = (occ_name, definition) {
+                if !matches!(definition.storage, Storage::External(_)) {
+                    if let Some(def_name) = definition
+                        .source_name
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty() && *s != occ_name)
+                    {
+                        self.unwritten
+                            .definition_names
+                            .entry(definition.id.clone())
+                            .or_insert_with(|| def_name.to_owned());
+                    }
+                }
+            }
+        }
+        placement.metadata.extend(shown_name);
         match definition.map(|definition| &definition.storage) {
             Some(Storage::External(document)) => {
                 if let Some(path) = &document.path {
@@ -1601,39 +1627,44 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             let line = binding.and_then(|binding| self.binding_line(binding));
             placement.properties.extend(line);
         }
-        if root.is_none()
-            && children.is_empty()
-            && !shared
-            && !self
-                .physics
-                .has_primitives(Some(&occurrence.id), Some(&occurrence.prototype))
-        {
-            match single_child(
-                &bodies,
-                &meshes,
-                occurrence.name.as_deref().unwrap_or("Occurrence"),
-            ) {
-                Some(SingleChild::Body) if !has_binding => {
-                    self.bodies(&bodies, names, &placement, Some(&name));
-                    self.stack.pop();
-                    self.occurrence_active.pop();
-                    return None;
+        let occurrence_approximation = self
+            .physics
+            .occurrence_approximation(&occurrence.id)
+            .cloned();
+        if root.is_none() && children.is_empty() && !shared {
+            if let Some(child) = definition.and_then(|definition| {
+                self.collapsed_child(occurrence, definition, &bodies, &meshes, has_binding)
+            }) {
+                match child {
+                    SingleChild::Body => {
+                        self.body(
+                            bodies[0],
+                            names,
+                            &placement,
+                            Some(&name),
+                            occurrence_approximation.as_ref(),
+                        );
+                        self.stack.pop();
+                        self.occurrence_active.pop();
+                        return None;
+                    }
+                    SingleChild::Mesh => {
+                        let mesh = meshes[0];
+                        placement.hidden |= !self.display.is_shown(&mesh.id);
+                        if let Some((approximation, _)) = occurrence_approximation {
+                            attach_approximation(&mut placement, approximation);
+                        }
+                        let instance = path.iter().map(|placed| placed.id.clone()).collect();
+                        self.mesh(mesh, &name, None, &placement, None, Some(instance));
+                        self.stack.pop();
+                        self.occurrence_active.pop();
+                        return None;
+                    }
                 }
-                Some(SingleChild::Mesh)
-                    if meshes.first().is_some_and(|mesh| {
-                        !has_binding || self.binding_path(&mesh.id).is_none()
-                    }) =>
-                {
-                    let mesh = meshes[0];
-                    placement.hidden |= !self.display.is_shown(&mesh.id);
-                    let instance = path.iter().map(|placed| placed.id.clone()).collect();
-                    self.mesh(mesh, &name, None, &placement, None, Some(instance));
-                    self.stack.pop();
-                    self.occurrence_active.pop();
-                    return None;
-                }
-                _ => {}
             }
+        }
+        if let Some((_, ids)) = occurrence_approximation {
+            self.unwritten.approximations.extend(ids);
         }
         if let Some(kind) = self.model_kind(occurrence) {
             placement.metadata.push(format!("kind = {}", quoted(kind)));
@@ -1714,24 +1745,56 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         std::mem::replace(&mut self.out, out).finish()
     }
 
-    fn is_leaf(&self, occurrence: &Occurrence) -> bool {
-        self.children(occurrence).is_empty()
-            && !self.shared.contains_key(&occurrence.prototype)
-            && !self
+    fn collapsed_child(
+        &self,
+        occurrence: &Occurrence,
+        definition: &ProductDefinition,
+        bodies: &[&'ir Body],
+        meshes: &[&'ir Tessellation],
+        has_binding: bool,
+    ) -> Option<SingleChild> {
+        if matches!(definition.storage, Storage::External(_))
+            || self
                 .physics
                 .has_primitives(Some(&occurrence.id), Some(&occurrence.prototype))
+        {
+            return None;
+        }
+        let child = single_child(
+            bodies,
+            meshes,
+            occurrence.name.as_deref().unwrap_or("Occurrence"),
+        )?;
+        match child {
+            SingleChild::Body if !has_binding => Some(SingleChild::Body),
+            SingleChild::Mesh
+                if meshes.first().is_some_and(|mesh| {
+                    !has_binding || self.display.bindings(&mesh.id).is_empty()
+                }) =>
+            {
+                Some(SingleChild::Mesh)
+            }
+            _ => None,
+        }
+    }
+
+    fn is_leaf(&self, occurrence: &Occurrence) -> bool {
+        let (_, expand, _) = Self::effective(occurrence, &[]);
+        self.children(occurrence).is_empty()
+            && (expand || !self.shared.contains_key(&occurrence.prototype))
             && self
                 .definitions
                 .get(&occurrence.prototype)
                 .copied()
                 .is_some_and(|definition| {
-                    !matches!(definition.storage, Storage::External(_))
-                        && single_child(
-                            &self.definition_bodies(definition),
-                            &self.definition_meshes(&definition.id),
-                            occurrence.name.as_deref().unwrap_or("Occurrence"),
-                        )
-                        .is_some()
+                    self.collapsed_child(
+                        occurrence,
+                        definition,
+                        &self.definition_bodies(definition),
+                        &self.definition_meshes(&definition.id),
+                        self.placed_binding(occurrence, expand).is_some(),
+                    )
+                    .is_some()
                 })
     }
 
@@ -1808,7 +1871,10 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         }) || child.visible.is_some()
             || self.presence.absence(&[child]).is_some()
             || !child.overrides.is_empty();
-        if placed || self.placed_binding(child, false).is_some() || !self.children(child).is_empty()
+        if placed
+            || self.placed_binding(child, false).is_some()
+            || self.physics.has_occurrence(&child.id, &child.prototype)
+            || !self.children(child).is_empty()
         {
             return None;
         }
@@ -1977,7 +2043,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         name: Option<&str>,
     ) {
         for body in bodies {
-            self.body(body, names, placement, name);
+            self.body(body, names, placement, name, None);
         }
     }
 
@@ -1987,6 +2053,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         names: &mut Names,
         placement: &Placement<'_>,
         name: Option<&str>,
+        extra_approximation: Option<&(physics::PrimPhysics, Vec<cadmpeg_ir::ids::ColliderId>)>,
     ) {
         let mut prims = self.geometry(body);
         if prims.is_empty() {
@@ -2027,9 +2094,21 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             placement.metadata.extend(schemas);
             placement.properties.extend(properties);
             if let Some(prim) = prims.pop() {
+                if let Some((approximation, ids)) = extra_approximation {
+                    if !matches!(prim, Geometry::Mesh(_) | Geometry::Meshed(..)) {
+                        self.unwritten.approximations.extend(ids.iter().cloned());
+                    } else if self.physics.approximation(&body.id).is_none() {
+                        attach_approximation(&mut placement, approximation.clone());
+                    } else {
+                        self.unwritten.approximations.extend(ids.iter().cloned());
+                    }
+                }
                 self.geometry_prim(prim, &name, body, &placement);
             }
             return;
+        }
+        if let Some((_, ids)) = extra_approximation {
+            self.unwritten.approximations.extend(ids.iter().cloned());
         }
         let (schemas, physics) = self.physics.body(&body.id, placement.turn);
         let mut metadata = std::mem::take(&mut placement.metadata);
@@ -2802,7 +2881,9 @@ impl<'ir> Writer<'ir, '_> {
             .start()
             .and_then(&position)
             .zip(edge.end().and_then(&position));
-        let range = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
+        let range = edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get);
         let open = edge.start() != edge.end();
         let nurbs = matches!(
             curve.geometry.solved().map(SolvedCurveGeometry::unplaced),
@@ -2835,8 +2916,8 @@ impl<'ir> Writer<'ir, '_> {
         curve: &cadmpeg_ir::geometry::Curve,
         segments: &cadmpeg_ir::geometry::CompositeCurveSegments,
     ) -> bool {
-        let Some([start, end]) = (curve.parameter_range)
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        let Some([start, end]) =
+            (curve.parameter_range).map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         else {
             return false;
         };
@@ -3127,6 +3208,38 @@ impl<'ir> Writer<'ir, '_> {
                 let ids: Vec<_> = bodies.iter().map(|body| body.as_str()).collect();
                 losses.push(code.note(format!("{} {what}: {}", ids.len(), ids.join(", "))));
             }
+        }
+        let approximations: BTreeSet<_> = self
+            .unwritten
+            .approximations
+            .iter()
+            .chain(&self.physics.dropped_approximations)
+            .collect();
+        if !approximations.is_empty() {
+            let ids: Vec<_> = approximations
+                .into_iter()
+                .map(cadmpeg_ir::ids::ColliderId::as_str)
+                .collect();
+            losses.push(UsdLossCode::ExportPhysicsNotWritten.note(format!(
+                "{} colliders have an approximation that was not written: their target prim is \
+                 not a single mesh or already has an approximation: {}",
+                ids.len(),
+                ids.join(", ")
+            )));
+        }
+        if !self.unwritten.definition_names.is_empty() {
+            let entries: Vec<_> = self
+                .unwritten
+                .definition_names
+                .iter()
+                .map(|(id, name)| format!("{id} ({name})"))
+                .collect();
+            losses.push(UsdLossCode::MetadataNotTransferred.note(format!(
+                "the source names of {} unshared definitions differ from their occurrence names \
+                 and were not written: {}",
+                entries.len(),
+                entries.join(", ")
+            )));
         }
         let inertias = &self.physics.unwritten_inertias;
         if !inertias.is_empty() {
@@ -3491,7 +3604,7 @@ impl<'ir> Writer<'ir, '_> {
 }
 
 fn count_supports(
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     used: &UsedCarriers<'_>,
     loose: &LooseCarriers<'_>,
 ) -> usize {
@@ -3524,7 +3637,7 @@ fn curve_nurbs(
     let across_seam = match (geometry.unplaced(), range) {
         (SolvedCurveGeometry::Nurbs(_), Some([start, end])) => geometry
             .period()
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             .filter(|[low, high]| start < *low || *high < end),
         _ => None,
     };
@@ -3617,6 +3730,29 @@ fn grow(bounds: Option<([f32; 3], [f32; 3])>, point: [f32; 3]) -> ([f32; 3], [f3
         }
     }
     (min, max)
+}
+
+fn attach_approximation(
+    placement: &mut Placement<'_>,
+    (schemas, properties): physics::PrimPhysics,
+) {
+    let schema_at = placement
+        .metadata
+        .iter()
+        .position(|item| item.contains("PhysicsCollisionAPI"))
+        .map_or(placement.metadata.len(), |index| index + 1);
+    placement.metadata.splice(schema_at..schema_at, schemas);
+    let prop_at = placement
+        .properties
+        .iter()
+        .position(|line| {
+            line.starts_with("rel material:binding:physics")
+                || line.contains("physx")
+                || line.contains("newton:")
+                || line.contains("mjc:")
+        })
+        .unwrap_or(placement.properties.len());
+    placement.properties.splice(prop_at..prop_at, properties);
 }
 
 fn display_name_line(name: &str) -> String {

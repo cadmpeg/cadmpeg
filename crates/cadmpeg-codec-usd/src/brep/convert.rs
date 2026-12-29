@@ -26,12 +26,13 @@ use cadmpeg_ir::geometry::pcurve::trace::{spline, trace, TraceLimits, TraceNode,
 use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::period::nearest_turn;
-use cadmpeg_ir::math::planar::polygon_area_twice;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{reflected_knots, Point2, Point3};
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::polygon_area_twice;
+use cadmpeg_ir::scalar::reflected_knots;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 mod sphere_cap;
 mod torus_band;
@@ -1942,6 +1943,12 @@ fn derived_guide(
     })
 }
 
+fn is_untrimmed(brep: &Brep, oriented_edge: usize) -> bool {
+    brep.oriented_edges
+        .get(oriented_edge)
+        .is_none_or(|record| record.pcurve.is_none())
+}
+
 pub(crate) fn derive_pcurves(brep: &mut Brep) -> usize {
     let tolerance = trace_tolerance(brep);
     let mut failed = 0;
@@ -1955,16 +1962,16 @@ pub(crate) fn derive_pcurves(brep: &mut Brep) -> usize {
                 continue;
             };
             let Some(surface) = surface else {
-                failed += loop_.oriented_edges.len();
+                failed += loop_
+                    .oriented_edges
+                    .iter()
+                    .filter(|index| is_untrimmed(brep, **index))
+                    .count();
                 continue;
             };
             let counterclockwise = (position == 0) == face.same_sense;
             for oriented_index in &loop_.oriented_edges {
-                if brep
-                    .oriented_edges
-                    .get(*oriented_index)
-                    .is_some_and(|oriented| oriented.pcurve.is_some())
-                {
+                if !is_untrimmed(brep, *oriented_index) {
                     continue;
                 }
                 let traced = brep
@@ -2255,7 +2262,16 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
     if !bare.is_empty() {
         let mut grid = PointGrid::of(out.tolerance, out.vertices.iter().copied());
         for face in bare {
+            let first = out.edges.len();
             boundary_loop(&mut out, &mut grid, face, trimmed, false)?;
+            let turns = matches!(brep.faces[face].surface, (Catalog::Analytic, surface)
+            if !matches!(
+                brep.analytic_surfaces[surface].kind,
+                SurfaceKind::Extrusion | SurfaceKind::Revolution
+            ));
+            if turns {
+                start_in_first_turn(&mut out, first);
+            }
         }
     }
     Ok(Converted {
@@ -2599,6 +2615,29 @@ pub(crate) fn natural_boundary_brep(
     let mut grid = PointGrid::new(brep.tolerance);
     boundary_loop(&mut brep, &mut grid, 0, true, true)?;
     Ok(brep)
+}
+
+/// The start of `range` moved into the first turn, and the end with it.
+pub(crate) fn first_turn(range: [f64; 2]) -> [f64; 2] {
+    let turns = (range[0] / std::f64::consts::TAU).floor();
+    range.map(|value| value - turns * std::f64::consts::TAU)
+}
+
+/// Starts each arc of `brep` from edge `first` on in the first turn.
+fn start_in_first_turn(brep: &mut Brep, first: usize) {
+    for edge in &mut brep.edges[first..] {
+        let Some((Catalog::Nurbs, curve)) = edge.curve else {
+            continue;
+        };
+        let curve = &mut brep.nurbs_curves[curve];
+        if curve.order > 2 {
+            let moved = first_turn(edge.range)[0] - edge.range[0];
+            edge.range = edge.range.map(|value| value + moved);
+            for knot in &mut curve.knots {
+                *knot += moved;
+            }
+        }
+    }
 }
 
 fn boundary_loop(

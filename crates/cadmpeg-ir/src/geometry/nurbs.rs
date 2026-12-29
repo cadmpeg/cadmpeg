@@ -12,8 +12,8 @@ pub mod bounds;
 pub mod crossings;
 /// Exact cuts, degree elevation and joins on homogeneous poles.
 pub mod homogeneous;
-/// The test that two splines are one curve.
-pub mod sameness;
+/// The surface between two curves.
+pub mod ruled;
 #[doc(hidden)]
 pub mod sides;
 /// The splines of the other solved curves.
@@ -24,13 +24,50 @@ pub mod swept;
 pub(super) mod admitted;
 
 use crate::math::{Point2, Point3};
+use crate::scalar::{FinitePoint2, FinitePoint3};
 use crate::scalar::{FiniteReal, NonZeroReal};
-use crate::units::{FinitePoint2, FinitePoint3};
+use crate::scalar::{IncreasingParameterInterval, ParameterInterval};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+
+/// The knots at index `degree` and at index `pole_count`, which bound the
+/// domain of a NURBS carrier. `None` when the knot vector holds neither; the
+/// pair is not checked to increase.
+#[must_use]
+pub fn nurbs_domain_knots(degree: u32, knots: &[f64], pole_count: usize) -> Option<[f64; 2]> {
+    let degree = usize::try_from(degree).ok()?;
+    Some([*knots.get(degree)?, *knots.get(pole_count)?])
+}
+
+/// Effective knot domain of a structurally evaluable NURBS curve.
+pub fn nurbs_curve_parameter_domain(
+    curve: &NurbsCurve,
+) -> Option<crate::scalar::IncreasingParameterInterval> {
+    nurbs_pcurve_parameter_domain(curve.degree(), curve.knots(), curve.pole_count())
+}
+
+/// Effective knot domain shared by model-space and parameter-space NURBS
+/// carriers. The full knot vector contains multiplicity and extrapolation
+/// knots; only the interval between the degree-th knot and the control-pole
+/// count-th knot is evaluable.
+pub fn nurbs_pcurve_parameter_domain(
+    degree: u32,
+    knots: &[f64],
+    control_point_count: usize,
+) -> Option<crate::scalar::IncreasingParameterInterval> {
+    let degree = usize::try_from(degree).ok()?;
+    if control_point_count <= degree
+        || knots.len() < control_point_count.checked_add(degree)?.checked_add(1)?
+    {
+        return None;
+    }
+    let lower = *knots.get(degree)?;
+    let upper = *knots.get(control_point_count)?;
+    crate::scalar::IncreasingParameterInterval::new([lower, upper])
+}
 
 /// Non-empty knot spans `(offset, [start, end])` inside `knots[first..=last]`.
 pub(crate) fn nonzero_knot_spans(
@@ -133,7 +170,7 @@ impl KnotVector {
     pub(super) fn reverse_reflected(&mut self, start: FiniteReal, end: FiniteReal) -> Option<()> {
         let reflect = |knot: f64| {
             FiniteReal::new(knot)
-                .and_then(|knot| crate::math::reflect_parameter(knot, start, end))
+                .and_then(|knot| crate::scalar::reflect_parameter(knot, start, end))
                 .map(FiniteReal::get)
         };
         for outer in [self.0.first(), self.0.last()].into_iter().flatten() {
@@ -144,6 +181,38 @@ impl KnotVector {
             *knot = reflect(*knot)?;
         }
         Some(())
+    }
+
+    /// The knot at `index`, absent past the last knot.
+    #[must_use]
+    pub fn finite_knot(&self, index: usize) -> Option<FiniteReal> {
+        self.0.get(index).copied().and_then(FiniteReal::new)
+    }
+
+    /// The knots, in order.
+    pub fn finite_knots(&self) -> impl DoubleEndedIterator<Item = FiniteReal> + '_ {
+        self.0.iter().copied().filter_map(FiniteReal::new)
+    }
+
+    /// The interval between two knots, absent past the last knot or where
+    /// `last` is before `first`.
+    #[must_use]
+    pub(crate) fn span(&self, first: usize, last: usize) -> Option<ParameterInterval> {
+        (first <= last).then_some(())?;
+        ParameterInterval::ordered(self.finite_knot(first)?, self.finite_knot(last)?)
+    }
+
+    /// The knot intervals of positive width between two knots.
+    pub(crate) fn active_spans(
+        &self,
+        first: usize,
+        last: usize,
+    ) -> Option<Vec<IncreasingParameterInterval>> {
+        Some(
+            nonzero_knot_spans(&self.0, first, last)?
+                .filter_map(|(_, pair)| IncreasingParameterInterval::new(pair))
+                .collect(),
+        )
     }
 }
 
@@ -455,7 +524,7 @@ pub(super) mod sealed {
     impl Sealed for super::Point3 {}
     impl Sealed for super::FinitePoint3 {}
     impl Sealed for crate::math::Point2 {}
-    impl Sealed for crate::units::FinitePoint2 {}
+    impl Sealed for crate::scalar::FinitePoint2 {}
     impl Sealed for f64 {}
     impl Sealed for crate::scalar::FiniteReal {}
     impl Sealed for crate::scalar::NonZeroReal {}
@@ -1777,14 +1846,9 @@ impl NurbsSurface {
             }
         }
         let [u, v] = nearest?.1;
-        let abscissa = |knots: &[f64], degree: u32, pole: usize| {
-            let inner = knots.get(pole + 1..=pole + usize::try_from(degree).ok()?)?;
-            let mean = inner.iter().sum::<f64>() / f64::from(degree);
-            mean.is_finite().then_some(mean)
-        };
         Some(Point2::new(
-            abscissa(self.u_knots(), self.u_degree(), u)?,
-            abscissa(self.v_knots(), self.v_degree(), v)?,
+            pole_abscissa(self.u_knots(), self.u_degree(), u)?,
+            pole_abscissa(self.v_knots(), self.v_degree(), v)?,
         ))
     }
 
@@ -2467,6 +2531,13 @@ impl NurbsCurve {
         self.0.restricted(range, slack).map(Self)
     }
 
+    /// The first and the last knot of the full knot vector.
+    #[must_use]
+    pub fn full_knot_endpoints(&self) -> [f64; 2] {
+        let knots = self.knots();
+        [knots[0], knots[knots.len() - 1]]
+    }
+
     /// Copy the curve and map the copied pole positions. A non-finite result
     /// leaves the source untouched and returns no curve.
     pub fn map_control_points(&self, mut map: impl FnMut(Point3) -> Point3) -> Option<Self> {
@@ -2525,6 +2596,16 @@ impl NurbsCurve {
             Some((poles.point_at(index)?.get(), weight))
         })
     }
+}
+
+/// The Greville abscissa of a pole: the mean of the `degree` knots inside the
+/// support of the pole, absent when it is not finite.
+#[must_use]
+pub fn pole_abscissa(knots: &[f64], degree: u32, pole: usize) -> Option<f64> {
+    let first = pole.checked_add(1)?;
+    let end = first.checked_add(usize::try_from(degree).ok()?)?;
+    let mean = knots.get(first..end)?.iter().sum::<f64>() / f64::from(degree);
+    mean.is_finite().then_some(mean)
 }
 
 /// Tests adjacent knot pairs.

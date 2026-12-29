@@ -7,9 +7,9 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector2};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector2};
 
 use super::spatial_sketches::EPS_SPATIAL_LINE_LENGTH;
 

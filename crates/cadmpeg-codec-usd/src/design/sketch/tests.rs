@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::json;
 use serde_json::Value;
 
 use super::{pack, same, unpack, Identities, Names, Packed, PARAMETERS};
-use crate::design::record::Data;
+use crate::design::record::{Data, Held};
 
 /// The entities `e:N` and the parameters `p:N`, whose value is `N`.
 struct Ids(Vec<String>);
@@ -74,11 +72,10 @@ fn array<'p>(packed: &'p Packed, name: &str) -> Option<&'p Data> {
 }
 
 fn restored(rest: Value, packed: Packed) -> Result<Value, String> {
-    let held: BTreeMap<String, Data> = packed
-        .properties
-        .into_iter()
-        .map(|(_, name, data)| (name, data))
-        .collect();
+    let mut held = Held::default();
+    for (_, name, data) in packed.properties {
+        held.insert(&name, data);
+    }
     let mut record = rest;
     unpack(&mut record, &held, 10.0, &Ids(packed.parameters)).map(|_| record)
 }

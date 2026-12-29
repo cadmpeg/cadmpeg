@@ -17,7 +17,6 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
-use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize};
 
 use crate::container::Container;
@@ -28,17 +27,17 @@ use cadmpeg_jt::container::{
     parse_file_header, ByteOrder, JtCompressionEnvelope, JtSegmentType, TOC_ENTRY_LEN_PRE_V10,
 };
 use cadmpeg_jt::elements::{
-    jt9_topology_packet_frames, jt_rgba_from_wire, parse_base_node_body, parse_element_sequence,
-    parse_jt9_geometric_transform_body, parse_jt9_group_node_body, parse_jt9_instance_node_body,
-    parse_jt9_late_loaded_property_atom_body, parse_jt9_material_body,
-    parse_jt9_partition_node_body, parse_jt9_range_lod_node_body,
+    decode_raw_u32_vec, jt9_topology_packet_frames, jt_rgba_from_wire, parse_base_node_body,
+    parse_element_sequence, parse_jt9_geometric_transform_body, parse_jt9_group_node_body,
+    parse_jt9_instance_node_body, parse_jt9_late_loaded_property_atom_body,
+    parse_jt9_material_body, parse_jt9_partition_node_body, parse_jt9_range_lod_node_body,
     parse_jt9_string_property_atom_body, parse_jt9_tri_strip_lod_header,
     parse_jt9_tri_strip_shape_node_body, read_object_ids, Jt9TriStripLodHeader, JtArea, JtBounds,
-    JtMaterialVersion, JtPartitionBounds, JtRangeLimits, JtShininess, JtTransformMatrix,
-    JtVertexVersion, ParsedJtElement, GEOMETRIC_TRANSFORM_TYPE, INSTANCE_NODE_TYPE,
-    JT9_SEGMENT_TAIL, LATE_LOADED_PROPERTY_ATOM_TYPE, MATERIAL_ATTRIBUTE_TYPE, PARTITION_NODE_TYPE,
-    PREFIX_PACKET_COUNT, RANGE_LOD_NODE_TYPE, SHAPE_IMPLEMENTATION_KEY, SPLIT_PACKET_COUNT,
-    STRING_PROPERTY_ATOM_TYPE, TRI_STRIP_LOD_TYPE, TRI_STRIP_SHAPE_NODE_TYPE,
+    JtMaterialVersion, JtPartitionBounds, JtPartitionBox, JtRangeLimits, JtShininess,
+    JtTransformMatrix, JtVertexVersion, ParsedJtElement, GEOMETRIC_TRANSFORM_TYPE,
+    INSTANCE_NODE_TYPE, JT9_SEGMENT_TAIL, LATE_LOADED_PROPERTY_ATOM_TYPE, MATERIAL_ATTRIBUTE_TYPE,
+    PARTITION_NODE_TYPE, PREFIX_PACKET_COUNT, RANGE_LOD_NODE_TYPE, SHAPE_IMPLEMENTATION_KEY,
+    SPLIT_PACKET_COUNT, STRING_PROPERTY_ATOM_TYPE, TRI_STRIP_LOD_TYPE, TRI_STRIP_SHAPE_NODE_TYPE,
 };
 use cadmpeg_jt::packet_role::{TopologyContext, TopologyPacketRole};
 use cadmpeg_jt::packets::{
@@ -56,9 +55,9 @@ use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteBinary32, FiniteReal, PositiveReal, UnitBinary32};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{Tessellation, TessellationChannel};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::{topology::Color, SourceObjectAssociation};
 
 use std::num::NonZeroU64;
@@ -69,12 +68,12 @@ fn jt_tessellation_id(
     offset: u64,
     object_id: u32,
     path: Option<&str>,
-) -> Result<cadmpeg_ir::tessellation::TessellationId, CodecError> {
+) -> Result<cadmpeg_ir::ids::TessellationId, CodecError> {
     let id = match path {
         Some(path) => format!("nx:display-jt:tessellation#{offset}-{object_id}-path-{path}"),
         None => format!("nx:display-jt:tessellation#{offset}-{object_id}"),
     };
-    cadmpeg_ir::tessellation::TessellationId::mint(id)
+    cadmpeg_ir::ids::TessellationId::mint(id)
         .map_err(|error| CodecError::malformed(format_args!("display-jt tessellation: {error}")))
 }
 
@@ -1402,17 +1401,7 @@ pub(super) struct DisplayJtStringPropertyAtom {
     pub(super) source_offset: u64,
 }
 
-struct Utf16CodeUnits<'a>(&'a str);
-
-impl Serialize for Utf16CodeUnits<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.0.encode_utf16().count()))?;
-        for unit in self.0.encode_utf16() {
-            sequence.serialize_element(&unit)?;
-        }
-        sequence.end()
-    }
-}
+use super::Utf16CodeUnits;
 
 #[derive(Serialize)]
 struct DisplayJtStringPropertyAtomRef<'a> {
@@ -1756,7 +1745,7 @@ pub(super) struct DisplayJtPartitionNode {
     /// Decoded partition filename.
     file_name: String,
     /// Transformed axis-aligned bounds as minimum and maximum XYZ corners.
-    transformed_bounds: JtBounds,
+    transformed_bounds: JtPartitionBox,
     /// Total descendant surface area in normalized coordinate space.
     area: JtArea,
     /// Minimum and maximum descendant vertex counts.
@@ -2589,6 +2578,11 @@ pub(super) fn display_jt_topology_packet_sequences(
             };
             let decoded = match first_packet.take() {
                 Some(decoded) => Some(decoded),
+                None if codec == 0
+                    && matches!(role, TopologyPacketRole::HighDegreeFaceAttributeMasks(0)) =>
+                {
+                    decode_raw_u32_vec(remaining)
+                }
                 None => decode_int32_cdp2(ctx, work_bound, remaining)?,
             };
             let Some(packet_end) = cursor.checked_add(byte_len) else {

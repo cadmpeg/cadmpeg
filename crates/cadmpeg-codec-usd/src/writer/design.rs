@@ -1464,6 +1464,13 @@ impl Builder {
             table::take(record, "value");
             lines.push(Line::Text(line));
         }
+        if let Some(symbol) = table::at(record, "unit").and_then(table::unit_symbol) {
+            table::take(record, "unit");
+            lines.push(Line::Text(format!(
+                "uniform string cadmpeg:parameter:displayUnit = {}",
+                quoted(&symbol)
+            )));
+        }
         if let Some(exponents) = exponents(record) {
             table::take(record, "kind/value");
             let [length, mass, angle, time] = exponents;
@@ -1530,7 +1537,7 @@ impl Builder {
         if distinct.len() != inputs.len() {
             return;
         }
-        prim.schemas.insert("CadmpegExpressionAPI:value".to_owned());
+        prim.schemas.insert(table::EXPRESSION_API.to_owned());
         prim.lines.push(Line::Text(format!(
             "uniform string cadmpeg:expression:value:text = {}",
             quoted(formula)

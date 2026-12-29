@@ -15,7 +15,7 @@ const EPS_CARRIERS_PARAMETERIZATION_PARAMETER_IN_DOMAIN_E12: f64 = 1.0e-12;
 pub(super) fn check_carrier_reachability(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     view: cadmpeg_ir::document::native_view::NativeView<'_>,
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     for carrier in unreached(ctx, view, geometry)? {
@@ -61,7 +61,9 @@ pub(super) fn check_parameter_domains(
         }
     });
     for edge in &ir.geometry.edges {
-        let Some([start, end]) = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get)
+        let Some([start, end]) = edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
         else {
             continue;
         };
@@ -176,7 +178,7 @@ pub(super) fn check_parameter_domains(
         for use_ in &coedge.pcurves {
             let Some([start, end]) = use_
                 .parameter_range
-                .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
+                .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints)
             else {
                 continue;
             };
@@ -185,7 +187,7 @@ pub(super) fn check_parameter_domains(
             if let Some(geometry) = geometry {
                 let domain = geometry
                     .parameter_domain(ctx)?
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
+                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints);
                 match domain {
                     Some(domain) if periodic_pcurve_domain(ctx, geometry)?.is_some() => {
                         valid &= periodic_pcurve_range_in_domain(start, end, domain);
@@ -222,7 +224,7 @@ fn periodic_pcurve_domain(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &PcurveGeometry,
 ) -> Result<
-    Option<cadmpeg_ir::topology::IncreasingParameterInterval>,
+    Option<cadmpeg_ir::scalar::IncreasingParameterInterval>,
     cadmpeg_core::decode::ResourceLimit,
 > {
     let _depth = ctx.enter_nested_limit("pcurve periodic domain nesting")?;
@@ -244,8 +246,8 @@ fn periodic_pcurve_domain(
 }
 
 fn periodic_pcurve_range_in_domain(start: f64, end: f64, domain: [f64; 2]) -> bool {
-    cadmpeg_ir::topology::IncreasingParameterInterval::new(domain)
-        .zip(cadmpeg_ir::topology::IncreasingParameterInterval::new([
+    cadmpeg_ir::scalar::IncreasingParameterInterval::new(domain)
+        .zip(cadmpeg_ir::scalar::IncreasingParameterInterval::new([
             start.min(end),
             start.max(end),
         ]))
@@ -280,9 +282,9 @@ fn curve_range_in_domain(
                 return true;
             };
             let span = [first.get().min(last.get()), first.get().max(last.get())];
-            [start, end]
-                .into_iter()
-                .all(|value| cadmpeg_ir::math::parameter_in_domain(value, span, relative_tolerance))
+            [start, end].into_iter().all(|value| {
+                cadmpeg_ir::scalar::parameter_in_domain(value, span, relative_tolerance)
+            })
         }
         _ => true,
     }
@@ -294,14 +296,14 @@ fn nurbs_range_in_domain(
     end: f64,
     relative_tolerance: f64,
 ) -> bool {
-    cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs).is_some_and(|domain| {
+    cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs).is_some_and(|domain| {
         let [lower, upper] = domain.endpoints();
         if !nurbs.periodic() {
-            return cadmpeg_ir::math::parameter_in_domain(
+            return cadmpeg_ir::scalar::parameter_in_domain(
                 start,
                 [lower, upper],
                 relative_tolerance,
-            ) && cadmpeg_ir::math::parameter_in_domain(
+            ) && cadmpeg_ir::scalar::parameter_in_domain(
                 end,
                 [lower, upper],
                 relative_tolerance,
@@ -317,7 +319,7 @@ fn nurbs_range_in_domain(
         } else if start >= end {
             true
         } else {
-            cadmpeg_ir::topology::IncreasingParameterInterval::new([start, end]).is_some_and(
+            cadmpeg_ir::scalar::IncreasingParameterInterval::new([start, end]).is_some_and(
                 |range| {
                     range
                         .scaled_span()
@@ -333,7 +335,7 @@ fn nurbs_range_in_domain(
 }
 
 fn parameter_in_domain(value: f64, domain: [f64; 2]) -> bool {
-    cadmpeg_ir::math::parameter_in_domain(
+    cadmpeg_ir::scalar::parameter_in_domain(
         value,
         domain,
         EPS_CARRIERS_PARAMETERIZATION_PARAMETER_IN_DOMAIN_E12,

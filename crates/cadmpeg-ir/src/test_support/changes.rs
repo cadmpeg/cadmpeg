@@ -101,6 +101,7 @@ pub fn bound(key: u32, parameter: u32) -> Feature {
         FeatureOperation::Native {
             kind: crate::codec_name!("test:op"),
             marker: None,
+            geometry: None,
             native_options: NativeOptions::from([(
                 crate::codec_name!("test:depth"),
                 NativeOption::Length(Dimension::Parameter(parameter_id(parameter))),
@@ -341,7 +342,7 @@ pub fn grouped() -> CadIr {
             ..CurrentState::new(after(key), EvaluationStatus::Current)
         })
         .collect();
-    document.geometry = crate::document::Topology::default();
+    document.geometry = crate::brep::Topology::default();
     document.geometry.bodies = (1..=3).map(body).collect();
     document
         .geometry

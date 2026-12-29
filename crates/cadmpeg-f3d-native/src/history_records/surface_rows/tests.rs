@@ -91,11 +91,28 @@ fn a_cone_is_one_surface_only_with_one_apex_and_opening() {
     for (other, sense) in [
         (cone(apex, up, 0.4), Some(Sense::Forward)),
         (cone(apex, up, 0.41), None),
+        (cone(apex, up, 0.4 + 0.5 * LINEAR), None),
         (cone(Point3::new(0.0, 0.0, 3.1), up, 0.4), None),
         (cone(apex, Vector3::new(0.0, 0.0, -1.0), 0.4), None),
     ] {
         assert_eq!(same(Carrier::Cone(&held), Carrier::Cone(&other)), sense);
     }
+}
+
+#[test]
+fn a_cone_half_angle_uses_the_angular_tolerance() {
+    let up = Vector3::new(0.0, 0.0, 1.0);
+    let apex = Point3::new(0.0, 0.0, 3.0);
+    let held = cone(apex, up, 0.4);
+    let other = cone(apex, up, 0.4 + 5.0e-7);
+    assert_eq!(
+        Carrier::Cone(&held).same_surface(Carrier::Cone(&other), 1.0e-6, 1.0e-9),
+        None
+    );
+    assert_eq!(
+        Carrier::Cone(&held).same_surface(Carrier::Cone(&other), 1.0e-6, 4.472_135_953_881_546e-5,),
+        Some(Sense::Forward),
+    );
 }
 
 #[test]
