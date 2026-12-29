@@ -4888,7 +4888,7 @@ The `Contents/Config-N-ResolvedFeatures` stream holds the feature record of conf
 
 1. `moMirrorCompFeat_c`, a named object whose identifier is the feature identifier.
 2. `moPlaneRef_w`, the mirror plane reference. It holds the plane as a point (three f64) and a unit normal (three f64) in metres, a flag byte, a frame, and f64 `1`. With the flag `1`, the frame is the three rows of a rotation (nine f64), whose columns are the first axis of the plane, its second axis, and the normal or its opposite, then a translation (three f64). With the flag `0`, the rotation is the identity and the frame is the translation. The translation is a point of the plane. The [layout table](../layouts/sldprt.md) gives the offsets of the flag-`1` form.
-3. `moMirrorCompFeatData_c`: after the declaration, a u16 and the u16 orientation code of a component copy.
+3. `moMirrorCompFeatData_c`: after the declaration, a u16 reference to its feature (as in §2.3) and a little-endian u32 whose value is the orientation code of a component copy.
 4. In the data object, a `su_CDWordArray` (class schema `0`): a little-endian u16 count and that many little-endian u32. Each is the `swTransformStamp` of the `swReference` of a seed component (§11.1).
 
 The orientation code names an axis of the seed component's own frame:

@@ -553,6 +553,16 @@ fn scaled_coordinate_refuses_nonfinite_inputs_and_overflowing_products() {
         super::scaled_point([1.0, f64::MAX, f64::NAN], huge),
         Err(Unscaled::NonFinite)
     );
+
+    let mut bytes = vec![0xaa; 3];
+    let offset = bytes.len();
+    bytes.extend(f64::MAX.to_le_bytes());
+    let mut reader = BoundedReader::new(&bytes, offset, bytes.len()).expect("reader");
+    let err = super::read_scaled_length(&mut reader, huge, "span").expect_err("overflow");
+    assert!(
+        matches!(err, crate::chunks::FramingError::Unsupported { offset: reported, .. } if reported == offset),
+        "expected offset {offset}, got {err:?}"
+    );
 }
 
 #[test]

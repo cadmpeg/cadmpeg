@@ -228,8 +228,8 @@ fn reproduces_extent(envelope: &Envelope, frame: &Frame, suffix: Suffix) -> Opti
     for (index, (a, b)) in first.into_iter().zip(second).enumerate() {
         let [low, high] = coordinate_extent(envelope, frame, suffix, index)?;
         let on_axis = frame.axis.get(index)?.abs() >= 1.0 - super::super::EPS_INLINE_FRAME;
-        for excess in [a.min(b) - low, high - a.max(b)] {
-            (excess >= -tolerance).then_some(())?;
+        let stored = [a.min(b), a.max(b)];
+        for excess in super::super::box_interval_excess(stored, [low, high], tolerance)? {
             let shortened = excess > tolerance;
             inside = inside.checked_add(usize::from(shortened))?;
             inside_on_axis |= shortened && on_axis;

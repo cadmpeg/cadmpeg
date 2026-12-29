@@ -236,8 +236,9 @@ pub(super) fn retained_materials_omitted(ir: &CadIr, baseline: Option<&CadIr>) -
 }
 
 fn material_payload(name: &str, color: Color) -> Result<Vec<u8>, CodecError> {
-    let length = u8::try_from(name.encode_utf16().count()).map_err(|_| {
-        CodecError::Malformed("SLDPRT material name exceeds 255 UTF-16 code units".into())
+    let units: Vec<u16> = name.encode_utf16().collect();
+    let encoded = crate::framed_string::encode_units(&units).ok_or_else(|| {
+        CodecError::Malformed("SLDPRT material name exceeds framed string limit".into())
     })?;
     let mut out = b"moVisualProperties_c".to_vec();
     let [red, green, blue, _] = color.to_rgba8();
@@ -245,10 +246,7 @@ fn material_payload(name: &str, color: Color) -> Result<Vec<u8>, CodecError> {
     out.extend_from_slice(&0u32.to_le_bytes());
     out.extend_from_slice(&0x00c0_c0c0u32.to_le_bytes());
     out.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
-    out.extend_from_slice(&[0xff, 0xfe, 0xff, length]);
-    for unit in name.encode_utf16() {
-        out.extend_from_slice(&unit.to_le_bytes());
-    }
+    out.extend_from_slice(&encoded);
     Ok(out)
 }
 
