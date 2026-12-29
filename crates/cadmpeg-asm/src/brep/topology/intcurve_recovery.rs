@@ -208,10 +208,18 @@ struct SurfacePairIter<'a> {
     j: usize,
 }
 
+fn is_evaluable_surface(surface: &SurfaceGeometry) -> bool {
+    surface
+        .solved()
+        .is_some_and(|solved| !matches!(solved, SolvedSurfaceGeometry::Unknown { .. }))
+}
+
 impl<'a> SurfacePairIter<'a> {
     fn new(embedded: Option<&'a CachelessCurveSupports>, adj: &'a [&'a SurfaceGeometry]) -> Self {
         let embedded = embedded.and_then(|emb| match [&emb.surfaces[0], &emb.surfaces[1]] {
-            [Some(s0), Some(s1)] => Some([s0, s1]),
+            [Some(s0), Some(s1)] if is_evaluable_surface(s0) && is_evaluable_surface(s1) => {
+                Some([s0, s1])
+            }
             _ => None,
         });
         Self {
@@ -286,6 +294,7 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
         .adjacent_surfaces
         .iter()
         .filter_map(|&si| surface_lookup(si))
+        .filter(|surface| is_evaluable_surface(surface))
         .collect();
     let pairs = SurfacePairIter::new(embedded, &adj_surfaces);
 
@@ -1813,6 +1822,63 @@ mod tests {
                 .get();
             assert!(p_start.distance(Point3::new(20.0, 0.0, 0.0)) < 1.0e-6);
             assert!(p_end.distance(Point3::new(10.0, 0.0, 0.0)) < 1.0e-6);
+        });
+    }
+
+    #[test]
+    fn a_coedge_pcurve_recovers_an_intcurve_beside_an_unknown_surface() {
+        let unknown = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+        let cyl = cylinder(Vector3::new(0.0, 0.0, 1.0), 10.0);
+        // Non-isoline quadratic pcurve on a cylinder so recovery goes through
+        // `fit_from_pcurve` rather than `analytic_surface_isoline_along`.
+        let pcurve = PcurveNurbs::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            PcurveNurbsPoles::Polynomial {
+                points: vec![
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0))
+                        .unwrap(),
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.5, 5.0))
+                        .unwrap(),
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 10.0))
+                        .unwrap(),
+                ],
+            },
+            false,
+        )
+        .unwrap();
+        let on_cyl = |u: f64, v: f64| {
+            // `cylinder(axis = +Z)` uses reference `(0, 1, 0)` and `axis × ref = (-1, 0, 0)`.
+            Point3::new(-10.0 * u.sin(), 10.0 * u.cos(), v)
+        };
+        let uses = [EdgeUseContext {
+            start: Some(on_cyl(0.0, 0.0)),
+            end: Some(on_cyl(1.0, 10.0)),
+            raw_range: Some([0.0, 1.0]),
+            sense: Sense::Forward,
+            tolerance: 1.0e-3,
+            adjacent_surfaces: vec![0, 1],
+            coedge_pcurves: vec![(1, pcurve)],
+        }];
+        let lookup = |id| match id {
+            0 => Some(&unknown),
+            1 => Some(&cyl),
+            _ => None,
+        };
+        let recovered = with_context(|ctx| {
+            recover_cacheless_intcurve(ctx, false, None, lookup, &uses)
+                .unwrap()
+                .expect("curved coedge pcurve should still fit beside an unknown adjacent surface")
+        });
+        assert!(recovered.max_residual.is_some());
+        let solved = SolvedCurveGeometry::Nurbs(recovered.curve);
+        with_context(|ctx| {
+            for (t, u, v) in [(0.0, 0.0, 0.0), (0.5, 0.5, 5.0), (1.0, 1.0, 10.0)] {
+                let p = cadmpeg_ir::eval::decode::curve_point(ctx, &solved, t)
+                    .unwrap()
+                    .get();
+                assert!(p.distance(on_cyl(u, v)) < 1.0e-3, "at t={t}: {p:?}");
+            }
         });
     }
 }

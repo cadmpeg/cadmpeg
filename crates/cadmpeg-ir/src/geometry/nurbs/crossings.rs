@@ -453,7 +453,29 @@ impl PlanarSpans {
                 if let Some(stretch) = piece.stretch_along(other, tolerance) {
                     stretches.push(stretch);
                 } else {
-                    Halved::of(&piece, other).search(tolerance, work, &mut contacts)?;
+                    let mut halved = Halved::of(&piece, other);
+                    let mut open = vec![[0, 1]];
+                    if halved
+                        .search(tolerance, work, &mut contacts, None, &mut open)
+                        .is_none()
+                    {
+                        let before = stretches.len();
+                        if *work == 0
+                            || open.is_empty()
+                            || halved
+                                .search(
+                                    tolerance,
+                                    work,
+                                    &mut contacts,
+                                    Some(&mut stretches),
+                                    &mut open,
+                                )
+                                .is_none()
+                            || stretches.len() == before
+                        {
+                            return None;
+                        }
+                    }
                 }
             }
         }
@@ -757,13 +779,20 @@ impl<'a> Halved<'a> {
         Some([first, first + 1])
     }
 
-    fn search(mut self, tolerance: f64, work: &mut usize, found: &mut Vec<Contact>) -> Option<()> {
+    fn search(
+        &mut self,
+        tolerance: f64,
+        work: &mut usize,
+        found: &mut Vec<Contact>,
+        mut stretches: Option<&mut Vec<[Contact; 2]>>,
+        open: &mut Vec<[usize; 2]>,
+    ) -> Option<()> {
         let mut evals = 0;
-        let mut open = vec![[0, 1]];
         while let Some([left, right]) = open.pop() {
             evals += 1;
             *work = work.checked_sub(1)?;
             if evals > MAX_SPAN_EVALS {
+                open.push([left, right]);
                 return None;
             }
             let (piece, other) = (&self.pieces[left], &self.pieces[right]);
@@ -773,6 +802,14 @@ impl<'a> Halved<'a> {
             let ([along, across], gap) = nearest_fractions(piece.chord, other.chord);
             if gap > piece.off_chord + other.off_chord + tolerance {
                 continue;
+            }
+            if let Some(stretches) = stretches.as_deref_mut() {
+                if piece.off_chord + other.off_chord <= tolerance && gap <= tolerance {
+                    if let Some(stretch) = piece.stretch_along(other, tolerance) {
+                        stretches.push(stretch);
+                        continue;
+                    }
+                }
             }
             let settled = [piece, other].map(|piece| piece.settled(tolerance));
             if settled == [true; 2] {
