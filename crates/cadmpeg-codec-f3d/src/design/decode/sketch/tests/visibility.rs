@@ -157,13 +157,14 @@ fn visibility_stream() -> (Vec<u8>, crate::metastream::MetaStream) {
 #[test]
 fn unreadable_visibility_keeps_its_sibling_visibility() {
     use crate::design::test_support::primary_record;
-    use crate::test_support::{lp_ascii, lp_utf16};
+    use crate::test_support::lp_utf16;
     use cadmpeg_f3d_native::records::identity::ReferenceRun;
+    use cadmpeg_test_support::bytes::push_lp;
 
     let (mut bytes, mut metadata) = visibility_stream();
     *bytes.last_mut().unwrap() = 1;
     let sibling_start = bytes.len();
-    lp_ascii(&mut bytes, "256");
+    push_lp(&mut bytes, "256");
     bytes.extend_from_slice(&202u64.to_le_bytes());
     bytes.extend_from_slice(&[0; 5]);
     bytes.push(0);
@@ -223,13 +224,13 @@ fn collection_stream_form(
     metadata.types.push(collection_type);
     for (id, members) in collections {
         let collection_at = bytes.len();
-        crate::test_support::lp_ascii(&mut bytes, "258");
+        cadmpeg_test_support::bytes::push_lp(&mut bytes, "258");
         bytes.extend_from_slice(&u32::try_from(*id).unwrap().to_le_bytes());
         bytes.extend_from_slice(&[0; 9]);
         bytes.push(1);
         bytes.extend_from_slice(&1u32.to_le_bytes());
-        crate::test_support::lp_ascii(&mut bytes, "crv_tag_id_idx");
-        crate::test_support::lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
+        cadmpeg_test_support::bytes::push_lp(&mut bytes, "crv_tag_id_idx");
+        cadmpeg_test_support::bytes::push_lp(&mut bytes, "IntrinsicMetaTypeuint64");
         bytes.extend_from_slice(&7u64.to_le_bytes());
         if version == 3 {
             bytes.extend_from_slice(&[0; 6]);
@@ -239,7 +240,7 @@ fn collection_stream_form(
             bytes.push(1);
             bytes.extend_from_slice(&target.to_le_bytes());
             if let Some(member_type) = member_type {
-                crate::test_support::lp_ascii(&mut bytes, member_type);
+                cadmpeg_test_support::bytes::push_lp(&mut bytes, member_type);
             }
             bytes.extend_from_slice(&[0; 2]);
         }
@@ -304,7 +305,7 @@ fn append_folder(
     zero_count: usize,
 ) {
     let offset = bytes.len();
-    crate::test_support::lp_ascii(bytes, "259");
+    cadmpeg_test_support::bytes::push_lp(bytes, "259");
     bytes.extend_from_slice(&500u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 9]);
     bytes.push(1);
@@ -402,7 +403,7 @@ fn sketch_visibility_requires_plain_nonzero_local_collection_reference() {
     cross_segment.extend_from_slice(&1u32.to_le_bytes());
     assert!(decode_sketch_visibility_member(&cross_segment, 0, ENTITY_SUFFIX).is_none());
     let mut typed = valid[..45].to_vec();
-    crate::test_support::lp_ascii(&mut typed, SKETCH_CONTAINER_TYPE_GUID);
+    cadmpeg_test_support::bytes::push_lp(&mut typed, SKETCH_CONTAINER_TYPE_GUID);
     typed.extend_from_slice(&[0; 2]);
     assert!(decode_sketch_visibility_member(&typed, 0, ENTITY_SUFFIX).is_none());
     let (mut bytes, metadata) = visibility_stream();

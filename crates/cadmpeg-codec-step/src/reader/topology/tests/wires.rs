@@ -541,3 +541,30 @@ fn complex_representation_items_reach_edge_based_wire_models() {
     assert_eq!(decoded.ir().geometry.edges.len(), 3);
     assert_valid(decoded.ir());
 }
+
+#[test]
+fn complex_surface_curve_reads_pcurves_from_slot_one_only() {
+    let source = b"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AP242'));\nENDSEC;\nDATA;\n\
+#16=UNSUPPORTED_CURVE();\n\
+#56=UNSUPPORTED_PCURVE();\n\
+#99=UNSUPPORTED_ENTITY();\n\
+#1=(CURVE() GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') SURFACE_CURVE((#99),(#56),.PCURVE_S1.));\n\
+#2=(CURVE() GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') SURFACE_CURVE('',#16,(#56),.PCURVE_S1.));\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+    let (exchange, _) =
+        crate::test_support::with_service_context(source, crate::parse::parse_inner)
+            .expect("parse exchange");
+    let first = super::super::surface_curve_pcurves(exchange.records().get(1).expect("#1"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        first,
+        vec![56],
+        "expected slot-1 associated_geometry [#56], not slot-0 [#99]"
+    );
+    let shifted = super::super::surface_curve_pcurves(exchange.records().get(2).expect("#2"))
+        .collect::<Vec<_>>();
+    assert!(
+        shifted.is_empty(),
+        "expected shifted slot-2 list to be ignored, got {shifted:?}"
+    );
+}

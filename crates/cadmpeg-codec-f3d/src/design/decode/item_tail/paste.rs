@@ -45,7 +45,7 @@ impl ItemTails<'_> {
         let record = self.bytes.get(start..end)?;
         let mut tails = (0..record.len())
             .filter(|at| View::u32_le_at(record, *at) == Some(u32::MAX))
-            .filter_map(|at| self.associated(record, at + STATE_LEN));
+            .filter_map(|at| self.associated(item, record, at + STATE_LEN));
         let associated = tails.next().filter(|_| tails.next().is_none())?;
         let (own, others) = associated.split_first()?;
         let mut scopes = others.iter().copied().filter(|other| self.is_base(*other));
@@ -53,7 +53,7 @@ impl ItemTails<'_> {
         (*own == item).then_some(scope)
     }
 
-    fn associated(&self, record: &[u8], kind_at: usize) -> Option<Vec<u64>> {
+    fn associated(&self, item: u64, record: &[u8], kind_at: usize) -> Option<Vec<u64>> {
         let (_, kind_end) =
             lp_utf16_bounded_view(record, kind_at, 1..=KIND_UNITS, Utf16Controls::Reject)?;
         let count_at = associated_count_at(record, kind_end)?;
@@ -81,11 +81,13 @@ impl ItemTails<'_> {
         self.refers(results, RESULTS_TYPE_GUID).then_some(())?;
         let mut flags = ClosingForm::all().filter_map(|form| {
             let closing = form.read(record, cursor)?;
+            let own = closing.own(record).ok()?;
             (self.refers(closing.companion, COMPANION_TYPE_GUID)
                 && self.refers(closing.timestamps, TIMESTAMPS_TYPE_GUID)
                 && closing
                     .middle
-                    .is_none_or(|middle| self.refers(middle, OWNER_GUID)))
+                    .is_none_or(|middle| self.refers(middle, OWNER_GUID))
+                && own.is_none_or(|own| u64::from(own.record.value) == item))
             .then(|| record.get(closing.flags) == Some(&1))
         });
         (flags.next() == Some(false) && flags.next().is_none()).then_some(associated)

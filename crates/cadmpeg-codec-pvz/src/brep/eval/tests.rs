@@ -253,3 +253,44 @@ fn nearest_distance_finds_a_narrow_dip_on_a_many_span_spline() {
         .expect("nearest distance");
     assert!(d < 1.0e-6, "d = {d}");
 }
+
+#[test]
+fn non_finite_bspline_weights_have_no_point() {
+    for weight in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let curve = BsplineCurve {
+            rational: true,
+            order: 2,
+            knots: vec![0.0, 0.0, 1.0, 1.0],
+            weighted: vec![[0.0; 3], [1.0, 0.0, 0.0]],
+            weights: vec![weight, weight],
+            range: None,
+        };
+        assert_eq!(bspline_curve_point(&curve, 0.5), None);
+
+        let mut surface = bilinear([false, false]);
+        surface.rational = true;
+        for pole in &mut surface.poles {
+            pole[3] = weight;
+        }
+        assert_eq!(bspline_surface_point(&surface, [0.5, 0.5]), None);
+    }
+}
+
+#[test]
+fn non_finite_curve_parameters_and_ends_have_no_point() {
+    let circle = CurveGeometry::Circle(Conic {
+        center: [0.0; 3],
+        x: [1.0, 0.0, 0.0],
+        y: [0.0, 1.0, 0.0],
+        range: Some([0.0, f64::INFINITY]),
+    });
+    for t in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(curve_point(&circle, t), None);
+    }
+    assert_eq!(curve_ends(&circle), None);
+    let line = CurveGeometry::Line {
+        origin: [f64::NAN, 0.0, 0.0],
+        direction: [1.0, 0.0, 0.0],
+    };
+    assert_eq!(curve_ends(&line), None);
+}

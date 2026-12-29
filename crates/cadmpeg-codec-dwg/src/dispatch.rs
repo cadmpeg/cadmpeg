@@ -567,6 +567,11 @@ pub(crate) const TABLE: &[DispatchEntry] = &[
         parse: crate::structure::layouts::parse_vport,
     },
     DispatchEntry {
+        fixed_type: Some(0x47),
+        dxf_name: Some("VX_TABLE_RECORD"),
+        parse: crate::structure::layouts::parse_vx,
+    },
+    DispatchEntry {
         fixed_type: Some(0x52),
         dxf_name: Some("LAYOUT"),
         parse: crate::structure::layouts::parse_layout,

@@ -206,3 +206,27 @@ fn a_bare_stream_with_user_fields_stops_at_its_body_with_their_size() {
         }
     );
 }
+
+#[test]
+fn a_bare_stream_with_non_utf8_description_tail_reads_its_nodes() {
+    with_decode_context(|_ctx| {
+        const LATIN_DESC: &[u8] = b": TRANSMIT FILE created by test \xe9";
+        let token = "SCH_1_13006";
+        let mut cells = vec![
+            Cell::U32(u32::try_from(LATIN_DESC.len()).unwrap()),
+            Cell::Bytes(LATIN_DESC),
+            Cell::U32(u32::try_from(token.len()).unwrap()),
+            Cell::Bytes(token.as_bytes()),
+            Cell::U32(0),
+            Cell::U16(29),
+            Cell::I16(3),
+        ];
+        cells.extend(point_fields(7));
+        cells.extend(TERMINATOR);
+        let (bare, _) = streams(&cells);
+        let decoded = read(&bare).unwrap();
+        assert_eq!(decoded.stop, None);
+        let records = PrimaryRecords::read(&decoded.binary).unwrap().unwrap();
+        assert_eq!(records.nodes().count(), 1);
+    });
+}

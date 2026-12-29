@@ -368,6 +368,18 @@ pub enum MaterialBasis {
     Maximum,
 }
 
+/// Whether a query temperature falls inside a property's declared applicability
+/// condition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TemperatureApplicability {
+    /// The query temperature satisfies the declared temperature point or range.
+    InRange,
+    /// The query temperature falls outside the declared temperature point or range.
+    OutOfRange,
+    /// No valid temperature condition is stated, or the query temperature is not finite.
+    Unresolved,
+}
+
 /// The conditions a property holds under. A condition that is absent is not
 /// stated.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New, Default)]
@@ -382,6 +394,14 @@ pub struct MaterialConditions {
         deserialize_with = "deserialize_temperature"
     )]
     pub temperature: Option<PositiveReal>,
+    /// Least and greatest temperature in kelvins over which the property
+    /// applies. Absent when both bounds are `None`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_temperature_range"
+    )]
+    pub temperature_range: Option<[Option<PositiveReal>; 2]>,
     /// Mass of water divided by the dry mass.
     #[serde(
         default,
@@ -426,6 +446,147 @@ pub struct MaterialConditions {
     pub product_form: Option<ProductForm>,
     /// Least and greatest thickness.
     pub thickness: [Option<NonNegativeLength>; 2],
+}
+
+const TEMPERATURE_POINT_RELATIVE_TOLERANCE: f64 = 1.0e-9;
+
+impl MaterialConditions {
+    /// Checks whether `query_kelvin` falls within this condition's declared
+    /// `temperature_range` (preferred when present) or exact `temperature`.
+    /// Returns [`TemperatureApplicability::Unresolved`] when no valid
+    /// temperature condition is stated or the range is reversed.
+    #[must_use]
+    pub fn temperature_applicability(&self, query_kelvin: f64) -> TemperatureApplicability {
+        if !query_kelvin.is_finite() {
+            return TemperatureApplicability::Unresolved;
+        }
+        match self.temperature_range.unwrap_or([None, None]) {
+            [Some(low), Some(high)] => {
+                if low.get() > high.get() {
+                    TemperatureApplicability::Unresolved
+                } else if query_kelvin >= low.get() && query_kelvin <= high.get() {
+                    TemperatureApplicability::InRange
+                } else {
+                    TemperatureApplicability::OutOfRange
+                }
+            }
+            [Some(low), None] => {
+                if query_kelvin >= low.get() {
+                    TemperatureApplicability::InRange
+                } else {
+                    TemperatureApplicability::OutOfRange
+                }
+            }
+            [None, Some(high)] => {
+                if query_kelvin <= high.get() {
+                    TemperatureApplicability::InRange
+                } else {
+                    TemperatureApplicability::OutOfRange
+                }
+            }
+            [None, None] => match self.temperature {
+                Some(point) => {
+                    let tol = TEMPERATURE_POINT_RELATIVE_TOLERANCE * point.get().max(1.0);
+                    if (query_kelvin - point.get()).abs() <= tol {
+                        TemperatureApplicability::InRange
+                    } else {
+                        TemperatureApplicability::OutOfRange
+                    }
+                }
+                None => TemperatureApplicability::Unresolved,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MaterialConditions, TemperatureApplicability};
+    use crate::scalar::PositiveReal;
+    use cadmpeg_core::serde_erase::json;
+
+    #[test]
+    fn temperature_range_omits_when_empty_and_round_trips() {
+        let empty = MaterialConditions::default();
+        let wire = json::to_value(&empty).expect("serialize empty conditions");
+        assert!(wire.get("temperature_range").is_none());
+        assert_eq!(
+            json::from_value::<MaterialConditions>(wire).expect("deserialize empty"),
+            empty
+        );
+
+        let ranged = MaterialConditions {
+            temperature_range: Some([PositiveReal::new(293.15), PositiveReal::new(353.15)]),
+            ..MaterialConditions::default()
+        };
+        let wire = json::to_value(&ranged).expect("serialize ranged conditions");
+        assert_eq!(
+            wire["temperature_range"],
+            cadmpeg_core::json!([293.15, 353.15])
+        );
+        assert_eq!(
+            json::from_value::<MaterialConditions>(wire).expect("deserialize ranged"),
+            ranged
+        );
+    }
+
+    #[test]
+    fn temperature_applicability_distinguishes_in_out_and_unresolved() {
+        let c_to_k = |c: f64| c + 273.15;
+        let unresolved = MaterialConditions::default();
+        assert_eq!(
+            unresolved.temperature_applicability(c_to_k(70.0)),
+            TemperatureApplicability::Unresolved
+        );
+
+        let wide = MaterialConditions {
+            temperature_range: Some([
+                PositiveReal::new(c_to_k(20.0)),
+                PositiveReal::new(c_to_k(80.0)),
+            ]),
+            ..MaterialConditions::default()
+        };
+        assert_eq!(
+            wide.temperature_applicability(c_to_k(20.0)),
+            TemperatureApplicability::InRange
+        );
+        assert_eq!(
+            wide.temperature_applicability(c_to_k(70.0)),
+            TemperatureApplicability::InRange
+        );
+        assert_eq!(
+            wide.temperature_applicability(c_to_k(80.0)),
+            TemperatureApplicability::InRange
+        );
+        assert_eq!(
+            wide.temperature_applicability(c_to_k(90.0)),
+            TemperatureApplicability::OutOfRange
+        );
+
+        let narrow = MaterialConditions {
+            temperature_range: Some([
+                PositiveReal::new(c_to_k(20.0)),
+                PositiveReal::new(c_to_k(60.0)),
+            ]),
+            ..MaterialConditions::default()
+        };
+        assert_eq!(
+            narrow.temperature_applicability(c_to_k(70.0)),
+            TemperatureApplicability::OutOfRange
+        );
+
+        let reversed = MaterialConditions {
+            temperature_range: Some([
+                PositiveReal::new(c_to_k(80.0)),
+                PositiveReal::new(c_to_k(20.0)),
+            ]),
+            ..MaterialConditions::default()
+        };
+        assert_eq!(
+            reversed.temperature_applicability(c_to_k(50.0)),
+            TemperatureApplicability::Unresolved
+        );
+    }
 }
 
 /// A direction in a material.
@@ -501,4 +662,5 @@ cadmpeg_core::named_optional_field!(deserialize_source<T>, T, "source");
 cadmpeg_core::named_optional_field!(deserialize_state<T>, T, "state");
 cadmpeg_core::named_optional_field!(deserialize_strain_rate<T>, T, "strain_rate");
 cadmpeg_core::named_optional_field!(deserialize_temperature<T>, T, "temperature");
+cadmpeg_core::named_optional_field!(deserialize_temperature_range<T>, T, "temperature_range");
 cadmpeg_core::named_optional_field!(deserialize_title<T>, T, "title");

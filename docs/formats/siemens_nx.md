@@ -553,8 +553,9 @@ the same `Attribute` shape: each `Attribute` supplies `owner`, `pdmBased`,
 `title`/`utf8title`, `value`/`utf8value`, `version`, and an XML schema type.
 UTF-8 title and value fields take precedence over their compatibility
 duplicates. An empty `<UgAttributes/>` element states no attributes and charges
-no loss. When an element with `Attribute` children omits the root `version` or
-uses an undeclared `xsi` namespace prefix, the decoder reads it with the same
+no loss. When an element with `Attribute` children omits the root `version`, uses an
+undeclared `xsi` namespace prefix, or (without a root `version`) omits
+`pdmBased` or `version` on an `Attribute`, the decoder reads it with the same
 shape (treating `xsi` as the XML Schema instance namespace) and charges
 `attribute.part-schema-assumed`. JT and LWPA payloads are preview meshes.
 
@@ -961,6 +962,8 @@ object_id(i) = object_id_table[i+1]
 The product/version preamble begins at `oid_end`. The first indexed boundary
 follows that preamble within record zero. An index without an enclosing
 standard size-framed OM section uses `base = oid_end - index[1]`.
+
+The model-object table reader (`ModelObjectTable`) uses `base = section_signature_offset + 15`, accepts `count + 1` or `count + 2` monotone offsets after `0u32`, and retains all `count` slots including slot 0; the expression-object table reader (`ExpressionObjectTable`) uses `base = section_signature_offset + 14` with `count` (or `count + 1`/`count + 2`) offsets so adjacent expression slices do not overlap. Harmonizing slot-0 handling and `base = +14` vs `+15` between `indexed_sections` and `ModelObjectTable` remains open (`G3:F03/nx-om-fixed-object-table-parse#1`).
 
 Each bounded record retains the decoded object ID, exact source offset of its four-byte object-ID table word, exact payload boundary, and payload byte identity.
 
