@@ -807,53 +807,69 @@ fn exact_circular_pattern(
         let Some(slots) = pattern_instances(&patterned, count, &suppressed) else {
             continue;
         };
-        let Some(Some(seed)) = slots.first().copied() else {
-            continue;
-        };
         let per_instance = f64::from(evaluated_count.get());
         let per_gap = per_instance - 1.0;
-        for (step, divisor) in [
-            (CircularStep::PerInstance, per_instance),
-            (CircularStep::PerGap, per_gap),
-        ] {
-            if step == CircularStep::PerGap
-                && (per_gap < 1.0 || scalar_close(per_instance, per_gap))
-            {
+        let found_before = candidates.len();
+        for seed_index in 0..slots.len() {
+            if seed_index != 0 && candidates.len() > found_before {
+                break;
+            }
+            let Some(Some(seed)) = slots.get(seed_index).copied() else {
                 continue;
-            }
-            let mut instances = Vec::new();
-            let mut valid = true;
-            for (index, instance) in slots.iter().copied().enumerate().skip(1) {
-                let instance = instance.unwrap_or_default();
-                let index = f64_from_index(index)?;
-                let rotation = evaluated_angle.get() * index / divisor;
-                if !seed.iter().zip(instance).all(|(source, result)| {
-                    rotated_sketch_geometry_matches(
-                        &source.geometry,
-                        &result.geometry,
-                        center_position,
-                        rotation,
-                        linear_tolerance,
-                    )
-                }) {
-                    valid = false;
-                    break;
+            };
+            for (step, divisor) in [
+                (CircularStep::PerInstance, per_instance),
+                (CircularStep::PerGap, per_gap),
+            ] {
+                if step == CircularStep::PerGap
+                    && (per_gap < 1.0 || scalar_close(per_instance, per_gap))
+                {
+                    continue;
                 }
-                let Some(angle) = cadmpeg_ir::scalar::NonZeroAngle::new(rotation) else {
-                    valid = false;
-                    break;
-                };
-                let entity_ids: Vec<_> =
-                    instance.iter().map(|entity| entity.id().clone()).collect();
-                instances.push(SketchCircularPatternInstance {
-                    angle,
-                    entities: entity_ids,
-                });
-            }
-            if valid {
-                let seed_entities: Vec<_> = seed.iter().map(|entity| entity.id().clone()).collect();
-                let center = center.id().clone();
-                candidates.push((center, step, seed_entities, instances));
+                let mut instances = Vec::new();
+                let mut valid = true;
+                for offset in 1..slots.len() {
+                    let index = (seed_index + offset) % slots.len();
+                    let instance = slots[index].unwrap_or_default();
+                    let step_index = if step == CircularStep::PerInstance {
+                        offset
+                    } else if seed_index == 0 {
+                        index
+                    } else {
+                        valid = false;
+                        break;
+                    };
+                    let step_index = f64_from_index(step_index)?;
+                    let rotation = evaluated_angle.get() * step_index / divisor;
+                    if !seed.iter().zip(instance).all(|(source, result)| {
+                        rotated_sketch_geometry_matches(
+                            &source.geometry,
+                            &result.geometry,
+                            center_position,
+                            rotation,
+                            linear_tolerance,
+                        )
+                    }) {
+                        valid = false;
+                        break;
+                    }
+                    let Some(angle) = cadmpeg_ir::scalar::NonZeroAngle::new(rotation) else {
+                        valid = false;
+                        break;
+                    };
+                    let entity_ids: Vec<_> =
+                        instance.iter().map(|entity| entity.id().clone()).collect();
+                    instances.push(SketchCircularPatternInstance {
+                        angle,
+                        entities: entity_ids,
+                    });
+                }
+                if valid {
+                    let seed_entities: Vec<_> =
+                        seed.iter().map(|entity| entity.id().clone()).collect();
+                    let center = center.id().clone();
+                    candidates.push((center, step, seed_entities, instances));
+                }
             }
         }
     }
@@ -1002,15 +1018,16 @@ fn fixed_points<'a>(
         Option<&'a crate::design::sketches::SketchEntity>,
     ),
 > {
+    let by_native_ref: HashMap<&str, &crate::design::sketches::SketchEntity> = entities
+        .iter()
+        .filter_map(|entity| Some((entity.native_ref.as_deref()?, entity)))
+        .collect();
     points
         .iter()
         .filter(|point| point.fixed_form())
         .map(move |point| {
-            let entity = native_stream(&point.id).and_then(|_| {
-                entities
-                    .iter()
-                    .find(|entity| entity.native_ref.as_deref() == Some(point.id.as_str()))
-            });
+            let entity = native_stream(&point.id)
+                .and_then(|_| by_native_ref.get(point.id.as_str()).copied());
             (point, entity)
         })
 }

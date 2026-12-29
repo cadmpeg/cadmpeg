@@ -332,7 +332,11 @@ fn read(
             )?;
             Ok::<_, CodecError>(decoded)
         });
-        let body_members = scan_on!(9, || crate::design::decode::body::decode_body_members(scan));
+        let body_members = scan_on!(9, || {
+            let mut losses = Vec::new();
+            let members = crate::design::decode::body::decode_body_members(scan, &mut losses)?;
+            Ok::<_, CodecError>((members, losses))
+        });
         let occurrences = if workers > 1 {
             let arena = cadmpeg_core::decode::DecodeArena::new();
             let local = ctx.checkpoint().resume(&arena);
@@ -531,7 +535,8 @@ fn read(
     design_record_losses.extend(crate::design::decode::components::reference_contexts_loss(
         &reference_contexts,
     ));
-    let design_body_members = body_members?;
+    let (design_body_members, body_member_losses) = body_members?;
+    design_record_losses.extend(body_member_losses);
     let mut xref_unread = Vec::new();
     let mut xref = match crate::xref::decode_with_scopes(
         ctx,

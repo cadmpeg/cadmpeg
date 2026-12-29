@@ -77,7 +77,7 @@ fn decode_record_frames(bytes: &[u8], meta: &MetaStream) -> Result<Vec<RecordFra
             let (tag, _) = meta.registered_tag(&registered, bytes, &frame)?;
             Ok(RecordFrame {
                 start: frame.start,
-                end: frame.end,
+                end: frame.member_end,
                 record_index: u32::try_from(frame.entity_id)
                     .map_err(|_| CodecError::malformed("F3D ACT record index exceeds u32"))?,
                 record_index_offset: frame.start + header::RECORD_INDEX,

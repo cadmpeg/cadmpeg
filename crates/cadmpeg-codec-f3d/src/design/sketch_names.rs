@@ -15,13 +15,12 @@ pub(crate) fn exact_scope_placement<'a>(
     scope: &DesignParameterScope,
     placements: &'a [DesignSketchPlacement],
 ) -> Option<&'a DesignSketchPlacement> {
-    let stream = native_stream(&scope.id)?;
-    let mut matching = placements.iter().filter(|placement| {
-        native_stream(&placement.id) == Some(stream)
-            && placement.scope_record_index == Some(scope.record_index)
-    });
-    let placement = matching.next()?;
-    matching.next().is_none().then_some(placement)
+    crate::design::sole_in_stream(
+        &scope.id,
+        placements,
+        |placement| &placement.id,
+        |placement| placement.scope_record_index == Some(scope.record_index),
+    )
 }
 
 pub(crate) fn bind_sketch_names(

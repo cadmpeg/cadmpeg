@@ -110,7 +110,10 @@ pub(crate) fn project_decal_images(
     Ok(assets)
 }
 
-fn unresolved_image_asset(name: Option<&str>, native: &str) -> Result<Asset, CodecError> {
+pub(super) fn unresolved_image_asset(
+    name: Option<&str>,
+    native: &str,
+) -> Result<Asset, CodecError> {
     Asset::try_new(
         ids::neutral_asset_id(native),
         name.map(str::to_owned),

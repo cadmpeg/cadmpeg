@@ -1294,16 +1294,23 @@ fn occurrence_property_prelude(
     record_index: u32,
     component: (u64, Option<&str>),
 ) -> Option<PropertyPrelude> {
-    if frame.get(at) != Some(&0) {
-        return None;
-    }
-    let count = View::u32_le_at(frame, at + 1)?;
+    let mut at = at;
+    let flag = match cadmpeg_f3d_native::bytes::take_reference(frame, &mut at)? {
+        cadmpeg_f3d_native::bytes::Reference::Null => 0,
+        cadmpeg_f3d_native::bytes::Reference::CrossSegment {
+            target,
+            inline_type_guid: None,
+            ..
+        } if target != 0 => 1,
+        _ => return None,
+    };
+    let count = View::u32_le_at(frame, at)?;
     let count =
-        cadmpeg_core::decode::bounded_len(u64::from(count), 5, frame.len().checked_sub(at + 5)?)?;
+        cadmpeg_core::decode::bounded_len(u64::from(count), 5, frame.len().checked_sub(at + 4)?)?;
     if count == 0 {
         return None;
     }
-    let mut at = at + 5;
+    let mut at = at + 4;
     let mut names = ctx
         .alloc_filled(count, String::new(), "F3D occurrence property names")
         .ok()?;
@@ -1312,7 +1319,7 @@ fn occurrence_property_prelude(
         name.clone_into(slot);
         at = end;
     }
-    if frame.get(at) != Some(&0) {
+    if frame.get(at) != Some(&flag) {
         return None;
     }
     at += 1;

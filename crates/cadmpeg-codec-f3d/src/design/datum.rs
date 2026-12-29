@@ -105,15 +105,16 @@ pub(in crate::design) fn work_point_edge_operand<'a>(
     let DesignWorkPointInputCarrier::EdgeRecipe { operand_id } = input.carrier()? else {
         return None;
     };
-    let stream = native_stream(&scope.id)?;
-    let mut matching = edge_operands.iter().filter(|operand| {
-        operand.id == *operand_id
-            && native_stream(&operand.id) == Some(stream)
-            && operand.scope_record_index == scope.record_index
-            && operand.record_index() == input.record_index()
-    });
-    let operand = matching.next()?;
-    matching.next().is_none().then_some(operand)
+    crate::design::sole_in_stream(
+        &scope.id,
+        edge_operands,
+        |operand| &operand.id,
+        |operand| {
+            operand.id == *operand_id
+                && operand.scope_record_index == scope.record_index
+                && operand.record_index() == input.record_index()
+        },
+    )
 }
 
 pub(crate) fn work_point_input_history_state_id(

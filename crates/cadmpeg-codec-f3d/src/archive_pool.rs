@@ -224,6 +224,19 @@ impl PoolInner {
         }
     }
 
+    fn try_pin_raw(&self, key: &RawBufferKey, counters: &PoolCounters) -> Option<Arc<[u8]>> {
+        let slot = self.raw_buffers.get(key)?;
+        let bytes = slot.bytes.as_ref()?;
+        let prev = slot.pins.fetch_add(1, Ordering::AcqRel);
+        if prev == 0 {
+            counters.add_pinned_tier1(slot.resident_bytes);
+        }
+        let stamp = counters.tick();
+        slot.last_used.store(stamp, Ordering::Release);
+        PoolCounters::inc(&counters.raw_hits);
+        Some(Arc::clone(bytes))
+    }
+
     fn key_for(&mut self, identity: &ArchiveIdentity) -> ArchiveKey {
         if let Some(&key) = self.identities.get(identity) {
             return key;
@@ -690,47 +703,24 @@ impl HistoryArchivePool {
         authority: ExecutionAuthority,
         load: impl FnOnce() -> Result<Arc<[u8]>, CodecError>,
     ) -> Result<RawBufferLease, CodecError> {
-        {
-            let inner = self.read();
-            if let Some(slot) = inner.raw_buffers.get(&key) {
-                if let Some(bytes) = slot.bytes.as_ref() {
-                    let prev = slot.pins.fetch_add(1, Ordering::AcqRel);
-                    if prev == 0 {
-                        self.counters.add_pinned_tier1(slot.resident_bytes);
-                    }
-                    let stamp = self.counters.tick();
-                    slot.last_used.store(stamp, Ordering::Release);
-                    let bytes = Arc::clone(bytes);
-                    PoolCounters::inc(&self.counters.raw_hits);
-                    return Ok(RawBufferLease {
-                        pool: Arc::clone(self),
-                        key,
-                        bytes,
-                        pinned_in_pool: true,
-                    });
-                }
-            }
+        if let Some(bytes) = self.read().try_pin_raw(&key, &self.counters) {
+            return Ok(RawBufferLease {
+                pool: Arc::clone(self),
+                key,
+                bytes,
+                pinned_in_pool: true,
+            });
         }
         let loaded = load()?;
         let size = u64_from_index(loaded.len());
         let mut inner = self.write();
-        if let Some(slot) = inner.raw_buffers.get(&key) {
-            if let Some(bytes) = slot.bytes.as_ref() {
-                let prev = slot.pins.fetch_add(1, Ordering::AcqRel);
-                if prev == 0 {
-                    self.counters.add_pinned_tier1(slot.resident_bytes);
-                }
-                let stamp = self.counters.tick();
-                slot.last_used.store(stamp, Ordering::Release);
-                let bytes = Arc::clone(bytes);
-                PoolCounters::inc(&self.counters.raw_hits);
-                return Ok(RawBufferLease {
-                    pool: Arc::clone(self),
-                    key,
-                    bytes,
-                    pinned_in_pool: true,
-                });
-            }
+        if let Some(bytes) = inner.try_pin_raw(&key, &self.counters) {
+            return Ok(RawBufferLease {
+                pool: Arc::clone(self),
+                key,
+                bytes,
+                pinned_in_pool: true,
+            });
         }
         let (dropped, _) = inner.evict_for(&self.ledger, &self.counters, size, Some(&key), None);
         let reservation = match authority {

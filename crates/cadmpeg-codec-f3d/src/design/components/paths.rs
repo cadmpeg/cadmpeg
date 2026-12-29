@@ -19,6 +19,13 @@ pub(crate) fn occurrence_chain(
     components: &StreamComponents,
 ) -> Option<Vec<u64>> {
     let closing = crate::xref::component_path_closing_chain(&path.frame_bytes)?;
+    occurrence_chain_from_closing(&closing, components)
+}
+
+fn occurrence_chain_from_closing(
+    closing: &crate::xref::ClosingOccurrenceChain<'_>,
+    components: &StreamComponents,
+) -> Option<Vec<u64>> {
     let mut chain = closing.local_records()?;
     if chain.is_empty() {
         chain = closing
@@ -112,9 +119,9 @@ pub(crate) fn chain_findings<'a>(
         };
         let key = (stream, path.carrier_record_index);
         let closing = crate::xref::component_path_closing_chain(&path.frame_bytes);
-        let sits = components
-            .get(stream)
-            .and_then(|components| chain_sits(path, stream, components, &carriers));
+        let sits = components.get(stream).and_then(|components| {
+            chain_sits(path, closing.as_ref()?, stream, components, &carriers)
+        });
         match sits {
             Some(ChainSits {
                 containers: true,
@@ -164,11 +171,12 @@ struct ChainSits {
 /// records is no occurrence carrier or the last one is not the target.
 fn chain_sits(
     path: &DesignComponentPath,
+    closing: &crate::xref::ClosingOccurrenceChain<'_>,
     stream: &str,
     components: &StreamComponents,
     carriers: &BTreeMap<(&str, u64), &DesignComponentOccurrence>,
 ) -> Option<ChainSits> {
-    let chain = occurrence_chain(path, components)?;
+    let chain = occurrence_chain_from_closing(closing, components)?;
     let (last, containing) = chain.split_last()?;
     let root = components
         .roots

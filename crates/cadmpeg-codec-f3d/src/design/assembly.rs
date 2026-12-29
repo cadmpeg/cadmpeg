@@ -310,9 +310,11 @@ pub(crate) fn joint_placed_occurrence_loss(
     joint_placed: usize,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (joint_placed != 0).then(|| {
-        F3dLossCode::JointPlacedOccurrenceUnsolved.note(format!(
+        let mut note = F3dLossCode::JointPlacedOccurrenceUnsolved.note(format!(
             "{joint_placed} inserted-design occurrence(s) store the identity and are placed by their joints; the joint-solved pose is not computed, so they are placed at the identity."
-        ))
+        ));
+        note.count = Some(cadmpeg_core::decode::u64_from_index(joint_placed));
+        note
     })
 }
 
@@ -320,7 +322,7 @@ fn joint_placed_count(note: &cadmpeg_ir::report::loss::LossNote) -> Option<usize
     if note.code != F3dLossCode::JointPlacedOccurrenceUnsolved.kind() {
         return None;
     }
-    note.message.split(' ').next()?.parse().ok()
+    usize::try_from(note.count?).ok()
 }
 
 pub(crate) fn release_joint_placed(

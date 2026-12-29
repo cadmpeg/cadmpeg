@@ -294,26 +294,6 @@ impl F3dContainerKind {
     }
 }
 
-fn cached_entry<T>(
-    cache: &std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<T>>>,
-    name: &str,
-    build: impl FnOnce() -> Result<T, CodecError>,
-) -> Result<std::sync::Arc<T>, CodecError> {
-    if let Some(cached) = cache
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(name)
-    {
-        return Ok(std::sync::Arc::clone(cached));
-    }
-    let built = std::sync::Arc::new(build()?);
-    cache
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(name.to_owned(), std::sync::Arc::clone(&built));
-    Ok(built)
-}
-
 struct ParsedMetaStream {
     meta: std::sync::Arc<crate::metastream::MetaStream>,
     /// Why its record index is not read.
@@ -346,11 +326,6 @@ pub(crate) struct ContainerScan<'a> {
     deferred_members: BTreeMap<String, DecodeCheckpoint>,
     deferred_breps: BTreeMap<String, DecodeCheckpoint>,
     scope_entry_indices: std::collections::HashMap<String, Vec<usize>>,
-    metastream_cache:
-        std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<ParsedMetaStream>>>,
-    record_offsets_cache: std::sync::Mutex<
-        std::collections::HashMap<String, std::sync::Arc<crate::metastream::IndexedRecordOffsets>>,
-    >,
     any_cache: std::sync::Mutex<AnyCacheMap>,
 }
 
@@ -398,8 +373,6 @@ impl<'a> ContainerScan<'a> {
             deferred_members: self.deferred_members.clone(),
             deferred_breps: self.deferred_breps.clone(),
             scope_entry_indices: self.scope_entry_indices.clone(),
-            metastream_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
-            record_offsets_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
             any_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }
@@ -689,21 +662,29 @@ impl<'a> ContainerScan<'a> {
         Ok(None)
     }
 
+    fn open_member_with<'b>(
+        &'b self,
+        name: &str,
+        open: impl FnOnce(&ArchiveSnapshot<'b>, &DecodeCheckpoint) -> Result<View<'b>, CodecError>,
+    ) -> Result<View<'b>, CodecError> {
+        if let Some(checkpoint) = self.deferred_members.get(name) {
+            let archive: &ArchiveSnapshot<'b> = self
+                .archive
+                .as_ref()
+                .ok_or_else(|| CodecError::malformed("F3Z member directory is absent"))?;
+            open(archive, checkpoint)
+        } else {
+            self.entry_view(name)
+                .ok_or_else(|| CodecError::malformed(format_args!("entry {name} not found")))
+        }
+    }
+
     pub(crate) fn open_member<'b>(
         &'b self,
         ctx: &DecodeContext<'b>,
         name: &str,
     ) -> Result<View<'b>, CodecError> {
-        if self.deferred_members.contains_key(name) {
-            let archive: &ArchiveSnapshot<'b> = self
-                .archive
-                .as_ref()
-                .ok_or_else(|| CodecError::malformed("F3Z member directory is absent"))?;
-            archive.open(ctx, name)
-        } else {
-            self.entry_view(name)
-                .ok_or_else(|| CodecError::malformed(format_args!("entry {name} not found")))
-        }
+        self.open_member_with(name, |archive, _| archive.open(ctx, name))
     }
 
     pub(crate) fn member_view<'b>(
@@ -711,18 +692,11 @@ impl<'a> ContainerScan<'a> {
         arena: &'b DecodeArena,
         name: &str,
     ) -> Result<View<'b>, CodecError> {
-        if let Some(checkpoint) = self.deferred_members.get(name) {
+        self.open_member_with(name, |archive, checkpoint| {
             let local = checkpoint.resume(arena);
             local.take_trace();
-            let archive: &ArchiveSnapshot<'b> = self
-                .archive
-                .as_ref()
-                .ok_or_else(|| CodecError::malformed("F3Z member directory is absent"))?;
             archive.open(&local, name)
-        } else {
-            self.entry_view(name)
-                .ok_or_else(|| CodecError::malformed(format_args!("entry {name} not found")))
-        }
+        })
     }
 
     pub(crate) fn design_stream_entry_for_scope(
@@ -773,13 +747,22 @@ impl<'a> ContainerScan<'a> {
         Ok(reason.map(CodecError::Malformed))
     }
 
+    fn cached_parsed<T: Send + Sync + 'static>(
+        &self,
+        name: &str,
+        build: impl FnOnce() -> Result<T, CodecError>,
+    ) -> Result<Arc<T>, CodecError> {
+        self.cached_optional(name, || build().map(Some))?
+            .ok_or_else(|| CodecError::malformed(format_args!("cached entry {name} absent")))
+    }
+
     /// The metadata stream `name`. An index that does not fit its `BulkStream`
     /// gives no records, so that the types and the other streams stay readable.
     fn metastream_and_index(
         &self,
         name: &str,
     ) -> Result<std::sync::Arc<ParsedMetaStream>, CodecError> {
-        cached_entry(&self.metastream_cache, name, || {
+        self.cached_parsed(name, || {
             let mut meta = crate::metastream::parse(self.entry_bytes(name)?, name)?;
             let index = self
                 .paired_bulk(name)
@@ -805,7 +788,7 @@ impl<'a> ContainerScan<'a> {
         &self,
         name: &str,
     ) -> Result<std::sync::Arc<crate::metastream::IndexedRecordOffsets>, CodecError> {
-        cached_entry(&self.record_offsets_cache, name, || {
+        self.cached_parsed(name, || {
             Ok(crate::metastream::IndexedRecordOffsets::build(
                 self.entry_bytes(name)?,
             ))
@@ -887,6 +870,15 @@ impl<'a> ContainerScan<'a> {
             .is_some_and(is_design_segment)
     }
 
+    pub(crate) fn design_entries<'s>(
+        &'s self,
+        role_matches: impl Fn(ContainerRole) -> bool + 's,
+    ) -> impl Iterator<Item = &'s ContainerEntry> + 's {
+        self.entries.iter().filter(move |entry| {
+            role_matches(entry.role) && self.belongs_to_design_asset(&entry.name)
+        })
+    }
+
     pub(crate) fn is_act_stream(&self, entry: &ContainerEntry) -> bool {
         self.is_design_asset_entry(entry, ContainerRole::Bulkstream)
             && self
@@ -909,11 +901,60 @@ fn is_numbered_segment(segment: &str, prefix: &str) -> bool {
     })
 }
 
+pub(crate) struct ScanOptions<'a> {
+    pub(crate) scope: ScanScope,
+    pub(crate) member_path: Option<&'a str>,
+    pub(crate) workers: usize,
+    pub(crate) expand_arena: Option<&'a DecodeArena>,
+    pub(crate) pool: Option<Arc<crate::archive_pool::HistoryArchivePool>>,
+    pub(crate) reuse_pooled_raw: bool,
+}
+
+impl<'a> ScanOptions<'a> {
+    pub(crate) fn new(scope: ScanScope) -> Self {
+        Self {
+            scope,
+            member_path: None,
+            workers: 1,
+            expand_arena: None,
+            pool: None,
+            reuse_pooled_raw: false,
+        }
+    }
+}
+
+pub(crate) fn scan_with<'a>(
+    ctx: &DecodeContext<'a>,
+    root: View<'a>,
+    options: ScanOptions<'a>,
+) -> Result<ContainerScan<'a>, CodecError> {
+    let stream = options
+        .member_path
+        .map(|path| {
+            StreamName::try_from(path.to_owned())
+                .map_err(|_| CodecError::malformed("F3Z member path is empty"))
+        })
+        .transpose()?;
+    scan_in_with_arena_and_pool(
+        ctx,
+        root,
+        stream.as_ref(),
+        options.scope,
+        options.workers,
+        ScanPools {
+            buffers: None,
+            expand_arena: options.expand_arena,
+            pooled: options.pool,
+            reuse_pooled_raw: options.reuse_pooled_raw,
+        },
+    )
+}
+
 pub(crate) fn scan<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
 ) -> Result<ContainerScan<'a>, CodecError> {
-    scan_in(ctx, root, None, ScanScope::Full, None, 1)
+    scan_with(ctx, root, ScanOptions::new(ScanScope::Full))
 }
 
 #[cfg(test)]
@@ -922,30 +963,12 @@ pub(crate) fn scan_member<'a>(
     root: View<'a>,
     path: &str,
 ) -> Result<ContainerScan<'a>, CodecError> {
-    let stream = StreamName::try_from(path.to_owned())
-        .map_err(|_| CodecError::malformed("F3Z member path is empty"))?;
-    scan_in(ctx, root, Some(&stream), ScanScope::Full, None, 1)
-}
-
-pub(crate) fn scan_member_in_pool<'a>(
-    ctx: &DecodeContext<'a>,
-    root: View<'a>,
-    path: &str,
-    pool: Arc<crate::archive_pool::HistoryArchivePool>,
-) -> Result<ContainerScan<'a>, CodecError> {
-    let stream = StreamName::try_from(path.to_owned())
-        .map_err(|_| CodecError::malformed("F3Z member path is empty"))?;
-    scan_in_with_arena_and_pool(
+    scan_with(
         ctx,
         root,
-        Some(&stream),
-        ScanScope::Full,
-        1,
-        ScanPools {
-            buffers: None,
-            expand_arena: None,
-            pooled: Some(pool),
-            reuse_pooled_raw: false,
+        ScanOptions {
+            member_path: Some(path),
+            ..ScanOptions::new(ScanScope::Full)
         },
     )
 }
@@ -955,9 +978,14 @@ pub(crate) fn scan_member_metadata<'a>(
     root: View<'a>,
     path: &str,
 ) -> Result<ContainerScan<'a>, CodecError> {
-    let stream = StreamName::try_from(path.to_owned())
-        .map_err(|_| CodecError::malformed("F3Z member path is empty"))?;
-    scan_in(ctx, root, Some(&stream), ScanScope::Metadata, None, 1)
+    scan_with(
+        ctx,
+        root,
+        ScanOptions {
+            member_path: Some(path),
+            ..ScanOptions::new(ScanScope::Metadata)
+        },
+    )
 }
 
 #[cfg(test)]
@@ -968,54 +996,16 @@ pub(crate) fn scan_member_history_breps<'a>(
     path: &str,
     workers: usize,
 ) -> Result<ContainerScan<'a>, CodecError> {
-    let stream = StreamName::try_from(path.to_owned())
-        .map_err(|_| CodecError::malformed("F3Z member path is empty"))?;
-    scan_in_with_arena_and_pool(
+    scan_with(
         ctx,
         root,
-        Some(&stream),
-        ScanScope::HistoryBreps,
-        workers,
-        ScanPools {
-            buffers: None,
+        ScanOptions {
+            member_path: Some(path),
+            workers,
             expand_arena: Some(expand_arena),
-            pooled: None,
-            reuse_pooled_raw: false,
+            ..ScanOptions::new(ScanScope::HistoryBreps)
         },
     )
-}
-
-pub(crate) fn scan_member_history_breps_in_pool<'a>(
-    ctx: &DecodeContext<'a>,
-    expand_arena: &'a DecodeArena,
-    root: View<'a>,
-    path: &str,
-    workers: usize,
-    pool: Arc<crate::archive_pool::HistoryArchivePool>,
-    reuse_pooled_raw: bool,
-) -> Result<ContainerScan<'a>, CodecError> {
-    let stream = StreamName::try_from(path.to_owned())
-        .map_err(|_| CodecError::malformed("F3Z member path is empty"))?;
-    scan_in_with_arena_and_pool(
-        ctx,
-        root,
-        Some(&stream),
-        ScanScope::HistoryBreps,
-        workers,
-        ScanPools {
-            buffers: None,
-            expand_arena: Some(expand_arena),
-            pooled: Some(pool),
-            reuse_pooled_raw,
-        },
-    )
-}
-
-pub(crate) fn scan_configurations<'a>(
-    ctx: &DecodeContext<'a>,
-    root: View<'a>,
-) -> Result<ContainerScan<'a>, CodecError> {
-    scan_in(ctx, root, None, ScanScope::Configurations, None, 1)
 }
 
 fn is_design_segment(segment: &str) -> bool {
@@ -1023,7 +1013,7 @@ fn is_design_segment(segment: &str) -> bool {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ScanScope {
+pub(crate) enum ScanScope {
     Full,
     Write,
     Configurations,
@@ -1059,13 +1049,6 @@ fn history_needed(role: ContainerRole) -> bool {
             | ContainerRole::BrepSmb
             | ContainerRole::BrepSmbh
     )
-}
-
-pub(crate) fn scan_for_write<'a>(
-    ctx: &DecodeContext<'a>,
-    root: View<'a>,
-) -> Result<ContainerScan<'a>, CodecError> {
-    scan_in(ctx, root, None, ScanScope::Write, None, 1)
 }
 
 #[derive(Clone)]
@@ -1383,15 +1366,31 @@ fn inspect_brep_with_header(
     }
 }
 
+fn inspect_history_retention(
+    bytes: &[u8],
+    pool: Option<(
+        &crate::archive_pool::HistoryArchivePool,
+        crate::archive_pool::RawBufferKey,
+    )>,
+) -> (InspectedBrep, bool) {
+    let facts = inspect_brep_history(bytes);
+    let keep = facts.has_history();
+    if keep {
+        if let Some((pool, key)) = pool {
+            pool.cache_raw_bytes(key, Arc::from(bytes));
+        }
+    }
+    (facts, keep)
+}
+
 fn open_history_brep<'a>(
     ctx: &DecodeContext<'a>,
     archive: &ArchiveSnapshot<'a>,
     name: &str,
 ) -> Result<(InspectedBrep, Option<View<'a>>), CodecError> {
     let view = archive.open(ctx, name)?;
-    let facts = inspect_brep_history(view.window());
-    let view = facts.has_history().then_some(view);
-    Ok((facts, view))
+    let (facts, keep) = inspect_history_retention(view.window(), None);
+    Ok((facts, keep.then_some(view)))
 }
 
 enum Payload<'a> {
@@ -1541,8 +1540,8 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         let raw_key =
                             crate::archive_pool::RawBufferKey::new(pool_scope, &file.name);
                         if let Some(cached) = history_pool.get_raw_bytes(&raw_key) {
-                            let facts = inspect_brep_history(&cached);
-                            let payload = if facts.has_history() {
+                            let (facts, keep) = inspect_history_retention(&cached, None);
+                            let payload = if keep {
                                 Payload::PooledMemberHistoryResident
                             } else {
                                 Payload::Discard
@@ -1835,8 +1834,8 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                             let raw_key = crate::archive_pool::RawBufferKey::new(pool_scope, &name);
                             if reuse_pooled_raw {
                                 if let Some(cached) = history_pool.get_raw_bytes(&raw_key) {
-                                    let facts = inspect_brep_history(&cached);
-                                    if facts.has_history() {
+                                    let (facts, keep) = inspect_history_retention(&cached, None);
+                                    if keep {
                                         deferred_breps.insert(name.clone(), checkpoint.clone());
                                     } else {
                                         dropped_brep = true;
@@ -1847,9 +1846,11 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                             }
                             ctx.with_arena(&temporary, |local| {
                                 let view = archive.open(local, &name)?;
-                                let facts = inspect_brep_history(view.window());
-                                if facts.has_history() {
-                                    history_pool.cache_raw_bytes(raw_key, Arc::from(view.window()));
+                                let (facts, keep) = inspect_history_retention(
+                                    view.window(),
+                                    Some((&history_pool, raw_key)),
+                                );
+                                if keep {
                                     deferred_breps.insert(name.clone(), checkpoint.clone());
                                 } else {
                                     dropped_brep = true;
@@ -2303,8 +2304,6 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
         deferred_members,
         deferred_breps,
         scope_entry_indices,
-        metastream_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
-        record_offsets_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
         any_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
     };
     bound_design_bulk_streams(&mut scan);
@@ -2502,30 +2501,24 @@ pub(crate) fn design_breps<'s>(
 pub(crate) fn paramesh_entries<'s>(
     scan: &'s ContainerScan<'_>,
 ) -> impl Iterator<Item = &'s ContainerEntry> + 's {
-    scan.entries
-        .iter()
-        .filter(|entry| scan.is_design_asset_entry(entry, ContainerRole::Paramesh))
+    scan.design_entries(|role| role == ContainerRole::Paramesh)
 }
 
 pub(crate) fn brep_entries<'s>(
     scan: &'s ContainerScan<'_>,
 ) -> impl Iterator<Item = &'s ContainerEntry> + 's {
-    scan.entries.iter().filter(|entry| {
+    scan.design_entries(|role| {
         matches!(
-            entry.role,
+            role,
             ContainerRole::BrepSmb | ContainerRole::BrepSmbh | ContainerRole::BrepText
-        ) && scan.belongs_to_design_asset(&entry.name)
+        )
     })
 }
 
 pub(crate) fn text_brep_names<'s>(
     scan: &'s ContainerScan<'_>,
 ) -> impl Iterator<Item = &'s str> + 's {
-    scan.entries
-        .iter()
-        .filter(|entry| {
-            entry.role == ContainerRole::BrepText && scan.belongs_to_design_asset(&entry.name)
-        })
+    scan.design_entries(|role| role == ContainerRole::BrepText)
         .map(|entry| entry.name.as_str())
 }
 
@@ -2553,7 +2546,8 @@ mod tests {
         let scan = super::scan(&ctx, root).unwrap();
         assert!(scan.lists_entry(preview));
         assert!(!scan.retains_entry_payload(preview));
-        let write = super::scan_for_write(&ctx, root).unwrap();
+        let write =
+            super::scan_with(&ctx, root, super::ScanOptions::new(super::ScanScope::Write)).unwrap();
         assert_eq!(write.entry_bytes(preview).unwrap(), b"\x89PNG");
     }
 

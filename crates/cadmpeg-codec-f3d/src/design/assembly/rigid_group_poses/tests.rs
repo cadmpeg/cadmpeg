@@ -1448,7 +1448,12 @@ fn conflicting_rigid_group_proposals_report_loss() {
 fn majority_targets_counts_conflicting_poses_for_one_carrier() {
     let (mut ir, _) = linked_group(def_id("holder"), Transform::identity());
     ir.model.occurrences[2].transform = Some(Transform::identity());
-    let tree = super::InstanceTree::new(&ir);
+    let instance_scopes = BTreeMap::new();
+    let tree = super::InstanceTree::new(
+        &ir.model.product_definitions,
+        &ir.model.occurrences,
+        &instance_scopes,
+    );
     let conn = member("a", Transform::identity());
     let connectors = [&conn];
     let resolved = [
@@ -1459,6 +1464,7 @@ fn majority_targets_counts_conflicting_poses_for_one_carrier() {
             member_world: Transform::identity(),
             frame: Transform::identity(),
             anchor_explicit: true,
+            unplaced_identity: false,
         },
         super::ResolvedMember {
             occ_idx: Some(2),
@@ -1467,6 +1473,7 @@ fn majority_targets_counts_conflicting_poses_for_one_carrier() {
             member_world: Transform::identity(),
             frame: Transform::identity(),
             anchor_explicit: false,
+            unplaced_identity: false,
         },
         super::ResolvedMember {
             occ_idx: Some(1),
@@ -1475,6 +1482,7 @@ fn majority_targets_counts_conflicting_poses_for_one_carrier() {
             member_world: Transform::identity(),
             frame: Transform::identity(),
             anchor_explicit: false,
+            unplaced_identity: false,
         },
         super::ResolvedMember {
             occ_idx: Some(0),
@@ -1483,6 +1491,7 @@ fn majority_targets_counts_conflicting_poses_for_one_carrier() {
             member_world: Transform::identity(),
             frame: Transform::identity(),
             anchor_explicit: false,
+            unplaced_identity: false,
         },
     ];
     let (targets, unposed) = super::majority_targets(

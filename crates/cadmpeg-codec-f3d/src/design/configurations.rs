@@ -112,20 +112,37 @@ fn attach_roots(
 }
 
 pub(crate) fn root_document(documents: &[DesignConfiguration], table_id: &str) -> Option<usize> {
-    let table_documents = || {
-        documents
-            .iter()
-            .enumerate()
-            .filter(|(_, document)| document.kind() == DesignConfigurationKind::Table)
-    };
-    let mut holding = table_documents()
-        .filter(|(_, document)| document.tables().iter().any(|table| table.id == table_id));
-    let mut candidates = match holding.next() {
-        Some(first) => std::iter::once(first).chain(holding).collect::<Vec<_>>(),
-        None => table_documents().collect(),
-    };
-    let (index, _) = candidates.pop()?;
-    candidates.is_empty().then_some(index)
+    let mut candidates = documents.iter().enumerate().filter(|(_, document)| {
+        document.kind() == DesignConfigurationKind::Table
+            && document.tables().iter().any(|table| table.id == table_id)
+    });
+    let (index, _) = candidates.next()?;
+    candidates.next().is_none().then_some(index)
+}
+
+pub(crate) enum ValueUpdate<'a> {
+    Replace(Option<&'a CellValue>),
+    SetIfPresent(Option<&'a CellValue>),
+}
+
+pub(crate) fn apply_cell_updates<'a>(
+    parameters: &mut BTreeMap<ParameterId, OwnParameter>,
+    updates: impl IntoIterator<Item = (&'a ParameterId, Option<&'a str>, ValueUpdate<'a>)>,
+) {
+    for (id, expression, value) in updates {
+        let Some(parameter) = parameters.get_mut(id) else {
+            continue;
+        };
+        if let Some(text) = expression {
+            parameter.cell.expression.clear();
+            parameter.cell.expression.push_str(text);
+        }
+        match value {
+            ValueUpdate::Replace(next) => parameter.cell.value = next.cloned(),
+            ValueUpdate::SetIfPresent(Some(next)) => parameter.cell.value = Some(next.clone()),
+            ValueUpdate::SetIfPresent(None) => {}
+        }
+    }
 }
 
 pub(crate) struct ConfigurationTargets<'a> {

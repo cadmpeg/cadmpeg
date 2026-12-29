@@ -69,6 +69,7 @@ impl Brep {
         let mut persistent_design_links = Vec::new();
         let mut persistent_subentity_tags = Vec::new();
         let mut creation_timestamps = Vec::new();
+        let mut framing_losses = Vec::new();
         for attribute in &asm.attributes {
             if let Some(link) = sketch_curve_link(attribute) {
                 sketch_curve_links.push(link);
@@ -76,9 +77,11 @@ impl Brep {
             for link in self::persistent_design_links(attribute)? {
                 persistent_design_links.push(link);
             }
-            for tag in self::persistent_subentity_tags(attribute)? {
-                persistent_subentity_tags.push(tag);
-            }
+            collect_persistent_subentity_tags(
+                attribute,
+                &mut persistent_subentity_tags,
+                &mut framing_losses,
+            )?;
             if let Some(timestamp) = creation_timestamp(attribute) {
                 creation_timestamps.push(timestamp);
             }
@@ -93,7 +96,7 @@ impl Brep {
             sketch_region_bodies_omitted: crate::loss::named_records::NamedRecords::default(),
             ordinal_blobs: BTreeSet::new(),
             contested_selectors: crate::loss::named_records::NamedRecords::default(),
-            framing_losses: Vec::new(),
+            framing_losses,
         })
     }
 
@@ -188,8 +191,11 @@ fn model_graph(
     };
     if ctx.wants(cadmpeg_core::decode::Product::ModelingHistory) {
         for attribute in &brep.asm.attributes {
-            brep.persistent_subentity_tags
-                .extend(persistent_subentity_tags(attribute)?);
+            collect_persistent_subentity_tags(
+                attribute,
+                &mut brep.persistent_subentity_tags,
+                &mut brep.framing_losses,
+            )?;
         }
     }
     Ok(brep)
@@ -428,7 +434,7 @@ pub(crate) fn check_links<'a>(
 ) -> Result<(), CodecError> {
     for attribute in attributes {
         persistent_design_links(attribute)?;
-        persistent_subentity_tags(attribute)?;
+        parse_persistent_subentity_tags(attribute)?;
     }
     Ok(())
 }
@@ -522,14 +528,39 @@ pub(crate) fn body_link_groups(
     Ok(groups)
 }
 
+fn collect_persistent_subentity_tags(
+    attribute: &SourceAttribute,
+    out: &mut Vec<PersistentSubentityTag>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(), CodecError> {
+    let (tags, malformed) = parse_persistent_subentity_tags(attribute)?;
+    if malformed {
+        losses.push(
+            crate::loss::F3dLossCode::PersistentSubentityTagUnreadable.note(format!(
+                "generic_tag_attrib_def attribute {} has a malformed tag group payload; its tags were omitted",
+                attribute_key(attribute)
+            )),
+        );
+    }
+    out.extend(tags);
+    Ok(())
+}
+
+#[cfg(test)]
 fn persistent_subentity_tags(
     attribute: &SourceAttribute,
 ) -> Result<Vec<PersistentSubentityTag>, CodecError> {
+    Ok(parse_persistent_subentity_tags(attribute)?.0)
+}
+
+fn parse_persistent_subentity_tags(
+    attribute: &SourceAttribute,
+) -> Result<(Vec<PersistentSubentityTag>, bool), CodecError> {
     if !matches!(
         attribute.target.entity,
         AttributeTarget::Face(_) | AttributeTarget::Edge(_)
     ) {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
     let Some(GenericTagPayload {
         version,
@@ -537,13 +568,13 @@ fn persistent_subentity_tags(
         rest,
     }) = generic_tag_payload(attribute)
     else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     };
     let Ok(group_count) = u64::try_from(group_count) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), true));
     };
     let Some(group_count) = bounded_len(group_count, 4, rest.len()) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), true));
     };
     let mut position: usize = 0;
     let mut groups = Vec::new();
@@ -552,40 +583,40 @@ fn persistent_subentity_tags(
             [Some(AttributeValue::Integer(selector)), Some(AttributeValue::String(token)), Some(AttributeValue::Integer(token_integer)), Some(AttributeValue::Integer(reference_count))],
         ) = rest.get(position..position + 4)
         else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), true));
         };
         let Some(token) = cadmpeg_core::text::NonBlankString::new(token.to_owned()) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), true));
         };
         let Ok(token_integer) = u32::try_from(*token_integer) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), true));
         };
         if *reference_count < 0 {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), true));
         }
         let Ok(reference_count) = usize::try_from(*reference_count) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), true));
         };
         let reference_start = position + 4;
         let Some(reference_end) = reference_start.checked_add(reference_count) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), true));
         };
         let Some(reference_values) = rest.get(reference_start..reference_end) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), true));
         };
         let mut design_references = Vec::new();
         for value in reference_values {
             let Some(AttributeValue::Integer(value)) = value else {
-                return Ok(Vec::new());
+                return Ok((Vec::new(), true));
             };
             design_references.push(*value);
         }
         let discriminator = if matches!(version, GenericTagVersion::V3) {
             let Some(Some(AttributeValue::Integer(word))) = rest.get(reference_end) else {
-                return Ok(Vec::new());
+                return Ok((Vec::new(), true));
             };
             let Ok(word) = u32::try_from(*word) else {
-                return Ok(Vec::new());
+                return Ok((Vec::new(), true));
             };
             position = reference_end + 1;
             word
@@ -612,9 +643,9 @@ fn persistent_subentity_tags(
         groups.push(group);
     }
     if position != rest.len() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), true));
     }
-    Ok(groups)
+    Ok((groups, false))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
