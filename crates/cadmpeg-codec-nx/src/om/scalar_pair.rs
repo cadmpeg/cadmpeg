@@ -121,15 +121,6 @@ impl<'de, F: PairForm> serde::Deserialize<'de> for PairPosition<F> {
         .map_err(serde::de::Error::custom)
     }
 }
-pub(super) fn value_offsets<O: Copy + std::ops::Add<Output = O>>(
-    offset: O,
-    prefix_len: O,
-    second_delta: O,
-) -> [O; 2] {
-    let first = offset + prefix_len;
-    [first, first + second_delta]
-}
-
 impl<F: PairForm> PairPosition<F> {
     pub(crate) fn new(form: F, offset: u64) -> Option<Self> {
         offset
@@ -164,10 +155,7 @@ impl<F: PairForm> PairPosition<F> {
         self.offset
     }
     pub(crate) fn value_offsets(self) -> [u64; 2] {
-        value_offsets(
-            self.offset,
-            cadmpeg_core::decode::u64_from_index(self.form.prefix().len()),
-            self.form.second_delta(),
-        )
+        let first = self.offset + cadmpeg_core::decode::u64_from_index(self.form.prefix().len());
+        [first, first + self.form.second_delta()]
     }
 }

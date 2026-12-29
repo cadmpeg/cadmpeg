@@ -53,10 +53,6 @@ impl<T> BranchItems<T> {
             out
         }))
     }
-
-    pub(crate) fn byte_len_sum(&self, width: fn(&T) -> usize) -> u64 {
-        byte_len_sum(self.0.as_slice(), width)
-    }
 }
 
 impl BranchItems<(PayloadIndexToken, ())> {

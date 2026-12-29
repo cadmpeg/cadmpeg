@@ -360,9 +360,6 @@ pub(crate) fn parse_extrude_construction(
         let Some(link) = ext_links.get(token.value()) else {
             continue;
         };
-        if let Some(&sketch_offset) = curve_oid_to_sketch.get(&link.object_id) {
-            sketches.insert(sketch_offset);
-        }
         for row in resolve_unique_model(model_tables, link.object_id, |table, idx| {
             let rows = section_chain_rows(table, idx);
             (!rows.is_empty()).then_some(rows)

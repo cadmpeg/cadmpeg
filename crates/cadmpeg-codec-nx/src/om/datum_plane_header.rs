@@ -282,10 +282,8 @@ fn read_datum_plane_branch<A>(
     (payload.get(at..at + separator.len()) == Some(separator)).then_some(())?;
     at += separator.len();
     let second = PayloadIndexToken::read(payload.get(at..)?)?;
-    at += second.raw().len();
-    (payload.get(at..at + suffix.0.len()) == Some(suffix.0)).then_some(())?;
-    at += suffix.0.len();
-    (payload.get(at..at + suffix.1.len()) == Some(suffix.1)).then_some(())?;
+    let rest = payload.get(at + second.raw().len()..)?;
+    rest.strip_prefix(suffix.0)?.strip_prefix(suffix.1)?;
     DatumPlaneFrame::new(
         cadmpeg_core::decode::u64_from_index(record.payload_offset()),
         build(first, second),
