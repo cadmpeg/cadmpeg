@@ -220,7 +220,7 @@ fn tap_drill(prop: &Object<'_>) -> Option<f64> {
     let (designation, end) = read(bytes, hole_thread::DESIGNATION_LENGTH)?;
     let (_, end) = read(
         bytes,
-        end.checked_add(crate::layout::hole_thread_names_prefix::LEN)?,
+        end.checked_add(crate::layout::hole_thread_names::FIRST_NAME_LENGTH)?,
     )?;
     let (_, end) = read(bytes, end)?;
     let (size, end) = read(bytes, end)?;
@@ -230,7 +230,7 @@ fn tap_drill(prop: &Object<'_>) -> Option<f64> {
     let nominal = View::f64_le_at(bytes, hole_thread::NOMINAL_DIAMETER)?;
     View::f64_le_at(
         bytes,
-        end.checked_add(crate::layout::hole_thread_drill_prefix::LEN)?,
+        end.checked_add(crate::layout::hole_thread_drill::TAP_DRILL)?,
     )
     .filter(|drill| drill.is_finite() && *drill > 0.0 && *drill < nominal)
 }

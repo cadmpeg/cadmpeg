@@ -4951,29 +4951,35 @@ Unstated regions:
 - `916..940` (24 B): Other feature fields.
 - `944..968` (24 B): Other feature fields.
 
-## `hole_thread_names_prefix`
+## `hole_thread_names`
 
-Spec §7.2 · layout: byte offsets · size: 98 B
+Spec §7.2 · layout: byte offsets · size: 102 B
+
+Offsets are relative to the designation end.
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/dressup.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 98 | 4 | `first_name_length` | `u32` | little | spec | The first starts 98 bytes |
 
 Unstated regions:
 
 - `0..98` (98 B): Uninterpreted thread fields.
 
-## `hole_thread_drill_prefix`
+## `hole_thread_drill`
 
-Spec §7.2 · layout: byte offsets · size: 64 B
+Spec §7.2 · layout: byte offsets · size: 72 B
+
+Offsets are relative to the third name end.
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/dressup.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 64 | 8 | `tap_drill` | `f64` | little | spec | starts 64 bytes after the third name end |
 
 Unstated regions:
 

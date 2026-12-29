@@ -3846,18 +3846,26 @@ pub(crate) mod attached_contour_slots {
     pub(crate) const BEND_ALLOWANCE: usize = 968;
 }
 
-/// Byte offsets for the `hole_thread_names_prefix` record.
+/// Byte offsets for the `hole_thread_names` record.
 ///
-/// Spec §7.2. Record length 98 B.
-pub(crate) mod hole_thread_names_prefix {
-    /// Record length in bytes. Spec §7.2.
-    pub(crate) const LEN: usize = 98;
+/// Spec §7.2. Record length 102 B.
+///
+/// ```text
+/// Offsets are relative to the designation end.
+/// ```
+pub(crate) mod hole_thread_names {
+    /// Offset of `first_name_length` (`u32`, little-endian). Spec §7.2.
+    pub(crate) const FIRST_NAME_LENGTH: usize = 98;
 }
 
-/// Byte offsets for the `hole_thread_drill_prefix` record.
+/// Byte offsets for the `hole_thread_drill` record.
 ///
-/// Spec §7.2. Record length 64 B.
-pub(crate) mod hole_thread_drill_prefix {
-    /// Record length in bytes. Spec §7.2.
-    pub(crate) const LEN: usize = 64;
+/// Spec §7.2. Record length 72 B.
+///
+/// ```text
+/// Offsets are relative to the third name end.
+/// ```
+pub(crate) mod hole_thread_drill {
+    /// Offset of `tap_drill` (`f64`, little-endian). Spec §7.2.
+    pub(crate) const TAP_DRILL: usize = 64;
 }

@@ -11958,27 +11958,43 @@ source = "spec"
 anchor = "| 968 | `Double Value Object` bend allowance |"
 
 [[record]]
-name = "hole_thread_names_prefix"
+name = "hole_thread_names"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/dressup.rs"
 section = "7.2"
 anchor = "The first starts 98 bytes"
-size = 98
+size = 102
+note = "Offsets are relative to the designation end."
 
 [[record.gap]]
 offset = 0
 size = 98
 note = "Uninterpreted thread fields."
 
+[[record.field]]
+name = "first_name_length"
+offset = 98
+type = "u32"
+source = "spec"
+anchor = "The first starts 98 bytes"
+
 [[record]]
-name = "hole_thread_drill_prefix"
+name = "hole_thread_drill"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/dressup.rs"
 section = "7.2"
 anchor = "starts 64 bytes after the third name end"
-size = 64
+size = 72
+note = "Offsets are relative to the third name end."
 
 [[record.gap]]
 offset = 0
 size = 64
 note = "Uninterpreted thread fields."
+
+[[record.field]]
+name = "tap_drill"
+offset = 64
+type = "f64"
+source = "spec"
+anchor = "starts 64 bytes after the third name end"
