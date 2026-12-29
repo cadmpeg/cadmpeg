@@ -420,8 +420,8 @@ fn chart_record(
     chart[24..28].copy_from_slice(&chart_count.to_be_bytes());
     put_f64(&mut chart, 28, chordal_error);
     put_f64(&mut chart, 36, angular_error);
-    put_f64(&mut chart, 44, super::MISSING_PARAMETER);
-    put_f64(&mut chart, 52, super::MISSING_PARAMETER);
+    put_f64(&mut chart, 44, crate::records::fields::NULL_REAL);
+    put_f64(&mut chart, 52, crate::records::fields::NULL_REAL);
     for (index, point) in points.iter().enumerate() {
         put_vec3(&mut chart, 60 + index * 24, *point);
     }
@@ -456,7 +456,7 @@ fn intersection_chart_reads_its_chart_count_rows_of_a_longer_hvec_array() {
 #[test]
 fn xyz3_chart_with_null_base_scale_defaults_to_unit_and_marks_assumed() {
     let mut bytes = three_row_chart(3, 0.000_01);
-    put_f64(&mut bytes, 16, super::MISSING_PARAMETER);
+    put_f64(&mut bytes, 16, crate::records::fields::NULL_REAL);
 
     // Public scan stays strict so callers that do not report assumed parameters
     // never silently default base_scale to 1.0.
@@ -709,8 +709,8 @@ fn auxiliary_source_parsers_reject_reserved_record_identities() {
         put_f64(&mut chart, 16, 1.0);
         chart[24..28].copy_from_slice(&2_u32.to_be_bytes());
         put_f64(&mut chart, 28, 0.01);
-        put_f64(&mut chart, 44, super::MISSING_PARAMETER);
-        put_f64(&mut chart, 52, super::MISSING_PARAMETER);
+        put_f64(&mut chart, 44, crate::records::fields::NULL_REAL);
+        put_f64(&mut chart, 52, crate::records::fields::NULL_REAL);
         put_vec3(&mut chart, 84, [1.0, 0.0, 0.0]);
         let mut term = record(41, 58);
         term[2..6].copy_from_slice(&2_u32.to_be_bytes());

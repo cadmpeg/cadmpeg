@@ -35,7 +35,7 @@ use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
 pub(super) const WIDE_PATH_LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 
 const RETAINED_BYTES_PER_SOURCE_BYTE: u64 = 16;
-pub(super) const POSITION_PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
+use crate::design::decode::occurrence_path::PATH_WRAPPER_TYPE_GUID;
 
 pub(super) fn exact_assembly_operand_paths(
     bytes: &[u8],
@@ -659,7 +659,7 @@ fn exact_assembly_operand_path_envelope(
         && stream_types
             .get(u64::from(wrapper_record_index))
             .is_some_and(|(guid, version)| {
-                version == 1 && guid.eq_ignore_ascii_case(POSITION_PATH_WRAPPER_TYPE_GUID)
+                version == 1 && guid.eq_ignore_ascii_case(PATH_WRAPPER_TYPE_GUID)
             });
     if variable_reference && wrapper_class_tag != "397"
         || bytes.get(
@@ -808,25 +808,18 @@ fn exact_assembly_operand_path(
             let count = usize::try_from(View::u32_le_at(bytes, after_tag + 14)?).ok()?;
             if count == 0 && type_guid.is_some() {
                 use crate::layout::assembly_root_operand_path as root;
-                if start.checked_add(root::LEN)? != limit
-                    || View::u32_le_at(bytes, start.checked_add(root::EMPTY_REFERENCE)?)? != 0
-                    || View::u64_le_at(bytes, start.checked_add(root::CONSTANT_ONE)?)? != 1
-                    || View::u32_le_at(bytes, start.checked_add(root::CONSTANT_TWO)?)? != 2
-                    || bytes.get(start.checked_add(root::ZERO_TAIL)?..limit)? != [0; 8]
-                {
-                    return None;
-                }
-                let (key, _) = fixed_relaxed_guid_text(bytes, start.checked_add(root::ROOT_KEY)?)?;
-                if key.as_str() != "00000000-0000-0000-0000-000000000000" {
-                    return None;
-                }
+                let (key, first, second) = crate::design::decode::occurrence_path::parse_root_path(
+                    bytes.get(start..limit)?,
+                )?;
                 occurrence_guids.push(Located {
                     value: key.into(),
                     offset: u64::try_from(start.checked_add(root::ROOT_KEY + 4)?).ok()?,
                 });
-                for relative in [root::FIRST_IDENTITY, root::SECOND_IDENTITY] {
+                for (relative, guid) in [
+                    (root::FIRST_IDENTITY, first),
+                    (root::SECOND_IDENTITY, second),
+                ] {
                     let at = start.checked_add(relative)?;
-                    let (guid, _) = fixed_relaxed_guid_text(bytes, at)?;
                     identity_guids.push(Located {
                         value: guid,
                         offset: u64::try_from(at.checked_add(4)?).ok()?,

@@ -8,10 +8,10 @@ use cadmpeg_ir::ids::{BodyId, LoopId, RegionId, ShellId};
 use cadmpeg_ir::topology::{BodyKind, Loop, LoopBoundary, Region, Shell};
 use cadmpeg_test_support::polyhedron::{solids_of_shells, ShellShape};
 
+use crate::records::fields::NULL_REAL as MISSING_TOLERANCE;
 use crate::records::node_type as kind;
 use crate::records::{PrimaryRead, PrimaryRecords};
 use crate::test_support::mesh::profile;
-use crate::xt::driver::MISSING_TOLERANCE;
 use crate::xt::encode::transmit::tests::{extended_model, pcurve_model, surface_curve_model};
 use crate::xt::encode::write_transmit_stream;
 use crate::xt::topology::shell_roles::{shell_evidence, ShellRole};

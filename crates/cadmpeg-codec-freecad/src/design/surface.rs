@@ -46,17 +46,12 @@ pub(crate) struct ReadRuled {
 }
 
 pub(super) fn read_ruled(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadRuled>, CodecError> {
-    let curve = |name: &str| {
-        crate::native::property(properties, name)
-            .filter(|property| property.links().len() == 1)
-            .map(|property| links.selection(property))
-    };
+    let curve = |name: &str| super::combine::read_selection(properties, links, name, 1..=1);
     let curves = [required!(curve("Curve1")), required!(curve("Curve2"))];
-    let orientation = match super::integer_property(ctx, properties, "Orientation")?.unwrap_or(0) {
+    let orientation = match required!(super::enumeration_selector(properties, "Orientation", 0)) {
         0 => ReadRuledOrientation::Automatic,
         1 => ReadRuledOrientation::Forward,
         2 => ReadRuledOrientation::Reversed,

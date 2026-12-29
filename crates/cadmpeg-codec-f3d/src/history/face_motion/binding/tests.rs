@@ -4,7 +4,6 @@ use super::{
     selection_among, FaceChanges, GroupFit,
 };
 use crate::history::face_motion::FaceMotion;
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalTopology,
@@ -220,18 +219,20 @@ fn a_fixed_or_unrepresentable_transformed_row_supplies_no_selection() {
     assert_eq!(select(&[1], &overflow, &[10], &input()), None);
 }
 fn member(record_index: u32, kind: &str, slots: &[i64]) -> DesignFaceOperand {
-    let mut operand: DesignFaceOperand = json::from_value(cadmpeg_core::json!({
-        "id": format!("f3d:test:face-operand#{record_index}"), "scope_record_index": 5,
-        "scope_reference_ordinal": 1, "group_record_index": 6, "group_member_ordinal": 0,
-        "record_index": record_index, "byte_offset": 0, "class_tag": "282",
-        "paired_byte_offset": 12, "paired_class_tag": "259",
-        "recipe_record_index": record_index + 3, "recipe_record_byte_offset": 24,
-        "recipe_id": "f3d:test:recipe#22", "recipe_prefix_offset": 35, "recipe_prefix_bytes": "",
-        "recipe_references": [], "recipe_kind": kind, "recipe_program_offset": 0,
-        "recipe_program": [0, -1, 3], "recipe_node_offsets": [], "recipe_nodes": [],
-        "next_record_index": record_index + 2, "next_byte_offset": 36
-    }))
-    .unwrap();
+    let mut operand = crate::design::test_support::bounded_face_operand_with(
+        &format!("f3d:test:face-operand#{record_index}"),
+        5,
+        6,
+        record_index,
+        0,
+        "f3d:test:recipe#22",
+        &cadmpeg_core::json!({
+            "class_tag": "282", "paired_byte_offset": 12,
+            "recipe_record_byte_offset": 24, "recipe_prefix_offset": 35,
+            "recipe_kind": kind, "recipe_program": [0, -1, 3],
+            "next_record_index": record_index + 2, "next_byte_offset": 36
+        }),
+    );
     operand.resolved_face_slots = slots.to_vec();
     operand
 }

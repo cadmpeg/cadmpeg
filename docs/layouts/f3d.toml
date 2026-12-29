@@ -9094,7 +9094,7 @@ name = "constant_one_byte"
 offset = 21
 type = "u8"
 source = "spec"
-anchor = "byte value 1 at offset 21"
+anchor = "byte value 0 or 1 at offset 21"
 
 [[record.field]]
 name = "constant_one_word"

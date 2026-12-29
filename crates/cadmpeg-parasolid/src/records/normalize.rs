@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
 
-use super::fields::NULL_REAL;
+use super::fields::NULL_REAL_BYTES;
 use super::primary::node::Node;
 use super::{base, node_type, AssumedFieldLists, BaseVersion, DataType, PrimaryRecords, NULL_XMT};
 
@@ -1092,13 +1092,13 @@ fn write_default(
         match data_type {
             DataType::Pointer => write_pointer(out, NULL_XMT)?,
             DataType::Integer => out.extend_from_slice(&0_u32.to_be_bytes()),
-            DataType::Real => out.extend_from_slice(&NULL_REAL),
+            DataType::Real => out.extend_from_slice(&NULL_REAL_BYTES),
             DataType::Byte | DataType::Logical | DataType::Char => out.push(0),
             DataType::Short => out.extend_from_slice(&0_u16.to_be_bytes()),
             DataType::Vector => write_vec(out, [0.0, 0.0, 0.0]),
             DataType::Box => {
                 for _ in 0..6 {
-                    out.extend_from_slice(&NULL_REAL);
+                    out.extend_from_slice(&NULL_REAL_BYTES);
                 }
             }
             _ => {}
