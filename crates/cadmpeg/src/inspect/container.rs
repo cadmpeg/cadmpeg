@@ -262,7 +262,8 @@ pub(super) fn render_json(listing: &Listing) -> Result<String> {
         "directory_recovered": recovered,
         "entries": entries,
     });
-    let mut rendered = crate::reporting::command_report_json("inspect", &payload)?;
+    let mut rendered =
+        crate::reporting::command_report_json(crate::reporting::ReportCommand::Inspect, &payload)?;
     rendered.push('\n');
     Ok(rendered)
 }

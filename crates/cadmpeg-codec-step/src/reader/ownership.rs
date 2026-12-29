@@ -58,7 +58,7 @@ pub(super) fn mark_supports(
             )
         }))
     {
-        let Some(id) = identity.filter(|&id| supports.contains(id)) else {
+        let Some(id) = identity.filter(|&id| supports.contains(id) || roots.contains(&id)) else {
             continue;
         };
         let role = if roots.contains(&id) {
@@ -124,9 +124,6 @@ fn construction(name: &str) -> bool {
             | "CURVE_REPLICA"
             | "OFFSET_CURVE_2D"
             | "OFFSET_CURVE_3D"
-            | "SURFACE_CURVE"
-            | "SEAM_CURVE"
-            | "INTERSECTION_CURVE"
             | "PCURVE"
             | "DEFINITIONAL_REPRESENTATION"
             | "CURVE_BOUNDED_SURFACE"
@@ -174,7 +171,7 @@ fn construction(name: &str) -> bool {
             | "VECTOR"
             | "POINT_ON_CURVE"
             | "POINT_ON_SURFACE"
-    )
+    ) || super::SURFACE_CURVE_NAMES.contains(&name)
 }
 
 fn independent_items(name: &str) -> bool {

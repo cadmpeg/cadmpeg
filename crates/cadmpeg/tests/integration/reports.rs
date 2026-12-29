@@ -284,6 +284,8 @@ fn inspect_classifies_and_reports_an_unsupported_dialect() {
         let value: serde_json::Value = json::from_slice(bytes).unwrap();
         assert_eq!(value["command"], "inspect");
         assert_eq!(value["status"], "refused");
+        assert_eq!(value["selection"]["kind"], "forced");
+        assert!(value["summary"].is_null(), "{value}");
         assert_eq!(value["refusal"]["code"], "unsupported_dialect");
         assert_eq!(
             value["refusal"]["dialects"]["primary"]["dialect"],

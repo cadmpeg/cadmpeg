@@ -6050,17 +6050,24 @@ impl SelectedBreps {
             workers,
             max_inflight_weight: Some(inflight_bytes),
         };
-        let active_breps = std::sync::atomic::AtomicUsize::new(0);
+        let inner_workers_for = |wave_len: usize| {
+            let wave_concurrent = wave_len.min(workers).max(1);
+            if workers <= 1 {
+                1
+            } else if wave_concurrent == 1 {
+                (workers / 2).clamp(2, 8)
+            } else {
+                1
+            }
+        };
         if let [range] = waves.as_slice() {
             let wave = &breps[range.clone()];
+            let item_workers = inner_workers_for(wave.len());
             let (forks, wave_pending) = ctx.fork_each_with_beside(
                 schedule,
                 wave,
                 |candidate| candidate.uncompressed_len,
-                |local, candidate| {
-                    self.stream(local, scan, candidate, workers, &active_breps)
-                        .ok()
-                },
+                |local, candidate| self.stream(local, scan, candidate, item_workers).ok(),
                 Some(|local: &DecodeContext<'_>| decode_beside(local, scan, self.prereq_mode).ok()),
             );
             let mut streams = forks
@@ -6069,9 +6076,8 @@ impl SelectedBreps {
                 .collect::<Vec<_>>();
             let done = streams.len();
             let all_committed = done == wave.len();
-            let serial_active = std::sync::atomic::AtomicUsize::new(0);
             for candidate in &wave[done..] {
-                streams.push(self.stream(ctx, scan, candidate, workers, &serial_active));
+                streams.push(self.stream(ctx, scan, candidate, item_workers));
             }
             merge(wave, streams)?;
             for candidate in wave {
@@ -6100,14 +6106,12 @@ impl SelectedBreps {
             let mut wave_err = None;
             for range in waves {
                 let wave = &breps[range];
+                let item_workers = inner_workers_for(wave.len());
                 let forks = ctx.fork_each_with(
                     schedule,
                     wave,
                     |candidate| candidate.uncompressed_len,
-                    |local, candidate| {
-                        self.stream(local, scan, candidate, workers, &active_breps)
-                            .ok()
-                    },
+                    |local, candidate| self.stream(local, scan, candidate, item_workers).ok(),
                 );
                 let mut streams = forks
                     .into_iter()
@@ -6117,9 +6121,8 @@ impl SelectedBreps {
                 if done < wave.len() {
                     all_committed = false;
                 }
-                let serial_active = std::sync::atomic::AtomicUsize::new(0);
                 for candidate in &wave[done..] {
-                    streams.push(self.stream(ctx, scan, candidate, workers, &serial_active));
+                    streams.push(self.stream(ctx, scan, candidate, item_workers));
                 }
                 if let Err(err) = merge(wave, streams) {
                     wave_err = Some(err);
@@ -6147,22 +6150,8 @@ impl SelectedBreps {
         ctx: &DecodeContext<'_>,
         scan: &ContainerScan<'_>,
         candidate: &BrepFacts,
-        outer_workers: usize,
-        active_breps: &std::sync::atomic::AtomicUsize,
+        item_workers: usize,
     ) -> Result<ModelStream, CodecError> {
-        struct ActiveBrepGuard<'a>(&'a std::sync::atomic::AtomicUsize);
-        impl Drop for ActiveBrepGuard<'_> {
-            fn drop(&mut self) {
-                self.0.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-            }
-        }
-        let active = active_breps.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-        let _active_guard = ActiveBrepGuard(active_breps);
-        let item_workers = if outer_workers <= 1 {
-            1
-        } else {
-            (outer_workers / active.max(1)).clamp(1, outer_workers)
-        };
         let Self {
             selected_body_keys,
             map_selectors,
