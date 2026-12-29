@@ -198,6 +198,39 @@ fn a_region_that_reaches_past_the_removed_material_is_refused() {
     }
 }
 
+/// A drafted cut opens downward to the thin wall around `outline`.
+#[test]
+fn a_drafted_cut_leaves_the_wall_around_its_profile_out() {
+    let wall = rectangle((-1.0, -1.0), (13.0, 11.0));
+    let opened = rectangle((-0.9, -0.9), (12.9, 10.9));
+    let stated = cut(
+        RemovedScope::BeyondProfile,
+        &[wall.clone()],
+        &[0.0],
+        [
+            &[(0.0, vec![wall.clone()]), (LOWER, vec![wall.clone()])],
+            &[
+                (0.0, vec![wall.clone(), outline()]),
+                (LOWER, vec![wall, opened]),
+            ],
+        ],
+    );
+    assert_eq!(stated, None);
+}
+
+#[test]
+fn a_full_circle_is_divided_from_every_start() {
+    let center = Point2::new(3.0, 2.0);
+    for degrees in 0..360 {
+        let (sin, cos) = f64::from(degrees).to_radians().sin_cos();
+        let start = Point2::new(center.u + cos, center.v + sin);
+        let across = Point2::new(center.u - cos, center.v - sin);
+        let circle = super::super::full_circle(center, 1.0, start).unwrap();
+        let parts = super::super::compact::split_piece(&circle, &[across], TOLERANCE);
+        assert_eq!(parts.len(), 2, "{degrees}");
+    }
+}
+
 /// A cut around the island, which stays. The faces `before` and `after` are beside
 /// it, and the loops `open` are open in the read face in both states.
 fn cut_around_the_island(

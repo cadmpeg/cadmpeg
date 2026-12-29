@@ -2078,11 +2078,17 @@ fn sampled_piece(
 
 fn full_circle(center: Point2, radius: f64, start: Point2) -> Option<PlanarSegment> {
     let start_angle = (start.v - center.v).atan2(start.u - center.u);
+    let turned = start_angle + TAU;
+    let end_angle = if turned - start_angle > TAU {
+        turned.next_down()
+    } else {
+        turned
+    };
     Some(PlanarSegment::Arc {
         center,
         radius: PositiveLength::try_from(radius).ok()?,
         start_angle,
-        end_angle: start_angle + TAU,
+        end_angle,
     })
 }
 

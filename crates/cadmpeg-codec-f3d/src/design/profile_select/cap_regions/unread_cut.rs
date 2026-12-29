@@ -115,7 +115,7 @@ fn joints(pieces: &[PlanarSegment]) -> Vec<Point2> {
 }
 
 /// Whether the changed faces on the read `planes` lose the `selected` regions
-/// whole, and those on the planes `gaps` lose no material beside them.
+/// whole, and those on every plane lose no material beside them.
 ///
 /// A region that reaches past the lost material has a part of its outline on no
 /// edge of a read plane.
@@ -144,6 +144,17 @@ pub(super) fn confirms(
         return false;
     };
     if !follows_edges(&outline, planes, tolerance, work) {
+        return false;
+    }
+    let read_planes_agree = planes.iter().all(|plane| {
+        let [old, new] = [&plane.before, &plane.after].map(|caps| {
+            caps.iter()
+                .flat_map(|cap| cap.pieces.iter().copied())
+                .collect::<Vec<_>>()
+        });
+        loses_within(&outline, [&old, &new], tolerance, work)
+    });
+    if !read_planes_agree {
         return false;
     }
     let states = [
