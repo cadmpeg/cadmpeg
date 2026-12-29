@@ -647,7 +647,7 @@ A face with a free run or a free row transfers without a loop, and the decoder c
 
 Several stored vertices at one position are different vertices. Two row ends that follow each other in a boundary belong to one vertex. The sets of row ends that this relation connects are the vertex fans. Each stored vertex at the position takes one fan, in table order, and the last vertex takes the fans that remain. Those vertices store the same three values and no edge row names a vertex ordinal, so this assignment is a gauge. The division charges `topology.coincident-vertex-fan-inferred`.
 
-Within one FBB face group, physical-edge incidence classifies the body. A face component is closed when the uses of each physical edge run equally often in both directions. An edge where two parts of a body touch has two uses in each direction. A face without a transferred loop counts as the use that its rows name. A group containing only closed components is solid, one containing only open components is sheet, and one mixing closed and open components is general. Faces connected through a shared physical-edge row form one region and shell; disconnected face components form separate shells of the inferred body. Each shell has its own region, except a void shell that §5.4.2 nests in another region. An edge shared by separate groups invalidates the grouping.
+Within one FBB face group, physical-edge incidence classifies the body. A face component is closed when the uses of each physical edge run equally often in both directions. An edge where two parts of a body touch has two uses in each direction. A face without a transferred loop counts as the use that its rows name. A face on a sphere or torus that names no row is a closed component. A group containing only closed components is solid, one containing only open components is sheet, and one mixing closed and open components is general. Faces connected through a shared physical-edge row form one region and shell; disconnected face components form separate shells of the inferred body. Each shell has its own region, except a void shell that §5.4.2 nests in another region. An edge shared by separate groups invalidates the grouping.
 
 A body whose edge rows bind no visualization-point table stores no other relation between a row and a coordinate. The order of the counted vertex table is creation order and binds no row. The faces of that body do not transfer, and the decoder reports them.
 
@@ -2042,7 +2042,12 @@ Each pair associates parameters on two representations of the same
 model-space curve. The entries are parameter values, not Cartesian poles.
 An extrusion uses the first representation lifted through its support over
 the active reference interval. The map alone does not establish a unique
-intersection of the two support surfaces.
+intersection of the two support surfaces. Where every stored pair matches
+within `max(1e-9, 4·ε·max(|a|, |b|))`, the map acts as the identity across
+its stored parameter interval. Where at least three stored pairs share one
+constant offset `b − a` within `64·ε·max(1, |stored parameters|)` and the
+stored fit tolerance satisfies the same bound, the map translates
+parameters within its stored interval by that offset.
 
 For `b5 03 0f`, the 113-byte payload is `80 center:3f64le direction_x:3f64le direction_y:3f64le radius:f64le parameter_range:2f64le one:f64le chart_origin:f64le`. The directions are orthogonal unit vectors, the radius is positive, and `one=1`. Dividing the active parameter interval and `chart_origin` by the radius produces a strictly increasing angular interval inside a centered full-turn domain beginning at `chart_origin/radius`; the active interval spans at most `2π`. The arc-length chart is `P(U)=center+radius·(cos(U/radius)·direction_x+sin(U/radius)·direction_y)`.
 

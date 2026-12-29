@@ -16,7 +16,7 @@ use cadmpeg_measure::value::Quantity;
 use serde_json::Value;
 
 use crate::loss::IgesLossCode;
-use crate::test_support::{assert_valid_model, decode, plan_at};
+use crate::test_support::{assert_valid_model, decode, write_at};
 use crate::IgesVersion;
 
 fn definition_id(key: &str) -> ProductDefinitionId {
@@ -74,9 +74,7 @@ fn assembly() -> CadIr {
 }
 
 fn written(ir: &CadIr, version: IgesVersion) -> (Vec<u8>, Vec<LossNote>, DecodeResult) {
-    let plan = plan_at(version, ir, None).unwrap();
-    let mut bytes = Vec::new();
-    let report = plan.write_to(&mut bytes).unwrap();
+    let (report, bytes) = write_at(ir, version);
     let read = decode(bytes.clone());
     (bytes, report.losses, read)
 }

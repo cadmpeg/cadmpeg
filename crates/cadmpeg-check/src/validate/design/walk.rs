@@ -92,12 +92,8 @@ impl<'a> Visit<'a> for Collect<'a> {
         native: &'a NativeOptions,
         settings: &'a NativeOptions,
     ) -> Result<(), CodecError> {
-        self.repeated_keys.extend(
-            native
-                .keys()
-                .filter(|key| settings.contains_key(*key))
-                .map(cadmpeg_ir::design::names::CodecName::as_str),
-        );
+        self.repeated_keys
+            .extend(crate::validate::shared_option_keys(native, settings));
         Ok(())
     }
 

@@ -19,7 +19,7 @@
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use cadmpeg_ir::geometry::nurbs::bezier::{split, value};
+use cadmpeg_ir::geometry::nurbs::bezier::{bernstein_product, split, value};
 use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -75,38 +75,9 @@ fn wrapped(angle: f64) -> f64 {
     }
 }
 
-fn binomials(degree: usize) -> Vec<f64> {
-    let mut row = vec![1.0];
-    for _ in 0..degree {
-        let mut next = vec![1.0; row.len() + 1];
-        for index in 1..row.len() {
-            next[index] = row[index - 1] + row[index];
-        }
-        row = next;
-    }
-    row
-}
-
-/// The Bernstein coefficients of the product of two Bernstein polynomials.
-fn product(left: &[f64], right: &[f64]) -> Vec<f64> {
-    let (first, second) = (left.len() - 1, right.len() - 1);
-    let (left_binomials, right_binomials, binomials) = (
-        binomials(first),
-        binomials(second),
-        binomials(first + second),
-    );
-    (0..=first + second)
-        .map(|index| {
-            (0..=index.min(first))
-                .filter(|i| index - i <= second)
-                .map(|i| {
-                    left_binomials[i] * right_binomials[index - i] / binomials[index]
-                        * left[i]
-                        * right[index - i]
-                })
-                .sum()
-        })
-        .collect()
+fn product(left: &[f64], right: &[f64]) -> Result<Vec<f64>, String> {
+    bernstein_product(left, right)
+        .ok_or_else(|| "a coefficient of the projected pcurve is not finite".into())
 }
 
 /// Adds to `roots` each parameter in `[lo, hi]` at which the Bernstein
@@ -409,7 +380,7 @@ impl Built {
             })
             .collect::<Vec<_>>();
         let weights = poles.iter().map(|pole| pole[3]).collect::<Vec<_>>();
-        let common = product(&denominator, &weights);
+        let common = product(&denominator, &weights)?;
         let largest = common
             .iter()
             .fold(0.0_f64, |largest, weight| largest.max(weight.abs()));
@@ -444,8 +415,8 @@ impl Built {
             })
             .collect::<Vec<_>>();
         let heights = poles.iter().map(|pole| pole[2]).collect::<Vec<_>>();
-        let along = product(&numerator, &weights);
-        let up = product(&heights, &denominator);
+        let along = product(&numerator, &weights)?;
+        let up = product(&heights, &denominator)?;
         let degree = 2 * (poles.len() - 1);
         let pcurve = (0..=degree)
             .map(|index| [along[index], up[index], 0.0, common[index]])

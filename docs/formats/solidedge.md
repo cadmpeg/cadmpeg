@@ -709,7 +709,7 @@ state. The value `1` states that the feature is suppressed and the value `0`
 states that it is not. `CLSID_JProfile` stores zero at offset 8 with no `JM*`
 header marker or `0x0500xxxx` state word and carries an unexplained `u32` flags
 word at offset 22. The suppression bit for `CLSID_JProfile`,
-`CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, and `ReferencePlaneObject`
+`CLSID_JMCoordinateSystem` and `ReferencePlaneObject`
 is unconfirmed; those classes leave `suppressed` absent and charge
 `feature.suppression-unread` (DR-4530).
 
@@ -1214,25 +1214,25 @@ When the reference direction is a unit vector parallel to the sketch x axis,
 
 In `CLSID_JKeyPoint2d`, `CLSID_JAlignHz2d` and `CLSID_JAlignVt2d`, one operand
 can name a `CLSID_JMTopologyProxy` representing the sketch frame origin instead
-of a sketch curve:
+of a sketch curve. In the tags below, `vv` is the variant byte of §7.6:
 
-- A proxy carrying the five-byte tag `0xC8 0x06 0x93 0xC0 0x02` at offset 16
+- A proxy carrying the five-byte tag `0xC8 0x06 0xvv 0xC0 0x02` at offset 16
   with selector `0x40` and equal source object identifiers at offsets 384 and
   412 naming a `CLSID_JMCoordinateSystem` whose 13-`f64` world transform (at
   111 bytes before the end of the coordinate-system object) projects onto
   `(0, 0)` of the sketch frame.
-- A proxy carrying the five-byte tag `0xC8 0x04 0x93 0x48 0x00` at offset 16
+- A proxy carrying the five-byte tag `0xC8 0x04 0xvv 0x48 0x00` at offset 16
   (or offset 20 when bit `0x80000000` is set in the offset-8 flags word) with
   selector `0x20` and equal source object identifiers either at offsets 368
   and 396 (non-extended header) or in duplicated `0x10 0x80000000` typed
-  slots at 176 and 148 bytes before the end of the proxy, naming a
+  slots near the end of the proxy, naming a
   `ReferencePlaneObject` perpendicular to the sketch plane whose stored origin
   projects onto `(0, 0)` of the sketch frame.
-- A proxy carrying the five-byte tag `0xC8 0x02 0x93 0x43 0x02` at offset 16
+- A proxy carrying the five-byte tag `0xC8 0x02 0xvv 0x43 0x02` at offset 16
   (or offset 20 when bit `0x80000000` is set in the offset-8 flags word) with
   selector `0x1` and equal source object identifiers in duplicated
-  `0x10 0x80000000` typed slots at 176 and 148 bytes before the end of the
-  proxy matching the `u32` immediately after the five-byte tag, naming a
+  `0x10 0x80000000` typed slots near the end of the proxy, matching the `u32`
+  immediately after the five-byte tag, naming a
   `CLSID_JMCoordinateSystem`. When the coordinate-system origin projects onto
   `(0, 0)` of the sketch frame, the proxy projects as
   `Operand::Frame(PrincipalEntity::Origin)`. When the coordinate system is
@@ -1330,9 +1330,9 @@ normal. For concentric circles or arcs, the signed offset is the source radius
 minus the result radius.
 
 When every source identifier in a `CLSID_JOffsetCns2d` record names a
-`CLSID_JMTopologyProxy` carrying tag `0xC8 0x02 0x93 0x42 0x02`,
-`0xC8 0x02 0x93 0x43 0x02`, `0xC8 0x02 0x93 0x47 0x02` or
-`0xC8 0x04 0x93 0x49 0x02` at offset 16 (or 20 when flags bit `0x80000000` is
+`CLSID_JMTopologyProxy` carrying tag `0xC8 0x02 vv 0x42 0x02`,
+`0xC8 0x02 vv 0x43 0x02`, `0xC8 0x02 vv 0x47 0x02` or
+`0xC8 0x04 vv 0x49 0x02` at offset 16 (or 20 when flags bit `0x80000000` is
 set) and one unique embedded 2D line, circle or arc marker (`0x02 0xC0 0x13
 0x4E 0x2D ...`, `0x02 0x80 0xD2 0x2A 0x90 ...` or `0x02 0x00 0x0A 0x65 0x9D
 ...` followed by centre `f64` pair, radius `f64`, direction byte `0`/`1`, and
@@ -1392,22 +1392,24 @@ Each unread profile member is counted by class and reason in
 equal frames share one sketch (§5.1), relations between sibling profiles of
 one set project as ordinary constraints in that sketch. A
 `CLSID_JMTopologyProxy` referencing a `ReferencePlaneObject` stores header
-`C8 04 93 48 00` at offset `16` (or offset `20` when bit 31 of the `u32` flags
+`C8 04 vv 48 00` at offset `16` (or offset `20` when bit 31 of the `u32` flags
 at offset `8` is set) and duplicated `0x10 0x80000000` source-plane slot
-headers at `len - 176` and `len - 148`. When the referenced plane is a
-principal plane or an earlier listed datum plane perpendicular to the sketch
+headers. The first starts 176, 172, 164 or 160 bytes before the end of the
+proxy, and the second starts 28 bytes after the first. A coordinate-system
+proxy with typed slots stores them in the same places. When the referenced
+plane is a principal plane or an earlier listed datum plane perpendicular to the sketch
 plane, its intersection line resolves to `Operand::Frame(XAxis / YAxis)` when
 coincident with a sketch axis and to `Operand::Model` otherwise, projecting
 geometrically verified `CLSID_JColinear2d`, `CLSID_JPointOn2d`,
 `CLSID_JTangent2d`, and linear `CLSID_JDim` relations. A `CLSID_JMTopologyProxy`
-with header `C8 02 93 42 02` (at offset `16`, or `20` when flag bit 31 is set)
+with header `C8 02 vv 42 02` (at offset `16`, or `20` when flag bit 31 is set)
 can also embed a projected 2D curve in sketch coordinates (metres) after a
 unique 19-byte marker ending in `00 00`: marker
 `02 C0 13 4E 2D D1 D3 CD 11 8A EA 08 00 36 01 B4 4A 00 00` precedes four `f64`
 endpoints `(u0, v0, u1, v1)` of a line, and marker
 `02 80 D2 2A 90 E1 D3 CD 11 8A EA 08 00 36 01 B4 4A 00 00` precedes three `f64`
 values `(cu, cv, r)` of a circle. A pierce-point `CLSID_JMTopologyProxy` with
-header `C8 0E 93 20 00` embeds a unique 19-byte marker
+header `C8 0E vv 20 00` embeds a unique 19-byte marker
 `02 10 BC F8 98 E1 D3 CD 11 8A EA 08 00 36 01 B4 4A 00 00` preceding two `f64`
 coordinates `(u, v)` in metres. When the referenced curve matches the stored
 constraint geometry, `CLSID_JKeyPoint2d` (using selectors `0x1`, `0x2`, `0x20`
@@ -1624,7 +1626,44 @@ Extent kind `72` ends at a key point. Its slot at name-end + 184 names a
 
 The limiting object can also have class `CLSID_JExtRefObject` or
 `CLSID_JMembassy` with the vertex geometry class of §7.6. The same point
-record applies. A link without that geometry record does not state a point.
+record applies. An external link also stores the point record below when
+its geometry class is different from the vertex class.
+
+A `CLSID_JExtRefObject` links to an object of another document. Its `u32`
+at offset 16 names a `CLSID_JReverseSite` object that stores the assembly
+path. The stored point is in the receiving part frame. The record starts
+after the geometry class identifier, whose last ten bytes have the form
+in §7.6:
+
+| Offset in external point record | Field |
+| ---: | --- |
+| 0 | three `f64` point components in metres |
+| 24 | 8 bytes |
+
+Three counted text entries follow the 32-byte record and end at the object
+end. Each entry has this form:
+
+| Offset in external text entry | Field |
+| ---: | --- |
+| 0 | `u32` |
+| 4 | `u32` count of UTF-16LE code units |
+| 8 | code units, without a zero unit |
+
+The texts state the source document path, its occurrence name in the
+assembly, and the receiving part occurrence name, in that order. An occurrence
+name consists of a document name, a colon and a number. The decoder keeps
+the texts as `key-point-source-document`, `key-point-source-occurrence` and
+`key-point-own-occurrence` native options. The decoder assumes that the
+stored point is the linked vertex position and charges
+`feature.external-vertex-assumed`. An edit of the source document does not
+move this limit. Texts that do not fit the object, have invalid UTF-16LE,
+are blank, or leave trailing bytes give no text option. The same loss note
+states that the texts are unread; the finite point stays. An object that
+holds more than one point record states no point.
+
+The finite depth of a key-point extent is the distance from the profile
+plane to the point. Its direction runs from that plane to the point. This
+depth is for one side, including side `3`.
 
 The topology proxy has the vertex geometry class of §7.6. Its geometry
 record stores the model point in metres. The key-point object does not
@@ -1640,8 +1679,9 @@ extruded extent equally to both sides.
 A missing extent or vertex slot, a zero reference, or a reference outside
 the cluster leaves the feature unresolved with `feature.extent-unread`.
 The retained finite depth does not replace the point limit. A wrong extent
-or proxy class, a wrong geometry class, or a non-finite point leaves the
-feature unresolved with `feature.extent-unread`.
+or proxy class, an unread point record, or a non-finite point leaves the
+feature unresolved with `feature.extent-unread`. A topology proxy or embassy
+with a different geometry class also leaves the feature unresolved.
 
 ### 6.3 Depth
 
@@ -2253,28 +2293,30 @@ The arc starts at the start angle and ends at the end angle.
 Before the first geometry record, a proxy header starts right after its PSM
 object frame (`51 51`, form, object identifier, flags, an extra `u32` when
 bit 31 of the flags word is set, and payload length) with `0xC8`, followed by
-a `0x93`-tagged moniker tree and a 30-byte footer (`0xFF`, 16-byte GUID,
+a moniker tree and a 30-byte footer (`0xFF`, 16-byte GUID,
 `u32` `1`, `u32` stored geometry record count, `u32` `0` or `1`, and `0x02`).
-The `0x93` tree holds these node forms:
+The second byte of each node, written `vv`, is a variant byte. The variants
+`0x80` through `0x93` share the node forms below, and one tree can mix them.
+The decoder reads a node of any variant with bit `0x80` set by these forms:
 
 | Prefix | Form |
 | --- | --- |
-| `01 93 00 00` | `u32` count followed by that many child nodes |
-| `07 93 20 00` | `u32` name length, name bytes, two flag bytes, and a child node |
-| `08 93 20 00` | one or more consecutive `01 93 00 00` list nodes |
-| `0E 93 20 00` | `u32` `1`, `u32` name length, name bytes, `u8` `0`, 16-byte GUID, `u32` `1`, two flag bytes, and a child node |
-| `02 93 42 02` | edge moniker: `u32`, `0xFFFFFFFF`, `0x02`, nonzero `u32` GUID count `g`, `g` 16-byte mixed-endian binary GUIDs (`u32` little-endian, `u16` little-endian, `u16` little-endian, eight bytes in stored order), and two nonzero `(u32 guid_index, u32 face_index)` pair lists with `guid_index < g` |
-| `02 93 43 02` | three-list edge moniker: the same header and GUID array followed by three pair lists |
-| `02 93 46 02` | compound edge moniker: the same header and GUID array, two pair lists, two `u32` counts `k1` and `k2`, and `k1 + k2` pair lists |
-| `01 93 42 02` | face moniker: the same header and GUID array followed by one nonzero pair list |
-| `01 93 46 02` | compound face moniker: the same header and GUID array, one pair list, `u32` `k`, and `k` pair lists |
-| `04 93 49 02` / `04 93 41 06` | other moniker: two `u32` words, `0x02`, nonzero `u32` `g`, `g` 16-byte GUIDs, and one pair list |
+| `01 vv 00 00` | `u32` count followed by that many child nodes |
+| `07 vv 20 00` | `u32` name length, name bytes, two flag bytes, and a child node |
+| `08 vv 20 00` | one or more consecutive `01 vv 00 00` list nodes |
+| `0E vv 20 00` | `u32` `1`, `u32` name length, name bytes, `u8` `0`, 16-byte GUID, `u32` `1`, two flag bytes, and a child node |
+| `02 vv 42 02` | edge moniker: `u32`, `0xFFFFFFFF`, `0x02`, nonzero `u32` GUID count `g`, `g` 16-byte mixed-endian binary GUIDs (`u32` little-endian, `u16` little-endian, `u16` little-endian, eight bytes in stored order), and two nonzero `(u32 guid_index, u32 face_index)` pair lists with `guid_index < g` |
+| `02 vv 43 02` | three-list edge moniker: the same header and GUID array followed by three pair lists |
+| `02 vv 46 02` | compound edge moniker: the same header and GUID array, two pair lists, two `u32` counts `k1` and `k2`, and `k1 + k2` pair lists |
+| `01 vv 42 02` | face moniker: the same header and GUID array followed by one nonzero pair list |
+| `01 vv 46 02` | compound face moniker: the same header and GUID array, one pair list, `u32` `k`, and `k` pair lists |
+| `04 vv 49 02` / `04 vv 41 06` | other moniker: two `u32` words, `0x02`, nonzero `u32` `g`, `g` 16-byte GUIDs, and one pair list |
 
 Each GUID resolves through the owning body's `MONIKER/GUID_TABLE_ATTRIB`
 attribute in the Parasolid partition or transmit stream (§12.1), and each
 `(guid_index, face_index)` pair matches the `MONIKER/MONIKER_DATA_ATTRIB`
 attributes on surviving faces. When the header frames sequentially to the
-30-byte footer, every leaf record is `0x02 93 42 02`, the leaf count equals
+30-byte footer, every leaf record is `0x02 vv 42 02`, the leaf count equals
 both the geometry record count and the stored count, and the footer count
 matches that count, the decoder keeps each record's bytes in the pick's
 native name. When an edge pick of any feature resolves both adjacent faces through
@@ -2288,16 +2330,16 @@ undifferentiated feature name, the pick stays native with its moniker bytes
 and charges `feature.pick-name-ambiguous`. When only one side or neither side
 survives, the pick stays native with its moniker bytes and charges
 `feature.pick-face-missing`. When a round or chamfer proxy header frames sequentially to the 30-byte footer,
-every leaf is a `0x02 93 42 02` edge moniker wrapped directly by a
-`0x07 93 20 00` node named `SEGetSmoothEdgeSeq\0` with flag bytes `01 01`, and
+every leaf is a `0x02 vv 42 02` edge moniker wrapped directly by a
+`0x07 vv 20 00` node named `SEGetSmoothEdgeSeq\0` with flag bytes `01 01`, and
 the leaf count differs from the geometry record count, the decoder emits
 `Picks::Rule` with one `SelectionRule::Explicit` term holding the distinct
 start-edge monikers and `Propagation::Connected` with `Continuity::G1`, and
 retains every decoded geometry witness in `resolved`. `SEGetRoundableEdgeSeq`
 can turn sharp corners, and `JMGetRoundableEdgesOfFace2` wraps one
-`0x01 93 42 02` face moniker while omitting non-roundable edges of that face,
+`0x01 vv 42 02` face moniker while omitting non-roundable edges of that face,
 so those selectors stay `Picks::Named` with their witnesses. Similarly, the face
-picks of every feature preserve `0x01 93 42 02` bytes when the header frames
+picks of every feature preserve `0x01 vv 42 02` bytes when the header frames
 cleanly and resolve surviving earlier faces to their structured names. A face
 that does not survive charges `feature.pick-face-missing`, except where the
 feature removes the faces it selects: a thin wall, a face deletion and a face
@@ -2738,7 +2780,26 @@ group stores its pattern driver identifier 68 bytes after the name end:
 When the driver is a `CLSID_JProfile` holding a single `CLSID_JPattern2d`, the
 decoder reads the layout as in §8.1, verifies that the layout instance count
 equals the product of the group counts, and resolves the `m` seed identifiers
-as in §8.2. When the driver is a `CLSID_JMPattern3dCurve`, or when the counts disagree, the group stays
+as in §8.2.
+
+When the driver is a `CLSID_JMPattern3dCurve` carrying the counted function
+name `JMPattern3dCurveAssocFunc`, the object stores a `u32` instance count `n`
+at offset 36, a first station at offset 50 (three `f64` point coordinates in
+metres and three `f64` unit tangent components), and `n - 1` subsequent
+58-byte stations starting at offset 98 (`u16` tag `0x0022`, `f64` cumulative
+arc length in metres, three `f64` point coordinates, and three `f64` unit
+tangent components). Relative to the end of `JMPattern3dCurveAssocFunc`
+including its zero byte, reference triples `(0x10, 0x80000000, id)` store the
+drive-curve `CLSID_JMTopologyProxy` at +116, the `Double Value Object` count
+at +228, and the `Double Value Object` arc-length pitch in metres at +256.
+When `n >= 2`, the group counts equal `[n, 1]`, the scalar count agrees with
+`n`, the pitch is finite and positive, every subsequent station matches
+`k * pitch` with a unit tangent, and the drive-curve proxy yields at least one
+readable edge (§7.6), the decoder emits `PatternLayout::Path` with
+`Spacing::Pitch` and `orientation` unstated, preserves skipped occurrences
+from the group table, assigns copy-indexed instance links to result groups, and
+charges `feature.pattern-curve-assumed` for the unconfirmed orientation mode,
+anchor point, and secondary curve slots. When any check fails, the group stays
 unresolved with `feature.pattern-unread`. See DR-4525.
 
 The group can store the fast-pattern seed list (§8.1) after its function name.
@@ -3971,6 +4032,21 @@ The feature that creates a construction body is an object of class
 converted to a design body, and a `JMBodyStateToggleAssocFunction` feature is
 added. The class of the object does not state the role of the body.
 
+A `CLSID_JMConstruction` stores one word more than a `CLSID_JMPart`
+before its state word. The subsequent fields have the order in §4.2:
+
+| Offset in construction object | Field |
+| ---: | --- |
+| 12 | `u32` state word |
+| 136 | `u32` byte count `L`; `L` bytes, a `u32` byte count and the function name follow |
+
+The decoder reads bit `0x10` as the suppressed state and charges
+`feature.construction-state-assumed`. It assumes the same bit meaning as
+for `CLSID_JMPart` (§4.3, DR-4530). A clear bit states an active construction. A
+truncated state word leaves suppression unstated with
+`feature.suppression-unread`. An unread construction function stays native
+with `feature.kind-unknown`.
+
 A construction object with the counted ASCII function name
 `JMOffsetSurfaceAssocFunc` stores an offset surface. The count includes the
 terminal zero byte. After the name, these slots hold object identifiers:
@@ -3979,20 +4055,29 @@ terminal zero byte. After the name, these slots hold object identifiers:
 | ---: | --- |
 | 40 | source feature |
 | 68 | face topology proxy |
+| 96 | side `Double Value Object` |
 | 124 | distance dimension |
 
 The source must have class `CLSID_JMPart` or `CLSID_JMConstruction`.
 The face reference must have class `CLSID_JMTopologyProxy`. The distance
 reference must resolve to a finite dimension or scalar through the measure
-reader. A missing or invalid operand leaves the operation unresolved and
-charges `feature.construction-offset-unread`. The feature has unstated
-members when an operand is unresolved or the face selection is incomplete
-(§7.6). An incomplete face selection charges `feature.selection-unread`. The
-reader retains the source and proxy as a native selection. It reads the
-dimension in metres as the offset distance along the surface normals and
-the operation as a copy offset. This reading charges
-`feature.construction-offset-assumed`: the output closure remains unresolved,
-and so does face membership when the face selection is incomplete.
+reader. A missing or invalid source, face or distance operand leaves the
+operation unresolved and charges `feature.construction-offset-unread`. The
+feature has unstated members when one of these operands is unresolved or the
+face selection is incomplete (§7.6). An incomplete face selection charges
+`feature.selection-unread`. The reader retains the source and proxy as a native
+selection. It reads the dimension in metres as the offset distance and the
+operation as a copy offset.
+
+On the faces of a solid body, side `1` offsets against the outward normals and
+side `2` along them: a planar face moves by the distance, and a cylindrical
+face keeps its axis and changes its radius by the distance. A distance of zero
+copies the faces in place, and the side then has no effect. The decoder reads
+the sides of a construction surface in the same way. A missing or invalid side
+does not leave the operation unresolved: the decoder states the offset along
+the outward normals. Each offset charges `feature.construction-offset-assumed`,
+which names the assumed direction and the output closure, and also face
+membership when the face selection is incomplete.
 
 A construction object with the counted ASCII function name
 `JMExtrudedSurfaceAssocFunc` stores an extruded surface. These slots hold
@@ -4029,7 +4114,10 @@ body of its own, with no draft and with open ends, and charges
 `feature.construction-extrude-assumed` for the draft and the ends. A key
 point charges `feature.key-point-pick-assumed`. With side `3` and a key point,
 the decoder reads a symmetric extent whose limit is that point and charges
-`feature.key-point-sides-assumed`. The decoder does not read an extent through
+`feature.key-point-sides-assumed`. An external key point is read as in §6.2; the
+native options of the second direction have the names
+`second-key-point-source-document`, `second-key-point-source-occurrence` and
+`second-key-point-own-occurrence`. The decoder does not read an extent through
 all, to the next face, or between planes. A second direction with such an
 operand, with a slot that does not read, or with a side that is not opposite to
 the first side is not stated: the operation keeps the first direction. Another

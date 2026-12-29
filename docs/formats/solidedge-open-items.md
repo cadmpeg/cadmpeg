@@ -49,13 +49,12 @@ its direction is at offset 288. The decoder reads the vertex position and
 keeps a point limit with a native proxy pick (§6.2). Need the persistent
 reference from that proxy to the upstream vertex under parameter edits
 and feature suppression, and the role of the plane reference.
-The limiting-object slot can name `CLSID_JExtRefObject` instead of a
-topology proxy. That object can carry the same vertex record, which gives the
-point limit. Its target and reference scope are unresolved. Without the record,
-the decoder keeps `feature.extent-unread`. Save a key-point extent to a local
-vertex and a separate copy to an external vertex. Change the referenced vertex,
-then suppress its owner. Compare the external-reference objects and the rebuilt
-limits.
+An external limiting object stores a point and three counted texts (§6.2).
+The decoder keeps the point with `feature.external-vertex-assumed`.
+The persistent reference to the source vertex and its update rule remain open.
+Save a linked limit, change the source vertex, then suppress its owner.
+Compare the link objects and rebuilt limits to establish the vertex selector
+and update rule.
 Extent kind `15` uses a start reference plane at +268 and an end reference
 plane at +296, or zero at +296 and an end-face topology proxy at +240.
 The side slot holds `1` or `2`, or names no object. The end reference plane
@@ -385,11 +384,11 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 ### DR-3808. Construction offset direction and face membership
 
-**Question.** Which fields select offset direction, face membership and output closure?
+**Question.** How does the side of an offset follow the normal of a construction surface face, which fields complete the face membership, and which field selects output closure?
 
-**Known.** Section 12.1 states the counted offset function and its source, topology proxy and distance slots. The reader checks operand classes. It assumes a copy offset along surface normals and charges `feature.construction-offset-assumed`.
+**Known.** Section 12.1 states the counted offset function, its source, topology proxy, side and distance slots, and the direction of both sides on the faces of a solid body. On a cylindrical face of an extruded arc surface, side `2` offsets away from the axis and side `1` towards it; the relation to the normal of that face is not established. The decoder reads the sides of a construction surface as on a solid body and charges `feature.construction-offset-assumed`. The slot 152 bytes after the function name identifies a `Double Value Object` that holds `109`; it is not read. The proxy holds one geometry record for each selected face, and a selection whose record count differs from the stored count is incomplete (§7.6). The output closure is not read.
 
-**Need.** Save a base part with one construction offset and an unchanged second save. Save one variant per change: reverse direction, select a different face, change distance, enable closure, and use a construction surface as the source. Reopen and rebuild each variant. Compare the function slots and proxy payloads.
+**Need.** Save an offset to each side of a planar construction surface and of two extruded arc surfaces whose profiles run in opposite senses. Save the offset of a face that has a hole with closure enabled and with closure disabled. Save one variant that selects a different face and one that selects a conical, a toroidal and a spline face. Reopen and rebuild each variant. Compare the function slots, the proxy payloads and the faces of the construction body.
 
 ### DR-3809. Revolve sense for a profile across the axis
 
@@ -425,11 +424,11 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 ### DR-4525. Curve-driven smart pattern (`CLSID_JMPattern3dCurve`)
 
-**Question.** Which fields of `CLSID_JMPattern3dCurve` state the drive curve, orientation mode, counts, spacing, and alignment of a curve-driven smart pattern?
+**Question.** Which fields of `CLSID_JMPattern3dCurve` state the orientation mode, anchor point, and secondary curve or alignment options of a curve-driven smart pattern?
 
-**Known.** A `JMSmartPatternFunction` group can name a `CLSID_JMPattern3dCurve` object in its driver slot at function-name end + 68 (§8.3). The object carries the counted function name `JMPattern3dCurveAssocFunc` followed by reference triples naming a `CLSID_JMTopologyProxy` and several `Double Value Object` records. The group stays unresolved with `feature.pattern-unread`.
+**Known.** A `JMSmartPatternFunction` group can name a `CLSID_JMPattern3dCurve` object in its driver slot at function-name end + 68 (§8.3). The object stores the instance count at offset 36, the station table starting at offset 50 (`pt`, unit `tan`) and continuing at offset 98 with 58-byte records (`u16` tag `0x0022`, arc length `s`, `pt`, unit `tan`), and the counted function name `JMPattern3dCurveAssocFunc`. Relative to the function-name end, reference triples hold the drive-curve `CLSID_JMTopologyProxy` at +116, the `Double Value Object` count at +228, and the `Double Value Object` arc-length pitch in metres at +256. The decoder emits `PatternLayout::Path` with `Spacing::Pitch` and `orientation` unstated, charging `feature.pattern-curve-assumed`. The remaining `Double Value Object` slots (such as +144, +172, +200, +320 through +460, +504, and +532), the vector at offset 12, and the word at offset 40 remain unmapped.
 
-**Need.** Save a part with a protrusion and a 3D curve pattern along one edge. Save copies changing only the count, only the spacing, only the alignment mode, and only the anchor point. Compare the `CLSID_JMPattern3dCurve` triples and scalar objects.
+**Need.** Save a part with a protrusion and a 3D curve pattern along one edge. Save copies changing only the alignment mode, only the anchor point, only the spacing rule (fit vs. pitch), and adding a secondary curve or staggered offset. Compare the `CLSID_JMPattern3dCurve` triples and scalar objects.
 
 ### DR-4526. Body pattern carrier (`JMBodyPatternFunction`)
 
@@ -625,9 +624,9 @@ folded and flattened states.
 
 ### DR-4517. Remaining moniker tags, `CLSID_JFaceSet` producers, and delta replay
 
-**Question.** What do the third pair list and non-body GUIDs of `0x02 93 43 02`, the extra pair lists of `0x46`, the `0x8B` variant tag byte, and the `0x0C 93 20 00` / `0x01 09 93 20 00` face wrappers represent; can `CLSID_JFaceSet` objects link to a feature; and how do `STREAM<n>.D_B` deltas supply `Anchor::Input` evaluations?
+**Question.** What do the third pair list and non-body GUIDs of `0x02 vv 43 02`, the extra pair lists of `0x46`, the value of the variant byte `vv`, and the `0x0C vv 20 00` / `0x01 09 vv 20 00` face wrappers represent; can `CLSID_JFaceSet` objects link to a feature; and how do `STREAM<n>.D_B` deltas supply `Anchor::Input` evaluations?
 
-**Known.** Section 7.6 defines the sequential `0x93`-tagged proxy header grammar, the 30-byte footer, how `0x02 93 42 02` and `0x01 93 42 02` monikers resolve against `MONIKER/GUID_TABLE_ATTRIB`, `MONIKER/MONIKER_DATA_ATTRIB`, and `SolidEdge/MNKR_ATTR_CID` (§12.1), and how `SEGetSmoothEdgeSeq` wrappers over `0x02 93 42 02` start edges emit `Picks::Rule` with G1 propagation and `resolved` witnesses. Section 12.1 defines how `CLSID_JMGroup` carrier and copy `CLSID_JMPart` identifiers map to `TopoName::Generated` and `TopoName::Instance`. `SDL/TYSA_BLEND_ID` sits on surface nodes and carries a six-character marker and blend or chamfer parameters rather than feature identifiers. `0x02 93 43 02` frames three pair lists whose GUIDs do not appear in body GUID tables. `0x02 93 46 02` frames two pair lists, two `u32` counts `k1` and `k2`, and `k1 + k2` pair lists; `0x01 93 46 02` frames one pair list, `u32 k`, and `k` pair lists. The `0x8B` tag byte replaces `0x93` on single-edge headers, and `0x0C 93 20 00` with `0x01 09 93 20 00` wraps region-face selections. Every `SolidEdge/MNKR_ATTR_CID` identifier resolves in `PSMcluster0` through `PSMclustertable`; remaining faces without a structured `TopoName` carry a `CLSID_JFaceSet` owned by `CLSID_JFaceSetOwner` under `Part Graphic Support Object` in documents without a single established base stored-body owner at `Rollback::End`, an unlisted feature outside the navigator, a feature under an unread rollback, or no attribute, and charge `face.producer-unlinked`. Because `SolidEdge/MNKR_ATTR_CID` carries no per-face role or generator, picks whose sides share a feature name stay native with `feature.pick-name-ambiguous`, and ambiguous two-sided `TopoName::Bounded` picks also charge `feature.pick-name-ambiguous`. Because `STREAM<n>.D_B` delta replay is not implemented, `Anchor::Input` picks carry no `resolved` entities.
+**Known.** Section 7.6 defines the sequential proxy header grammar, which the variants `0x80` through `0x93` share, the 30-byte footer, how `0x02 vv 42 02` and `0x01 vv 42 02` monikers resolve against `MONIKER/GUID_TABLE_ATTRIB`, `MONIKER/MONIKER_DATA_ATTRIB`, and `SolidEdge/MNKR_ATTR_CID` (§12.1), and how `SEGetSmoothEdgeSeq` wrappers over `0x02 vv 42 02` start edges emit `Picks::Rule` with G1 propagation and `resolved` witnesses. Section 12.1 defines how `CLSID_JMGroup` carrier and copy `CLSID_JMPart` identifiers map to `TopoName::Generated` and `TopoName::Instance`. `SDL/TYSA_BLEND_ID` sits on surface nodes and carries a six-character marker and blend or chamfer parameters rather than feature identifiers. `0x02 vv 43 02` frames three pair lists whose GUIDs do not appear in body GUID tables. `0x02 vv 46 02` frames two pair lists, two `u32` counts `k1` and `k2`, and `k1 + k2` pair lists; `0x01 vv 46 02` frames one pair list, `u32 k`, and `k` pair lists. Headers with the variant bytes `0x00` and `0x02` use other node forms and stay unread. `0x0C vv 20 00` with `0x01 09 vv 20 00` wraps region-face selections. Every `SolidEdge/MNKR_ATTR_CID` identifier resolves in `PSMcluster0` through `PSMclustertable`; remaining faces without a structured `TopoName` carry a `CLSID_JFaceSet` owned by `CLSID_JFaceSetOwner` under `Part Graphic Support Object` in documents without a single established base stored-body owner at `Rollback::End`, an unlisted feature outside the navigator, a feature under an unread rollback, or no attribute, and charge `face.producer-unlinked`. Because `SolidEdge/MNKR_ATTR_CID` carries no per-face role or generator, picks whose sides share a feature name stay native with `feature.pick-name-ambiguous`, and ambiguous two-sided `TopoName::Bounded` picks also charge `feature.pick-name-ambiguous`. Because `STREAM<n>.D_B` delta replay is not implemented, `Anchor::Input` picks carry no `resolved` entities.
 
 **Need.** Save a part with a round on a chain of tangent arcs and spline edges, a chamfer whose edge removes an entire adjacent face, a reference-geometry edge pick, a region-face binding, and a later cut that splits a surviving face, then compare the proxy `0x42`/`0x43`/`0x46`/`0x0C` records, the `MONIKER/*` and `SolidEdge/MNKR_ATTR_CID` attributes on every face, and the `STREAM<n>.D_B` delta stream.
 
@@ -728,26 +727,26 @@ ellipses and holes in alignment records. `CLSID_JEllipse2d` stores 55 bytes
 with centre, axis vector and ratio at offsets 10 through 42 and direction at
 offset 50, matching `CLSID_JEllipArc2d` without angles, but has not met the
 evidence threshold across designs. `CLSID_JMTopologyProxy` operands in sketch
-relations carry `0x02 93 42 02`, `0x02 93 43 02`, `0x04 93 41 06`,
-`0x04 93 48 00` (reference planes), `0x04 93 49 02` (profile curves), `0x06 93 C0 02` (coordinate systems and
-profile points), and `0x0e 93 20 00` headers. `CLSID_JOffsetCns2d` records whose
+relations carry `0x02 vv 42 02`, `0x02 vv 43 02`, `0x04 vv 41 06`,
+`0x04 vv 48 00` (reference planes), `0x04 vv 49 02` (profile curves), `0x06 vv C0 02` (coordinate systems and
+profile points), and `0x0e vv 20 00` headers. `CLSID_JOffsetCns2d` records whose
 source entries are all `CLSID_JMTopologyProxy` objects carrying one unique
-embedded 2D line, circle, or arc marker under headers `0x02 93 42 02`,
-`0x02 93 43 02`, `0x02 93 47 02`, or `0x04 93 49 02` resolve to derived sketch
+embedded 2D line, circle, or arc marker under headers `0x02 vv 42 02`,
+`0x02 vv 43 02`, `0x02 vv 47 02`, or `0x04 vv 49 02` resolve to derived sketch
 entities (`Project` at zero offset or `Offset` at one uniform non-zero signed
-distance) when geometrically confirmed; mixed or conflicting records stay unread. Coordinate-system proxies (`0x06 93 C0 02`, selector `0x40`), slotted
-coordinate-system proxies (`0x02 93 43 02`, selector `0x1`, header at offset
-`16` or `20` with duplicated source slots at `len - 176` and `len - 148`
+distance) when geometrically confirmed; mixed or conflicting records stay unread. Coordinate-system proxies (`0x06 vv C0 02`, selector `0x40`), slotted
+coordinate-system proxies (`0x02 vv 43 02`, selector `0x1`, header at offset
+`16` or `20` with duplicated source slots near its end
 matching the identifier after the tag), and perpendicular reference-plane
-proxies (`0x04 93 48 00`, selector `0x20`, legacy offsets `368`/`396` or
+proxies (`0x04 vv 48 00`, selector `0x20`, legacy offsets `368`/`396` or
 slotted header at offset `16` or `20`) whose origins project onto `(0, 0)` of
 the sketch frame resolve to `Operand::Frame(PrincipalEntity::Origin)` in
 `CLSID_JKeyPoint2d`, `CLSID_JAlignHz2d`, and `CLSID_JAlignVt2d` when
-geometrically confirmed; an unlisted slotted `0x02 93 43 02` coordinate system
+geometrically confirmed; an unlisted slotted `0x02 vv 43 02` coordinate system
 at the world origin projects as `Operand::Model(PrincipalEntity::Origin)` when
-off the sketch frame origin. Perpendicular reference-plane proxies (`C8 04 93 48 00`
-at offset `16` or `20` with duplicated source-plane slots at `len - 176` and
-`len - 148`) referencing a principal plane or earlier listed datum plane also
+off the sketch frame origin. Perpendicular reference-plane proxies (`C8 04 vv 48 00`
+at offset `16` or `20` with duplicated source-plane slots near
+its end) referencing a principal plane or earlier listed datum plane also
 resolve to `Operand::Frame(XAxis / YAxis)` or `Operand::Model` in
 `CLSID_JColinear2d`, `CLSID_JPointOn2d`, `CLSID_JTangent2d`, and linear
 `CLSID_JDim` when geometrically confirmed. The neutral IR `Operand::Model` carries
@@ -832,7 +831,7 @@ bytes, operand entries and trailing value block.
 
 **Question.** Which state-word bit marks a listed `CLSID_JProfile`, `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, or `ReferencePlaneObject` as suppressed?
 
-**Known.** Section 4.2 defines bit `0x10` of the offset-8 state word on `CLSID_JMPart`. The offset-12 word on `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, and `CLSID_SERegionProfile` shares the `0x0500xxxx` shape, but no object sets bit `0x10`. Listed `ReferencePlaneObject` entries never set bit `0x10` at offset 8; an unlisted plane referenced by the local plane owner and a sketch sets `0x10` inconclusively. For `CLSID_JProfile`, comparing listed profiles with suppressed `CLSID_JMPart` features finds no suppression flag in the feature navigator (pre-name lists hold owner objects; entry link words are `0` for both suppressed parts and listed profiles), `CLSID_JMPartOwner`, `PartsLiteData`, `Part Graphic Support Object`, `Name Manager object`, or `CLSID_JProfileSet`. `CLSID_JProfile` stores zero at offset 8 with no `JM*` header marker or `0x0500xxxx` state word, and carries an unexplained `u32` flags word at offset 22 (varying bits include `0x1`, `0x20`, and `0x200000`), so its suppression state remains unconfirmed and it keeps `feature.suppression-unread`.
+**Known.** Section 4.2 defines bit `0x10` of the offset-8 state word on `CLSID_JMPart`. The offset-12 word on `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, and `CLSID_SERegionProfile` shares the `0x0500xxxx` shape, but no object sets bit `0x10`. The decoder reads that bit of a construction as its suppressed state with `feature.construction-state-assumed` (§12.1). Listed `ReferencePlaneObject` entries never set bit `0x10` at offset 8; an unlisted plane referenced by the local plane owner and a sketch sets `0x10` inconclusively. For `CLSID_JProfile`, comparing listed profiles with suppressed `CLSID_JMPart` features finds no suppression flag in the feature navigator (pre-name lists hold owner objects; entry link words are `0` for both suppressed parts and listed profiles), `CLSID_JMPartOwner`, `PartsLiteData`, `Part Graphic Support Object`, `Name Manager object`, or `CLSID_JProfileSet`. `CLSID_JProfile` stores zero at offset 8 with no `JM*` header marker or `0x0500xxxx` state word, and carries an unexplained `u32` flags word at offset 22 (varying bits include `0x1`, `0x20`, and `0x200000`), so its suppression state remains unconfirmed and it keeps `feature.suppression-unread`.
 
 **Need.** Save paired documents toggling suppression (where supported) and visibility on a listed sketch, a listed construction surface, a listed user coordinate system, and a listed reference plane. Compare the offset-8 and offset-12 state words, `CLSID_JProfile` offset 22, and `CLSID_JProfileSet` against the baseline.
 
@@ -902,11 +901,11 @@ bytes, operand entries and trailing value block.
 
 ### DR-4539. Roundable-edge selectors, `0x02 93 46 06` edge monikers, and non-full-turn circular patterns
 
-**Question.** What exact selection rule do `SEGetRoundableEdgeSeq` and `JMGetRoundableEdgesOfFace2` encode, how does `0x02 93 46 06` frame its pair lists, what turning direction do partial clockwise circular patterns follow, and what occurrence order do two-run linear and partial clockwise circular `JMSmartPatternFunction` groups use for their result groups?
+**Question.** What exact selection rule do `SEGetRoundableEdgeSeq` and `JMGetRoundableEdgesOfFace2` encode, how does `0x02 vv 46 06` frame its pair lists, what turning direction do partial clockwise circular patterns follow, and what occurrence order do two-run linear and partial clockwise circular `JMSmartPatternFunction` groups use for their result groups?
 
-**Known.** Section 7.6 emits `Picks::Rule` with G1 propagation for `SEGetSmoothEdgeSeq` proxies over `0x02 93 42 02` start edges. `SEGetRoundableEdgeSeq` wraps `0x02 93 42 02` or `0x02 93 46 02` start edges with flag bytes `01 01` and can turn sharp corners, so it is not G1 propagation. `JMGetRoundableEdgesOfFace2` wraps one `0x01 93 42 02` face moniker with flag bytes `01 01` and can omit edges of that face, so it is not `SelectionRule::Of` over all edges of the face. Both keep `Picks::Named` with their geometry witnesses. An edge moniker variant uses prefix `0x02 93 46 06` instead of `0x02 93 46 02` and leaves its header unframed. Section 8.1 uses the `CLSID_JArc2d` direction byte at offset `34` to order full-turn circular `JMSmartPatternFunction` result groups; partial clockwise circular and two-run linear `JMSmartPatternFunction` groups emit `TopoName::Generated` for the pattern feature without guessing an instance index. For full-turn circular patterns, the `CLSID_JArc2d` endpoints on `JMFastPatternFunction`, `JMBodyPatternFunction`, and `JMSmartPatternFunction` arcs step a constant small gap along the stored direction (`1` counter-clockwise, `0` clockwise), which does not distinguish turning directions on the resulting solid. Because no partial clockwise circular pattern is confirmed against a solid, the decoder keeps counter-clockwise turns about the profile normal for partial circular patterns with direction byte `0` (`count > 1`, `count * step` more than `1e-4` rad from a full turn) and charges `feature.pattern-sense-assumed` for `JMFastPatternFunction`, `JMBodyPatternFunction`, and `JMSmartPatternFunction`. Assembly circular patterns (§9.14) keep their layout native with explicit per-copy placements.
+**Known.** Section 7.6 emits `Picks::Rule` with G1 propagation for `SEGetSmoothEdgeSeq` proxies over `0x02 vv 42 02` start edges. `SEGetRoundableEdgeSeq` wraps `0x02 vv 42 02` or `0x02 vv 46 02` start edges with flag bytes `01 01` and can turn sharp corners, so it is not G1 propagation. `JMGetRoundableEdgesOfFace2` wraps one `0x01 vv 42 02` face moniker with flag bytes `01 01` and can omit edges of that face, so it is not `SelectionRule::Of` over all edges of the face. Both keep `Picks::Named` with their geometry witnesses. An edge moniker variant uses prefix `0x02 vv 46 06` instead of `0x02 vv 46 02` and leaves its header unframed. Section 8.1 uses the `CLSID_JArc2d` direction byte at offset `34` to order full-turn circular `JMSmartPatternFunction` result groups; partial clockwise circular and two-run linear `JMSmartPatternFunction` groups emit `TopoName::Generated` for the pattern feature without guessing an instance index. For full-turn circular patterns, the `CLSID_JArc2d` endpoints on `JMFastPatternFunction`, `JMBodyPatternFunction`, and `JMSmartPatternFunction` arcs step a constant small gap along the stored direction (`1` counter-clockwise, `0` clockwise), which does not distinguish turning directions on the resulting solid. Because no partial clockwise circular pattern is confirmed against a solid, the decoder keeps counter-clockwise turns about the profile normal for partial circular patterns with direction byte `0` (`count > 1`, `count * step` more than `1e-4` rad from a full turn) and charges `feature.pattern-sense-assumed` for `JMFastPatternFunction`, `JMBodyPatternFunction`, and `JMSmartPatternFunction`. Assembly circular patterns (§9.14) keep their layout native with explicit per-copy placements.
 
-**Need.** Save a part with a round using `SEGetRoundableEdgeSeq` across a sharp corner and a round using `JMGetRoundableEdgesOfFace2` on a face with both sharp and tangent edges; parts with partial clockwise circular patterns using `JMFastPatternFunction`, `JMBodyPatternFunction`, and `JMSmartPatternFunction`; a part with a two-run linear smart pattern; and a part storing a `0x02 93 46 06` edge moniker. Compare the proxy headers, `CLSID_JArc2d` direction bytes and endpoints, solid instance positions, result-group occurrence names, and geometry witnesses.
+**Need.** Save a part with a round using `SEGetRoundableEdgeSeq` across a sharp corner and a round using `JMGetRoundableEdgesOfFace2` on a face with both sharp and tangent edges; parts with partial clockwise circular patterns using `JMFastPatternFunction`, `JMBodyPatternFunction`, and `JMSmartPatternFunction`; a part with a two-run linear smart pattern; and a part storing a `0x02 vv 46 06` edge moniker. Compare the proxy headers, `CLSID_JArc2d` direction bytes and endpoints, solid instance positions, result-group occurrence names, and geometry witnesses.
 
 ### DR-4540. Empty `JMFastMirrorFunction` seed lists and per-face copy identity in fast patterns and fast mirrors
 

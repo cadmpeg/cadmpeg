@@ -25,6 +25,7 @@ pub(crate) type WalkedFields = BTreeMap<u32, usize>;
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod face_moves;
 pub(crate) mod flex;
 mod layered_map;
 pub(crate) mod reader;
@@ -89,6 +90,10 @@ pub(crate) struct Walk {
     pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
     /// What each sketch record projected from outside its sketch names, in stream order.
     pub(crate) projections: Vec<reader::WalkedProjection>,
+    pub(crate) sketches: Vec<reader::WalkedSketch>,
+    /// The profile features whose sketch object an earlier stream holds, by name, each with the
+    /// index of that object in the object map.
+    pub(crate) shared_sketches: Vec<(String, u32)>,
     pub(crate) fillet_lists: Vec<reader::WalkedList>,
     pub(crate) edge_radii: Vec<reader::WalkedRadius>,
     pub(crate) edge_refs: std::collections::HashMap<usize, Vec<Vec<u32>>>,
@@ -451,6 +456,12 @@ fn finish(
         .iter()
         .filter_map(|(&index, name)| u16::try_from(index).ok().map(|tag| (tag, name.to_string())))
         .collect();
+    let mut sketches = std::mem::take(&mut r.sketches);
+    let indices = r.positions.iter().map(|(&index, &at)| (at, index));
+    let indices = indices.collect::<HashMap<_, _>>();
+    for sketch in &mut sketches {
+        sketch.index = indices.get(&sketch.at).copied();
+    }
     let long_tags = r
         .known
         .iter()
@@ -489,6 +500,8 @@ fn finish(
         edge_refs: r.edge_refs.into_iter().collect(),
         entities: r.entity_reads,
         projections: r.projections,
+        sketches,
+        shared_sketches: r.shared_sketches,
         contexts: r.contexts,
         fillet_lists: r.fillet_lists,
         edge_radii: r.edge_radii,

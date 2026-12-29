@@ -8,7 +8,9 @@ use crate::feature::definitions::{FeatureDefinition, ScalarLane, SolverSubtable}
 use crate::loss::CreoLossCode;
 
 use super::super::feature_history::dimensions::feature_relation_table_expected_rows;
-use super::super::sketch_ids::{feature_definition_has_sketch_design, model_sketch_id};
+use super::super::sketch_ids::{
+    definition_id_counts, feature_definition_has_sketch_design, model_sketch_id_with_counts,
+};
 use super::super::sketch_transfer::transfer::expected_segment_rows;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -40,8 +42,9 @@ pub(in crate::decode) fn give_up_unread_section_rows(
     scan: &ContainerScan,
 ) -> Result<Vec<GivenUpPart>, CodecError> {
     let mut parts = PartsAtOffset::default();
+    let counts = definition_id_counts(scan);
     for definition in &scan.features.definitions {
-        let tables = unread_tables(scan, definition)?;
+        let tables = unread_tables(&counts, definition)?;
         if tables.is_empty() {
             continue;
         }
@@ -84,13 +87,13 @@ pub(in crate::decode) fn give_up_unread_section_rows(
 }
 
 fn unread_tables(
-    scan: &ContainerScan,
+    counts: &std::collections::BTreeMap<u32, usize>,
     definition: &FeatureDefinition,
 ) -> Result<Vec<UnreadRows>, CodecError> {
     let mut tables = Vec::new();
     if let Some(table) = &definition.segments {
         if feature_definition_has_sketch_design(definition)
-            && model_sketch_id(scan, definition).is_some()
+            && model_sketch_id_with_counts(counts, definition).is_some()
         {
             tables.push(UnreadRows {
                 code: CreoLossCode::SectionSegmentMissing,
@@ -218,8 +221,9 @@ pub(super) fn push_undecoded_row_losses(
             names.push(format!("byte {offset} ({count})"));
         }
     };
+    let counts = definition_id_counts(scan);
     for definition in &scan.features.definitions {
-        unread.extend(unread_tables(scan, definition)?);
+        unread.extend(unread_tables(&counts, definition)?);
         if let Some(table) = &definition.relations {
             let bad = feature_relation_table_expected_rows(table).is_none();
             name(&mut malformed, table.offset, usize::from(bad));
