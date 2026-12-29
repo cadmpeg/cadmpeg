@@ -1516,9 +1516,9 @@ fn merge_local_stream_list(
         "admit SLDPRT imported body streams",
     )?;
     for (site, stream) in streams {
-        match ctx
-            .run_part(|| decode_bodies(ctx, &[stream.body_stream()], stream.source_stream()))?
-        {
+        match ctx.run_part(|| {
+            decode_counted_bodies(ctx, &[stream.body_stream()], stream.source_stream())
+        })? {
             Ok(mut bodies) => {
                 bodies.qualify_ids(ctx, site)?;
                 bind_opaque_geometry(&mut bodies, &stream.section.native_id());
@@ -1987,6 +1987,18 @@ fn try_decode_brep(
     )))
 }
 
+/// Decodes the bodies of one site and reports the stored bodies that the
+/// decode does not transfer.
+fn decode_counted_bodies(
+    ctx: &DecodeContext<'_>,
+    bodies: &[crate::brep::xt_host::BodyStream<'_>],
+    stream: &cadmpeg_ir::StreamName,
+) -> Result<Brep, CodecError> {
+    let mut decoded = decode_bodies(ctx, bodies, stream)?;
+    append_missing_body_loss(bodies, &mut decoded)?;
+    Ok(decoded)
+}
+
 fn append_missing_body_loss(
     streams: &[crate::brep::xt_host::BodyStream<'_>],
     decoded: &mut Brep,
@@ -2183,7 +2195,9 @@ fn merge_virtual_component_bodies(
                 .with_mesh_file(stream.mesh_file())
             })
             .collect::<Vec<_>>();
-        if let Some(mut brep) = readable(decode_bodies(ctx, &bodies, section.source_stream()))? {
+        if let Some(mut brep) =
+            readable(decode_counted_bodies(ctx, &bodies, section.source_stream()))?
+        {
             brep.qualify_ids(ctx, &section.site_key())?;
             bind_opaque_geometry(&mut brep, &section.native_id());
             // The PMI of this document cannot name a sequence number of another one.

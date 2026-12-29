@@ -739,6 +739,36 @@ fn a_partition_with_mixed_imported_bodies_merges_only_untouched_ones() {
 }
 
 #[test]
+fn an_imported_body_that_is_not_transferred_is_counted() {
+    let mut stream = crate::test_support::parasolid::sequence::body_without_a_stored_surface();
+    let (partition, plain) = (b"(partition)", b"created now");
+    let at = stream
+        .windows(partition.len())
+        .position(|bytes| bytes == partition)
+        .unwrap();
+    stream[at..at + plain.len()].copy_from_slice(plain);
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(chained_local_bodies_block(0, &[("Imported1", 0, stream)]));
+
+    let decoded = decode(source);
+
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert_eq!(untransferred_bodies(&decoded).len(), 1);
+    assert!(untransferred_bodies(&decoded)[0].starts_with("1 stored face-bearing body/bodies"));
+}
+
+fn untransferred_bodies(decoded: &cadmpeg_ir::codec::DecodeResult) -> Vec<&str> {
+    let code = crate::loss::SldprtLossCode::GeometryBodiesNotTransferred.kind();
+    decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .map(|loss| loss.message.as_str())
+        .collect()
+}
+
+#[test]
 fn an_unframed_local_bodies_section_beside_geometry_reports_loss() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(local_bodies_block(0, &[triangle_body()]));

@@ -3726,7 +3726,8 @@ decoder reports `geometry.imported-bodies-not-transferred` for the active config
 A face-bearing BODY of a partition or plain stream is identified by the BODY reference of a SHELL
 that has a FACE, or by that SHELL's REGION where the SHELL states no body; two non-null references
 must agree. The decoder reports `geometry.bodies-not-transferred` with the number of such bodies
-that it does not transfer.
+that it does not transfer. This holds for each site that it decodes: a partition with its deltas,
+an imported body stream of `LocalBodies`, and the partition of a placed virtual component.
 
 **Tolerance fields.** The FACE, EDGE and VERTEX `tolerance` fields hold the
 missing-tolerance sentinel of [`parasolid.md`](parasolid.md) §5.1 or a real
