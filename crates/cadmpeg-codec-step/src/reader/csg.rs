@@ -427,19 +427,14 @@ fn item_name(
     id: u64,
     losses: &mut Vec<LossNote>,
 ) -> Option<String> {
-    record
-        .parameter(0)
-        .and_then(|value| {
-            super::decode_text(
-                exchange,
-                value,
-                losses,
-                id,
-                "representation item name",
-                StepLossCode::MetadataStringInvalid,
-            )
-        })
-        .filter(|name| !name.is_empty())
+    super::decode_metadata_name(
+        exchange,
+        record,
+        id,
+        &[],
+        "representation item name",
+        losses,
+    )
 }
 
 const PLANT_ITEM_ORIENTATION: &str = "plant item orientation";
