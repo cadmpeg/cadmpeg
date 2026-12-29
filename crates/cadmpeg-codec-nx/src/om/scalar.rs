@@ -34,7 +34,7 @@ impl ShiftedBinary64 {
 
     pub(crate) fn from_wire(value: f64, raw: [u8; 8]) -> Result<Self, &'static str> {
         super::decode_fixed_wire(
-            value,
+            &value,
             raw,
             |b| Self::try_from(b).ok(),
             |a| a.value().get(),
@@ -92,7 +92,7 @@ impl Eq for ShiftedBinary32 {}
 impl ShiftedBinary32 {
     pub(crate) fn from_wire(value: f64, raw: [u8; 4]) -> Result<Self, &'static str> {
         super::decode_fixed_wire(
-            value,
+            &value,
             raw.as_slice(),
             Self::read,
             |s| s.value().get(),
@@ -129,7 +129,7 @@ pub(crate) enum ShiftedScalar {
 impl ShiftedScalar {
     pub(crate) fn from_wire(value: f64, raw: &[u8]) -> Result<Self, &'static str> {
         super::decode_slice_wire(
-            value,
+            &value,
             raw,
             Self::read,
             |s| s.raw().len(),
@@ -221,7 +221,7 @@ impl PayloadScalarAtom {
         raw: &[u8],
     ) -> Result<Self, &'static str> {
         super::decode_slice_wire(
-            (value, enc),
+            &(value, enc),
             raw,
             Self::read,
             |a| a.raw().len(),

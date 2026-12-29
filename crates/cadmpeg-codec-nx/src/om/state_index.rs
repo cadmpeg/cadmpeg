@@ -41,7 +41,7 @@ impl StateIndexToken {
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
         super::decode_slice_wire(
-            value,
+            &value,
             raw,
             |b| Self::read_at(b, 0),
             |t| t.raw().len(),

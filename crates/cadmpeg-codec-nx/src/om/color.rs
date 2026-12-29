@@ -120,7 +120,7 @@ impl ColorComponent {
 
     pub(crate) fn from_wire(value: f32, raw: &[u8]) -> Result<Self, &'static str> {
         super::decode_slice_wire(
-            value,
+            &value,
             raw,
             Self::read,
             |c| c.raw().len(),

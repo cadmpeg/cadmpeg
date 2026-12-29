@@ -44,7 +44,7 @@ impl ReferenceIndexToken {
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
         let r = |b: &[u8]| Self::read_payload(b).or_else(|| Self::read_feature(b));
         super::decode_slice_wire(
-            value,
+            &value,
             raw,
             r,
             |t| t.raw().len(),
@@ -108,7 +108,7 @@ impl FeatureReferenceToken {
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
         super::decode_slice_wire(
-            value,
+            &value,
             raw,
             Self::read,
             |t| t.raw().len(),
@@ -153,7 +153,7 @@ impl CanonicalFeatureReferenceToken {
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
         super::decode_slice_wire(
-            value,
+            &value,
             raw,
             Self::read,
             |t| t.raw().len(),
@@ -186,7 +186,7 @@ impl PayloadIndexToken {
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
         super::decode_slice_wire(
-            value,
+            &value,
             raw,
             Self::read,
             |t| t.raw().len(),

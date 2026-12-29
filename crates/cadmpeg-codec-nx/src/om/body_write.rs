@@ -24,7 +24,7 @@ impl BodyWriteIndex {
     }
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
         super::decode_slice_wire(
-            value,
+            &value,
             raw,
             Self::read,
             |t| t.raw().len(),

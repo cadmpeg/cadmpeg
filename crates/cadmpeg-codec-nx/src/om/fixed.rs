@@ -37,7 +37,7 @@ impl Q155 {
 
     pub(crate) fn from_wire(value: f64, raw: [u8; 7]) -> Result<Self, &'static str> {
         super::decode_fixed_wire(
-            value,
+            &value,
             raw,
             Self::from_raw,
             |s| s.value(),

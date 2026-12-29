@@ -268,7 +268,7 @@ pub(super) fn read_fixed_array<T, const N: usize>(
 }
 
 pub(crate) fn decode_slice_wire<T, V: PartialEq>(
-    value: V,
+    value: &V,
     raw: &[u8],
     read: fn(&[u8]) -> Option<T>,
     raw_len: fn(&T) -> usize,
@@ -276,17 +276,17 @@ pub(crate) fn decode_slice_wire<T, V: PartialEq>(
     err: &'static str,
 ) -> Result<T, &'static str> {
     let token = read(raw).filter(|t| raw_len(t) == raw.len()).ok_or(err)?;
-    (val(&token) == value).then_some(token).ok_or(err)
+    (&val(&token) == value).then_some(token).ok_or(err)
 }
 
 pub(crate) fn decode_fixed_wire<T, V: PartialEq, R>(
-    value: V,
+    value: &V,
     raw: R,
     read: fn(R) -> Option<T>,
     val: fn(&T) -> V,
     err: &'static str,
 ) -> Result<T, &'static str> {
-    read(raw).filter(|t| val(t) == value).ok_or(err)
+    read(raw).filter(|t| &val(t) == value).ok_or(err)
 }
 
 fn color_components(bytes: &[u8], at: &mut usize) -> Option<[(ColorComponent, usize); 3]> {

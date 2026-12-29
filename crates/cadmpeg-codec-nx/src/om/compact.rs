@@ -61,7 +61,7 @@ impl CompactIndexAtom {
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
         super::decode_slice_wire(
-            value,
+            &value,
             raw,
             Self::read,
             |t| t.raw().len(),
@@ -169,7 +169,7 @@ impl ExtendedCompactIndex {
 
     pub(crate) fn from_wire(value: u32, raw: [u8; 2]) -> Result<Self, &'static str> {
         super::decode_fixed_wire(
-            value,
+            &value,
             raw.as_slice(),
             Self::read,
             |i| i.value(),
@@ -198,7 +198,7 @@ impl WrappedCompactIndex {
 
     pub(crate) fn from_wire(value: u32, raw: u32) -> Result<Self, &'static str> {
         super::decode_fixed_wire(
-            value,
+            &value,
             raw,
             Self::read,
             |a| a.value(),
