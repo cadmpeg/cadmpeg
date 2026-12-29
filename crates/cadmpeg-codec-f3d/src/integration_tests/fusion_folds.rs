@@ -20,10 +20,10 @@ const CENTER: u32 = 1;
 const ORDER_ASSUMED: &str = "feature.bend-line-owner-order-assumed";
 
 fn record<'a>(ir: &'a Value, arena: &str, id: &Value) -> &'a Value {
-    rows(&ir["design"][arena])
-        .iter()
-        .find(|record| record["id"] == *id)
-        .unwrap_or_else(|| panic!("{arena} record {id}"))
+    let key = id
+        .as_str()
+        .unwrap_or_else(|| panic!("{arena} record id is not a string: {id}"));
+    cadmpeg_test_support::wire::row(&ir["design"][arena], "id", key)
 }
 
 fn line_x(ir: &Value, pick: &Value) -> f64 {
