@@ -2584,8 +2584,13 @@ fn build_document(
                 live_timeline(&lowered, &write, done)?
             }
             Err(error) => {
-                let earlier = is_open.then(|| unexportable(ir, &lowered, &write, refused));
-                let (refused, error) = earlier.flatten().unwrap_or((refused, error));
+                let earlier =
+                    if is_open && has_earlier_cut(ir, &lowered, &mut write, &assembly, refused)? {
+                        unexportable(ir, &lowered, &write, refused)
+                    } else {
+                        None
+                    };
+                let (refused, error) = earlier.unwrap_or((refused, error));
                 write.failed_at.set(refused);
                 let cut = if unusable {
                     Err(error)
@@ -2958,6 +2963,77 @@ fn live_timeline(
     })
 }
 
+/// The design whose features before `end` are one import of `topology`.
+fn trial_behind(
+    ir: &CadIr,
+    base: &LoweredDesign,
+    lowered: &LoweredDesign,
+    write: &FeatureWrite<'_, '_>,
+    assembly: &AssemblyPlan,
+    (topology, end): (&Topology, usize),
+) -> LoweredDesign {
+    let names = body_names(topology);
+    let mut trial = built_on(base, names.len(), end, 1);
+    let omissions = assembly.omission_losses(ir, &lowered.features);
+    trial.lineage.losses.get_mut().extend(omissions);
+    for (body, name) in topology.bodies.iter().zip(&names) {
+        trial.lineage.body_ids.insert(body.id.clone(), name.clone());
+    }
+    trial.lineage.active_bodies = names;
+    for item in &trial.features {
+        if write.omitted.contains(&item.feature.id) {
+            omit_marker(item, &mut trial.lineage, assembly);
+        }
+    }
+    trial
+}
+
+/// Whether the records behind a cut can be written when the cut begins at a
+/// stored feature before the refused one at `refused`.
+fn has_earlier_cut(
+    ir: &CadIr,
+    lowered: &LoweredDesign,
+    write: &mut FeatureWrite<'_, '_>,
+    assembly: &AssemblyPlan,
+    refused: usize,
+) -> Result<bool, CodecError> {
+    let mut before = lowered.features.iter().take(refused);
+    let first = before.position(|item| {
+        let operation = &item.feature.definition.operation;
+        matches!(operation, FeatureOperation::Stored { .. }) && write.emits_record(item)
+    });
+    let (Some(first), Some(plan)) = (first, planned(ir, lowered, &write.omitted)) else {
+        return Ok(false);
+    };
+    let Ok(base) = super::lower::lower(ir) else {
+        return Ok(false);
+    };
+    let (start, limits) = (write.start, &write.ctx.policy().limits);
+    let mut is_written = false;
+    for candidate in plan.boundaries(first, limits) {
+        let (boundary, stored) = candidate.map_err(CodecError::ResourceLimit)?;
+        let end = boundary.end();
+        if is_written || end > refused {
+            break;
+        }
+        let mut trial = trial_behind(
+            ir,
+            &base,
+            lowered,
+            write,
+            assembly,
+            (stored.topology(), end),
+        );
+        write.start = end;
+        match serialize_features(ir, &mut trial, write, assembly, &mut BTreeMap::new()) {
+            Err(CodecError::ResourceLimit(limit)) => return Err(CodecError::ResourceLimit(limit)),
+            written => is_written = written.is_ok(),
+        }
+    }
+    write.start = start;
+    Ok(is_written)
+}
+
 /// The timeline in which one STEP import holds the first usable state from the
 /// refused feature on, and the features after that state are written, as the
 /// design that states them.
@@ -2981,18 +3057,7 @@ fn prefix_cut(
             let Ok(base) = template.get_or_init(|| super::lower::lower(ir)) else {
                 return Err(native_err);
             };
-            let mut trial = built_on(base, names.len(), end, 1);
-            let omissions = assembly.omission_losses(ir, &lowered.features);
-            trial.lineage.losses.get_mut().extend(omissions);
-            trial.lineage.active_bodies.clone_from(&names);
-            for (body, name) in topology.bodies.iter().zip(&names) {
-                trial.lineage.body_ids.insert(body.id.clone(), name.clone());
-            }
-            for item in &trial.features {
-                if write.omitted.contains(&item.feature.id) {
-                    omit_marker(item, &mut trial.lineage, assembly);
-                }
-            }
+            let mut trial = trial_behind(ir, base, lowered, write, assembly, (topology, end));
             body_components.clear();
             write.start = end;
             let written = serialize_features(ir, &mut trial, write, assembly, body_components)
