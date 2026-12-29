@@ -159,9 +159,9 @@ impl Profile {
             })
             .collect();
         let mut groups = Vec::new();
-        for index in 0..self.loops.len() {
+        for (index, &area) in signed_areas.iter().enumerate() {
             let outer = nesting_depth(index, &parents).is_multiple_of(2);
-            if (signed_areas[index] > 0.0) != outer {
+            if (area > 0.0) != outer {
                 self.loops[index] = reversed_loop(&self.loops[index]);
             }
             if outer {
@@ -332,7 +332,10 @@ fn interior_point(polygon: &[[f64; 2]], ccw: bool) -> [f64; 2] {
         })
         .max_by(|(left, _), (right, _)| left.total_cmp(right));
     match closest {
-        Some((_, point)) => [(vertex[0] + point[0]) / 2.0, (vertex[1] + point[1]) / 2.0],
+        Some((_, point)) => [
+            f64::midpoint(vertex[0], point[0]),
+            f64::midpoint(vertex[1], point[1]),
+        ],
         None => [
             (prev[0] + vertex[0] + next[0]) / 3.0,
             (prev[1] + vertex[1] + next[1]) / 3.0,
