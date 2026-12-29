@@ -2350,14 +2350,10 @@ fn blend_section_frame_with_index_and_budget_and_options(
         }
         let non_analytic_spine = index
             .curves(spine.as_str(), cadmpeg_ir::index::StandardIndex)
-            .is_some_and(|curve| {
-                matches!(
-                    &curve.geometry,
-                    cadmpeg_ir::geometry::CurveGeometry::Procedural { .. }
-                ) || matches!(
-                    curve.geometry.solved(),
-                    Some(SolvedCurveGeometry::Nurbs(nurbs)) if nurbs.degree() == 1
-                )
+            .is_some_and(|curve| match curve.geometry.solved() {
+                None => true,
+                Some(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs.degree() == 1,
+                Some(_) => false,
             });
         let (center, first, second) = match (directions, non_analytic_spine) {
             ([Some(first), Some(second)], false) => (center, first, second),

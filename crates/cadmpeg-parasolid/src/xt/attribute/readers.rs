@@ -190,19 +190,30 @@ fn value_offsets_with_references(
     primary: Option<&PrimaryRecords<'_>>,
     references: &BTreeSet<u32>,
 ) -> Vec<usize> {
-    let mut candidates = BTreeMap::<u32, Vec<usize>>::new();
+    let mut candidates = BTreeMap::<(u16, u32), Vec<usize>>::new();
     match primary {
         Some(primary) => {
             for node in primary.nodes() {
                 if VALUE_NODE_TYPES.contains(&node.kind()) && references.contains(&node.index()) {
                     candidates
-                        .entry(node.index())
+                        .entry((node.kind(), node.index()))
                         .or_default()
                         .push(node.range().start);
                 }
             }
         }
-        None => candidates = value_records::value_record_candidates(bytes, references),
+        None => {
+            for (xmt, positions) in value_records::value_record_candidates(bytes, references) {
+                for offset in positions {
+                    if let Some(&tag) = bytes.get(offset + 1) {
+                        candidates
+                            .entry((u16::from(tag), xmt))
+                            .or_default()
+                            .push(offset);
+                    }
+                }
+            }
+        }
     }
     candidates
         .into_values()

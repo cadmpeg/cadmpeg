@@ -3764,6 +3764,29 @@ fn transfer_intersection_pcurve_with_budget(
             return Ok(None);
         };
     }
+    if samples.len() > 2 {
+        let start = samples[0];
+        let end = samples[samples.len() - 1];
+        let span = end.0 - start.0;
+        let scale = start
+            .1
+            .u
+            .abs()
+            .max(end.1.u.abs())
+            .max(start.1.v.abs())
+            .max(end.1.v.abs())
+            .max(1.0);
+        let eps = 64.0 * f64::EPSILON * scale;
+        if span > 0.0
+            && samples[1..samples.len() - 1].iter().all(|mid| {
+                let frac = (mid.0 - start.0) / span;
+                (mid.1.u - (start.1.u + frac * (end.1.u - start.1.u))).abs() <= eps
+                    && (mid.1.v - (start.1.v + frac * (end.1.v - start.1.v))).abs() <= eps
+            })
+        {
+            samples = vec![start, end];
+        }
+    }
     let mut sample_parameters = Vec::new();
     let mut control_points = Vec::new();
     for sample in &samples {

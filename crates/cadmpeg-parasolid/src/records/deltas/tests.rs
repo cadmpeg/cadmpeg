@@ -737,9 +737,9 @@ fn full_counts_uses_node_type_census_names() {
     bytes.extend([0, 68, 255]);
     bytes.extend([0, 10]); // xmt = 10
     bytes.extend(1u32.to_be_bytes()); // node_id
-    bytes.extend([0, 1, 0, 1, 0, 1, 0, 1, 0, 1]); // attributes_features, owner, next, previous, geometric_owner
+    bytes.extend([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]); // attributes_features, owner, next, previous, geometric_owner (null + status)
     bytes.push(b'+'); // sense
-    bytes.extend([0, 1]); // profile
+    bytes.extend([0, 1, 0]); // profile (null + status)
     bytes.extend([0.0_f64; 3].iter().flat_map(|v| v.to_be_bytes())); // base
     bytes.extend([0.0_f64, 0.0, 1.0].iter().flat_map(|v| v.to_be_bytes())); // axis
     bytes.extend([0.0_f64; 3].iter().flat_map(|v| v.to_be_bytes())); // start
