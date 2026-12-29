@@ -17,9 +17,7 @@ use crate::eval::model_surface_partials_by_id;
 use crate::eval::model_surface_point_by_id;
 use crate::eval::EvaluationFailure;
 use crate::geometry::nurbs::nurbs_pcurve_parameter_domain;
-use crate::geometry::{
-    pcurve::PcurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use crate::geometry::{pcurve::PcurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::math::Point3;
 use crate::scalar::FiniteReal;
 use crate::scalar::{FinitePoint3, FiniteVector3};
@@ -457,6 +455,41 @@ pub struct MeasuredEnds {
     pub bound: f64,
 }
 
+fn window_prefix<'a, I: Sync, T: Send>(
+    ctx: &DecodeContext<'_>,
+    workers: usize,
+    items: &'a [I],
+    chunk_size: usize,
+    chunks_per_worker: usize,
+    run: impl Fn(&DecodeContext<'_>, &'a [I]) -> Option<T> + Sync,
+    mut accept: impl FnMut(&T) -> bool,
+    mut consume: impl FnMut(T),
+) -> usize {
+    let mut done = 0;
+    if workers > 1 && !cfg!(target_arch = "wasm32") && items.len() > chunk_size {
+        let window_size = chunk_size
+            .checked_mul(workers)
+            .and_then(|n| n.checked_mul(chunks_per_worker))
+            .unwrap_or(items.len());
+        'windows: for window in items.chunks(window_size) {
+            let chunks: Vec<_> = window.chunks(chunk_size).collect();
+            let forks = ctx.fork_each(workers, &chunks, |local, chunk| run(local, chunk));
+            let complete = forks.len() == chunks.len();
+            for (chunk, fork) in chunks.iter().zip(forks) {
+                if !accept(&fork.value) || !ctx.commit_fork(&fork) {
+                    break 'windows;
+                }
+                consume(fork.value);
+                done += chunk.len();
+            }
+            if !complete {
+                break;
+            }
+        }
+    }
+    done
+}
+
 pub fn compared_chunks<'a, I: Sync, T: Send, E>(
     ctx: &DecodeContext<'_>,
     workers: usize,
@@ -465,29 +498,20 @@ pub fn compared_chunks<'a, I: Sync, T: Send, E>(
     run: impl Fn(&DecodeContext<'_>, &'a [I], &mut Vec<T>) -> Result<(), E> + Sync,
     mut consume: impl FnMut(Vec<T>),
 ) -> Result<(), E> {
-    let mut done = 0;
-    if workers > 1 && !cfg!(target_arch = "wasm32") && items.len() > chunk_size {
-        let window_size = chunk_size
-            .checked_mul(workers)
-            .and_then(|n| n.checked_mul(2))
-            .unwrap_or(items.len());
-        for window in items.chunks(window_size) {
-            let chunks: Vec<_> = window.chunks(chunk_size).collect();
-            let prefix = ctx.fork_prefix(workers, &chunks, |local, chunk| {
-                let mut values = Vec::new();
-                run(local, chunk, &mut values).ok()?;
-                Some(values)
-            });
-            let complete = prefix.len() == chunks.len();
-            for (chunk, values) in chunks.iter().zip(prefix) {
-                done += chunk.len();
-                consume(values);
-            }
-            if !complete {
-                break;
-            }
-        }
-    }
+    let done = window_prefix(
+        ctx,
+        workers,
+        items,
+        chunk_size,
+        2,
+        |local, chunk| {
+            let mut values = Vec::new();
+            run(local, chunk, &mut values).ok()?;
+            Some(values)
+        },
+        |_| true,
+        &mut consume,
+    );
     for chunk in items[done..].chunks(chunk_size) {
         let mut values = Vec::new();
         let result = run(ctx, chunk, &mut values);
@@ -735,50 +759,42 @@ pub fn pcurve_image_comparisons<'ir>(
         }
     });
     let coedges = &ir.geometry.coedges;
-    let mut done = 0;
-    if workers > 1 && !cfg!(target_arch = "wasm32") && coedges.len() > CHUNK {
-        let shadow = ModelEvaluationPass::new();
-        let charge = |pass: &ModelEvaluationPass, consumed| {
-            pass.evaluate::<_, Point3>(EvaluationAdmission::Decode(ctx), |admission| {
-                crate::index::IndexQuery::work(&admission, consumed, "pcurve image evaluations")?;
-                Ok(())
-            })
-        };
-        let window_size = CHUNK.checked_mul(workers).unwrap_or(coedges.len());
-        'windows: for window in coedges.chunks(window_size) {
-            let chunks: Vec<_> = window.chunks(CHUNK).collect();
-            let forks = ctx.fork_each(workers, &chunks, |local, chunk| {
-                let work = WorkBudget::new(1 << 20);
-                let mut found = Vec::new();
-                compare_images(
-                    local,
-                    PassEvaluator { index, pass: &work },
-                    &procedurally_parameterized_surfaces,
-                    widened,
-                    chunk,
-                    &mut |v| found.push(v),
-                )
-                .ok()?;
-                (!work.exhausted()).then(|| (work.consumed(), found))
-            });
-            let complete = forks.len() == chunks.len();
-            for (chunk, fork) in chunks.iter().zip(forks) {
-                let consumed = fork.value.0;
-                if charge(&shadow, consumed).is_err() || !ctx.commit_fork(&fork) {
-                    break 'windows;
-                }
-                assert!(
-                    charge(evaluations, consumed).is_ok(),
-                    "the fresh pass must admit the same prefix"
-                );
-                fork.value.1.into_iter().for_each(&mut visit);
-                done += chunk.len();
-            }
-            if !complete {
-                break;
-            }
-        }
-    }
+    let shadow = ModelEvaluationPass::new();
+    let charge = |pass: &ModelEvaluationPass, consumed| {
+        pass.evaluate::<_, Point3>(EvaluationAdmission::Decode(ctx), |admission| {
+            crate::index::IndexQuery::work(&admission, consumed, "pcurve image evaluations")?;
+            Ok(())
+        })
+    };
+    let done = window_prefix(
+        ctx,
+        workers,
+        coedges,
+        CHUNK,
+        1,
+        |local, chunk| {
+            let work = WorkBudget::new(1 << 20);
+            let mut found = Vec::new();
+            compare_images(
+                local,
+                PassEvaluator { index, pass: &work },
+                &procedurally_parameterized_surfaces,
+                widened,
+                chunk,
+                &mut |v| found.push(v),
+            )
+            .ok()?;
+            (!work.exhausted()).then(|| (work.consumed(), found))
+        },
+        |&(consumed, _)| charge(&shadow, consumed).is_ok(),
+        |(consumed, found)| {
+            assert!(
+                charge(evaluations, consumed).is_ok(),
+                "the fresh pass must admit the same prefix"
+            );
+            found.into_iter().for_each(&mut visit);
+        },
+    );
     compare_images(
         ctx,
         PassEvaluator {
@@ -828,7 +844,10 @@ fn compare_images<'ir>(
         else {
             continue;
         };
-        if procedurally_parameterized_surfaces.contains(face.surface.as_str()) {
+        let procedural_only = procedurally_parameterized_surfaces.contains(face.surface.as_str());
+        if procedural_only
+            && !(first_use.parameter_range.is_some() && last_use.parameter_range.is_some())
+        {
             continue;
         }
         let Some(edge) = index.edges(coedge.edge.as_str(), StandardIndex) else {
@@ -995,7 +1014,12 @@ fn compare_images<'ir>(
             }
             Ok(false)
         };
-        if !qualifies(&declared, states_interval)? {
+        let declared_ok = qualifies(&declared, states_interval)?;
+        if procedural_only {
+            if !against_use {
+                continue;
+            }
+        } else if !declared_ok {
             let recovered = edge_pcurve_parameter_ranges(
                 ctx,
                 &surface_context,
@@ -1110,12 +1134,7 @@ fn edge_pcurve_parameter_ranges(
     };
     if !matches!(
         curve_geometry,
-        crate::geometry::CurveGeometry::Solved(
-            SolvedCurveGeometry::Circle(_)
-                | SolvedCurveGeometry::Ellipse(_)
-                | SolvedCurveGeometry::Parabola(_)
-                | SolvedCurveGeometry::Hyperbola(_)
-        )
+        crate::geometry::CurveGeometry::Solved(solved) if solved.stated_line() == Some(false)
     ) {
         return Ok(None);
     }
@@ -1227,11 +1246,56 @@ fn pcurve_parameter_seeds(
     if let Some(range) = pcurve.parameter_range() {
         seeds.extend(range.get());
     }
-    if let Some(domain) = pcurve.geometry.parameter_domain(ctx)? {
+    let domain = pcurve.geometry.parameter_domain(ctx)?;
+    if let Some(domain) = domain {
         let [start, end] = domain.endpoints();
         seeds.extend([start, start.midpoint(end), end]);
     }
+    let mut current = &pcurve.geometry;
+    loop {
+        match current {
+            PcurveGeometry::Transformed(placed) => current = placed.basis(),
+            PcurveGeometry::Trimmed(trimmed) => current = trimmed.basis(),
+            PcurveGeometry::Offset(offset) => current = offset.basis(),
+            PcurveGeometry::Nurbs { nurbs } => {
+                push_knot_span_midpoints(nurbs.knots(), domain.map(|d| d.endpoints()), &mut seeds);
+                break;
+            }
+            PcurveGeometry::PolarNurbs { nurbs } => {
+                push_knot_span_midpoints(nurbs.knots(), domain.map(|d| d.endpoints()), &mut seeds);
+                break;
+            }
+            _ => break,
+        }
+    }
     Ok(seeds)
+}
+
+fn push_knot_span_midpoints(knots: &[f64], domain: Option<[f64; 2]>, seeds: &mut Vec<f64>) {
+    const MAX_SPAN_SEEDS: usize = 128;
+    let Some(last) = knots.len().checked_sub(1) else {
+        return;
+    };
+    let Some(spans) = crate::geometry::nurbs::nonzero_knot_spans(knots, 0, last) else {
+        return;
+    };
+    let midpoints: Vec<f64> = spans
+        .filter_map(|(_, [a, b])| {
+            let [lo, hi] = match domain {
+                Some([d0, d1]) => [a.max(d0), b.min(d1)],
+                None => [a, b],
+            };
+            (lo < hi).then(|| lo.midpoint(hi))
+        })
+        .collect();
+    if midpoints.len() <= MAX_SPAN_SEEDS {
+        seeds.extend(midpoints);
+    } else {
+        for i in 0..MAX_SPAN_SEEDS {
+            let idx = i * (midpoints.len() - 1) / (MAX_SPAN_SEEDS - 1);
+            seeds.push(midpoints[idx]);
+        }
+    }
 }
 
 fn pcurve_parameter_seeds_on_surface(
