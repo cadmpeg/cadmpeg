@@ -137,14 +137,14 @@ fn a_spatial_radial_dimension_measures_its_circle() {
     );
     let parameter = ParameterId::mint("synthetic:test:parameter#radial").unwrap();
     let measure = |kind, expected| {
-        spatial_radial_dimension_definition(&circle, kind, expected, &parameter).map(|definition| {
-            match definition {
+        spatial_radial_dimension_definition(&circle, kind, expected, &parameter, 0.0).map(
+            |definition| match definition {
                 SpatialSketchConstraintDefinition::Radial {
                     entity, measure, ..
                 } if &entity == circle.id() => measure,
                 other => panic!("expected a radial dimension, found {other:?}"),
-            }
-        })
+            },
+        )
     };
     assert_eq!(
         measure("Diameter Dimension-2", 9.0),
@@ -161,10 +161,14 @@ fn a_spatial_radial_dimension_measures_its_circle() {
         circle.sketch.clone(),
         SpatialSketchGeometry::point(Point3::new(1.0, 2.0, 3.0)).unwrap(),
     );
-    assert!(
-        spatial_radial_dimension_definition(&point, "Diameter Dimension-2", 9.0, &parameter)
-            .is_none()
-    );
+    assert!(spatial_radial_dimension_definition(
+        &point,
+        "Diameter Dimension-2",
+        9.0,
+        &parameter,
+        0.0
+    )
+    .is_none());
     let huge = SpatialSketchEntity::new(
         circle.id().clone(),
         circle.sketch.clone(),
@@ -176,10 +180,14 @@ fn a_spatial_radial_dimension_measures_its_circle() {
         )
         .unwrap(),
     );
-    assert!(
-        spatial_radial_dimension_definition(&huge, "Diameter Dimension-2", 9.0, &parameter)
-            .is_none()
-    );
+    assert!(spatial_radial_dimension_definition(
+        &huge,
+        "Diameter Dimension-2",
+        9.0,
+        &parameter,
+        0.0
+    )
+    .is_none());
 }
 
 #[test]

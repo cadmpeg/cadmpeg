@@ -10,6 +10,7 @@ use cadmpeg_ir::references::InstanceTarget;
 use super::{Writer, DATUM_FEATURE, SHAPE_ASPECT};
 use crate::export::representations::Uses;
 use crate::export::Builder;
+use crate::loss::StepLossCode;
 use crate::writer::{refs, string, Ref};
 
 /// The component that a path of usages, from the assembly down, places.
@@ -188,31 +189,180 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    pub(super) fn owner<'t>(
+    pub(super) fn definition_label(&self, shape: Ref) -> Option<&'a str> {
+        self.b
+            .ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|definition| self.b.definition_shapes.get(definition.id.as_str()) == Some(&shape))
+            .map(|definition| definition.id.as_str())
+    }
+
+    pub(super) fn owner_or_report<'t>(
         &mut self,
         annotation: &'a PmiAnnotation,
         targets: impl IntoIterator<Item = &'t InstanceTarget<PmiTarget>>,
-    ) -> Result<Ref, &'static str> {
-        Ok(match self.named_owner(targets)? {
-            Some(shape) => shape,
-            None => {
+    ) -> Option<Ref> {
+        let targets = targets.into_iter().collect::<Vec<_>>();
+        match self.named_owner(targets.iter().copied()) {
+            Ok(Some(shape)) => Some(shape),
+            Ok(None) => {
                 self.assumed.insert(annotation.id.as_str());
-                self.aspects.default_shape
+                Some(self.aspects.default_shape)
             }
-        })
+            Err(why) => {
+                let details = targets
+                    .iter()
+                    .map(|target| {
+                        let owner = self.definition(target).unwrap_or("unstated");
+                        format!("{} (definition '{owner}')", describe_target(target))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                self.b.loss(
+                    StepLossCode::PmiAnnotationNotWritten,
+                    format!(
+                        "PMI annotation '{}' was not written to STEP; {why}: {details}",
+                        annotation.id
+                    ),
+                );
+                None
+            }
+        }
     }
 
-    pub(super) fn target_side(
-        &mut self,
-        annotation: &'a PmiAnnotation,
-    ) -> Result<Side, &'static str> {
+    pub(super) fn target_side_or_report(&mut self, annotation: &'a PmiAnnotation) -> Option<Side> {
         let targets = &annotation.targets;
-        let shape = self.owner(annotation, targets)?;
+        let shape = self.owner_or_report(annotation, targets)?;
         let side = self.side_of_shape(targets, shape);
         if side.parts.is_empty() && !targets.is_empty() {
-            return Err("none of the targets of an annotation has an item in the file");
+            self.report_missing_targets(annotation, targets, shape);
+            return None;
         }
-        Ok(side)
+        Some(side)
+    }
+
+    pub(super) fn report_missing_targets(
+        &mut self,
+        annotation: &'a PmiAnnotation,
+        targets: &[InstanceTarget<PmiTarget>],
+        shape: Ref,
+    ) {
+        let scope = self
+            .definition_label(shape)
+            .map(|label| format!(" (scope '{label}')"))
+            .unwrap_or_default();
+        let missing = self.missing_target_details(targets, shape).join("; ");
+        self.b.loss(
+            StepLossCode::PmiAnnotationNotWritten,
+            format!(
+                "PMI annotation '{}' was not written to STEP; none of the targets of an annotation has an item in the file{scope}: {missing}",
+                annotation.id
+            ),
+        );
+    }
+
+    pub(super) fn report_missing_side(
+        &mut self,
+        annotation: &'a PmiAnnotation,
+        side_label: &str,
+        targets: &[InstanceTarget<PmiTarget>],
+        shape: Ref,
+    ) {
+        let scope = self
+            .definition_label(shape)
+            .map(|label| format!(" (scope '{label}')"))
+            .unwrap_or_default();
+        let missing = self.missing_target_details(targets, shape).join("; ");
+        self.b.loss(
+            StepLossCode::PmiAnnotationNotWritten,
+            format!(
+                "PMI annotation '{}' was not written to STEP; a side of a dimension has no item in the file ({side_label} side{scope}): {missing}",
+                annotation.id
+            ),
+        );
+    }
+
+    pub(super) fn missing_target_details(
+        &self,
+        targets: &[InstanceTarget<PmiTarget>],
+        shape: Ref,
+    ) -> Vec<String> {
+        targets
+            .iter()
+            .filter(|target| self.part(target, shape).is_none())
+            .map(|target| self.missing_target_detail(target, shape))
+            .collect()
+    }
+
+    pub(super) fn missing_target_detail(
+        &self,
+        target: &InstanceTarget<PmiTarget>,
+        shape: Ref,
+    ) -> String {
+        let desc = describe_target(target);
+        if target.state.is_some() {
+            return format!("{desc} (target state is not represented in STEP)");
+        }
+        if let Some(OccurrencePath(steps)) = &target.path {
+            let mut last = None::<Ref>;
+            let mut last_occ = None;
+            let mut placed = None;
+            for step in steps {
+                let StepRef::Occurrence(occurrence) = &step.occurrence else {
+                    return format!("{desc} (non-occurrence path step)");
+                };
+                if step.configuration.is_some() {
+                    return format!(
+                        "{desc} (configuration-qualified path step '{occurrence}' is not represented in STEP)"
+                    );
+                }
+                let occ = occurrence.as_str();
+                if !self.b.occurrence_step_refs.contains_key(occ) {
+                    return format!("{desc} (occurrence '{occ}' is missing from the assembly)");
+                }
+                let Some(&(parent, child)) = self.b.occurrence_definitions.get(occ) else {
+                    return format!("{desc} (occurrence '{occ}' has no written definition link)");
+                };
+                if let Some(prev) = last {
+                    if prev != parent {
+                        return format!(
+                            "{desc} (path step '{occ}' does not connect to the placed definition)"
+                        );
+                    }
+                }
+                last = Some(child);
+                last_occ = Some(occ);
+                placed = self.b.occurrence_prototypes.get(occ);
+            }
+            if let Some((prototype, _)) = placed {
+                let entity_def = self.definition(&InstanceTarget::new(target.entity.clone()));
+                if entity_def != Some(prototype.as_str()) {
+                    let occ = last_occ.unwrap_or("unstated");
+                    return format!(
+                        "{desc} (entity does not belong to definition '{prototype}' placed by occurrence '{occ}')"
+                    );
+                }
+            }
+        }
+        if let Some(definition) = self.definition(target) {
+            if !self.b.definition_shapes.is_empty() {
+                match self.b.definition_shapes.get(definition).copied() {
+                    Some(of) if of != shape => {
+                        let owner = self.definition_label(shape).unwrap_or("unstated");
+                        return format!(
+                            "{desc} (belongs to definition '{definition}', not '{owner}')"
+                        );
+                    }
+                    None => {
+                        return format!("{desc} (definition '{definition}' was not written)");
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        format!("{desc} (has no item in the file)")
     }
 
     pub(super) fn side_of_shape(&self, targets: &[InstanceTarget<PmiTarget>], shape: Ref) -> Side {
@@ -494,4 +644,40 @@ impl<'a> Writer<'_, 'a> {
             }
         }
     }
+}
+
+pub(super) fn describe_target(target: &InstanceTarget<PmiTarget>) -> String {
+    let entity = match &target.entity {
+        PmiTarget::Body { body } => format!("body {body}"),
+        PmiTarget::Face { face } => format!("face {face}"),
+        PmiTarget::Edge { edge } => format!("edge {edge}"),
+        PmiTarget::Vertex { vertex } => format!("vertex {vertex}"),
+        PmiTarget::Point { point } => format!("point {point}"),
+        PmiTarget::Curve { curve } => format!("curve {curve}"),
+        PmiTarget::Surface { surface } => format!("surface {surface}"),
+        PmiTarget::Tessellation { tessellation } => format!("tessellation {tessellation}"),
+        PmiTarget::Product { product } => format!("product {product}"),
+        PmiTarget::Occurrence { occurrence } => format!("occurrence {occurrence}"),
+        PmiTarget::Annotation { annotation } => format!("annotation {annotation}"),
+        PmiTarget::Feature { feature } => format!("feature {feature}"),
+        PmiTarget::ViewElement { view, .. } => format!("view element in {view}"),
+        PmiTarget::Subd { subd } => format!("subd {subd}"),
+        PmiTarget::External { document, object } => format!("external {document}#{object}"),
+        PmiTarget::Unresolved { native } => format!("unresolved {native:?}"),
+    };
+    let Some(OccurrencePath(steps)) = &target.path else {
+        return entity;
+    };
+    if steps.is_empty() {
+        return entity;
+    }
+    let path = steps
+        .iter()
+        .map(|step| match &step.occurrence {
+            StepRef::Occurrence(id) => id.as_str().to_owned(),
+            StepRef::Native(name) => format!("{name:?}"),
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    format!("{entity} @ {path}")
 }

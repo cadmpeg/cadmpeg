@@ -1157,6 +1157,7 @@ fn dependents_document() -> CadIr {
             FeatureOperation::Native {
                 kind: cadmpeg_ir::codec_name!("test:op"),
                 marker: None,
+                geometry: None,
                 native_options: NativeOptions::from([(
                     cadmpeg_ir::codec_name!("test:depth"),
                     NativeOption::Length(Dimension::Parameter(depth.clone())),

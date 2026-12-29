@@ -51,6 +51,9 @@ impl MainLines {
                 continue;
             };
             let Some(records) = parsed.deltas(ordinal) else {
+                lines
+                    .unresolved
+                    .insert(ordinal, "its Deltas stream does not frame".to_owned());
                 continue;
             };
             let owned;

@@ -1009,9 +1009,12 @@ impl FaceRecipeIndex {
         (leaving_by(edge).count() == departures && visited.len() == corners.len()).then_some(faces)
     }
 
+    /// Whether a clause walks through every corner at `vertex`, where one edge
+    /// has four face uses and every other edge has two. The walk starts and
+    /// ends at `edge`, which has `uses` face uses.
     fn branching_fan_matches(
         &self,
-        edge: i64,
+        (edge, uses): (i64, usize),
         vertex: i64,
         first_face: i64,
         ordinals: &[i32],
@@ -1034,7 +1037,7 @@ impl FaceRecipeIndex {
                 incidence.entry(incident).or_default().push(index);
             }
         }
-        if incidence.get(&edge).is_none_or(|uses| uses.len() != 2)
+        if incidence.get(&edge).is_none_or(|held| held.len() != uses)
             || incidence.values().filter(|uses| uses.len() == 4).count() != 1
             || incidence.values().any(|uses| !matches!(uses.len(), 2 | 4))
         {
@@ -1101,6 +1104,84 @@ impl FaceRecipeIndex {
             .collect()
     }
 
+    /// The open edges among `edges` between the two faces that `node` names.
+    pub(super) fn node_open_edges(
+        &self,
+        node: &DesignFaceRecipeStructure,
+        lanes: &[FastSet<i64>],
+        edges: &[i64],
+    ) -> Vec<i64> {
+        edges
+            .iter()
+            .copied()
+            .filter(|&edge| {
+                self.endpoints
+                    .get(edge)
+                    .is_some_and(|vertices| vertices[0] != vertices[1])
+                    && self.node_incident_matches(node, edge, lanes)
+            })
+            .collect()
+    }
+
+    /// The one edge of `edges` at whose end a clause of `node` runs against the
+    /// face loops, when the same clause runs along the face loops at an end of
+    /// every other edge. `None` for fewer than two edges.
+    pub(super) fn edge_by_one_end(
+        &self,
+        node: &DesignFaceRecipeStructure,
+        lanes: &[FastSet<i64>],
+        edges: &[i64],
+    ) -> Option<i64> {
+        if edges.len() < 2 || node.sides.len() != 2 {
+            return None;
+        }
+        let turns = |side: usize, against: bool| {
+            let ordinals = node.sides[side].values().collect::<Vec<_>>();
+            edges
+                .iter()
+                .copied()
+                .filter(|&edge| self.clause_turns(&ordinals, edge, lanes, against))
+                .collect::<Vec<_>>()
+        };
+        let against = [turns(0, true), turns(1, true)];
+        let &edge = against.iter().flatten().next()?;
+        if against.iter().flatten().any(|other| *other != edge) {
+            return None;
+        }
+        (0..2)
+            .any(|side| {
+                let along = turns(side, false);
+                against[side].contains(&edge)
+                    && edges
+                        .iter()
+                        .all(|other| (*other == edge) != along.contains(other))
+            })
+            .then_some(edge)
+    }
+
+    /// Whether a clause lists the faces around an end of `edge` against the
+    /// face loops, or along them where `against` is false.
+    fn clause_turns(
+        &self,
+        ordinals: &[i32],
+        edge: i64,
+        lanes: &[FastSet<i64>],
+        against: bool,
+    ) -> bool {
+        let (Some(&[left, _]), Some(vertices)) =
+            (self.edge_faces.slice(edge), self.endpoints.get(edge))
+        else {
+            return false;
+        };
+        vertices.into_iter().any(|vertex| {
+            self.fan(edge, vertex, left).is_some_and(|fan| {
+                fan.against_loops.is_some_and(|fan_against| {
+                    fan_matches_in(ordinals, &fan.faces, lanes, &[fan_against != against])
+                })
+            })
+        })
+    }
+
     fn end_faces_match(
         &self,
         edge: i64,
@@ -1120,7 +1201,7 @@ impl FaceRecipeIndex {
         }
         match mixed_nodes::open_fan(self, vertex) {
             Some(fan) => mixed_nodes::open_fan_matches(ordinals, &fan, lanes),
-            None => self.branching_fan_matches(edge, vertex, first_face, ordinals, lanes),
+            None => self.branching_fan_matches((edge, 2), vertex, first_face, ordinals, lanes),
         }
     }
 
@@ -1629,7 +1710,7 @@ fn corner_walk_matches(
         } else {
             corner.edges[0]
         };
-        if (following == edge) != (path.len() + 1 == corners.len()) {
+        if following != edge && path.len() + 1 == corners.len() {
             continue;
         }
         visited.insert(index);

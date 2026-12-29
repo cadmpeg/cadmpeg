@@ -97,6 +97,7 @@ pub mod topology;
 pub mod transform;
 pub mod units;
 pub mod up_axis;
+pub mod views;
 
 pub use annotations::{AnnotationBuilder, Annotations, ExactnessNote};
 pub use cadmpeg_core::codec_id;

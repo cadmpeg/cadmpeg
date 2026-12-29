@@ -253,7 +253,7 @@ mod tests {
             let loops = BTreeMap::new();
             let vertex_lists = BTreeMap::new();
             let edge_lists = BTreeMap::new();
-            let entries = BTreeMap::new();
+            let entries = crate::directory::SeqIndex::default();
             let records = BTreeMap::new();
             let shared = BrepSharedContext {
                 ir: &ir,

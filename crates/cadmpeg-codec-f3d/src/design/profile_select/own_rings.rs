@@ -427,15 +427,8 @@ fn region_of_one_face(
         return Ok(None);
     }
     let region = sole_region(&selected.regions, sketch, entities, tolerance, work);
-    if region.is_some() && selected.assumptions.holds(ProfileNotes::COINCIDENT) {
-        work.note(ProfileNotes::COINCIDENT);
-    }
-    if region.is_some()
-        && selected
-            .assumptions
-            .holds(ProfileNotes::COINCIDENT_CIRCLE_PIECE)
-    {
-        work.note(ProfileNotes::COINCIDENT_CIRCLE_PIECE);
+    if region.is_some() {
+        work.note(selected.assumptions);
     }
     Ok(region)
 }

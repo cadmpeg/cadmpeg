@@ -15,6 +15,7 @@ use crate::parameter::{pointers::CurveUses, ParameterRecord};
 use cadmpeg_check::draft::{CommitSession, ModelDraft};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, Identity, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::math::Point3;
@@ -344,12 +345,22 @@ fn resolve_pcurve(
         shared.precision,
     );
     let periodic = super::trimming::periodic_surface_parameters(support.geometry);
-    let outside_support = super::trimming::pcurve_bounds_on_support(
+    let pcurve_curve_id = crate::ids::curve(&crate::ids::Stem::directory(sequence));
+    let outside_support = super::trimming::pcurve_bounds_on_support_with_source(
         index,
-        support.id,
+        &super::trimming::PcurveSupport {
+            surface_id: support.id,
+            geometry: support.geometry,
+            factor: support.factor,
+        },
+        &pcurve_curve_id,
         (&use_.0, use_.1),
-        (intervals, periodic),
-        tolerance,
+        (intervals, periodic, tolerance),
+        &super::trimming::PcurveSource {
+            entries: shared.entries,
+            records: shared.records,
+            precision: shared.precision,
+        },
         ctx,
     )? != super::trimming::PcurveBounds::Within;
     Ok(Some(ResolvedPcurve {
@@ -493,16 +504,17 @@ fn resolve_pcurve_uses<'a>(
     let Some((start, end)) = chain_ends(&mapped, tolerance) else {
         return Ok(None);
     };
-    if start.distance(expected_start) <= tolerance && end.distance(expected_end) <= tolerance {
-        return Ok(Some((resolved, Sense::Forward, outside_support)));
-    }
-    if allow_reversed
-        && start.distance(expected_end) <= tolerance
-        && end.distance(expected_start) <= tolerance
-    {
-        return Ok(Some((resolved, Sense::Reversed, outside_support)));
-    }
-    Ok(None)
+    let order = EndMisses::new(
+        [start, end].map(FinitePoint3::get),
+        [expected_start, expected_end],
+    )
+    .within(tolerance);
+    let sense = match order {
+        Some(EndOrder::Along | EndOrder::Either) => Sense::Forward,
+        Some(EndOrder::Against) if allow_reversed => Sense::Reversed,
+        _ => return Ok(None),
+    };
+    Ok(Some((resolved, sense, outside_support)))
 }
 
 struct BrepSharedContext<'a, 'entry> {
@@ -514,7 +526,7 @@ struct BrepSharedContext<'a, 'entry> {
     loops: &'a BTreeMap<u32, Vec<LoopUse>>,
     vertex_lists: &'a BTreeMap<u32, Vec<Point3>>,
     edge_lists: &'a BTreeMap<u32, Vec<EdgeDefinition>>,
-    entries: &'a BTreeMap<u32, &'entry DirectoryEntry>,
+    entries: &'a crate::directory::SeqIndex<&'entry DirectoryEntry>,
     records: &'a BTreeMap<u32, &'entry ParameterRecord>,
     precision: crate::global::RealPrecision,
     factor: f64,
@@ -668,7 +680,16 @@ fn stage_brep_body<'a, 'entry>(
                             ctx,
                         )?
                         else {
-                            continue;
+                            super::push_geometry_loss(
+                                &mut losses,
+                                entry,
+                                Cause::Undecoded,
+                                format_args!(
+                                    "a loop vertex position states a non-finite coordinate"
+                                ),
+                            );
+                            valid = false;
+                            break;
                         };
                         if inserted {
                             face_vertex_keys.push((*vertex_list, *vertex_index));
@@ -1413,7 +1434,7 @@ pub(super) fn project(
     supports: &mut BTreeMap<u32, BTreeSet<u32>>,
 ) -> Result<ProjectionOutcome, CodecError> {
     let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let factor = global.length_factor_mm();
@@ -1464,7 +1485,12 @@ pub(super) fn project(
                 points.clear();
                 break;
             }
-            points.push(Point3::new(x * factor, y * factor, z * factor));
+            let point = Point3::new(x * factor, y * factor, z * factor);
+            if !point.is_finite() {
+                points.clear();
+                break;
+            }
+            points.push(point);
         }
         if points.len() != count {
             super::push_geometry_loss(
@@ -1632,10 +1658,10 @@ pub(super) fn project(
                     pcurves.clear();
                     break;
                 };
-                if entries.get(&sequence).is_none_or(|target| {
+                if entries.get(sequence).is_none_or(|target| {
                     target.status.use_flag(global.global_table()) != Some(UseFlag::Parametric)
                 }) {
-                    if entries.contains_key(&sequence) {
+                    if entries.contains_key(sequence) {
                         super::push_attributed_loss(
                             &mut losses,
                             entry,

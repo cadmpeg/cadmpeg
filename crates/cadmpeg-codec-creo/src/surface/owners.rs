@@ -142,8 +142,7 @@ pub(crate) fn quilt_geometry_roots(payload: &[u8]) -> Vec<u32> {
 
 fn named_compact_value(record: &[u8], label: &[u8]) -> Option<u32> {
     let at = cadmpeg_core::bytes::find(record, label)? + label.len();
-    let (value, after) = crate::psb::compact_int(record, at);
-    (after > at).then_some(value)
+    crate::psb::compact_int(record, at).map(|(value, _)| value)
 }
 
 fn named_identifier_value(record: &[u8], label: &[u8]) -> Option<u32> {
@@ -215,7 +214,7 @@ fn list_id_value(payload: &[u8], at: usize) -> Option<(Option<u32>, usize)> {
             (value >= 0x4000).then_some((Some(value), end))
         }
         0x00..=0xbf => {
-            let (value, after) = crate::psb::complete_compact_int(payload, at)?;
+            let (value, after) = crate::psb::compact_int(payload, at)?;
             Some((Some(value), after))
         }
         _ => None,

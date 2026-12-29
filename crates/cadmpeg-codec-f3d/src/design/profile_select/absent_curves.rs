@@ -4,15 +4,17 @@
 use super::own_rings::{self, sole_region, Coincident};
 use super::stored_rings::{member_selections, rings, Entry, Loop, StoredRegion};
 use super::{
-    native_stream, DesignOperandRole, DesignParameterScope, ScopedExtrudeProfileResolution,
-    SketchCurveSelectionResolution,
+    native_stream, transition_check, DesignOperandRole, DesignParameterScope,
+    ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
 use crate::container::ContainerScan;
 use crate::design::decode::operands::tracked_curves::{bind_tracked_curves, TrackedCurve};
 use crate::design::extrusions::{AbsentProfileCurves, Extrusion};
 use crate::design::geometry::counted_incidence::named_pieces::members_of_whole_curves;
 use crate::design::geometry::profile_notes::ProfileNotes;
-use crate::design::geometry::{arrangement_regions_matching_member_rings, ProfileGeometryWork};
+use crate::design::geometry::{
+    arrangement_regions_matching_member_rings, entities_share_carrier, ProfileGeometryWork,
+};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
@@ -27,36 +29,135 @@ use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-/// Whether each curve that the first region of `region` does not name lies
-/// between further regions: they list it in both directions, and an absent curve
-/// piece by piece.
-fn leaves_out_inner_curves(region: &StoredRegion, held: &HeldCurves<'_>) -> bool {
+mod later_curves;
+
+/// The entries of the curves inside the area of `region` that do not lie
+/// between two parts, each with the position of its ring. The first region
+/// does not name these curves. A curve between two parts is listed in both
+/// directions, and an absent curve piece by piece, or in all of its pieces in
+/// each direction: the ring of each part has its own piece count.
+fn one_sided_curves<'a>(
+    region: &'a StoredRegion,
+    held: &HeldCurves<'_>,
+) -> Vec<(usize, &'a Entry)> {
     let outline = region
         .first
         .iter()
         .flat_map(|stored| &stored.entries)
         .map(Entry::identity)
         .collect::<HashSet<_>>();
-    let mut inner = BTreeMap::<_, [Vec<[u32; 2]>; 2]>::new();
-    for entry in region
+    let mut inner = BTreeMap::<_, Vec<(usize, &Entry)>>::new();
+    for (ring, stored) in region.further.iter().flatten().enumerate() {
+        for entry in &stored.entries {
+            if !outline.contains(&entry.identity()) {
+                inner
+                    .entry(entry.identity())
+                    .or_default()
+                    .push((ring, entry));
+            }
+        }
+    }
+    inner.retain(|(primary, _), entries| {
+        let [mut along, mut against] = [false, true].map(|reversed| {
+            entries
+                .iter()
+                .filter(|(_, entry)| entry.reversed == reversed)
+                .map(|(_, entry)| entry.piece)
+                .collect::<Vec<_>>()
+        });
+        if held.holds(*primary) {
+            return along.is_empty() || against.is_empty();
+        }
+        along.sort_unstable();
+        against.sort_unstable();
+        along != against && !(are_whole(&along) && are_whole(&against))
+    });
+    inner.into_values().flatten().collect()
+}
+
+/// Whether sorted entries name each piece of their curve once.
+fn are_whole(pieces: &[[u32; 2]]) -> bool {
+    pieces.first().is_some_and(|[_, count]| {
+        pieces
+            .iter()
+            .copied()
+            .eq((1..=*count).map(|ordinal| [ordinal, *count]))
+    })
+}
+
+/// Whether the curves can lie in pairs along cuts into the parts: a ring that
+/// runs along a cut and back lists one curve of a pair on each way, and it
+/// lists the curves around its part too.
+fn line_cuts(region: &StoredRegion, one_sided: &[(usize, &Entry)]) -> bool {
+    let mut names = HashSet::new();
+    let mut counts = BTreeMap::<usize, usize>::new();
+    for (ring, entry) in one_sided {
+        if !names.insert(entry.identity()) {
+            return false;
+        }
+        *counts.entry(*ring).or_default() += 1;
+    }
+    region
         .further
         .iter()
         .flatten()
-        .flat_map(|stored| &stored.entries)
-        .filter(|entry| !outline.contains(&entry.identity()))
-    {
-        inner.entry(entry.identity()).or_default()[usize::from(entry.reversed)].push(entry.piece);
-    }
-    inner
-        .into_iter()
-        .all(|((primary, _), [mut along, mut against])| {
-            if held.holds(primary) {
-                return !along.is_empty() && !against.is_empty();
-            }
-            along.sort_unstable();
-            against.sort_unstable();
-            along == against
+        .enumerate()
+        .all(|(ring, stored)| {
+            counts
+                .get(&ring)
+                .is_none_or(|count| count % 2 == 0 && *count < stored.entries.len())
         })
+}
+
+/// Whether each of the curves that the Sketch still holds lies inside `area`,
+/// along another one of its ring or, for want of one, in a pair with a lost
+/// curve of its ring.
+fn lie_inside(
+    one_sided: &[(usize, &Entry)],
+    area: &SketchProfileRegion,
+    held: &HeldCurves<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<bool, CodecError> {
+    let mut rings = BTreeMap::<usize, (Vec<&SketchEntity>, usize)>::new();
+    for (ring, entry) in one_sided {
+        let (curves, lost) = rings.entry(*ring).or_default();
+        if !held.holds(entry.primary_id) {
+            *lost += 1;
+            continue;
+        }
+        let curve = held
+            .entity(entry)
+            .and_then(|id| {
+                resolution
+                    .profile_work
+                    .find_entity(resolution.entities, &id)
+            })
+            .and_then(|entity| Some((entity, entity.geometry.whole_segment()?.middle())));
+        let Some((entity, middle)) = curve else {
+            return Ok(false);
+        };
+        curves.push(entity);
+        if transition_check::is_inside(middle, area, held.sketch, resolution)? != Some(true) {
+            return Ok(false);
+        }
+    }
+    let runs_along = |curve: &SketchEntity, other: &SketchEntity| {
+        let reaches = |from: &SketchEntity, to: &SketchEntity| {
+            let segments = (from.geometry.whole_segment(), to.geometry.whole_segment());
+            matches!(segments, (Some(from), Some(to))
+                if from.distance(to.middle()) <= resolution.linear_tolerance)
+        };
+        curve.id() != other.id()
+            && entities_share_carrier(&[curve, other], resolution.linear_tolerance)
+            && (reaches(curve, other) || reaches(other, curve))
+    };
+    Ok(rings.values().all(|(curves, lost)| {
+        let alone = curves
+            .iter()
+            .filter(|curve| !curves.iter().any(|other| runs_along(curve, other)))
+            .count();
+        alone <= *lost
+    }))
 }
 
 struct StoredProfile<'a> {
@@ -218,6 +319,18 @@ impl<'a> HeldCurves<'a> {
 
     fn holds_one(&self, primary_id: u64) -> bool {
         self.curves.sole(self.name(primary_id, 0)).is_some()
+    }
+
+    /// The primary identities in the rings of the first region of `region`
+    /// that no curve of the Sketch has.
+    fn lost_in(&self, region: &StoredRegion) -> BTreeSet<u64> {
+        region
+            .first
+            .iter()
+            .flat_map(|stored| &stored.entries)
+            .map(|entry| entry.primary_id)
+            .filter(|primary| !self.holds(*primary))
+            .collect()
     }
 
     fn entity(&self, entry: &Entry) -> Option<SketchEntityId> {
@@ -600,7 +713,8 @@ pub(super) fn from_outlines(
         if parts.is_empty() {
             resolution.profile_work.set_assumed(assumed);
             outlined |= !region.further.is_empty();
-            let outline = if leaves_out_inner_curves(region, &held) {
+            let one_sided = one_sided_curves(region, &held);
+            let outline = if line_cuts(region, &one_sided) {
                 area(&region.first)?
             } else {
                 None
@@ -608,6 +722,9 @@ pub(super) fn from_outlines(
             let Some(outline) = outline else {
                 return Ok(None);
             };
+            if !lie_inside(&one_sided, &outline, &held, resolution)? {
+                return Ok(None);
+            }
             parts.push(outline);
         }
         for part in parts {
@@ -622,16 +739,21 @@ pub(super) fn from_outlines(
     Ok(PlanarProfileRef::sketch_regions(held.sketch.id.clone(), areas).ok())
 }
 
-/// The area of the stored rings without the curves that the Sketch lost. The
-/// listed pieces of the other curves close each ring by themselves, so each
-/// absent curve is taken to have run along them. `None` when a ring does not close, when it has
-/// no other curve, or when no curve is absent. The identities are those of the
-/// absent curves.
-pub(super) fn beside_held_pieces(
+/// A profile that the stored rings state although the Sketch lost curves of
+/// them.
+pub(super) struct StaleProfile {
+    pub(super) selected: PlanarProfileRef,
+    /// What stands for the lost curves, as a part of the loss message.
+    pub(super) reading: String,
+}
+
+/// The profile of stored rings that close without the lost curves, or with
+/// later curves in the places of these curves.
+pub(super) fn from_rings(
     scope: &DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
-) -> Result<Option<(PlanarProfileRef, BTreeSet<u64>)>, CodecError> {
+) -> Result<Option<StaleProfile>, CodecError> {
     if scope
         .extrude_profile()
         .filter(|operand| operand.planar_region_selection().is_some())
@@ -646,45 +768,42 @@ pub(super) fn beside_held_pieces(
     let Some(held) = HeldCurves::of(&stored, selection) else {
         return Ok(None);
     };
+    if let Some(profile) = beside_held_pieces(&stored, &held, resolution)? {
+        return Ok(Some(profile));
+    }
+    let work = resolution.profile_work.with_isolated_flags();
+    let profile = later_curves::profile(
+        &stored,
+        &held,
+        selection.paths.curve_identities,
+        ScopedExtrudeProfileResolution {
+            profile_work: &work,
+            ..resolution
+        },
+    )?;
+    resolution.profile_work.note_skips_of(&work);
+    if profile.is_some() && work.assumed().holds(ProfileNotes::COINCIDENT) {
+        resolution.profile_work.note(ProfileNotes::COINCIDENT);
+    }
+    Ok(profile)
+}
+
+/// The area of the stored rings without the curves that the Sketch lost. The
+/// listed pieces of the other curves close each ring by themselves, so each
+/// absent curve is taken to have run along them. `None` when a ring does not
+/// close, when it has no other curve, or when no curve is absent.
+fn beside_held_pieces(
+    stored: &StoredProfile<'_>,
+    held: &HeldCurves<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<StaleProfile>, CodecError> {
     let mut absent = BTreeSet::new();
     let mut areas = Vec::new();
     for region in &stored.regions {
-        if !region.is_composed() || !leaves_out_inner_curves(region, &held) {
-            return Ok(None);
-        }
-        let mut loops = region.first.clone();
-        for current in &mut loops {
-            current.entries.retain(|entry| {
-                let holds = held.holds(entry.primary_id);
-                if !holds {
-                    absent.insert(entry.primary_id);
-                }
-                holds
-            });
-            if current.entries.is_empty() {
-                return Ok(None);
-            }
-        }
-        let current = rings(&loops, |entry| held.entity(entry)).and_then(|rings| {
-            rings
-                .iter()
-                .map(|ring| {
-                    members_of_whole_curves(
-                        ring,
-                        resolution.entities,
-                        resolution.linear_tolerance,
-                        resolution.profile_work,
-                    )
-                })
-                .collect::<Option<Vec<_>>>()
-        });
-        let area = match current {
-            Some(rings) => own_rings::region(&rings, held.sketch, resolution, Coincident::Assumed)?,
-            None => None,
-        };
-        let Some(area) = area else {
+        let Some(area) = area_beside(region, held, resolution)? else {
             return Ok(None);
         };
+        absent.extend(held.lost_in(region));
         if !areas.contains(&area) {
             areas.push(area);
         }
@@ -693,7 +812,46 @@ pub(super) fn beside_held_pieces(
         return Ok(None);
     }
     let profile = PlanarProfileRef::sketch_regions(held.sketch.id.clone(), areas).ok();
-    Ok(profile.map(|profile| (profile, absent)))
+    Ok(profile.map(|selected| StaleProfile {
+        selected,
+        reading: format!("without the curves {absent:?}, which its Sketch does not hold; the listed pieces of the other curves close each ring, and each of these curves is assumed to have run along them (DR-4294)"),
+    }))
+}
+
+/// The area of one region as in [`beside_held_pieces`], also when the Sketch
+/// holds all of its curves.
+fn area_beside(
+    region: &StoredRegion,
+    held: &HeldCurves<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<SketchProfileRegion>, CodecError> {
+    if !region.is_composed() || !one_sided_curves(region, held).is_empty() {
+        return Ok(None);
+    }
+    let mut loops = region.first.clone();
+    for current in &mut loops {
+        current.entries.retain(|entry| held.holds(entry.primary_id));
+        if current.entries.is_empty() {
+            return Ok(None);
+        }
+    }
+    let current = rings(&loops, |entry| held.entity(entry)).and_then(|rings| {
+        rings
+            .iter()
+            .map(|ring| {
+                members_of_whole_curves(
+                    ring,
+                    resolution.entities,
+                    resolution.linear_tolerance,
+                    resolution.profile_work,
+                )
+            })
+            .collect::<Option<Vec<_>>>()
+    });
+    match current {
+        Some(rings) => own_rings::region(&rings, held.sketch, resolution, Coincident::Assumed),
+        None => Ok(None),
+    }
 }
 
 pub(super) struct CurrentProfile {

@@ -73,6 +73,7 @@ mod selections;
 mod sheet_metal;
 mod sketch;
 pub(crate) mod state_picks;
+pub(crate) mod state_poses;
 pub(crate) mod states;
 mod stored;
 mod surfaces;
@@ -176,9 +177,13 @@ pub(crate) struct Projected {
     pub(crate) chosen_names: BTreeSet<cadmpeg_ir::ids::ProductDefinitionId>,
     pub(crate) member_scopes: Vec<(String, states::Scope)>,
     pub(crate) bound_move_faces: BTreeSet<FeatureId>,
+    pub(crate) placed_sources: BTreeSet<String>,
     pub(crate) absent_limits: BTreeMap<FeatureId, AbsentLimit>,
     pub(crate) states_omitted: bool,
     pub(crate) modeling_history_omitted: bool,
+    /// The root scope whose states were read, with the items that its
+    /// operation tables can state the poses of.
+    pub(crate) pose_gap: Option<(states::Scope, states::PoseGap)>,
     pub(crate) incomplete: BTreeSet<FeatureId>,
     pub(crate) native_incomplete: BTreeSet<FeatureId>,
     /// The features whose changed bodies the stored states give.
@@ -186,15 +191,51 @@ pub(crate) struct Projected {
     pub(crate) loaded_records: Option<records::Records>,
 }
 
+pub(crate) use extrude::absent_limit::{take as take_absent_limits, AbsentLimit};
+pub(crate) use output_states::StatedOutputs;
+pub(crate) use stored::consumed::{rewrite_omitted_operands, Restated};
+
+pub(crate) struct RestateState<'a> {
+    pub(crate) absent_limits: &'a mut BTreeMap<FeatureId, AbsentLimit>,
+    pub(crate) marks: &'a mut Vec<exactness::Mark>,
+    pub(crate) incomplete: &'a mut BTreeSet<FeatureId>,
+    pub(crate) native_incomplete: &'a mut BTreeSet<FeatureId>,
+    pub(crate) cleared: &'a mut BTreeSet<FeatureId>,
+}
+
+pub(crate) fn finish_restating(
+    records: &records::Records,
+    design: &mut cadmpeg_ir::document::Design,
+    state: &mut RestateState<'_>,
+    restated: Option<&Restated>,
+    charge_profiles: bool,
+    losses: &mut Vec<LossNote>,
+) {
+    take_absent_limits(design, state.absent_limits, state.marks, losses);
+    if let Some(restated) = restated {
+        restated.note(losses, state.incomplete, state.cleared);
+    }
+    restate_incomplete(
+        records,
+        design,
+        (state.incomplete, state.native_incomplete),
+        state.cleared,
+        losses,
+    );
+    body::restate_split_tool_faces(design, losses);
+    sketch::restate_derivation_sources(design, losses);
+    if charge_profiles {
+        crate::design::decode::operands::native_profiles::charge_unheld_profiles(
+            &design.features,
+            losses,
+        );
+    }
+}
+
 /// Restate `feature.definition-incomplete` in `losses` once pick resolution
 /// has stated every native operand field of the features in `cleared`, and
 /// remove them from `native_incomplete`. A feature in `incomplete` stays
 /// incomplete.
-pub(crate) use body::restate_split_tool_faces;
-pub(crate) use extrude::absent_limit::{take as take_absent_limits, AbsentLimit};
-pub(crate) use output_states::StatedOutputs;
-pub(crate) use sketch::restate_derivation_sources as restate_sketch_derivation_sources;
-pub(crate) use stored::consumed::Restated;
 pub(crate) fn restate_incomplete(
     records: &Records,
     design: &cadmpeg_ir::document::Design,
@@ -686,6 +727,11 @@ pub(crate) fn project(
     let mut projected_features = Vec::new();
     let mut bound_move_faces = BTreeSet::new();
     let mut absent_limits = BTreeMap::new();
+    let mut stated_sources = sketch::source_picks::StatedSources::default();
+    let derivation_sources = sketch::source_picks::SketchSources::new(
+        &records.sketch_derivations,
+        &records.design_parameter_scopes,
+    );
     for (prefix, (definition, mut projected)) in scopes {
         let Span {
             definitions: spanned,
@@ -815,6 +861,8 @@ pub(crate) fn project(
                 ))
             })
             .collect::<HashMap<_, _>>();
+        let source_picks =
+            sketch::source_picks::SourcePicks::new(&derivation_sources, &read, &components);
         read.sketch_components
             .extend(scope_sketches.records.iter().filter_map(|sketch| {
                 let component = *components.get(&sketch.owner)?;
@@ -837,7 +885,9 @@ pub(crate) fn project(
         native_incomplete.extend(body_projected.native);
         bound_move_faces.extend(body_projected.bound_move_faces);
         absent_limits.extend(body_projected.absent_limits);
+        source_picks.state(&mut scope_sketches, &mut stated_sources, &mut marks);
         sketches.append(scope_sketches);
+        sketches.append(body_projected.sketches);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
         ir.design.scopes.push(DesignScope {
             active_configuration: scoped_configurations.active.get(&definition).cloned(),
@@ -897,6 +947,11 @@ pub(crate) fn project(
     ir.design
         .spatial_sketch_constraints
         .extend(sketches.spatial_constraints);
+    losses.extend(stated_sources.losses());
+    if stated_sources.has_datum() {
+        sketch::restate_derivation_sources(&ir.design, losses);
+    }
+    let placed_sources = stated_sources.into_placed();
     let diameter = |measure: &RadialMeasure, value: &Dimension<_>| match (measure, value) {
         (
             RadialMeasure::Diameter,
@@ -931,6 +986,14 @@ pub(crate) fn project(
     ir.design
         .configurations
         .extend(scoped_configurations.records);
+    configurations::occurrences::state(
+        &mut ir.design,
+        &ir.model.occurrences,
+        scope_records,
+        &records.design_component_occurrences,
+        &records.xref_references,
+        losses,
+    );
     ir.design.sheet_metal_rules = sheet_metal::rules(ctx, records, &definitions, losses)?;
     thread::unowned(&ir.design.features, scope_records, losses);
     native_values::project(&mut ir.design.features, &ir.design.parameters, losses);
@@ -967,6 +1030,7 @@ pub(crate) fn project(
     let mut carried = Vec::new();
     let mut projected_ends = 0;
     let mut states_omitted = false;
+    let mut pose_gap = None;
     let mut stated_outputs = StatedOutputs::default();
     match (root, walk) {
         (Some(_), _) if !ctx.wants(Product::StoredStates) => {
@@ -1004,30 +1068,26 @@ pub(crate) fn project(
                         bound_move_faces: &bound_move_faces,
                     },
                     head_consumed: &projection.head_consumed,
+                    placed_sources: &placed_sources,
                 },
                 &ctx.policy().limits,
                 &mut marks,
                 losses,
             )?;
-            take_absent_limits(&mut ir.design, &mut absent_limits, &mut marks, losses);
-            projection
-                .restated
-                .note(losses, &mut incomplete, &mut cleared);
-            restate_incomplete(
+            finish_restating(
                 records,
-                &ir.design,
-                (&incomplete, &mut native_incomplete),
-                &cleared,
+                &mut ir.design,
+                &mut RestateState {
+                    absent_limits: &mut absent_limits,
+                    marks: &mut marks,
+                    incomplete: &mut incomplete,
+                    native_incomplete: &mut native_incomplete,
+                    cleared: &mut cleared,
+                },
+                Some(&projection.restated),
+                !retain_member_scopes,
                 losses,
             );
-            body::restate_split_tool_faces(&ir.design, losses);
-            sketch::restate_derivation_sources(&ir.design, losses);
-            if !retain_member_scopes {
-                crate::design::decode::operands::native_profiles::charge_unheld_profiles(
-                    &ir.design.features,
-                    losses,
-                );
-            }
             extrude::resolve_symmetric_measures(
                 ir,
                 records,
@@ -1036,6 +1096,7 @@ pub(crate) fn project(
                 &mut marks,
                 losses,
             );
+            pose_gap = projection.pose_gap.map(|gap| (root, gap));
         }
         (Some(root), None) if records.stored_histories => {
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
@@ -1055,9 +1116,11 @@ pub(crate) fn project(
         chosen_names,
         member_scopes,
         bound_move_faces,
+        placed_sources,
         absent_limits,
         states_omitted,
         modeling_history_omitted,
+        pose_gap,
         incomplete,
         native_incomplete,
         stated_outputs,
@@ -1094,7 +1157,6 @@ fn drop_pre_state_records(records: &mut Records) {
     records.design_decal_images = Vec::new();
     records.design_mesh_features = Vec::new();
     records.design_inline_meshes = Vec::new();
-    records.design_component_naming_spaces = Vec::new();
     records.xref_references = Vec::new();
     records.body_visibilities = Vec::new();
     records.design_dimension_locus_pairs =

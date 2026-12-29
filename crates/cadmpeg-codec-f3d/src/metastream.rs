@@ -847,6 +847,14 @@ impl RawIndexedRecordHeader {
     }
 }
 
+/// `BulkStream` offsets the primary index names, by entity id.
+pub(crate) fn primary_header_offsets(primary: &[RecordIndexEntry]) -> FastMap<u64, usize> {
+    primary
+        .iter()
+        .filter_map(|entry| Some((entry.entity_id, usize::try_from(entry.bulk_offset).ok()?)))
+        .collect()
+}
+
 pub(crate) struct IndexedRecordOffsets {
     headers: Vec<RawIndexedRecordHeader>,
     offsets_pool: Vec<usize>,
@@ -905,6 +913,24 @@ impl IndexedRecordOffsets {
         self.by_record_index
             .get(&record_index)
             .map_or(&[], |&(start, len)| &self.offsets_pool[start..start + len])
+    }
+
+    /// Offset of the live sibling of `record_index`.
+    ///
+    /// `primary` maps an entity id to the `BulkStream` offset the primary index
+    /// names. That offset is the sibling. A header-shaped run at another offset
+    /// is payload. An entity the index does not name, or an empty index, keeps
+    /// the earliest header-shaped offset.
+    pub(crate) fn live_offset(
+        &self,
+        primary: &FastMap<u64, usize>,
+        record_index: u32,
+    ) -> Option<usize> {
+        let offsets = self.offsets(record_index);
+        match primary.get(&u64::from(record_index)) {
+            Some(&named) => offsets.iter().copied().find(|offset| *offset == named),
+            None => offsets.first().copied(),
+        }
     }
 
     pub(crate) fn records(&self) -> impl Iterator<Item = (u32, &[usize])> {
@@ -1030,6 +1056,39 @@ mod tests {
         bytes.extend_from_slice(&[0; 8]);
         bytes.extend_from_slice(&[0; 16]);
         bytes
+    }
+
+    #[test]
+    fn live_offset_follows_the_primary_index_and_otherwise_the_earliest_header() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(b"690");
+        bytes.extend_from_slice(&7u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 5]);
+        let named = bytes.len();
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(b"256");
+        bytes.extend_from_slice(&7u32.to_le_bytes());
+        let offsets = super::IndexedRecordOffsets::build(&bytes);
+        let primary = super::primary_header_offsets(&[RecordIndexEntry {
+            entity_id: 7,
+            bulk_offset: u64::try_from(named).unwrap(),
+        }]);
+        assert_eq!(offsets.live_offset(&primary, 7), Some(named));
+        assert_eq!(
+            offsets.live_offset(&super::primary_header_offsets(&[]), 7),
+            Some(0)
+        );
+        let other = super::primary_header_offsets(&[RecordIndexEntry {
+            entity_id: 9,
+            bulk_offset: u64::try_from(named).unwrap(),
+        }]);
+        assert_eq!(offsets.live_offset(&other, 7), Some(0));
+        let missing = super::primary_header_offsets(&[RecordIndexEntry {
+            entity_id: 7,
+            bulk_offset: 1,
+        }]);
+        assert_eq!(offsets.live_offset(&missing, 7), None);
     }
 
     #[test]

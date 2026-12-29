@@ -391,26 +391,6 @@ impl<'a> F3zSession<'a> {
     }
 
     fn decode_reachable_members_on(&self, workers: usize) -> BTreeMap<String, F3zDecodedMember> {
-        struct InflightGuard<'a> {
-            lock: &'a std::sync::Mutex<(u64, usize)>,
-            cvar: &'a std::sync::Condvar,
-            weight: u64,
-        }
-        impl Drop for InflightGuard<'_> {
-            fn drop(&mut self) {
-                let mut guard = self
-                    .lock
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if let Some(next_bytes) = guard.0.checked_sub(self.weight) {
-                    guard.0 = next_bytes;
-                }
-                if let Some(next_count) = guard.1.checked_sub(1) {
-                    guard.1 = next_count;
-                }
-                self.cvar.notify_all();
-            }
-        }
         let mut decoded = BTreeMap::new();
         let reachable = self.reachable_members();
         if workers < 2 || reachable.len() < 2 {
@@ -418,15 +398,16 @@ impl<'a> F3zSession<'a> {
         }
         let weights: Vec<u64> = reachable
             .iter()
-            .map(|&id| self.member_working_bytes(id))
+            .map(|&(id, bytes)| {
+                self.member_working_bytes(id, Some(bytes), MEMBER_INFLIGHT_WEIGHT_BUDGET)
+            })
             .collect();
-        let inflight = std::sync::Mutex::new((0_u64, 0_usize));
-        let slot_free = std::sync::Condvar::new();
-        let lock = || {
-            inflight
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-        };
+        let weight_by_id: std::collections::HashMap<&str, u64> = reachable
+            .iter()
+            .zip(&weights)
+            .map(|(&(id, _), &weight)| (id, weight))
+            .collect();
+        let inflight = cadmpeg_core::parallelism::Inflight::new(MEMBER_INFLIGHT_WEIGHT_BUDGET);
         cadmpeg_core::parallelism::stream(
             reachable.len(),
             workers,
@@ -435,36 +416,15 @@ impl<'a> F3zSession<'a> {
                 weight: MEMBER_INFLIGHT_WEIGHT_WINDOW,
             },
             |at| {
-                let weight = weights[at];
-                let _guard = {
-                    let mut guard = lock();
-                    while guard.1 > 0
-                        && guard
-                            .0
-                            .checked_add(weight)
-                            .is_none_or(|sum| sum > MEMBER_INFLIGHT_WEIGHT_BUDGET)
-                    {
-                        guard = slot_free
-                            .wait(guard)
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    }
-                    if let (Some(bytes), Some(count)) =
-                        (guard.0.checked_add(weight), guard.1.checked_add(1))
-                    {
-                        guard.0 = bytes;
-                        guard.1 = count;
-                    }
-                    InflightGuard {
-                        lock: &inflight,
-                        cvar: &slot_free,
-                        weight,
-                    }
-                };
-                self.decode_member(reachable[at])
+                let _guard = inflight.admit(weights[at], || false);
+                self.decode_member(reachable[at].0)
             },
             |member| {
                 member.as_ref().map_or(0, |m| {
-                    let raw = self.member_working_bytes(&m.id);
+                    let raw = weight_by_id
+                        .get(m.id.as_str())
+                        .copied()
+                        .unwrap_or(MEMBER_INFLIGHT_WEIGHT_BUDGET);
                     usize::try_from(raw).unwrap_or(MEMBER_INFLIGHT_WEIGHT_WINDOW)
                 })
             },
@@ -478,7 +438,12 @@ impl<'a> F3zSession<'a> {
         decoded
     }
 
-    fn member_working_bytes(&self, id: &str) -> u64 {
+    pub(super) fn member_working_bytes(
+        &self,
+        id: &str,
+        size_bytes: Option<u64>,
+        fallback: u64,
+    ) -> u64 {
         if let Some(ClassifiedMember::Scanned {
             working_bytes: Some(bytes),
             ..
@@ -486,14 +451,12 @@ impl<'a> F3zSession<'a> {
         {
             return *bytes;
         }
-        self.members
-            .iter()
-            .find(|m| m.id == id)
-            .and_then(|m| m.bytes.checked_mul(8))
-            .unwrap_or(MEMBER_INFLIGHT_WEIGHT_BUDGET)
+        size_bytes
+            .and_then(|size| size.checked_mul(8))
+            .unwrap_or(fallback)
     }
 
-    fn reachable_members(&self) -> Vec<&str> {
+    fn reachable_members(&self) -> Vec<(&str, u64)> {
         let listed = self
             .members
             .iter()
@@ -519,7 +482,7 @@ impl<'a> F3zSession<'a> {
             stack.extend(member.references.iter().rev().map(String::as_str));
         }
         reachable.sort_by_key(|&(_, bytes)| std::cmp::Reverse(bytes));
-        reachable.into_iter().map(|(id, _)| id).collect()
+        reachable
     }
 
     /// Composes one result for every listed entry, in any arrival order,
