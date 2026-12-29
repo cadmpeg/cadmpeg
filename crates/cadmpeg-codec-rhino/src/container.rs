@@ -20,10 +20,10 @@ use cadmpeg_ir::ContainerSummary;
 use cadmpeg_ir::SourceMeta;
 
 use crate::chunks::{
-    checked_count_bytes, chunk_at, direct_checksum_ranges, long_chunk_at, parse_header,
-    validate_eof, verify_checksum, verify_checksum_ranges, visit_children_through_class_end,
-    ArchiveVersion, BoundedReader, ChecksumStatus, FramingError, CHECKSUM_CHILD_CAP, TCODE_CRC,
-    TCODE_ENDOFFILE, TCODE_ENDOFTABLE, TCODE_SHORT,
+    chunk_at, direct_checksum_ranges, long_chunk_at, parse_header, validate_eof, verify_checksum,
+    verify_checksum_ranges, visit_children_through_class_end, ArchiveVersion, BoundedReader,
+    ChecksumStatus, FramingError, CHECKSUM_CHILD_CAP, TCODE_CRC, TCODE_ENDOFFILE, TCODE_ENDOFTABLE,
+    TCODE_SHORT,
 };
 use crate::instances::{parse_definitions, DefinitionScan};
 use crate::layout::file_header;
@@ -256,6 +256,7 @@ pub(crate) struct Scan<'a> {
     pub(crate) definitions: DefinitionScan,
     pub(crate) history: Vec<crate::history::HistoryRecord>,
     pub(crate) warnings: Diagnostics,
+    pub(crate) given_up: Vec<GivenUpPart>,
     pub(crate) metadata: crate::settings::DocumentMetadata,
 }
 
@@ -292,9 +293,8 @@ fn checksum_warning(
 ) -> Result<Option<String>, CodecError> {
     let chunk = chunk_at(data, offset, parent_end, archive, false).map_err(framing_error)?;
     let direct = |children: Result<Vec<std::ops::Range<usize>>, FramingError>| {
-        let children = match children {
+        let children = match crate::loss::admit_non_resource(children)? {
             Ok(children) => children,
-            Err(error @ FramingError::Resource(_)) => return Err(error),
             Err(error) => return Ok(Err(checksum_children_warning(typecode, offset, &error))),
         };
         let direct = direct_checksum_ranges(&chunk.body(), &children)?;
@@ -404,7 +404,6 @@ fn mesh_subd_checksum_child(
     reader.bool()?;
 
     Ok(Some(take_anonymous_checksum_child(
-        data,
         reader,
         archive,
         "mesh SubD display parameters",
@@ -420,8 +419,7 @@ fn render_settings_checksum_children(
         return Ok(Vec::new());
     }
     let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let child =
-        take_anonymous_checksum_child(data, &mut reader, archive, "modern render settings")?;
+    let child = take_anonymous_checksum_child(&mut reader, archive, "modern render settings")?;
     Ok(vec![child])
 }
 
@@ -444,12 +442,8 @@ fn settings_attributes_checksum_children(
     let minor = packed_version & 0x0f;
     let mut children = Vec::new();
     if minor >= 1 {
-        let child = take_anonymous_checksum_child(
-            data,
-            &mut reader,
-            archive,
-            "settings-attributes page units",
-        )?;
+        let child =
+            take_anonymous_checksum_child(&mut reader, archive, "settings-attributes page units")?;
 
         children.push(child);
     }
@@ -459,7 +453,6 @@ fn settings_attributes_checksum_children(
     if minor >= 3 {
         reader.skip(24)?;
         let child = take_anonymous_checksum_child(
-            data,
             &mut reader,
             archive,
             "settings-attributes earth anchor",
@@ -471,12 +464,8 @@ fn settings_attributes_checksum_children(
         reader.bool()?;
     }
     if minor >= 5 {
-        let child = take_anonymous_checksum_child(
-            data,
-            &mut reader,
-            archive,
-            "settings-attributes IO settings",
-        )?;
+        let child =
+            take_anonymous_checksum_child(&mut reader, archive, "settings-attributes IO settings")?;
 
         children.push(child);
     }
@@ -609,9 +598,7 @@ fn compressed_preview_buffer_child(
             reader.skip(size)?;
             Ok(None)
         }
-        1 => Ok(Some(take_anonymous_checksum_child(
-            data, reader, archive, label,
-        )?)),
+        1 => Ok(Some(take_anonymous_checksum_child(reader, archive, label)?)),
         method => Err(FramingError::unsupported(
             method_offset,
             format!("{label} has unsupported compression method {method}"),
@@ -620,7 +607,6 @@ fn compressed_preview_buffer_child(
 }
 
 fn take_anonymous_checksum_child(
-    _data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     label: &str,
@@ -701,14 +687,7 @@ fn plugin_list_checksum_children(
     if packed_version >> 4 != 1 {
         return Ok(Vec::new());
     }
-    let count_offset = reader.position();
-    let child_count = checked_count_bytes(
-        reader.i32()?,
-        1,
-        reader.remaining(),
-        TABLE_RECORD_CAP,
-        count_offset,
-    )?;
+    let child_count = reader.checked_count(1, TABLE_RECORD_CAP)?;
     let mut children = Vec::new();
     for _ in 0..child_count {
         let start = reader.position();
@@ -721,7 +700,7 @@ fn plugin_list_checksum_children(
             "plugin-list child must be an anonymous long chunk",
         )?;
         children.push(child.range());
-        reader.skip(child.next_offset() - start)?;
+        reader.advance_past(&child)?;
     }
     Ok(children)
 }
@@ -864,8 +843,12 @@ fn first_writer_version(
     mut offset: usize,
 ) -> Result<Option<i64>, CodecError> {
     while offset < data.len() {
-        let Ok(chunk) = chunk_at(data, offset, data.len(), archive, false) else {
-            return Ok(None);
+        let chunk = match chunk_at(data, offset, data.len(), archive, false) {
+            Ok(chunk) => chunk,
+            Err(error) => {
+                error.unless_limit()?;
+                return Ok(None);
+            }
         };
         if chunk.typecode == TCODE_ENDOFFILE {
             return Ok(None);
@@ -942,18 +925,24 @@ fn scan_with_record_limit<'a>(
     let mut definitions = DefinitionScan::default();
     let mut history = Vec::new();
     let mut record_count = 0_usize;
-    let mut partial_end: Option<String> = None;
+    let mut partial_end: Option<(std::ops::Range<usize>, String)> = None;
     let mut saw_eof = false;
     while offset < data.len() {
         let chunk = match chunk_at(data, offset, data.len(), archive, false) {
             Ok(chunk) => chunk,
-            Err(error) if saw_settings && saw_objects => {
-                partial_end = Some(format!(
-                    "late table at offset {offset} could not be framed; kept earlier tables: {error}"
-                ));
-                break;
+            Err(error) => {
+                let error = error.unless_limit()?;
+                if saw_settings && saw_objects {
+                    partial_end = Some((
+                        offset..data.len(),
+                        format!(
+                            "late table at offset {offset} could not be framed; kept earlier tables: {error}"
+                        ),
+                    ));
+                    break;
+                }
+                return Err(framing_error(error));
             }
-            Err(error) => return Err(framing_error(error)),
         };
         if chunk.typecode == TCODE_ENDOFFILE {
             if !saw_settings || !saw_objects {
@@ -1017,19 +1006,21 @@ fn scan_with_record_limit<'a>(
         while child_offset < chunk.body().end {
             let child = match chunk_at(data, child_offset, chunk.body().end, archive, false) {
                 Ok(child) => child,
-                Err(error)
-                    if saw_settings
-                        && saw_objects
-                        && table_base(chunk.typecode) != TCODE_OBJECTS =>
-                {
-                    partial_end = Some(format!(
-                        "late table {:#x} at offset {offset} truncated at child offset {child_offset}; kept earlier tables: {error}",
-                        chunk.typecode
-                    ));
-                    table_truncated = true;
-                    break;
+                Err(error) => {
+                    let error = error.unless_limit()?;
+                    if saw_settings && saw_objects && table_base(chunk.typecode) != TCODE_OBJECTS {
+                        partial_end = Some((
+                            child_offset..data.len(),
+                            format!(
+                                "late table {:#x} at offset {offset} truncated at child offset {child_offset}; kept read records: {error}",
+                                chunk.typecode
+                            ),
+                        ));
+                        table_truncated = true;
+                        break;
+                    }
+                    return Err(framing_error(error));
                 }
-                Err(error) => return Err(framing_error(error)),
             };
             if child.typecode == TCODE_ENDOFTABLE {
                 if !child.short() || child.value().map_err(framing_error)? != 0 {
@@ -1114,22 +1105,21 @@ fn scan_with_record_limit<'a>(
             }
             child_offset = child.next_offset();
         }
-        if table_truncated {
-            break;
-        }
-        if !terminated {
+        if !terminated && !table_truncated {
             warnings.push(format_args!(
                 "table {:#x} has no end-of-table marker",
                 chunk.typecode
             ));
         }
-        if let Some(note) =
-            checksum_warning(data, chunk.typecode, offset, chunk.next_offset(), archive)?
-        {
-            warnings.push_coded(
-                crate::loss::RhinoLossCode::IntegrityFailure,
-                format_args!("{note}"),
-            );
+        if !table_truncated {
+            if let Some(note) =
+                checksum_warning(data, chunk.typecode, offset, chunk.next_offset(), archive)?
+            {
+                warnings.push_coded(
+                    crate::loss::RhinoLossCode::IntegrityFailure,
+                    format_args!("{note}"),
+                );
+            }
         }
         if table_base(chunk.typecode) == TCODE_INSTANCE_DEFINITION {
             let parsed = parse_definitions(ctx, data, &records, archive, chunk.typecode)?;
@@ -1151,10 +1141,16 @@ fn scan_with_record_limit<'a>(
 
             opaque_records.extend(parsed.opaque_records);
         }
+        let table_range = offset..chunk.next_offset().min(data.len());
+        let table_body = if table_truncated {
+            chunk.body().start..child_offset
+        } else {
+            chunk.body()
+        };
         let table = Table::new(
             chunk.typecode,
-            offset..chunk.next_offset(),
-            chunk.body(),
+            table_range,
+            table_body,
             records,
             table_record_count,
             object_typecodes,
@@ -1166,6 +1162,9 @@ fn scan_with_record_limit<'a>(
             ))
         })?;
         tables.push(table);
+        if table_truncated {
+            break;
+        }
         offset = chunk.next_offset();
     }
     if !(saw_eof || saw_settings && saw_objects) {
@@ -1173,12 +1172,30 @@ fn scan_with_record_limit<'a>(
             "missing end-of-file chunk".to_string(),
         ));
     }
+    let mut given_up = Vec::new();
     if !saw_eof {
-        let message = partial_end.unwrap_or_else(|| {
-            "missing end-of-file chunk after settings and object tables; kept earlier tables"
-                .to_string()
+        let (tail, message) = partial_end.unwrap_or_else(|| {
+            (
+                offset..data.len(),
+                "missing end-of-file chunk after settings and object tables; kept earlier tables"
+                    .to_string(),
+            )
         });
-        warnings.push_coded(crate::loss::RhinoLossCode::ContainerScanDiagnostic, message);
+        warnings.push_coded(
+            crate::loss::RhinoLossCode::ContainerScanDiagnostic,
+            &message,
+        );
+        given_up.push(give_up_part(
+            ctx,
+            data,
+            TABLE_RECORD_PART,
+            tail,
+            Cause::Unreadable,
+            format_args!(
+                "{}: {message}",
+                crate::loss::RhinoLossCode::ContainerScanDiagnostic.kind()
+            ),
+        )?);
     }
     let mut metadata = crate::settings::parse_metadata(ctx, data, archive, &tables, &mut warnings)?;
     let all_objects = resolve_identities(all_objects, &metadata, &mut warnings)?;
@@ -1192,6 +1209,7 @@ fn scan_with_record_limit<'a>(
         definitions,
         history,
         warnings,
+        given_up,
         metadata,
     })
 }

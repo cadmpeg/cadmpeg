@@ -6,7 +6,7 @@ use std::ops::Range;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::scalar::NonNegativeReal;
 
-use crate::chunks::{open_anonymous, warn_checksum, ArchiveVersion, BoundedReader, Chunk};
+use crate::chunks::{open_long_chunk, warn_checksum, ArchiveVersion, BoundedReader, Chunk};
 use crate::geometry_error::GeometryError;
 use crate::loss::Diagnostics;
 use crate::settings::MillimeterScale;
@@ -32,7 +32,7 @@ fn anonymous<'a>(
     archive: ArchiveVersion,
     family: &str,
 ) -> Result<(Chunk, BoundedReader<'a>, i32), GeometryError> {
-    let (chunk, mut reader) = open_anonymous(
+    let (chunk, mut reader) = open_long_chunk(
         data,
         offset,
         end,

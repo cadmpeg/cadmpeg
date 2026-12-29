@@ -13,7 +13,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use serde::Serialize;
 
-use crate::chunks::{kept, open_anonymous, ArchiveVersion, BoundedReader, FramingError};
+use crate::chunks::{kept, open_long_chunk, ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::{repeated_userdata, userdata_records, ClassUserdata, UserdataSource};
 use crate::container::Scan;
 use crate::loss::RhinoLossCode;
@@ -403,7 +403,7 @@ fn decode_legacy_annotation(
         reader.skip_remaining()?;
         return Ok(value);
     }
-    let (chunk, mut outer) = open_anonymous(
+    let (chunk, mut outer) = open_long_chunk(
         data,
         range.start,
         range.end,
@@ -678,43 +678,36 @@ fn decode_v2_annotation_arrow(
     Ok((tail, head))
 }
 
-struct AnnotationCommon {
+fn base_annotation(
+    identity: &crate::objects::SourceIdentity,
+    source_offset: u64,
     kind: AnnotationKind,
     rich_text: String,
     plane: Plane,
-    annotation_type: i32,
-    allow_text_scaling: bool,
     v5_text_extra: Option<V5TextExtraRecord>,
     leader_points: Vec<[FiniteReal; 2]>,
-}
-
-fn annotation_record(
-    identity: &crate::objects::SourceIdentity,
-    source_offset: u64,
-    common: AnnotationCommon,
 ) -> AnnotationRecord {
     let (links, key, source_uuid) = record_identity(identity);
-    let horizontal_direction = plane_horizontal_direction(common.plane);
     AnnotationRecord {
         id: format!("rhino:document:annotation#{key}"),
         source_offset,
         source_uuid,
-        kind: common.kind,
-        rich_text: common.rich_text,
-        plane_origin: common.plane.origin,
-        plane_x_axis: common.plane.xaxis,
-        plane_y_axis: common.plane.yaxis,
-        plane_z_axis: common.plane.zaxis,
-        plane_equation: common.plane.equation,
+        kind,
+        rich_text,
+        plane_origin: plane.origin,
+        plane_x_axis: plane.xaxis,
+        plane_y_axis: plane.yaxis,
+        plane_z_axis: plane.zaxis,
+        plane_equation: plane.equation,
         dimstyle_uuid: None,
-        annotation_type: common.annotation_type,
+        annotation_type: 0,
         text_rectangle_width: FiniteReal::ZERO,
         text_rotation_radians: FiniteReal::ZERO,
         horizontal_alignment: 0,
         vertical_alignment: 0,
         wrapped: false,
-        horizontal_direction,
-        allow_text_scaling: common.allow_text_scaling,
+        horizontal_direction: plane_horizontal_direction(plane),
+        allow_text_scaling: false,
         legacy_text_display_mode: None,
         legacy_user_text: None,
         legacy_user_positioned_text: None,
@@ -723,8 +716,8 @@ fn annotation_record(
         legacy_justification: None,
         v2_default_text: None,
         v2_text: None,
-        v5_text_extra: common.v5_text_extra,
-        leader_points: common.leader_points,
+        v5_text_extra,
+        leader_points,
         links,
     }
 }
@@ -876,24 +869,22 @@ pub(crate) fn install(
                 let record = AnnotationRecord {
                     dimstyle_uuid: (!value.dimstyle_id.is_nil())
                         .then(|| format!("{}", value.dimstyle_id)),
+                    annotation_type: value.kind,
                     text_rectangle_width: value.text_rectangle_width,
                     text_rotation_radians: value.text_rotation_radians,
                     horizontal_alignment: value.horizontal_alignment,
                     vertical_alignment: value.vertical_alignment,
                     wrapped: value.wrapped,
                     horizontal_direction: value.horizontal_direction,
-                    ..annotation_record(
+                    allow_text_scaling: value.allow_text_scaling,
+                    ..base_annotation(
                         identity,
                         source_offset,
-                        AnnotationCommon {
-                            kind: annotation_kind(leader),
-                            rich_text: value.rich_text,
-                            plane: value.plane,
-                            annotation_type: value.kind,
-                            allow_text_scaling: value.allow_text_scaling,
-                            v5_text_extra,
-                            leader_points: points,
-                        },
+                        annotation_kind(leader),
+                        value.rich_text,
+                        value.plane,
+                        v5_text_extra,
+                        points,
                     )
                 };
                 notes.push(source.annotation(&record)?);
@@ -919,24 +910,22 @@ pub(crate) fn install(
                     .map(cadmpeg_ir::scalar::FiniteVector::finite_components)
                     .collect();
                 let record = AnnotationRecord {
+                    annotation_type: value.kind,
+                    allow_text_scaling: value.allow_text_scaling,
                     legacy_text_display_mode: Some(value.text_display_mode),
                     legacy_user_text: Some(value.user_text),
                     legacy_user_positioned_text: Some(value.user_positioned_text),
                     legacy_style_index: Some(value.dimstyle_index),
                     legacy_text_height: Some(value.text_height),
                     legacy_justification: Some(value.justification),
-                    ..annotation_record(
+                    ..base_annotation(
                         identity,
                         source_offset,
-                        AnnotationCommon {
-                            kind: annotation_kind(leader),
-                            rich_text: value.rich_text,
-                            plane: value.plane,
-                            annotation_type: value.kind,
-                            allow_text_scaling: value.allow_text_scaling,
-                            v5_text_extra,
-                            leader_points,
-                        },
+                        annotation_kind(leader),
+                        value.rich_text,
+                        value.plane,
+                        v5_text_extra,
+                        leader_points,
                     )
                 };
                 notes.push(source.annotation(&record)?);

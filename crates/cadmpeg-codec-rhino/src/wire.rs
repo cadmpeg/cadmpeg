@@ -10,7 +10,8 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::chunks::{
-    bounded_count, checked_count_bytes, open_anonymous, ArchiveVersion, BoundedReader, FramingError,
+    bounded_count, checked_count_bytes, open_long_chunk, ArchiveVersion, BoundedReader,
+    FramingError,
 };
 use crate::geometry_error::GeometryError;
 use crate::layout::uuid_wire_form as uuid_wire;
@@ -198,7 +199,7 @@ pub(crate) fn read_uuid_list(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
 ) -> Result<Vec<Uuid>, FramingError> {
-    let (chunk, mut payload) = open_anonymous(
+    let (chunk, mut payload) = open_long_chunk(
         reader.backing_bytes(),
         reader.position(),
         reader.end(),

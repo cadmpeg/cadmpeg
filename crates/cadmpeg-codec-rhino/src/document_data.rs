@@ -11,8 +11,11 @@ use cadmpeg_ir::scalar::FiniteReal;
 use serde::Serialize;
 use std::ops::Range;
 
-use crate::chunks::{chunk_at, open_anonymous, ArchiveVersion, BoundedReader, FramingError};
-use crate::class_wrapper::{parse_userdata, require_long, require_short_zero, UserdataDescriptor};
+use crate::chunks::{
+    visit_children_through_class_end, ArchiveVersion, BoundedReader, FramingError,
+    CHECKSUM_CHILD_CAP,
+};
+use crate::class_wrapper::{parse_userdata, require_long, UserdataDescriptor};
 use crate::container::{NativeInstall, Scan};
 use crate::records::{OpaqueRecord, Record};
 use crate::settings::{
@@ -467,7 +470,7 @@ fn render_settings(
 ) -> Result<RenderSettingsRecord, FramingError> {
     let modern = data.get(body.start).copied() == Some(0);
     let (mut reader, minor, legacy_version) = if modern {
-        let (_, mut reader) = open_anonymous(
+        let (_, mut reader) = open_long_chunk(
             data,
             body.start,
             body.end,
@@ -641,44 +644,38 @@ fn render_userdata(
     archive: ArchiveVersion,
     checksum_warnings: &mut Diagnostics,
 ) -> Result<RenderUserdataDescriptor, FramingError> {
-    let mut offset = record.body().start;
     let mut items = Vec::new();
     let mut unknown_chunks = Vec::new();
-    while offset < record.body().end {
-        let chunk = chunk_at(data, offset, record.body().end, archive, false)?;
-        match chunk.typecode {
-            CLASS_USERDATA => {
-                require_long(&chunk, CLASS_USERDATA)?;
-
-                let item = parse_userdata(data, &chunk, archive, checksum_warnings)?;
-                items.push(item);
-                offset = chunk.next_offset();
+    let children = visit_children_through_class_end(
+        data,
+        record.body(),
+        archive,
+        CHECKSUM_CHILD_CAP,
+        "render userdata",
+        |chunk| {
+            match chunk.typecode {
+                CLASS_USERDATA => {
+                    require_long(chunk, CLASS_USERDATA)?;
+                    items.push(parse_userdata(data, chunk, archive, checksum_warnings)?);
+                }
+                0 => {
+                    return Err(FramingError::structural(
+                        chunk.header_start,
+                        "render userdata contains a zero typecode",
+                    ));
+                }
+                _ => unknown_chunks.push(chunk.range()),
             }
-            CLASS_END => {
-                require_short_zero(&chunk, CLASS_END)?;
-                return Ok(RenderUserdataDescriptor {
-                    source: record.range.clone(),
-                    items,
-                    unknown_chunks,
-                    suffix: chunk.next_offset()..record.body().end,
-                });
-            }
-            0 => {
-                return Err(FramingError::structural(
-                    chunk.header_start,
-                    "render userdata contains a zero typecode",
-                ));
-            }
-            _ => {
-                unknown_chunks.push(chunk.range());
-                offset = chunk.next_offset();
-            }
-        }
-    }
-    Err(FramingError::structural(
-        record.body().end,
-        "render userdata is missing its class end",
-    ))
+            Ok(())
+        },
+    )?;
+    let end = children.last().map_or(record.body().end, |range| range.end);
+    Ok(RenderUserdataDescriptor {
+        source: record.range.clone(),
+        items,
+        unknown_chunks,
+        suffix: end..record.body().end,
+    })
 }
 
 fn numbered_id(prefix: &str, index: usize) -> String {

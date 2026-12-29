@@ -17,7 +17,7 @@ use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
-use crate::chunks::{open_anonymous, warn_checksum, ArchiveVersion, BoundedReader};
+use crate::chunks::{open_long_chunk, warn_checksum, ArchiveVersion, BoundedReader};
 use crate::decoded_curve::DecodedCurve;
 use crate::geometry_error::error;
 use crate::geometry_error::GeometryError;
@@ -284,7 +284,7 @@ fn read_clipping_plane_surface(
     warnings: &mut Diagnostics,
 ) -> Result<DecodedSurface, GeometryError> {
     const ANONYMOUS: u32 = 0x4000_8000;
-    let (outer, mut payload) = open_anonymous(
+    let (outer, mut payload) = open_long_chunk(
         data,
         reader.position(),
         reader.end(),
@@ -299,7 +299,7 @@ fn read_clipping_plane_surface(
             "unsupported clipping-plane surface version",
         ));
     }
-    let (plane_chunk, mut plane_reader) = open_anonymous(
+    let (plane_chunk, mut plane_reader) = open_long_chunk(
         data,
         payload.position(),
         payload.end(),
@@ -334,7 +334,7 @@ fn read_clipping_plane(
     warnings: &mut Diagnostics,
 ) -> Result<Range<usize>, GeometryError> {
     const ANONYMOUS: u32 = 0x4000_8000;
-    let (chunk, mut payload) = open_anonymous(
+    let (chunk, mut payload) = open_long_chunk(
         data,
         reader.position(),
         reader.end(),
@@ -396,7 +396,7 @@ fn read_uuid_list(
     warnings: &mut Diagnostics,
 ) -> Result<Range<usize>, GeometryError> {
     const ANONYMOUS: u32 = 0x4000_8000;
-    let (chunk, mut payload) = open_anonymous(
+    let (chunk, mut payload) = open_long_chunk(
         data,
         reader.position(),
         reader.end(),

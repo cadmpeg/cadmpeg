@@ -15,8 +15,9 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 
 use crate::chunks::{
-    checksum_note, chunk_at, kept, long_chunk_at, open_anonymous, visit_children_through_class_end,
-    ArchiveVersion, BoundedReader, FramingError, TCODE_ENDOFTABLE,
+    checksum_note, chunk_at, kept, long_chunk_at, open_long_chunk,
+    visit_children_through_class_end, ArchiveVersion, BoundedReader, FramingError,
+    TCODE_ENDOFTABLE,
 };
 use crate::class_wrapper::{parse_userdata, require_long};
 use crate::container::{give_up_part, NativeInstall, Scan, TABLE_RECORD_PART, VIEW_RECORD_PART};
@@ -851,7 +852,7 @@ fn parse_attributes(
         section_behavior: None,
     };
     if version[1] >= 2 {
-        let (chunk, mut page) = open_anonymous(
+        let (chunk, mut page) = open_long_chunk(
             data,
             reader.position(),
             reader.end(),
@@ -907,7 +908,7 @@ fn parse_attributes(
                 FramingError::structural(count_offset, "clipping-plane count is invalid")
             })?;
         for _ in 0..count {
-            let (chunk, mut plane) = open_anonymous(
+            let (chunk, mut plane) = open_long_chunk(
                 data,
                 reader.position(),
                 reader.end(),
@@ -1494,7 +1495,7 @@ fn parse_list(
             given_up.push(part);
             break;
         }
-        if let Err(error) = reader.skip(view.next_offset() - child_offset) {
+        if let Err(error) = reader.advance_past(&view) {
             let part = give_up_presentation(
                 ctx,
                 data,

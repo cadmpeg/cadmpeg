@@ -22,7 +22,7 @@ use cadmpeg_ir::tessellation::{Tessellation, TessellationChannel};
 use sha1::{Digest, Sha1};
 
 use crate::chunks::{
-    chunk_at, long_chunk_at, open_anonymous, verify_checksum, ArchiveVersion, BoundedReader,
+    chunk_at, long_chunk_at, open_long_chunk, verify_checksum, ArchiveVersion, BoundedReader,
     ChecksumStatus, FramingError,
 };
 use crate::class_wrapper::{userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource};
@@ -994,15 +994,13 @@ pub(crate) fn read_compressed_buffer<'a>(
 
             let view = inflate(expand, source, declared)?;
             document_budget.used = admitted_document_bytes;
-            if matches!(
-                verify_checksum(reader.backing_bytes(), &chunk)?,
-                ChecksumStatus::Mismatch { .. }
-            ) {
-                warnings.push_coded(
-                    crate::loss::RhinoLossCode::IntegrityFailure,
-                    format_args!("{name} compressed chunk CRC mismatch"),
-                );
-            }
+            crate::chunks::warn_checksum(
+                reader.backing_bytes(),
+                &chunk,
+                &[],
+                format_args!("{name} compressed chunk"),
+                warnings,
+            )?;
             (
                 Cow::Borrowed(view.window()),
                 chunk.next_offset() - reader.position(),
@@ -1251,19 +1249,13 @@ fn read_double_chunk<'a>(
         )?;
         Ok((count, bytes))
     })();
-    let direct = crate::chunks::direct_checksum_ranges(&chunk.body(), nested_buffer.as_slice())?;
-    if matches!(
-        crate::chunks::verify_checksum_ranges(reader.backing_bytes(), &chunk, &direct)?,
-        ChecksumStatus::Mismatch { .. }
-    ) {
-        warnings.push_coded(
-            crate::loss::RhinoLossCode::IntegrityFailure,
-            format_args!(
-                "mesh double vertices CRC mismatch at offset {}",
-                chunk.header_start
-            ),
-        );
-    }
+    crate::chunks::warn_checksum(
+        reader.backing_bytes(),
+        &chunk,
+        nested_buffer.as_slice(),
+        format_args!("mesh double vertices at offset {}", chunk.header_start),
+        warnings,
+    )?;
     reader.advance_past(&chunk)?;
     Ok(warnings
         .optional(
@@ -1283,7 +1275,7 @@ fn read_v5_double_vertices(
     archive: ArchiveVersion,
     float_vertices: &[[FiniteBinary32; 3]],
 ) -> Result<Option<Vec<FinitePoint3>>, GeometryError> {
-    let (_, mut reader) = open_anonymous(
+    let (_, mut reader) = open_long_chunk(
         data,
         extra.payload_range.start,
         extra.payload_range.end,

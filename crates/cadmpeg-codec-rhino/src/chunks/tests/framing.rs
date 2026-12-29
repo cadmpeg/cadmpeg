@@ -8,7 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, Confidence};
 
 use crate::chunks::{
-    checked_count_bytes, chunk_at, crc16, direct_checksum_ranges, long_chunk_at, open_anonymous,
+    checked_count_bytes, chunk_at, crc16, direct_checksum_ranges, long_chunk_at, open_long_chunk,
     parse_header, validate_eof, verify_checksum, visit_children_through_class_end, ArchiveVersion,
     BoundedReader, ChecksumStatus, FramingError, TCODE_CLASS_END, TCODE_CRC, TCODE_SHORT,
 };
@@ -115,13 +115,13 @@ fn long_chunk_at_rejects_the_wrong_typecode() {
 }
 
 #[test]
-fn open_anonymous_exposes_the_body() {
+fn open_long_chunk_exposes_the_body() {
     let archive = ArchiveVersion::V4;
     let payload = [9u8, 8, 7, 6];
     let mut stored = payload.to_vec();
     stored.extend(0u32.to_le_bytes());
     let bytes = long_chunk(archive, crate::wire::ANONYMOUS, &stored);
-    let (_chunk, mut reader) = open_anonymous(
+    let (_chunk, mut reader) = open_long_chunk(
         &bytes,
         0,
         bytes.len(),

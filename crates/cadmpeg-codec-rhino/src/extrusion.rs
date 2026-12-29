@@ -18,7 +18,7 @@ use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::scalar::{FiniteVector, UnitVector3};
 use cadmpeg_ir::transform::Turn;
 
-use crate::chunks::{chunk_at, open_anonymous, ArchiveVersion, BoundedReader, Chunk};
+use crate::chunks::{chunk_at, open_long_chunk, ArchiveVersion, BoundedReader, Chunk};
 use crate::class_wrapper::{userdata_records, UserdataDescriptor, UserdataSource};
 use crate::curves::{decode_embedded_curve, points_coincident, scale_decoded_curve, CurveSpace};
 use crate::decoded_curve::DecodedCurve;
@@ -112,7 +112,7 @@ pub(crate) fn decode(
         writer_version,
         scale,
     } = format;
-    let (outer, mut reader) = open_anonymous(
+    let (outer, mut reader) = open_long_chunk(
         data,
         range.start,
         range.end,
@@ -738,7 +738,7 @@ fn read_mesh_cache(
     warnings: &mut Diagnostics,
 ) -> Result<Vec<crate::mesh::DecodedMesh>, GeometryError> {
     let archive = format.archive;
-    let cache = anonymous_chunk(data, reader, archive, "extrusion mesh cache")?;
+    let cache = anonymous_chunk(reader, archive, "extrusion mesh cache")?;
     let mut cache_reader = BoundedReader::new(data, cache.body().start, cache.body().end)?;
     require_anonymous_version(&mut cache_reader, 1, 0, "extrusion mesh cache")?;
     let mut meshes = Vec::new();
@@ -755,7 +755,7 @@ fn read_mesh_cache(
                 ))
             }
         }
-        let item = anonymous_chunk(data, &mut cache_reader, archive, "mesh-cache item")?;
+        let item = anonymous_chunk(&mut cache_reader, archive, "mesh-cache item")?;
 
         cache_children.push(item.range());
         let mut item_reader = BoundedReader::new(data, item.body().start, item.body().end)?;
@@ -763,7 +763,7 @@ fn read_mesh_cache(
         item_reader.skip(16)?;
         let wrapper_start = item_reader.position();
         let wrapper = chunk_at(data, wrapper_start, item_reader.end(), archive, false)?;
-        item_reader.skip(wrapper.next_offset() - wrapper_start)?;
+        item_reader.advance_past(&wrapper)?;
         let id = crate::mesh::MeshId::ExtrusionCache(index);
         meshes.extend(cached_mesh(
             expand,
@@ -884,7 +884,6 @@ fn read_v5_mesh_cache(
 }
 
 fn anonymous_chunk(
-    _data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     name: &str,

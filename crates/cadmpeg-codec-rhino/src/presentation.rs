@@ -19,7 +19,7 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 
 use crate::chunks::{
-    checked_count_bytes, checksum_note, chunk_at, kept, long_chunk_at, open_anonymous,
+    checked_count_bytes, checksum_note, chunk_at, kept, long_chunk_at, open_long_chunk,
     warn_checksum, ArchiveVersion, BoundedReader, Chunk, FramingError,
 };
 use crate::class_wrapper::{
@@ -1559,7 +1559,7 @@ fn wide_string(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<(String, Range<usize>), FramingError> {
-    let (chunk, mut value) = open_anonymous(
+    let (chunk, mut value) = open_long_chunk(
         data,
         reader.position(),
         reader.end(),
@@ -1704,7 +1704,7 @@ fn parse_light_record_attributes(
                         break;
                     }
                 }
-                Err(FramingError::Resource(limit)) => return Err(FramingError::Resource(limit)),
+                Err(error @ FramingError::Resource(_)) => return Err(error),
                 Err(_) => {
                     userdata_requires_opaque = true;
                     break;
@@ -1880,10 +1880,9 @@ fn parse_texture(
         ) {
             Ok(value) => value,
             Err(error) => {
-                if matches!(error, FramingError::Resource(_)) {
-                    return Err(error);
+                if !crate::loss::PartError::is_limit(&error) {
+                    append_file_reference_diagnostics(losses, diagnostics, source_offset);
                 }
-                append_file_reference_diagnostics(losses, diagnostics, source_offset);
                 return Err(error);
             }
         };
@@ -1948,7 +1947,7 @@ fn texture_array(
     losses: &mut Vec<LossNote>,
     warnings: &mut Diagnostics,
 ) -> Result<(Vec<TextureRecord>, Range<usize>), FramingError> {
-    let (chunk, mut values) = open_anonymous(
+    let (chunk, mut values) = open_long_chunk(
         data,
         reader.position(),
         reader.end(),
@@ -2985,7 +2984,7 @@ fn parse_dimstyle_length_value(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
 ) -> Result<serde_json::Value, FramingError> {
-    let (chunk, mut body) = open_anonymous(
+    let (chunk, mut body) = open_long_chunk(
         data,
         reader.position(),
         reader.end(),
@@ -3118,13 +3117,7 @@ fn dimension_style_controls(
     let overrides = reader.bool()?;
     put!("has_field_overrides", overrides);
     if overrides {
-        let count = crate::chunks::checked_count_bytes(
-            reader.i32()?,
-            1,
-            reader.remaining(),
-            1 << 16,
-            reader.position() - 4,
-        )?;
+        let count = reader.checked_count(1, 1 << 16)?;
         let mut bits = Vec::new();
         for bit in reader.take(count)? {
             bits.push(serde_json::Value::from(*bit));
@@ -4255,7 +4248,7 @@ fn parse_font(
     writer_version: Option<i64>,
     warnings: &mut Diagnostics,
 ) -> Result<(FontRecord, Range<usize>), FramingError> {
-    let (chunk, mut value) = open_anonymous(
+    let (chunk, mut value) = open_long_chunk(
         data,
         reader.position(),
         reader.end(),

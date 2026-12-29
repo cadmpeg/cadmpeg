@@ -243,7 +243,7 @@ pub(crate) fn next_class_wrapper(
     let start = reader.position();
     let wrapper = chunk_at(data, start, reader.end(), archive, false)?;
     let class = parse_class_wrapper(data, start..wrapper.next_offset(), archive, warnings)?;
-    reader.skip(wrapper.next_offset() - start)?;
+    reader.advance_past(&wrapper)?;
     Ok(class)
 }
 

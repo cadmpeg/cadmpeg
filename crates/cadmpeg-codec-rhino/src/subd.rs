@@ -17,7 +17,7 @@ use cadmpeg_ir::subd::{
 use cadmpeg_ir::transform::Transform;
 
 use crate::chunks::{
-    finish_anonymous_direct_chunk, open_anonymous, warn_checksum, warn_unread_bytes,
+    finish_anonymous_direct_chunk, open_long_chunk, warn_checksum, warn_unread_bytes,
     ArchiveVersion, BoundedReader, FramingError,
 };
 use crate::class_wrapper::ClassUserdata;
@@ -470,7 +470,7 @@ pub(crate) fn decode_mesh_proxy(
     fingerprint: MeshProxyFingerprint,
     warnings: &mut Diagnostics,
 ) -> Result<Option<DecodedSubd>, SubdError> {
-    let (outer, mut reader) = open_anonymous(
+    let (outer, mut reader) = open_long_chunk(
         data,
         extra.payload_range.start,
         extra.payload_range.end,

@@ -706,7 +706,7 @@ pub(crate) fn skip_next_chunk(
     Ok(chunk.range())
 }
 
-pub(crate) fn open_anonymous(
+pub(crate) fn open_long_chunk(
     bytes: &[u8],
     offset: usize,
     end: usize,
@@ -726,7 +726,7 @@ pub(crate) fn open_versioned_anonymous(
     archive: ArchiveVersion,
     message: impl Into<String>,
 ) -> Result<(Chunk, BoundedReader<'_>, (i32, i32)), FramingError> {
-    let (chunk, mut reader) = open_anonymous(bytes, offset, end, archive, 0x4000_8000, message)?;
+    let (chunk, mut reader) = open_long_chunk(bytes, offset, end, archive, 0x4000_8000, message)?;
     let version = (reader.i32()?, reader.i32()?);
     Ok((chunk, reader, version))
 }

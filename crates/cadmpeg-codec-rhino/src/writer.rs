@@ -752,10 +752,15 @@ fn scope_write(
         let pieces = brep_pieces(scope, &mut converted)
             .into_iter()
             .map(|piece| {
-                match brep_record(ctx, &piece, archive_version, &trims, style, face_styles) {
-                    Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-                    record => Ok((piece, record)),
-                }
+                crate::loss::admit_non_resource(brep_record(
+                    ctx,
+                    &piece,
+                    archive_version,
+                    &trims,
+                    style,
+                    face_styles,
+                ))
+                .map(|record| (piece, record))
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut missed = BTreeMap::<String, String>::new();
@@ -1459,8 +1464,10 @@ fn prepare_write(
                 written_carriers.insert(id);
                 covered.extend(compounds.components([id]));
             }
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => {
+                if crate::loss::PartError::is_limit(&error) {
+                    return Err(error);
+                }
                 losses.push(RhinoLossCode::WriterCurveSplit.note(format!(
                     "{id} is written as a curve object for each of its pieces: {error}"
                 )));

@@ -14,7 +14,7 @@ use cadmpeg_ir::scalar::{
 use serde::Serialize;
 
 use crate::chunks::{
-    checked_count_bytes, checksum_note, open_anonymous, warn_checksum, ArchiveVersion,
+    checked_count_bytes, checksum_note, open_long_chunk, warn_checksum, ArchiveVersion,
     BoundedReader, FramingError,
 };
 use crate::class_wrapper::{
@@ -1026,7 +1026,7 @@ fn parse_layer_extensions(
     parent_id: Option<Uuid>,
     warnings: &mut Diagnostics,
 ) -> Result<Vec<LayerPerViewportSettings>, FramingError> {
-    let (outer, mut outer_reader) = open_anonymous(
+    let (outer, mut outer_reader) = open_long_chunk(
         data,
         descriptor.payload_range.start,
         descriptor.payload_range.end,
@@ -1042,14 +1042,7 @@ fn parse_layer_extensions(
             "layer extensions version is unsupported",
         ));
     }
-    let count = outer_reader.i32()?;
-    let count = checked_count_bytes(
-        count,
-        1,
-        outer_reader.remaining(),
-        MAX_ARRAY_ITEMS,
-        outer_reader.position(),
-    )?;
+    let count = outer_reader.checked_count(1, MAX_ARRAY_ITEMS)?;
     let parent_is_nil = parent_id.is_none_or(Uuid::is_nil);
 
     let mut values = Vec::new();
@@ -1450,7 +1443,7 @@ fn anonymous_payload<'a>(
     label: &str,
     warnings: &mut Diagnostics,
 ) -> Result<(BoundedReader<'a>, Range<usize>), FramingError> {
-    let (chunk, payload) = crate::chunks::open_anonymous(
+    let (chunk, payload) = crate::chunks::open_long_chunk(
         data,
         reader.position(),
         reader.end(),
@@ -1498,14 +1491,7 @@ fn parse_plugin_list(
                 ));
             }
             let mut untyped_suffix = version.1 > 0;
-            let count_offset = reader.position();
-            let count = crate::chunks::checked_count_bytes(
-                reader.i32()?,
-                1,
-                reader.remaining(),
-                MAX_ARRAY_ITEMS,
-                count_offset,
-            )?;
+            let count = reader.checked_count(1, MAX_ARRAY_ITEMS)?;
             let mut plugins = Vec::with_capacity(count);
             for _ in 0..count {
                 let (mut payload, range) =
@@ -2049,7 +2035,6 @@ pub(crate) struct RenderingChannel {
 }
 
 fn rendering_chunk(
-    _data: &[u8],
     reader: &BoundedReader<'_>,
     archive: ArchiveVersion,
     label: &str,
@@ -2083,7 +2068,7 @@ pub(crate) fn read_rendering_channel(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<(Range<usize>, RenderingChannel), FramingError> {
-    let chunk = rendering_chunk(data, reader, archive, "rendering mapping channel")?;
+    let chunk = rendering_chunk(reader, archive, "rendering mapping channel")?;
     rendering_checksum(checksum_note(data, &chunk, &[])?, warnings);
     let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
     if payload.i32()? != 1 {
@@ -2130,7 +2115,7 @@ pub(crate) fn parse_rendering_attributes(
     warnings: &mut Diagnostics,
 ) -> Result<RenderingAttributes, FramingError> {
     let start = reader.position();
-    let chunk = rendering_chunk(data, reader, archive, "rendering attributes")?;
+    let chunk = rendering_chunk(reader, archive, "rendering attributes")?;
     let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
     let major = payload.i32()?;
     let minor = payload.i32()?;
@@ -2145,7 +2130,7 @@ pub(crate) fn parse_rendering_attributes(
     let mut non_finite = None;
     let mut children = Vec::new();
     for _ in 0..rendering_count(&mut payload)? {
-        let material = rendering_chunk(data, &payload, archive, "rendering material reference")?;
+        let material = rendering_chunk(&payload, archive, "rendering material reference")?;
         let mut material_payload =
             BoundedReader::new(data, material.body().start, material.body().end)?;
         let material_major = material_payload.i32()?;
@@ -2197,7 +2182,7 @@ pub(crate) fn parse_rendering_attributes(
     }
     if object {
         for _ in 0..rendering_count(&mut payload)? {
-            let mapping = rendering_chunk(data, &payload, archive, "rendering mapping reference")?;
+            let mapping = rendering_chunk(&payload, archive, "rendering mapping reference")?;
             let mut mapping_payload =
                 BoundedReader::new(data, mapping.body().start, mapping.body().end)?;
             let mapping_major = mapping_payload.i32()?;

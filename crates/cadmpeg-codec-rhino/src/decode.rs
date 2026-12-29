@@ -773,28 +773,56 @@ impl<'a> DecodeContext<'a> {
                 continue;
             }
             if object.class_uuid == crate::cage::CLASS {
-                self.decode_scaled_native(
-                    source_order,
-                    object,
-                    ("NURBS cage", None),
-                    crate::cage::decode,
-                    NativeObject::cage,
-                    |_| &[],
-                )?;
+                if let Some((scale, key)) =
+                    self.prepare_scaled_native(source_order, object, "NURBS cage")
+                {
+                    let decoded = crate::cage::decode(
+                        self.expand,
+                        object.class_data_range.clone(),
+                        scale,
+                        self.archive(),
+                    );
+                    if let Some(cage) = self.decoded_payload(source_order, "NURBS cage", decoded)? {
+                        let native = self
+                            .native_object(source_order, &object.identity, key)
+                            .cage(&cage);
+                        self.push_native(source_order, "NURBS cage", native, None)?;
+                    }
+                }
                 continue;
             }
             if object.class_uuid == crate::morph::CLASS {
-                self.decode_scaled_native(
-                    source_order,
-                    object,
-                    (
-                        "morph control",
-                        Some(RhinoLossCode::MorphDeformationNotApplied),
-                    ),
-                    crate::morph::decode,
-                    NativeObject::morph,
-                    |morph| &morph.captive_ids,
-                )?;
+                if let Some((scale, key)) =
+                    self.prepare_scaled_native(source_order, object, "morph control")
+                {
+                    let decoded = crate::morph::decode(
+                        self.expand,
+                        object.class_data_range.clone(),
+                        scale,
+                        self.archive(),
+                    );
+                    if let Some(morph) =
+                        self.decoded_payload(source_order, "morph control", decoded)?
+                    {
+                        let native = self
+                            .native_object(source_order, &object.identity, key)
+                            .morph(&morph);
+                        if self.push_native(
+                            source_order,
+                            "morph control",
+                            native,
+                            Some(RhinoLossCode::MorphDeformationNotApplied),
+                        )? {
+                            for captive in &morph.captive_ids {
+                                self.charge_unresolved_object(
+                                    source_order,
+                                    "morph captive",
+                                    *captive,
+                                );
+                            }
+                        }
+                    }
+                }
                 continue;
             }
             if object.class_uuid == crate::curves::curve_on_surface::CLASS {
@@ -1139,51 +1167,37 @@ impl<'a> DecodeContext<'a> {
         Ok(())
     }
 
-    fn decode_scaled_native<T>(
+    fn prepare_scaled_native(
         &mut self,
         source_order: usize,
         object: &ObjectDescriptor,
-        (label, retention_loss): (&str, Option<RhinoLossCode>),
-        decode_payload: impl FnOnce(
-            crate::mesh::MeshExpand<'_>,
-            std::ops::Range<usize>,
-            MillimeterScale,
-            ArchiveVersion,
-        ) -> Result<T, crate::geometry_error::GeometryError>,
-        build: impl FnOnce(NativeObject<'a, 'a>, &T) -> Result<PendingNative, cadmpeg_core::CodecError>,
-        unresolved: impl FnOnce(&T) -> &[crate::wire::Uuid],
-    ) -> Result<(), cadmpeg_core::CodecError> {
+        label: &str,
+    ) -> Option<(MillimeterScale, IdentityKey)> {
         let Some(scale) = self.neutral_scale() else {
             self.scan_unbound_unit_warning(source_order, label);
-            return Ok(());
+            return None;
         };
-        let identity = &object.identity;
-        let decoded = decode_payload(
-            self.expand,
-            object.class_data_range.clone(),
-            scale,
-            self.archive(),
-        );
-        let Some(value) = self.decoded_payload(source_order, label, decoded)? else {
-            return Ok(());
-        };
-        let Some(key) = self.checked_object_key(identity, source_order) else {
-            return Ok(());
-        };
-        let native = build(self.native_object(source_order, identity, key), &value);
+        let key = self.checked_object_key(&object.identity, source_order)?;
+        Some((scale, key))
+    }
+
+    fn push_native(
+        &mut self,
+        source_order: usize,
+        label: &str,
+        native: Result<PendingNative, cadmpeg_core::CodecError>,
+        retention_loss: Option<RhinoLossCode>,
+    ) -> Result<bool, cadmpeg_core::CodecError> {
         let Some(native) = self.built_native(source_order, label, native)? else {
-            return Ok(());
+            return Ok(false);
         };
-        for captive in unresolved(&value) {
-            self.charge_unresolved_object(source_order, "morph captive", *captive);
-        }
         self.pending_natives.push(native);
         self.geometry_transferred = true;
         match retention_loss {
             Some(loss) => self.mark_native_retained(source_order, loss),
             None => self.mark_decoded(source_order),
         };
-        Ok(())
+        Ok(true)
     }
 
     fn decode_curve_on_surface(
@@ -2382,6 +2396,7 @@ impl<'a> DecodeContext<'a> {
                 .into_iter()
                 .map(|record| record.with_untyped([cadmpeg_core::decode::ArenaClass::Model])),
         )?;
+        given_up.extend(self.scan.given_up.clone());
         crate::container::commit_given_up(
             ctx,
             self.scan.data,
@@ -3502,38 +3517,24 @@ fn nurbs_surface_record(
     }
 }
 
-fn emit_procedural_surface<E>(
-    (surface, procedure): (Surface, ProceduralSurface),
-    links: &mut Vec<String>,
-    push_and_attach: impl FnOnce(
-        Surface,
-        &cadmpeg_ir::ids::SurfaceId,
-        ProceduralSurface,
-    ) -> Result<(), E>,
-) -> Result<cadmpeg_ir::ids::SurfaceId, E> {
-    let id = surface.id.clone();
-    links.extend([id.to_string(), procedure.id.to_string()]);
-    push_and_attach(surface, &id, procedure)?;
-    Ok(id)
-}
-
 /// Adds a procedural surface to a candidate, and its two records to the links
 /// of the object.
 fn push_procedural_surface(
     candidate: &mut CadIr,
     annotations: &mut impl ExactnessTarget,
     links: &mut Vec<String>,
-    records: (Surface, ProceduralSurface),
+    (surface, procedure): (Surface, ProceduralSurface),
 ) -> Result<cadmpeg_ir::ids::SurfaceId, CandidateError> {
-    emit_procedural_surface(records, links, |surface, id, procedure| {
-        annotate_derived(annotations, id);
-        annotate_derived(annotations, &procedure.id);
-        candidate.geometry.surfaces.push(surface);
-        candidate
-            .geometry
-            .add_procedural_surface(id, procedure)
-            .map_err(|error| error.to_string().into())
-    })
+    let id = surface.id.clone();
+    annotate_derived(annotations, &id);
+    annotate_derived(annotations, &procedure.id);
+    links.extend([id.to_string(), procedure.id.to_string()]);
+    candidate.geometry.surfaces.push(surface);
+    candidate
+        .geometry
+        .add_procedural_surface(&id, procedure)
+        .map_err(|error| error.to_string())?;
+    Ok(id)
 }
 
 struct CommittedExtrusionBoundary<'a> {
@@ -4941,42 +4942,23 @@ fn stage_brep_procedural_surface(
         },
         |error| crate::geometry_error::GeometryError::unpositioned(error.to_string()),
     )?;
-    let records = procedural_surface_records(
+    let (surface, procedure) = procedural_surface_records(
         key.then(cadmpeg_ir::identity_key!(".slot-")).then(index),
         context.association,
         geometry,
         definition,
     );
-    emit_procedural_surface(
-        records,
-        &mut staged.links,
-        |surface, surface_id, procedure| {
-            staged.draft.exactness(surface_id, Exactness::Derived);
-            staged.draft.exactness(&procedure.id, Exactness::Derived);
-            staged.draft.geometry_mut().surfaces.push(surface);
-            procedural_admission
-                .add(staged.draft.geometry_mut(), surface_id, procedure)?
-                .map_err(|error| {
-                    crate::geometry_error::GeometryError::unpositioned(error.to_string())
-                })
-        },
-    )
-}
-
-fn push_derived_curve_tree(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    target: &mut Vec<Curve>,
-    curve: crate::decoded_curve::DecodedCurve,
-    source: CurveTreeSource<'_>,
-    mut on_curve: impl FnMut(&cadmpeg_ir::ids::CurveId),
-) -> Result<cadmpeg_ir::ids::CurveId, crate::geometry_error::GeometryError> {
-    let mut curves = Vec::new();
-    let id = push_curve_tree(ctx, &mut curves, curve, source)?;
-    for curve in &curves {
-        on_curve(&curve.id);
-    }
-    target.append(&mut curves);
-    Ok(id)
+    let surface_id = surface.id.clone();
+    staged.draft.exactness(&surface_id, Exactness::Derived);
+    staged.draft.exactness(&procedure.id, Exactness::Derived);
+    staged
+        .links
+        .extend([surface_id.to_string(), procedure.id.to_string()]);
+    staged.draft.geometry_mut().surfaces.push(surface);
+    procedural_admission
+        .add(staged.draft.geometry_mut(), &surface_id, procedure)?
+        .map_err(|error| crate::geometry_error::GeometryError::unpositioned(error.to_string()))?;
+    Ok(surface_id)
 }
 
 fn stage_curve_tree(
@@ -4991,10 +4973,11 @@ fn stage_curve_tree(
         path,
     };
     let mut curves = Vec::new();
-    let id = push_derived_curve_tree(context.ctx, &mut curves, curve, source, |id| {
-        staged.draft.exactness(id, Exactness::Derived);
-        staged.links.push(id.to_string());
-    })?;
+    let id = push_curve_tree(context.ctx, &mut curves, curve, source)?;
+    for curve in &curves {
+        staged.draft.exactness(&curve.id, Exactness::Derived);
+        staged.links.push(curve.id.to_string());
+    }
     staged.draft.geometry_mut().curves.append(&mut curves);
     Ok(id)
 }
@@ -5435,13 +5418,13 @@ fn commit_curve_tree(
     curve: crate::decoded_curve::DecodedCurve,
     source: CurveTreeSource<'_>,
 ) -> Result<cadmpeg_ir::ids::CurveId, CandidateError> {
-    Ok(push_derived_curve_tree(
-        ctx,
-        &mut ir.geometry.curves,
-        curve,
-        source,
-        |id| annotate_derived(annotations, id),
-    )?)
+    let mut curves = Vec::new();
+    let id = push_curve_tree(ctx, &mut curves, curve, source)?;
+    for curve in &curves {
+        annotate_derived(annotations, &curve.id);
+    }
+    ir.geometry.curves.append(&mut curves);
+    Ok(id)
 }
 
 fn hatch_loop_ids(

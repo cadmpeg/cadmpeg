@@ -11,7 +11,7 @@ use cadmpeg_ir::transform::Transform;
 use serde::{ser::SerializeStruct, Serialize};
 
 use crate::chunks::{
-    checked_count_bytes, chunk_at, kept, long_chunk_at, open_anonymous, warn_checksum,
+    checked_count_bytes, chunk_at, kept, long_chunk_at, open_long_chunk, warn_checksum,
     ArchiveVersion, BoundedReader, FramingError,
 };
 use crate::class_wrapper::{
@@ -482,7 +482,7 @@ pub(crate) fn file_reference<'a>(
     }
     let full_path = utf16_retained(ctx, &mut payload, "Rhino file reference full path")?;
     let relative_path = utf16_retained(ctx, &mut payload, "Rhino file reference relative path")?;
-    let (hash, mut hash_payload) = open_anonymous(
+    let (hash, mut hash_payload) = open_long_chunk(
         data,
         payload.position(),
         payload.end(),
@@ -869,21 +869,6 @@ fn parse_v6(
     })
 }
 
-fn skip_definition_child(
-    _data: &[u8],
-    reader: &mut BoundedReader<'_>,
-    archive: ArchiveVersion,
-    typecode: u32,
-) -> Result<(), FramingError> {
-    let _range = crate::chunks::skip_next_chunk(
-        reader,
-        archive,
-        Some(typecode),
-        "unexpected definition metadata child",
-    )?;
-    Ok(())
-}
-
 fn extract_member_ids(
     data: &[u8],
     range: Range<usize>,
@@ -917,9 +902,19 @@ fn extract_member_ids(
         ));
     }
     outer.skip_remaining()?;
-    skip_definition_child(data, &mut reader, archive, MODEL_ATTRIBUTES)?;
+    crate::chunks::skip_next_chunk(
+        &mut reader,
+        archive,
+        Some(MODEL_ATTRIBUTES),
+        "unexpected definition metadata child",
+    )?;
     reader.skip(4)?;
-    skip_definition_child(data, &mut reader, archive, ANONYMOUS)?;
+    crate::chunks::skip_next_chunk(
+        &mut reader,
+        archive,
+        Some(ANONYMOUS),
+        "unexpected definition metadata child",
+    )?;
     for _ in 0..3 {
         let count = usize::try_from(reader.u32()?).map_err(|_| FramingError::Overflow {
             offset: reader.position(),

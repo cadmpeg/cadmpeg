@@ -6,9 +6,7 @@ use std::ops::Range;
 
 use crate::mesh::MeshExpand;
 
-use crate::chunks::{
-    checked_count_bytes, chunk_at, open_anonymous, ArchiveVersion, BoundedReader, FramingError,
-};
+use crate::chunks::{chunk_at, open_long_chunk, ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::{
     parse_class_wrapper, userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource,
 };
@@ -320,7 +318,7 @@ fn parse_gradient_userdata(
     scale: MillimeterScale,
     archive: ArchiveVersion,
 ) -> Result<Gradient, GeometryError> {
-    let (outer, mut reader) = open_anonymous(
+    let (outer, mut reader) = open_long_chunk(
         data,
         extra.payload_range.start,
         extra.payload_range.end,
@@ -345,22 +343,11 @@ fn parse_gradient_userdata(
     let repeat_offset = reader.position();
     let repeat = FiniteReal::new(reader.f64()?)
         .ok_or_else(|| GeometryError::malformed(repeat_offset, "gradient repeat is not finite"))?;
-    let count_offset = reader.position();
-    let count = reader.i32()?;
-    checked_count_bytes(
-        count,
-        1,
-        reader.remaining(),
-        MAX_GRADIENT_STOPS,
-        count_offset,
-    )?;
-    let count = usize::try_from(count).map_err(|_| FramingError::Overflow {
-        offset: count_offset,
-    })?;
+    let count = reader.checked_count(1, MAX_GRADIENT_STOPS)?;
     let mut colors = Vec::new();
     for index in 0..count {
         let stop_offset = reader.position();
-        let (stop, mut stop_reader) = open_anonymous(
+        let (stop, mut stop_reader) = open_long_chunk(
             data,
             stop_offset,
             outer.body().end,
@@ -426,7 +413,7 @@ fn parse_userdata(
     archive: ArchiveVersion,
     scale: MillimeterScale,
 ) -> Result<[FiniteReal; 2], GeometryError> {
-    let (payload, mut reader) = open_anonymous(
+    let (payload, mut reader) = open_long_chunk(
         data,
         extra.payload_range.start,
         extra.payload_range.end,

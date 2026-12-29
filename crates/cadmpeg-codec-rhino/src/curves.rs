@@ -571,11 +571,12 @@ fn fit_polycurve_piece(
         {
             return Ok(());
         }
-        DecodedCurve::Leaf { .. } => match exact_nurbs(piece, offset) {
-            Ok(exact) => remap_nurbs_domain(exact.curve, target, offset)?,
-            Err(error) if error.is_limit() => return Err(error),
-            Err(_) => return Ok(()),
-        },
+        DecodedCurve::Leaf { .. } => {
+            match crate::loss::admit_non_resource(exact_nurbs(piece, offset))? {
+                Ok(exact) => remap_nurbs_domain(exact.curve, target, offset)?,
+                Err(_) => return Ok(()),
+            }
+        }
     };
     if let DecodedCurve::Leaf { geometry, arc, .. } = piece {
         *geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(replacement));
@@ -1064,10 +1065,15 @@ fn close_native_point(point: [f64; 3], origin: [f64; 3], direction: [f64; 3], ra
         origin[1] + direction[1] * radius,
         origin[2] + direction[2] * radius,
     ];
+    let scale = origin
+        .into_iter()
+        .map(f64::abs)
+        .fold(radius.abs().max(1.0), f64::max);
+    let tolerance = EPS_CURVE_POSITION.max(scale * COINCIDENCE_RELATIVE_TOLERANCE);
     point
         .iter()
         .zip(expected)
-        .all(|(actual, expected)| (*actual - expected).abs() <= EPS_CURVE_POSITION)
+        .all(|(actual, expected)| (*actual - expected).abs() <= tolerance)
 }
 
 #[cfg(test)]
@@ -1441,6 +1447,25 @@ mod tests {
                 .iter()
                 .any(|w| w.code == Some(crate::loss::RhinoLossCode::RedundantFieldRepaired)),
             "expected RedundantFieldRepaired, got {:?}",
+            curve.warnings()
+        );
+    }
+
+    #[test]
+    fn large_origin_circle_with_ulp_rounding_has_no_loss() {
+        let mut bytes = crate::test_support::test_dump::circle_payload();
+        let origin = 1.0e8_f64;
+        // Origin X at 1..9; cached points at 129 (zero), 153 (half_pi), 177 (at_pi).
+        bytes[1..9].copy_from_slice(&origin.to_le_bytes());
+        bytes[129..137].copy_from_slice(&(origin + 1.0 + 2.0e-8).to_le_bytes());
+        bytes[153..161].copy_from_slice(&origin.to_le_bytes());
+        bytes[177..185].copy_from_slice(&(origin - 1.0).to_le_bytes());
+        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("arc reader");
+        let curve = super::read_arc(&mut reader, MillimeterScale::IDENTITY, None, false)
+            .expect("large-origin circle with ULP rounding must decode");
+        assert!(
+            curve.warnings().is_empty(),
+            "unexpected warnings: {:?}",
             curve.warnings()
         );
     }
