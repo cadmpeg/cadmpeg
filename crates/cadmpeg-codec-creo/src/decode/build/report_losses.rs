@@ -648,10 +648,10 @@ pub(super) fn push_brep_transfer_note(
             ),
         );
     } else if diagnostics.emitted_face_count == 0
-        && !scan
+        && scan
             .assembly
             .as_ref()
-            .is_some_and(|components| !components.members().is_empty())
+            .is_none_or(|components| components.members().is_empty())
         && scan.drawing.is_none()
     {
         if !scan.surfaces.rows.is_empty() {
@@ -1248,8 +1248,10 @@ mod tests {
             crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, curve)
                 .expect("a curve id composes")
         });
-        let mut diagnostics = BrepTransferDiagnostics::default();
-        diagnostics.body_count_mismatch = true;
+        let mut diagnostics = BrepTransferDiagnostics {
+            body_count_mismatch: true,
+            ..BrepTransferDiagnostics::default()
+        };
         diagnostics.gated_faces.insert(
             face.clone(),
             vec![
@@ -1379,10 +1381,12 @@ mod tests {
     #[test]
     fn clean_brep_diagnostics_emit_no_incomplete_note() {
         let scan = crate::test_support::empty_container_scan();
-        let mut diagnostics = BrepTransferDiagnostics::default();
-        diagnostics.candidate_face_count = 1;
-        diagnostics.admitted_face_count = 1;
-        diagnostics.emitted_face_count = 1;
+        let diagnostics = BrepTransferDiagnostics {
+            candidate_face_count: 1,
+            admitted_face_count: 1,
+            emitted_face_count: 1,
+            ..BrepTransferDiagnostics::default()
+        };
         let geometry = cadmpeg_ir::brep::Topology::default();
         let mut losses = Vec::new();
         push_brep_transfer_note(&mut losses, &scan, &diagnostics, &geometry, 0).expect("note");
@@ -1507,11 +1511,13 @@ mod tests {
             }],
         ));
         let coverage = cadmpeg_ir::report::decode::Coverage::default();
-        let mut complete = BrepTransferDiagnostics::default();
-        complete.admitted_component_count = 1;
-        complete.candidate_face_count = 1;
-        complete.admitted_face_count = 1;
-        complete.emitted_face_count = 1;
+        let complete = BrepTransferDiagnostics {
+            admitted_component_count: 1,
+            candidate_face_count: 1,
+            admitted_face_count: 1,
+            emitted_face_count: 1,
+            ..BrepTransferDiagnostics::default()
+        };
         let mut losses = Vec::new();
         super::push_structural_layer_notes(&mut losses, &scan, &coverage, &complete);
         assert!(
@@ -1544,11 +1550,13 @@ mod tests {
             }],
         ));
         let coverage = cadmpeg_ir::report::decode::Coverage::default();
-        let mut diagnostics = BrepTransferDiagnostics::default();
-        diagnostics.admitted_component_count = 1;
-        diagnostics.candidate_face_count = 1;
-        diagnostics.admitted_face_count = 1;
-        diagnostics.emitted_face_count = 1;
+        let diagnostics = BrepTransferDiagnostics {
+            admitted_component_count: 1,
+            candidate_face_count: 1,
+            admitted_face_count: 1,
+            emitted_face_count: 1,
+            ..BrepTransferDiagnostics::default()
+        };
         let mut losses = Vec::new();
         super::push_structural_layer_notes(&mut losses, &scan, &coverage, &diagnostics);
         assert!(
@@ -1570,12 +1578,14 @@ mod tests {
             }],
         ));
         let coverage = cadmpeg_ir::report::decode::Coverage::default();
-        let mut diagnostics = BrepTransferDiagnostics::default();
-        diagnostics.admitted_component_count = 1;
-        diagnostics.candidate_face_count = 1;
-        diagnostics.admitted_face_count = 1;
-        diagnostics.emitted_face_count = 1;
-        diagnostics.legacy_nonvisible_face_reference_count = 1;
+        let diagnostics = BrepTransferDiagnostics {
+            admitted_component_count: 1,
+            candidate_face_count: 1,
+            admitted_face_count: 1,
+            emitted_face_count: 1,
+            legacy_nonvisible_face_reference_count: 1,
+            ..BrepTransferDiagnostics::default()
+        };
         let mut losses = Vec::new();
         super::push_structural_layer_notes(&mut losses, &scan, &coverage, &diagnostics);
         assert!(
@@ -1598,11 +1608,13 @@ mod tests {
         ));
         let coverage = cadmpeg_ir::report::decode::Coverage::default();
         let clean = || {
-            let mut diagnostics = BrepTransferDiagnostics::default();
-            diagnostics.admitted_component_count = 1;
-            diagnostics.candidate_face_count = 1;
-            diagnostics.admitted_face_count = 1;
-            diagnostics.emitted_face_count = 1;
+            let diagnostics = BrepTransferDiagnostics {
+                admitted_component_count: 1,
+                candidate_face_count: 1,
+                admitted_face_count: 1,
+                emitted_face_count: 1,
+                ..BrepTransferDiagnostics::default()
+            };
             diagnostics
         };
 
