@@ -665,7 +665,7 @@ fn assign_ext11_support_uv_to_surfaces_with_index(
         if assigned[support].is_some() {
             return Ok(None);
         }
-        assigned[support] = lanes[lane].clone();
+        assigned[support].clone_from(&lanes[lane]);
         assigned_lanes[support] = Some(lane);
     }
     if surfaces[0] != surfaces[1] && assigned.iter().filter(|lane| lane.is_some()).count() == 1 {
@@ -678,7 +678,7 @@ fn assign_ext11_support_uv_to_surfaces_with_index(
         let other_support = 1 - assigned_support;
         let other_lane = 1 - assigned_lane;
         if lane_matches_surface(surfaces[other_support], other_lane)? {
-            assigned[other_support] = lanes[other_lane].clone();
+            assigned[other_support].clone_from(&lanes[other_lane]);
         }
     }
     Ok(assigned.iter().any(Option::is_some).then_some(assigned))
@@ -2205,7 +2205,7 @@ fn complete_support_uv_wave(
             |procedural_id| {
                 support_uv_attempts
                     .blend_tracker
-                    .note_completed(procedural_id)
+                    .note_completed(procedural_id);
             },
         );
     }
@@ -5710,7 +5710,7 @@ fn completed_pcurve_departure(
         trials: COMPLETED_PCURVE_FOOT_TRIALS,
         reach: 0.0,
     };
-    let mut parameters = Vec::with_capacity(COMPLETED_PCURVE_SAMPLES + 1);
+    let mut parameters = Vec::new();
     for sample in 0..=COMPLETED_PCURVE_SAMPLES {
         let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
             / cadmpeg_core::convert::f64_from_index(COMPLETED_PCURVE_SAMPLES).unwrap_or(1.0);

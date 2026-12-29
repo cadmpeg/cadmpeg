@@ -2113,7 +2113,7 @@ fn scan_intersections(
                 )? {
                     for side in 0..2 {
                         if support_uv[side].is_none() {
-                            support_uv[side] = ext_support_uv[side].clone();
+                            support_uv[side].clone_from(&ext_support_uv[side]);
                         }
                     }
                 }

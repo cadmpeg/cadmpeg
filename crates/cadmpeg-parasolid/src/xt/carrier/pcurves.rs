@@ -5375,7 +5375,9 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
                             &candidate.edge,
                             &candidate.support,
                             endpoints,
-                            carrier.fit_tolerance().map(|tolerance| tolerance.get()),
+                            carrier
+                                .fit_tolerance()
+                                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
                         )?;
                         results[slot] = Some(check);
                         continue;
@@ -5448,7 +5450,9 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
                             edge,
                             support,
                             endpoints,
-                            carrier.fit_tolerance().map(|tolerance| tolerance.get()),
+                            carrier
+                                .fit_tolerance()
+                                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
                         )?;
                         Ok((check, pending))
                     },
