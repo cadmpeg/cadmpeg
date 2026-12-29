@@ -692,7 +692,7 @@ mod tests {
     }
 
     #[test]
-    fn typed_list_wires_name_entries_and_require_metadata() {
+    fn typed_list_wires_name_entries_and_allow_absent_metadata() {
         let reference = super::PmDcReference::from_packed(1);
         let references = super::PmDcReferenceList::new(
             2,
@@ -715,21 +715,13 @@ mod tests {
         let missing = json::from_value::<super::PmDcReferenceList>(
             cadmpeg_core::json!({"marker": 2, "references": []}),
         )
-        .expect_err("missing reference metadata")
-        .to_string();
-        assert!(
-            missing.contains("missing field") && missing.contains("metadata"),
-            "{missing}"
-        );
+        .expect("absent reference metadata defaults to None");
+        assert!(missing.metadata().is_none() && missing.references().is_empty());
         let missing = json::from_value::<super::PmDcU32List>(
             cadmpeg_core::json!({"marker": 2, "values": []}),
         )
-        .expect_err("missing integer metadata")
-        .to_string();
-        assert!(
-            missing.contains("missing field") && missing.contains("metadata"),
-            "{missing}"
-        );
+        .expect("absent integer metadata defaults to None");
+        assert!(missing.metadata().is_none() && missing.values().is_empty());
         let empty = json::from_value::<super::PmDcReferenceList>(
             cadmpeg_core::json!({"marker": 2, "metadata": null, "references": []}),
         )

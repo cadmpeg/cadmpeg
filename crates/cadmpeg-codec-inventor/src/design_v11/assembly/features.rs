@@ -165,6 +165,17 @@ fn charge_rejections(
     rejected: &[(crate::record_identity::RecordIdentity, Rejection)],
     losses: &mut Vec<LossNote>,
 ) {
+    struct ItemId<'a>(&'a crate::record_identity::RecordIdentity);
+    impl std::fmt::Display for ItemId<'_> {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            crate::record_identity::write_record_id(
+                formatter,
+                "assembly-feature-item",
+                &self.0.segment_token,
+                self.0.record_ordinal,
+            )
+        }
+    }
     if rejected.is_empty() {
         return;
     }
@@ -179,17 +190,6 @@ fn charge_rejections(
             Rejection::Node => node += 1,
             Rejection::Participants => participants += 1,
             Rejection::Occurrence => occurrence += 1,
-        }
-        struct ItemId<'a>(&'a crate::record_identity::RecordIdentity);
-        impl std::fmt::Display for ItemId<'_> {
-            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                crate::record_identity::write_record_id(
-                    formatter,
-                    "assembly-feature-item",
-                    &self.0.segment_token,
-                    self.0.record_ordinal,
-                )
-            }
         }
         items.push(ItemId(identity));
     }
