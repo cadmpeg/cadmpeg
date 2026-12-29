@@ -479,8 +479,12 @@ mod tests {
 
     #[test]
     fn setup_with_out_of_range_stock_keeps_setup_and_machine() {
-        let mut offset = [0_u8; 48];
-        for (slot, value) in offset.chunks_exact_mut(8).zip([1.0e306_f64; 6]) {
+        use crate::layout::cam_workpiece_offset as layout;
+        let mut offset = [0_u8; layout::OFFSETS + 48];
+        for (slot, value) in offset[layout::OFFSETS..]
+            .chunks_exact_mut(8)
+            .zip([1.0e306_f64; 6])
+        {
             slot.copy_from_slice(&value.to_le_bytes());
         }
         let mut bytes = declaration_with("MWSetup", 5, &[0; 8]);

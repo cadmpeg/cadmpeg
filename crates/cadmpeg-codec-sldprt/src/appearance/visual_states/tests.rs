@@ -527,7 +527,7 @@ fn resolved_face_scope_keeps_sibling_face_appearance() {
     let units: Vec<_> = key.encode_utf16().collect();
     vs.extend([0xff, 0xfe, 0xff, u8::try_from(units.len()).unwrap()]);
     vs.extend(units.into_iter().flat_map(u16::to_le_bytes));
-    push_class(&mut vs, "moCompFace_c");
+    push_class(&mut vs, "moFromSktEntSurfIdRep_c");
     vs.extend(face_record(37, 0x5856_43d3, &[2], 0x0000_00ff));
     vs.extend(face_record(37, 0x5856_43d3, &[3], 0x0000_ff00));
     let mut source = outer_header();

@@ -50,7 +50,11 @@ pub(crate) fn walked_circular(
         .collect::<Option<Vec<_>>>()
         .filter(|seeds| !seeds.is_empty());
     let axis = pattern.axis.and_then(|(tail, _)| {
-        let tail = AxisTail::from_values(tail)?;
+        let tail = if pattern.axis_line {
+            AxisTail::from_values(tail)?
+        } else {
+            AxisTail::from_axis_values(tail)?
+        };
         Some((
             tail.origin()?,
             UnitVector3::normalized(Vector3::from(tail.direction))?,
