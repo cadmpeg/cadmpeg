@@ -163,7 +163,10 @@ fn region_with_cylinder_loops_takes_only_direct_children_as_holes() {
 #[test]
 fn self_intersecting_loop_leaves_the_regions_undivided() {
     let sketch_id = SketchId::mint("synthetic:test:id#figure-eight").unwrap();
-    let corners = [(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0)];
+    // Asymmetric figure-eight: non-adjacent edges cross at (4.5, 3.75), while the
+    // net signed area is nonzero (-24.0). The inner circle sits strictly inside the
+    // right lobe, so without meets_itself strict_nesting would divide loop 0 around it.
+    let corners = [(0.0, 0.0), (12.0, 10.0), (12.0, 0.0), (0.0, 6.0)];
     let mut entities = Vec::new();
     let mut profile = Vec::new();
     for (index, (start, end)) in corners
@@ -186,7 +189,7 @@ fn self_intersecting_loop_leaves_the_regions_undivided() {
     entities.push(SketchEntity::new(
         inner_id.clone(),
         sketch_id.clone(),
-        SketchGeometry::circle(Point2::new(5.0, 2.0), Length::new(0.5).unwrap()).unwrap(),
+        SketchGeometry::circle(Point2::new(9.5, 4.5), Length::new(0.5).unwrap()).unwrap(),
     ));
     let sketch = Sketch {
         id: sketch_id,
