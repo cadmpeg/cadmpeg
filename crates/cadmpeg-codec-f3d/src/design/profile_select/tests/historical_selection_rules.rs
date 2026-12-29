@@ -86,7 +86,8 @@ fn untyped_local_id_with_cross_family_collision_does_not_bind_historical_face() 
     });
     let history = history_with_topologies(&[topo]);
     let group = extrude_group(vec![50]);
-    let member = make_member(group.record_index, 0, 50, None);
+    let mut member = make_member(group.record_index, 0, 50, None);
+    member.local_id = 50;
     let mut note = None;
     let mut untyped_note = None;
     let profile = super::super::historical_face_profile_selection(
@@ -106,7 +107,8 @@ fn untyped_local_id_unique_match_emits_assumed_loss() {
     let topo = face_member_topology(false);
     let history = history_with_topologies(&[topo]);
     let group = extrude_group(vec![11]);
-    let member = make_member(group.record_index, 0, 11, None);
+    let mut member = make_member(group.record_index, 0, 11, None);
+    member.local_id = 11;
     let mut note = None;
     let mut untyped_note = None;
     let profile = super::super::historical_face_profile_selection(

@@ -4834,6 +4834,7 @@ mod tests {
                 "feature.profile-region-hole-inferred",
                 "feature.profile-region-division-assumed",
                 "feature.profile-region-division-skipped",
+                "feature.profile-untyped-local-id-assumed",
                 "feature.profile-transition-region-assumed",
                 "feature.profile-parts-outline-assumed",
                 "feature.profile-lengthened-line-assumed",

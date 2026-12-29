@@ -38,6 +38,9 @@ pub(in crate::design) fn atomic_loop_regions(
     let Some(boundaries) = profile_boundaries(sketch, entities, tolerance, work) else {
         return LoopDivision::Unchanged;
     };
+    if boundaries.len() <= 1 {
+        return LoopDivision::Unchanged;
+    }
     if boundaries.iter().any(ProfileBoundary::meets_itself) {
         return LoopDivision::Refused;
     }
