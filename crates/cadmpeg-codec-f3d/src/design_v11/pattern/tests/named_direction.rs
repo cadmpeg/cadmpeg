@@ -225,6 +225,18 @@ fn make_spatial(document: &mut Document, curve: SpatialCurve) -> SpatialSketchEn
     id
 }
 
+/// Curve 120 becomes a line along X of the spatial sketch of `owner`.
+fn make_spatial_line(document: &mut Document, owner: FeatureId) -> SpatialSketchEntityId {
+    let along = LineCurve::new(FinitePoint3::ZERO, UnitVector3::X_AXIS);
+    let line = BoundedCurve::new(InlineCurve::Line(along));
+    document.sketches.spatial = vec![SpatialSketch::new(
+        spatial_sketch(),
+        owner,
+        SketchSolve::new(EvaluationStatus::Current),
+    )];
+    make_spatial(document, SpatialCurve::Bounded(line))
+}
+
 #[test]
 fn a_direction_picks_a_spatial_sketch_line_that_runs_along_it() {
     let point = FinitePoint3::ZERO;
@@ -276,14 +288,7 @@ fn a_direction_names_no_entity_of_a_later_feature() {
                     record,
                 ));
                 if spatial {
-                    let along = LineCurve::new(FinitePoint3::ZERO, UnitVector3::X_AXIS);
-                    let line = BoundedCurve::new(InlineCurve::Line(along));
-                    make_spatial(&mut document, SpatialCurve::Bounded(line));
-                    document.sketches.spatial = vec![SpatialSketch::new(
-                        spatial_sketch(),
-                        owner,
-                        SketchSolve::new(EvaluationStatus::Current),
-                    )];
+                    make_spatial_line(&mut document, owner);
                 } else {
                     document.sketches.records[0].owner = owner;
                 }
@@ -447,6 +452,21 @@ fn an_entity_whose_component_does_not_read_is_no_direction_and_an_assumed_axis()
         assert_eq!(pick.context, known.then(|| part.clone()));
         assert_eq!(axis.noted(MOVED), !known);
     }
+}
+
+#[test]
+fn a_spatial_sketch_line_belongs_to_the_component_of_its_sketch() {
+    let mut document = across_document(pattern(16, X, CURVE), false, None, &["part"]);
+    document.records.design_sketch_placements[0].scope_record_index = None;
+    let owner = crate::record_ids::neutral_feature_id(&scope_at(DesignFeatureKind::Sketch, 480));
+    let line = make_spatial_line(&mut document, owner);
+    document.spatial_sketch_component = Some(document.occurrences[0].prototype.clone());
+    let pick = first_pick(&document.stated());
+    assert_eq!(pick.target, PickTarget::SpatialSketchEntity(line));
+    assert_eq!(
+        pick.context,
+        Some(PickContext::Occurrence(placed_at("part")))
+    );
 }
 
 /// A part can have a second definition that holds its stored frame.
