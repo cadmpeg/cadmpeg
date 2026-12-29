@@ -6887,7 +6887,9 @@ table naming that non-surface datum as a class-zero entity.
 An unrelated feature's parent row does not select the section plane.
 
 `dtm_id_tab [f1|f2] f8 <count> f7 <class> fb e2` is followed by exactly
-`count` named `dtm_id` compact integers. These identifiers occupy the outer
+`count` entries. The first is a named `dtm_id` with an optional named `dim_id`.
+Each later entry has the same names, or the additional-entry form of a
+positional table. These identifiers occupy the outer
 datum namespace used by `gsec3d.plane_id`; they are distinct from
 `ActDatums.srf_array.geom_id` values.
 
@@ -6896,7 +6898,8 @@ class for following positional feature rows. A positional table begins
 `f8 <count> f7 <class> fb e2`. Its first entry begins
 `f7 <class + 1> <dtm_id> <dim_id>`. Each additional entry begins
 `[f1|f2] f7 <class> e2 <dtm_id> <dim_id>`. The datum and dimension identifiers
-use canonical reference-id encoding; `f6` is a null dimension identifier.
+use canonical reference-id encoding, and a datum identifier of `4000` hex or
+more uses the packed form `c0..df XX YY`; `f6` is a null dimension identifier.
 Exactly `count` datum identifiers belong to the owning positional feature row.
 Table-class state does not cross an `AllFeatur` stream boundary.
 
