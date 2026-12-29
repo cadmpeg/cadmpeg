@@ -18,7 +18,7 @@ use cadmpeg_ir::{AnnotationBuilder, StreamName, UnknownRecord};
 use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::stream::{description_kind, DescriptionKind, TransmitForm};
 use cadmpeg_parasolid::xt::attribute::{attribute_facts_with_primary, AttributeUnresolved};
-use cadmpeg_parasolid::xt::driver::{XtDecode, XtHost, XtHostHooks};
+use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
     ParasolidAnnotationProfile, XtIdScope, XtIdentityKind, XtIdentityProfile, XtProfiles,
@@ -29,6 +29,7 @@ use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
 };
+use cadmpeg_parasolid::xt::XtDecode;
 use cadmpeg_parasolid::xt::{XtKind, XtOrigin, XtStream};
 use cadmpeg_parasolid::Carrier;
 use std::collections::BTreeMap;

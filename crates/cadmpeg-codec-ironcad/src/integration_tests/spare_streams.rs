@@ -151,7 +151,7 @@ fn framed_acis_body_without_carriers_charges_blocking_loss() {
         .report()
         .losses
         .iter()
-        .find(|loss| loss.code == "geometry.framed-without-carriers")
+        .find(|loss| loss.code.local_code() == "geometry.framed-without-carriers")
         .unwrap_or_else(|| {
             panic!(
                 "expected geometry.framed-without-carriers loss, got {:?}",
