@@ -305,6 +305,7 @@ struct Ring {
     bounds: [Point2; 2],
     area: f64,
     tolerance: f64,
+    ends: Option<[End; 2]>,
 }
 
 struct Use {
@@ -313,6 +314,69 @@ struct Use {
 }
 
 impl Ring {
+    fn open() -> Self {
+        Self {
+            uses: Vec::new(),
+            corners: Vec::new(),
+            spans: Vec::new(),
+            bounds: [Point2::new(0.0, 0.0); 2],
+            area: 0.0,
+            tolerance: 0.0,
+            ends: None,
+        }
+    }
+
+    fn add(
+        &mut self,
+        records: &Records<'_>,
+        edge: &Edge,
+        [from, to]: [End; 2],
+        reversed: bool,
+        tolerance: f64,
+        flat: impl Fn(FinitePoint3) -> Result<FinitePoint2, Reason>,
+    ) -> Result<(), Reason> {
+        let corners = [flat(from.0)?, flat(to.0)?];
+        let Drawing { curve, against } =
+            curve(records, edge, [from.0, to.0], corners, tolerance, flat)?;
+        let [enters, leaves] = if reversed { [to, from] } else { [from, to] };
+        let [first, before] = self.ends.unwrap_or([enters; 2]);
+        if !joined(records, before, enters) {
+            return Err(OPEN);
+        }
+        self.ends = Some([first, leaves]);
+        let reversed = reversed != against;
+        let span = curve_spans(&curve).ok_or("a curve of its stored shape has no certain span")?;
+        self.spans.push((span, reversed));
+        self.tolerance = self.tolerance.max(tolerance);
+        self.corners.extend(corners.map(FinitePoint2::get));
+        self.uses.push(Use { curve, reversed });
+        Ok(())
+    }
+
+    fn closed(mut self, records: &Records<'_>) -> Result<Self, Reason> {
+        let [first, last] = self.ends.ok_or(OPEN)?;
+        if !joined(records, last, first) {
+            return Err(OPEN);
+        }
+        self.bounds =
+            merged_bounds(self.spans.iter().map(|(span, _)| span.bounds())).ok_or(OPEN)?;
+        let about = self.corners.first().copied().ok_or(OPEN)?;
+        self.area = self
+            .spans
+            .iter()
+            .map(|(span, reversed)| {
+                let [lo, hi] = span.domain();
+                if *reversed {
+                    span.doubled_area(hi, lo, about)
+                } else {
+                    span.doubled_area(lo, hi, about)
+                }
+            })
+            .sum::<f64>()
+            .abs();
+        Ok(self)
+    }
+
     fn passes(&self, point: Point2, tolerance: f64) -> bool {
         self.spans
             .iter()
@@ -529,16 +593,9 @@ fn wire_rings<'a>(records: &Records<'a>, edges: &[&'a Edge]) -> Result<Vec<Ring>
             continue;
         }
         let loop_start_id = list[start_idx].start_id;
-        let loop_start_end = list[start_idx].from;
-        let mut ring = Ring {
-            uses: Vec::new(),
-            corners: Vec::new(),
-            low: Point2::new(f64::INFINITY, f64::INFINITY),
-            high: Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
-        };
+        let mut ring = Ring::open();
         let mut cur_idx = start_idx;
         let mut cur_start = loop_start_id;
-        let mut prev_end: Option<End> = None;
         loop {
             if visited[cur_idx] {
                 return Err(OPEN);
@@ -552,15 +609,7 @@ fn wire_rings<'a>(records: &Records<'a>, edges: &[&'a Edge]) -> Result<Vec<Ring>
             } else {
                 return Err(OPEN);
             };
-            let (enters, leaves, next_id) = if reversed {
-                (info.to, info.from, info.start_id)
-            } else {
-                (info.from, info.to, info.end_id)
-            };
-            if prev_end.is_some_and(|before| !joined(records, before, enters)) {
-                return Err(OPEN);
-            }
-            prev_end = Some(leaves);
+            let next_id = if reversed { info.start_id } else { info.end_id };
             let tolerance = records.tolerance([info.edge.tolerance, info.from.1, info.to.1]);
             let flat = |point: FinitePoint3| {
                 if point.z.abs() > tolerance {
@@ -568,32 +617,9 @@ fn wire_rings<'a>(records: &Records<'a>, edges: &[&'a Edge]) -> Result<Vec<Ring>
                 }
                 FinitePoint2::new(Point2::new(point.x, point.y)).ok_or(OUT_OF_PLANE)
             };
-            let corners = [flat(info.from.0)?, flat(info.to.0)?];
-            let Drawing {
-                curve: planar_curve,
-                hull,
-                against,
-            } = curve(
-                records,
-                info.edge,
-                [info.from.0, info.to.0],
-                corners,
-                tolerance,
-                flat,
-            )?;
-            for point in &hull {
-                ring.low = Point2::new(ring.low.u.min(point.u), ring.low.v.min(point.v));
-                ring.high = Point2::new(ring.high.u.max(point.u), ring.high.v.max(point.v));
-            }
-            ring.corners.extend(corners.map(FinitePoint2::get));
-            ring.uses.push(Use {
-                curve: planar_curve,
-                reversed: reversed != against,
-            });
+            let ends = [info.from, info.to];
+            ring.add(records, info.edge, ends, reversed, tolerance, flat)?;
             if next_id == loop_start_id {
-                if !joined(records, leaves, loop_start_end) {
-                    return Err(OPEN);
-                }
                 break;
             }
             let next_idx = adj
@@ -606,7 +632,7 @@ fn wire_rings<'a>(records: &Records<'a>, edges: &[&'a Edge]) -> Result<Vec<Ring>
             cur_idx = next_idx;
             cur_start = next_id;
         }
-        rings.push(ring);
+        rings.push(ring.closed(records)?);
     }
     Ok(rings)
 }
@@ -683,16 +709,7 @@ fn ring<'a>(
     let LoopBoundary::Ring(boundary) = &record.boundary else {
         return Err(OPEN);
     };
-    let mut ring = Ring {
-        uses: Vec::new(),
-        corners: Vec::new(),
-        spans: Vec::new(),
-        bounds: [Point2::new(0.0, 0.0); 2],
-        area: 0.0,
-        tolerance: 0.0,
-    };
-    let mut joint = None;
-    let mut start = None;
+    let mut ring = Ring::open();
     for coedge in boundary.coedges() {
         let coedge = records.stored.coedges(coedge.as_str()).ok_or(MISSING)?;
         let edge = records.stored.edges(coedge.edge.as_str()).ok_or(MISSING)?;
@@ -715,48 +732,10 @@ fn ring<'a>(
             }
             FinitePoint2::new(Point2::new(point.x, point.y)).ok_or(OUT_OF_PLANE)
         };
-        let corners = [flat(from.0)?, flat(to.0)?];
-        let Drawing { curve, against } =
-            curve(records, edge, [from.0, to.0], corners, tolerance, flat)?;
         let reversed = coedge.sense == Sense::Reversed;
-        let span = curve_spans(&curve).ok_or("a curve of its stored shape has no certain span")?;
-        ring.spans.push((span, reversed != against));
-        ring.tolerance = ring.tolerance.max(tolerance);
-        let (enters, leaves) = if reversed { (to, from) } else { (from, to) };
-        if joint.is_some_and(|before| !joined(records, before, enters)) {
-            return Err(OPEN);
-        }
-        start.get_or_insert(enters);
-        joint = Some(leaves);
-        ring.corners.extend(corners.map(FinitePoint2::get));
-        ring.uses.push(Use {
-            curve,
-            reversed: reversed != against,
-        });
+        ring.add(records, edge, [from, to], reversed, tolerance, flat)?;
     }
-    ring.bounds = merged_bounds(ring.spans.iter().map(|(span, _)| span.bounds())).ok_or(OPEN)?;
-    let about = ring
-        .corners
-        .first()
-        .copied()
-        .unwrap_or(Point2::new(0.0, 0.0));
-    ring.area = ring
-        .spans
-        .iter()
-        .map(|(span, reversed)| {
-            let [lo, hi] = span.domain();
-            if *reversed {
-                span.doubled_area(hi, lo, about)
-            } else {
-                span.doubled_area(lo, hi, about)
-            }
-        })
-        .sum::<f64>()
-        .abs();
-    match (joint, start) {
-        (Some(end), Some(start)) if joined(records, end, start) => Ok(ring),
-        _ => Err(OPEN),
-    }
+    ring.closed(records)
 }
 
 type End = (FinitePoint3, Option<PositiveLength>);
