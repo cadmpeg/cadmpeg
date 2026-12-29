@@ -12,7 +12,7 @@ use crate::checked::Extents;
 use crate::layout::outer_alias_row as alias_row;
 use crate::wire::source_frame::blocks;
 use crate::wire::tokens::CatiaFieldToken;
-use crate::wire::tokens::{catalog_entry, entity_identity};
+use crate::wire::tokens::{catalog_entry, compact_atom, entity_identity};
 use crate::{catalog, entity_table, value_block};
 
 pub(crate) mod fields;
@@ -1302,16 +1302,11 @@ fn head_prefix_end(bytes: &[u8], at: usize) -> Option<usize> {
 
 fn atom(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     let byte = *bytes.get(at)?;
-    match byte {
-        0x80..=0xd0 => Some((u32::from(byte - 0x80), 1)),
-        0x51..=0x7f => Some((u32::from(byte), 1)),
-        0xd1..=0xe4 if at + 2 < bytes.len() => Some((
-            u32::from(byte - 0xd1) * 256 + u32::from(bytes[at + 1]) + 1,
-            2,
-        )),
-        0xd1..=0xe4 => None,
-        _ => Some((u32::from(byte), 1)),
+    if (0x80..=0xe4).contains(&byte) {
+        let (value, end) = compact_atom(bytes, at)?;
+        return (byte <= 0xd0 || end < bytes.len()).then_some((value, end - at));
     }
+    Some((u32::from(byte), 1))
 }
 
 /// An atom, or the value of its `80 <u32le>` form when the framing terminator

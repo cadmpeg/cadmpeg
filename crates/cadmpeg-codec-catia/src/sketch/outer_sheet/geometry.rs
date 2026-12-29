@@ -7,7 +7,7 @@ use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 use crate::checked::{is_unit_pair, ExactDeviation, ExactHypotUnitVector3, UnitFrame3};
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
-use crate::wire::tokens::{ordinal_entry, tag_entry};
+use crate::wire::tokens::{ordinal_entry, read_entity_identity, tag_entry};
 
 pub(super) fn chart(
     entity: &CatiaEntityRecord,
@@ -162,13 +162,7 @@ fn selected<T>(
 }
 
 fn compact_counter(payload: &mut View<'_>) -> Option<()> {
-    match payload.u8()? {
-        0x80 => payload.skip(4)?,
-        0x81..=0xd0 => {}
-        0xd1..=0xe4 => payload.skip(1)?,
-        _ => return None,
-    }
-    Some(())
+    read_entity_identity(payload, false).map(|_| ())
 }
 
 fn packet<const N: usize>(payload: &mut View<'_>, value_type: u16, layout: u8) -> Option<[f64; N]> {

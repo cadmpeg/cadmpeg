@@ -2595,7 +2595,17 @@ fn attach_closed_two_edge_face(
     ));
     admission.charge()?;
     ir.geometry.bodies.push(Body::new(body_id, BodyKind::Sheet));
-    refusal.push_two_edge_binding_inferred(owner_pos, desired_forward.is_some());
+    let sense_evidence = if desired_forward.is_some() {
+        "the class-61 singleton occurrence bit"
+    } else {
+        "the recovered loop winding"
+    };
+    refusal.push_note(
+        CatiaLossCode::TopologyTwoEdgeBindingInferred,
+        format!(
+            "For the two-edge face at owner offset {owner_pos}, inferred pcurve binding from endpoint proximity and face sense from {sense_evidence}."
+        ),
+    );
     if fitted_surface {
         refusal.push_sheet_surface_fitted(1, 0, 0, 0);
     }

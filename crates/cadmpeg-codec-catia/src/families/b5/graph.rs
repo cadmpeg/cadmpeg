@@ -919,7 +919,8 @@ fn topology_runs(
             graphs.push((range, graph));
         }
     }
-    refusal.push_b5_population_bounded(
+    refusal.push_bounded(
+        crate::nurbs::BoundedScanKind::B5Population,
         populations.bounded_runs,
         MAX_ATTACHED_GEOMETRY_PER_STREAM_BYTE,
     );
@@ -5198,7 +5199,8 @@ pub(in crate::families) fn object_stream_populations<'stream>(
         }
         owned_populations.insert(range.start, population);
     }
-    refusal.push_b5_population_bounded(
+    refusal.push_bounded(
+        crate::nurbs::BoundedScanKind::B5Population,
         stream_populations.bounded_runs,
         MAX_ATTACHED_GEOMETRY_PER_STREAM_BYTE,
     );

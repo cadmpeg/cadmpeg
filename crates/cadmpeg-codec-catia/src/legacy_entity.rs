@@ -14,7 +14,7 @@ pub(crate) mod restatement;
 mod stream_form;
 
 use design_records::DesignRecords;
-use stream_form::{ByteOrder, StreamForm};
+use stream_form::StreamForm;
 
 pub(crate) const CATALOG_OPEN: &[u8] = b"\xde\x04\xfe\xfe\x12CATCatalogManager";
 const SCHEMA_PROGRAM_PREFIX: &[u8] = b"\xfe\xfe\xfe";
@@ -221,7 +221,7 @@ impl<'a> StoredRun<'a> {
                     .unwrap_or_else(StreamForm::headerless);
                 let proxy_form = ProxyForm {
                     allow_inline_names: true,
-                    big_endian: form.order == ByteOrder::Big,
+                    order: form.order,
                 };
                 let mut at = start.checked_add(relative)?;
                 let mut last_id = 0_u32;

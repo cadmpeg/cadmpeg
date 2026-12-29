@@ -528,7 +528,15 @@ where
                     carrier
                 };
                 if !super::near(bounds[1][0], 0.0) || !super::near(bounds[1][1], chart_end) {
-                    refusal.push_rolling_result_window(record.byte_offset(), bounds[1], chart_end);
+                    refusal.push_note(
+                        crate::loss::CatiaLossCode::GeometryRollingResultWindowInferred,
+                        format!(
+                            "Retained the rolling-ball chart [0, {chart_end}] at source offset {} instead of the stated result V window [{}, {}]",
+                            record.byte_offset(),
+                            bounds[1][0],
+                            bounds[1][1],
+                        ),
+                    );
                 }
                 Some(carrier)
             }
@@ -909,13 +917,20 @@ where
             Some(surface)
         })?;
         if trim_chart.is_some() || offset.maps_result() || used_extended_base.get() {
-            state.refusal.push_extrusion_parameter_map(
-                (self.physical)(self.records[directrix].byte_offset())?,
-                offset.from,
-                offset.result,
-                trim_bounds,
-                used_extended_base.get(),
-                identity_continuation,
+            let source = (self.physical)(self.records[directrix].byte_offset())?;
+            let reading = if identity_continuation {
+                "identity continuation"
+            } else {
+                "affine source/result correspondence"
+            };
+            state.refusal.push_note(
+                crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred,
+                format!(
+                    "Inferred the class-14 offset-extrusion {reading} {:?} to {:?} at offset {source}; included face-ring rectangle {trim_bounds:?} in the retained chart; evaluated beyond the declared base chart: {}",
+                    offset.from,
+                    offset.result,
+                    used_extended_base.get(),
+                ),
             );
         }
         Some(Carrier::Extrusion(Box::new(surface)))
@@ -1223,9 +1238,14 @@ where
             0x18 => {
                 let line = LineTrim::read(payload(self.bytes, &records[0])?, carrier)?;
                 if line.limits_from_carrier {
-                    refusal.push_trim_interval_from_carrier_bounds(
-                        (self.physical)(records[0].byte_offset())?,
-                        line.range,
+                    let record = (self.physical)(records[0].byte_offset())?;
+                    refusal.push_note(
+                        crate::loss::CatiaLossCode::TopologyTrimIntervalFromCarrierBounds,
+                        format!(
+                            "For scalar trim record at byte {record}, inferred the varying interval [{}, {}] from the carrier bounds.",
+                            line.range[0],
+                            line.range[1],
+                        ),
                     );
                 }
                 alternate_line = line.alternative.and_then(line_geometry);

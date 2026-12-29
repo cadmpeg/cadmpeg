@@ -571,6 +571,10 @@ impl<Offset> ConsolidatedRawFrame<Offset> {
     pub(crate) fn token_len(&self) -> usize {
         usize::from(u8::from(self.token.width())) + self.flag.suffix_len()
     }
+    pub(crate) fn byte_len(&self) -> Option<u64> {
+        4u64.checked_add(u64_from_index(self.token_len()))?
+            .checked_add(u64_from_index(self.payload.len()))
+    }
 }
 
 impl<Offset: Serialize> Serialize for ConsolidatedRawFrame<Offset> {
@@ -746,18 +750,19 @@ impl ConsolidatedRecord {
         }
     }
 
-    pub(crate) fn range(&self) -> Option<Range<usize>> {
+    fn contiguous(&self) -> Option<(&Range<usize>, &Range<usize>)> {
         match &self.placement {
-            ConsolidatedPlacement::Contiguous { range, .. } => Some(range.clone()),
+            ConsolidatedPlacement::Contiguous { range, payload } => Some((range, payload)),
             ConsolidatedPlacement::Spanning { .. } => None,
         }
     }
 
+    pub(crate) fn range(&self) -> Option<Range<usize>> {
+        self.contiguous().map(|(range, _)| range.clone())
+    }
+
     pub(crate) fn payload(&self) -> Option<Range<usize>> {
-        match &self.placement {
-            ConsolidatedPlacement::Contiguous { payload, .. } => Some(payload.clone()),
-            ConsolidatedPlacement::Spanning { .. } => None,
-        }
+        self.contiguous().map(|(_, payload)| payload.clone())
     }
 }
 

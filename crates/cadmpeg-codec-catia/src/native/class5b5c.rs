@@ -3,10 +3,9 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use cadmpeg_core::decode::u64_from_index;
-
+use super::wire_views::ConsolidatedFrameHeaderWire;
 use crate::families::b2::records::CatiaClass5b5c;
-use crate::wire::records::{ConsolidatedFrameFlag, ConsolidatedFrameWidth, ConsolidatedRawFrame};
+use crate::wire::records::ConsolidatedRawFrame;
 use serde::{Deserialize, Serialize};
 
 /// Complete consolidated class-`0x5b` or class-`0x5c` source-local control record.
@@ -27,35 +26,33 @@ pub(crate) struct CatiaConsolidatedClass5b5cRecord {
 
 impl CatiaConsolidatedClass5b5cRecord {
     fn byte_len(&self) -> u64 {
-        4 + u64_from_index(self.frame.token_len()) + u64_from_index(self.frame.payload.len())
+        self.frame
+            .byte_len()
+            .expect("consolidated frame byte length fits in u64")
     }
 }
 
 #[derive(Serialize, Deserialize)]
 struct Class5b5cWire {
     id: String,
-    byte_offset: u64,
+    #[serde(flatten)]
+    header: ConsolidatedFrameHeaderWire,
     source_index: u64,
     source_offset: u64,
     byte_len: u64,
-    width: ConsolidatedFrameWidth,
-    flag: ConsolidatedFrameFlag,
     class: CatiaClass5b5c,
-    header_token: u32,
     payload: NativeBytes<Vec<u8>>,
 }
 
 #[derive(Serialize)]
 struct Class5b5cWireRef<'a> {
     id: &'a str,
-    byte_offset: u64,
+    #[serde(flatten)]
+    header: ConsolidatedFrameHeaderWire,
     source_index: u64,
     source_offset: u64,
     byte_len: u64,
-    width: ConsolidatedFrameWidth,
-    flag: ConsolidatedFrameFlag,
     class: CatiaClass5b5c,
-    header_token: u32,
     payload: NativeBytes<&'a [u8]>,
 }
 
@@ -66,14 +63,11 @@ impl Serialize for CatiaConsolidatedClass5b5cRecord {
     {
         Class5b5cWireRef {
             id: &self.id,
-            byte_offset: self.frame.pos,
+            header: ConsolidatedFrameHeaderWire::from_frame(&self.frame),
             source_index: self.source_index,
             source_offset: self.source_offset,
             byte_len: self.byte_len(),
-            width: self.frame.width(),
-            flag: self.frame.flag,
             class: self.class,
-            header_token: self.frame.header_token(),
             payload: (&self.frame.payload).into(),
         }
         .serialize(serializer)
@@ -85,15 +79,12 @@ impl From<CatiaConsolidatedClass5b5cRecord> for Class5b5cWire {
     fn from(record: CatiaConsolidatedClass5b5cRecord) -> Self {
         Self {
             byte_len: record.byte_len(),
+            header: ConsolidatedFrameHeaderWire::from_frame(&record.frame),
             id: record.id,
-            byte_offset: record.frame.pos,
             source_index: record.source_index,
             source_offset: record.source_offset,
-            width: record.frame.width(),
-            flag: record.frame.flag,
             class: record.class,
-            header_token: record.frame.header_token(),
-            payload: (record.frame.payload),
+            payload: record.frame.payload,
         }
     }
 }
@@ -104,10 +95,10 @@ impl TryFrom<Class5b5cWire> for CatiaConsolidatedClass5b5cRecord {
         let record = Self {
             id: wire.id,
             frame: ConsolidatedRawFrame::new(
-                wire.byte_offset,
-                wire.width,
-                wire.flag,
-                wire.header_token,
+                wire.header.byte_offset,
+                wire.header.width,
+                wire.header.flag,
+                wire.header.header_token,
                 wire.payload.into_inner(),
             )?,
             source_index: wire.source_index,

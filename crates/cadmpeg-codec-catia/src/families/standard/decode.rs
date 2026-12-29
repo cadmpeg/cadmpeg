@@ -1673,7 +1673,13 @@ fn freeform_tag_surfaces(
         associate_standard_freeform_e5_surfaces(ctx, records, e5_stream, &file_offset, refusal)?;
     let assumed = carriers.values().filter(|(_, assumed)| *assumed).count();
     if assumed > 0 {
-        refusal.push_e5_nurbs_form_assumed(assumed);
+        refusal.push_counted(
+            crate::loss::CatiaLossCode::GeometryE5NurbsFormAssumed,
+            assumed,
+            format!(
+                "{assumed} standard freeform face(s) use an E5 NURBS surface in an extended or short form; its stored knots and poles are used."
+            ),
+        );
     }
     surfaces.extend(
         carriers
@@ -2517,11 +2523,23 @@ fn try_decode_standard_population<'a>(
     };
     let assumed_e5_faces = faces_of(&assumed_e5_tags);
     if assumed_e5_faces > 0 {
-        refusal.push_e5_nurbs_form_assumed(assumed_e5_faces);
+        refusal.push_counted(
+            crate::loss::CatiaLossCode::GeometryE5NurbsFormAssumed,
+            assumed_e5_faces,
+            format!(
+                "{assumed_e5_faces} standard freeform face(s) use an E5 NURBS surface in an extended or short form; its stored knots and poles are used."
+            ),
+        );
     }
     let assumed_ball_faces = faces_of(&assumed_ball_tags);
     if assumed_ball_faces > 0 {
-        refusal.push_e5_rolling_ball_form_assumed(assumed_ball_faces);
+        refusal.push_counted(
+            crate::loss::CatiaLossCode::GeometryE5FormAssumed,
+            assumed_ball_faces,
+            format!(
+                "{assumed_ball_faces} standard freeform face(s) use an E5 rolling-ball record with maximal limits wider than its section or knots wider than its spine range; its stored stations are used."
+            ),
+        );
     }
     let mut surface_annotations = Vec::new();
     let mut face_bindings = Vec::new();
