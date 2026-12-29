@@ -74,8 +74,11 @@ impl<'a> Objects<'a> {
         nodes: &[Node],
         histories: &'a [FeatureHistory],
         lanes: &'a [FeatureInputLane],
-        (form_padding, part_version): (Option<usize>, Option<u32>),
-        length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
+        (form_padding, part_version, length_unit): (
+            Option<usize>,
+            Option<u32>,
+            Option<cadmpeg_ir::design::units::UnitSymbol>,
+        ),
         witnessed: Witnessed<'a>,
         votes: &mut StreamVotes,
     ) -> Result<Self, CodecError> {

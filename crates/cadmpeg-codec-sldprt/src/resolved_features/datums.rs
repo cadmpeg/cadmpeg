@@ -671,8 +671,8 @@ impl<'a> Nodes<'a> {
         }
         // The other planes stand on their support, or where their own frame is,
         // and so do the chains on them.
-        for index in 0..self.0.len() {
-            if frames[index].is_some() {
+        for (index, slot) in frames.iter_mut().enumerate() {
+            if slot.is_some() {
                 continue;
             }
             let node = &self.0[index];
@@ -682,7 +682,7 @@ impl<'a> Nodes<'a> {
                 Some((distance, Some(Reference::Support(support)))) => Some((*distance, *support)),
                 Some((_, Some(Reference::Face(_)))) | None => None,
             };
-            let frame = if let Some((distance, support)) = support {
+            *slot = if let Some((distance, support)) = support {
                 let sided = node.side((support.0, support.1), distance, &mut report);
                 let frame = offset_frame(support, sided, node.axes());
                 self.0[index].offset = Some((sided, Some(Reference::Support(support))));
@@ -694,7 +694,6 @@ impl<'a> Nodes<'a> {
                 }
                 frame
             };
-            frames[index] = frame;
         }
         let parents: Vec<Option<usize>> = self
             .0
