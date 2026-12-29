@@ -2122,6 +2122,7 @@ fn native(kind: &str, native_options: NativeOptions) -> Result<FeatureOperation,
             .or_else(|| make::codec_name("unknown"))
             .ok_or_else(|| malformed("a feature type has no name"))?,
         marker: None,
+        geometry: None,
         native_options,
         source_settings: NativeOptions::new(),
     })

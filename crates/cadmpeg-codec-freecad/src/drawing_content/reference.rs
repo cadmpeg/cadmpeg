@@ -7,6 +7,7 @@ use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Su
 use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::NonzeroVector;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::{Edge, Face, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
 
@@ -94,9 +95,9 @@ impl<'a> Sources<'a> {
         if !self.complete || owners.is_empty() {
             return None;
         }
-        let normal = Vector3::from(*direction.as_raw()).unit()?;
-        let horizontal = Vector3::from(*x_direction.as_raw());
-        let horizontal = (horizontal - normal.scale(normal.dot(horizontal))).unit()?;
+        let normal = UnitVector3::normalized(Vector3::from(*direction.as_raw()))?;
+        let horizontal = normal.perpendicular_direction(Vector3::from(*x_direction.as_raw()))?;
+        let [normal, horizontal] = [normal, horizontal].map(|axis| *axis.as_raw());
         let vertical = normal.cross(horizontal);
         let mut selected = Vec::new();
         for owner in owners.iter().copied().collect::<BTreeSet<_>>() {
@@ -196,7 +197,7 @@ impl<'a> Sources<'a> {
     }
 }
 
-pub(super) const POINT_TOLERANCE: f64 = 1.0e-7;
+pub(super) use crate::native::CONFUSION_MM as POINT_TOLERANCE;
 
 pub(super) fn near(first: [f64; 2], second: [f64; 2]) -> bool {
     (first[0] - second[0]).hypot(first[1] - second[1]) <= POINT_TOLERANCE

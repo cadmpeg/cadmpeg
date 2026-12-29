@@ -1008,10 +1008,13 @@ fn feature(
     source: &Source<'_>,
     sheets: &BTreeMap<&FeatureId, Spreadsheet>,
 ) -> Feature {
-    let operation = match sheets.get(&read.id) {
+    let mut operation = match sheets.get(&read.id) {
         Some(sheet) => FeatureOperation::Spreadsheet(sheet.id.clone()),
         None => operation(read),
     };
+    if let FeatureOperation::Native { geometry, .. } = &mut operation {
+        *geometry = read.geometry;
+    }
     let placed = read.kind.starts_with("Part::")
         && !matches!(
             read.operation,

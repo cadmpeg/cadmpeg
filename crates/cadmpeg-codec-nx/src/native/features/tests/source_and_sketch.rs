@@ -71,6 +71,7 @@ fn unique_offset_data_store_rejects_a_second_matching_section() {
         object_id_table_offset: 0,
         types: Arc::from([]),
         fields: Arc::from([]),
+        type_registry_complete: false,
         store: IndexedStore::OffsetOnly {
             control: EntityRecord {
                 offset: 0,

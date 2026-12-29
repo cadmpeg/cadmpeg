@@ -401,3 +401,41 @@ fn pre11004_direct_schemas_map_to_their_field_lists_and_reject_unknown_ones() {
         [70_u16].into_iter()
     ));
 }
+
+#[test]
+fn schema_30000_is_the_30100_prefix_and_26105_reorders_that_list() {
+    use super::AssumedFieldLists;
+
+    let names = |lists, kind| {
+        super::base::assumed_fields(lists, kind)
+            .unwrap()
+            .iter()
+            .map(|field| field.name)
+            .collect::<Vec<_>>()
+    };
+    for kind in [10_u16, 12, 101] {
+        let newer = names(AssumedFieldLists::V30100, kind);
+        let older = names(AssumedFieldLists::V30000, kind);
+        assert_eq!(older.as_slice(), &newer[..newer.len() - 1]);
+        assert_eq!(*newer.last().unwrap(), "mesh_offset_data");
+    }
+
+    let body = names(AssumedFieldLists::V26105, 12);
+    assert_eq!(body.len(), 30);
+    assert_eq!(body[5], "point");
+    assert_eq!(body[6], "key");
+    assert_eq!(body[22], "vertex");
+    assert_eq!(body[23], "boundary_mesh");
+    assert_eq!(body[29], "lowest_node_id");
+    assert!(!body.contains(&"polyline"));
+    assert!(!body.contains(&"mesh_offset_data"));
+
+    let world = names(AssumedFieldLists::V26105, 101);
+    assert_eq!(world.len(), 16);
+    assert_eq!(world[6], "point");
+    assert_eq!(world[7], "alive");
+    assert_eq!(world[11], "current_id");
+    assert_eq!(world[12], "mesh");
+    assert_eq!(world[15], "schema_embedding_map");
+    assert!(!world.contains(&"polyline"));
+}

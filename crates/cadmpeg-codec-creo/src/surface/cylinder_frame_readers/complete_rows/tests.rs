@@ -153,6 +153,27 @@ fn a_constant_token_replaces_its_low_bytes() {
 }
 
 #[test]
+fn a_constant_replacement_reads_one_tenth_selector() {
+    let tenth = f64::from_bits(0x3fb9_9999_9999_9998);
+    assert!((tenth - 0.1).abs() < 1.0e-15);
+    let mut body = scalars(&[0.0, 1.0, PI, 4.0, -5.0, 15.0, 30.0, 5.0, 20.0]);
+    body.extend([0x00, 0x0c, 0x98]);
+    let mut shifted = OBLIQUE;
+    shifted[11] = tenth - 4.0;
+    body.push(0xe3);
+    body.extend(scalars(&shifted));
+    body.extend(scalars(&[5.0]));
+    // Use an upright cylinder so the tenth selector is the exact upper z bound.
+    let mut upright = scalars(&[0.0, 0.0, PI, tenth, -5.0, 0.0, 0.0, 5.0, 5.0]);
+    upright.extend([0x00, 0x0c, 0x98, 0xe3]);
+    upright.extend(UPRIGHT);
+    upright.extend(scalars(&[0.0, 0.0, 0.0, 5.0]));
+    let frame = row_frame(&upright).expect("tenth upper bound");
+    assert_eq!(frame.parameter_bounds(), Some([[0.0, PI], [0.0, tenth]]));
+    assert!(row_frame(&body).is_none());
+}
+
+#[test]
 fn a_one_point_outline_needs_a_half_turn() {
     let turn = |lower: f64, upper: f64| {
         row_frame(&row([lower, 1.0, upper, 4.0], [7.0; 6], OBLIQUE, 5.0)).is_some()
@@ -240,8 +261,12 @@ fn the_complete_reading_bounds_the_row_before_the_next_header() {
 fn a_named_prototype_completes_a_positional_envelope() {
     let mut envelope = scalars(&LIMITS);
     envelope.extend(scalars(&OUTLINE));
-    let complete: [(&[u8], &[u8]); 3] =
-        [(&[], &[]), (&[0xe1], &[0xe1]), (&[], &[0xf1, 0xf7, 0x0e])];
+    let complete: [(&[u8], &[u8]); 4] = [
+        (&[], &[]),
+        (&[0xe1], &[0xe1]),
+        (&[], &[0xf1, 0xf7, 0x0e]),
+        (&[], &[0xf1, 0xf7, 0x0e, 0xe1]),
+    ];
     for (local_system_tail, radius_tail) in complete {
         let frame = prototype_frame(
             &parameter(envelope.clone()),
