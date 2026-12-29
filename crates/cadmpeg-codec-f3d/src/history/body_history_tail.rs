@@ -814,7 +814,7 @@ fn eval_group_with_precompute(
         TouchStore::Window {
             cache: &mut touch_cache,
             window: &mut window,
-            closures: &mut cached_closures,
+            closures: Some(&mut cached_closures),
         }
     } else {
         TouchStore::Local(&mut touch_cache)
@@ -1257,7 +1257,7 @@ enum TouchStore<'a, 'h> {
     Window {
         cache: &'a mut TouchCache,
         window: &'a mut Option<SlidingTopologies<'h>>,
-        closures: &'a mut ClosureSlot,
+        closures: Option<&'a mut ClosureSlot>,
     },
 }
 
@@ -1281,7 +1281,7 @@ impl TouchStore<'_, '_> {
                 window, closures, ..
             } => (
                 window.as_mut().and_then(|w| w.pair(before, after)),
-                Some(closures),
+                closures.as_deref_mut(),
             ),
         }
     }
@@ -1321,23 +1321,19 @@ fn collect_group(
     let mut tails = Vec::new();
     let mut revision_maps = FastMap::default();
     let mut touch_cache = FastMap::default();
-    let mut active: Option<(usize, Option<SlidingTopologies<'_>>, WalkedClosures)> = None;
+    let mut active: Option<(usize, Option<SlidingTopologies<'_>>)> = None;
     for &(history_index, body, change) in jobs {
         let history = &histories[history_index];
         let unique_history = unique_histories[history_index];
-        let (_, window, closures) = match active.as_mut() {
+        let (_, window) = match active.as_mut() {
             Some(entry) if entry.0 == history_index => entry,
-            _ => active.insert((
-                history_index,
-                SlidingTopologies::new(history),
-                WalkedClosures::default(),
-            )),
+            _ => active.insert((history_index, SlidingTopologies::new(history))),
         };
         let mut touch_store = if window.is_some() {
             TouchStore::Window {
                 cache: &mut touch_cache,
                 window,
-                closures,
+                closures: None,
             }
         } else {
             TouchStore::Local(&mut touch_cache)
