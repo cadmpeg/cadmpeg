@@ -259,8 +259,14 @@ pub(super) fn knit(mut reader: Reader<'_>) -> FeatureOperation {
     } else {
         reader.unread("the merge, the solid and the tolerance of a knit");
     }
-    // One stored selection is not yet the set that a knit joins.
-    let elements = match reader.walked_list() {
+    // One stored selection is not yet the set that a knit joins, except where the knit closes the
+    // one surface into a solid.
+    let closes = matches!(words, Some((Solidify::IfClosed, ..)));
+    let several = |elements: &OrderedSelection| match &elements.picks {
+        Picks::Named(picks) => closes || picks.as_slice().len() > 1,
+        _ => true,
+    };
+    let elements = match reader.walked_list().filter(several) {
         Some(elements) => elements,
         None if reader.context.read.faces(reader.record).len() < 2 => {
             reader.unread_picks("the elements of a knit")
