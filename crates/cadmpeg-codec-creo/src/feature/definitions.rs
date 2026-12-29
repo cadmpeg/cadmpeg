@@ -65,10 +65,6 @@ impl PlacementInstructionOffset {
     pub(crate) fn is_zero(self) -> bool {
         matches!(self, Self::Zero)
     }
-
-    pub(crate) fn is_unread(self) -> bool {
-        matches!(self, Self::Unread)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
