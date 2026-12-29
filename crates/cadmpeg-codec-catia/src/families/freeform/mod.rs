@@ -625,6 +625,7 @@ pub(crate) fn try_decode_freeform_surfaces(
         let mut scoped_carrier_refusals = ScopedCarrierRefusals::default();
         let mut fallback_surfaces = if b5_graph.is_none() {
             match freeform_surface_carriers_scoped(
+                ctx,
                 &scan.data,
                 &sources,
                 &consolidated_records,
@@ -903,6 +904,7 @@ pub(crate) fn try_decode_freeform_surfaces(
                 Some(surfaces) => surfaces,
                 None => {
                     match freeform_surface_carriers_scoped(
+                        ctx,
                         &scan.data,
                         &sources,
                         &consolidated_records,
@@ -1774,14 +1776,19 @@ fn extend_scoped_a5_refusals(
 }
 
 fn freeform_surface_carriers_scoped(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
     sources: &[Vec<crate::wire::records::SourceExtent>],
     records: &[crate::wire::records::ConsolidatedRecord],
     scoped: &mut ScopedCarrierRefusals,
 ) -> Result<Vec<FreeformSurfaceCarrier>, cadmpeg_core::CodecError> {
     let mut a8_refusal = crate::nurbs::LaneRefusals::new();
-    let resolved =
-        crate::families::a5a8::records::a8_surfaces_in_sources(data, sources, &mut a8_refusal)?;
+    let resolved = crate::families::a5a8::records::a8_surfaces_in_sources(
+        ctx,
+        data,
+        sources,
+        &mut a8_refusal,
+    )?;
     scoped.unscoped.extend(a8_refusal.take_notes());
     let extents = sources
         .iter()
@@ -1793,8 +1800,10 @@ fn freeform_surface_carriers_scoped(
     }) {
         let mut local = crate::nurbs::LaneRefusals::new();
         let decoded = crate::families::a5a8::records::a5_surfaces_from_records(
+            ctx,
             data,
             std::slice::from_ref(record),
+            crate::families::a5a8::records::A5SurfaceScope::Standard,
             &mut local,
         )?;
         let notes = local.take_notes();
@@ -2634,12 +2643,22 @@ pub(in crate::families) fn append_shared_freeform_pools(
         sources,
         predecoded_a5,
     } = source;
-    let mut surfaces =
-        crate::families::a5a8::records::a8_surfaces_in_sources(data, sources, refusal)?;
+    let mut surfaces = crate::families::a5a8::records::a8_surfaces_in_sources(
+        admission.context(),
+        data,
+        sources,
+        refusal,
+    )?;
     if let Some(a5) = predecoded_a5 {
         surfaces.extend(a5.iter().cloned());
     } else {
-        let a5 = crate::families::a5a8::records::a5_surfaces_from_records(data, records, refusal)?;
+        let a5 = crate::families::a5a8::records::a5_surfaces_from_records(
+            admission.context(),
+            data,
+            records,
+            crate::families::a5a8::records::A5SurfaceScope::Standard,
+            refusal,
+        )?;
         surfaces.extend(a5);
     }
     let mut carrier_ids = Vec::new();
@@ -2673,10 +2692,18 @@ pub(in crate::families) fn append_shared_freeform_pools(
     let offsets = crate::families::b2::records::b2_offset_supports_from_records(data, records);
     let bindings = crate::families::b2::records::offset_support_carriers(&offsets, &surfaces);
     let mut unbound = Vec::new();
+    let mut ambiguous = Vec::new();
     for (offset, carrier) in offsets.iter().zip(bindings) {
-        let Some(carrier) = carrier else {
-            unbound.push(offset.pos);
-            continue;
+        let carrier = match carrier {
+            crate::families::b2::records::OffsetSupportBinding::Bound(carrier) => carrier,
+            crate::families::b2::records::OffsetSupportBinding::Missing => {
+                unbound.push(offset.pos);
+                continue;
+            }
+            crate::families::b2::records::OffsetSupportBinding::Ambiguous => {
+                ambiguous.push(offset.pos);
+                continue;
+            }
         };
         let surface_index = ir.geometry.surfaces.len();
         let surface_id = crate::resource::compose_index_id(
@@ -2727,6 +2754,7 @@ pub(in crate::families) fn append_shared_freeform_pools(
         );
     }
     refusal.push_offset_supports_unbound(&unbound);
+    refusal.push_offset_supports_ambiguous(&ambiguous);
 
     append_consolidated_line_profiles(
         ir,
@@ -5303,8 +5331,10 @@ mod tests {
             .expect("consolidated records");
 
         let mut scoped = ScopedCarrierRefusals::default();
-        let _carriers = freeform_surface_carriers_scoped(&data, &sources, &records, &mut scoped)
-            .expect("scoped carriers");
+        let _carriers = crate::test_support::with_service_context(|ctx| {
+            freeform_surface_carriers_scoped(ctx, &data, &sources, &records, &mut scoped)
+        })
+        .expect("scoped carriers");
         assert!(scoped.by_a5_offset.contains_key(&selected_a5_phys));
         assert!(scoped.by_a5_offset.contains_key(&excluded_a5_phys));
 

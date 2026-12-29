@@ -62,11 +62,11 @@ fn indexed_feature_objects_match_the_linear_scans() {
                 if others.is_empty() {
                     return Some(first);
                 }
-                let mut named = std::iter::once(first)
-                    .chain(others)
-                    .filter(|name| name.value == feature.name);
-                let found = named.next()?;
-                return named.next().is_none().then_some(found);
+                return sole(
+                    std::iter::once(first)
+                        .chain(others)
+                        .filter(|name| name.value == feature.name),
+                );
             }
         }
         sole(lane.names.iter().filter(|name| name.value == feature.name))

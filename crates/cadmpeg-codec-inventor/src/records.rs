@@ -34,8 +34,22 @@ pub(crate) struct TypeDescriptor {
 }
 
 /// An `RSe` metadata section number from 1 through 11.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    cadmpeg_derive::WireCode,
+)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(
+    repr = u8,
+    error_fmt = "metadata section number {value} is outside 1..=11"
+)]
 pub(crate) enum MetaSectionNumber {
     One = 1,
     Two = 2,
@@ -48,47 +62,6 @@ pub(crate) enum MetaSectionNumber {
     Nine = 9,
     Ten = 10,
     Eleven = 11,
-}
-
-impl TryFrom<u8> for MetaSectionNumber {
-    type Error = String;
-
-    fn try_from(number: u8) -> Result<Self, Self::Error> {
-        match number {
-            1 => Ok(Self::One),
-            2 => Ok(Self::Two),
-            3 => Ok(Self::Three),
-            4 => Ok(Self::Four),
-            5 => Ok(Self::Five),
-            6 => Ok(Self::Six),
-            7 => Ok(Self::Seven),
-            8 => Ok(Self::Eight),
-            9 => Ok(Self::Nine),
-            10 => Ok(Self::Ten),
-            11 => Ok(Self::Eleven),
-            _ => Err(format!(
-                "metadata section number {number} is outside 1..=11"
-            )),
-        }
-    }
-}
-
-impl From<MetaSectionNumber> for u8 {
-    fn from(number: MetaSectionNumber) -> Self {
-        match number {
-            MetaSectionNumber::One => 1,
-            MetaSectionNumber::Two => 2,
-            MetaSectionNumber::Three => 3,
-            MetaSectionNumber::Four => 4,
-            MetaSectionNumber::Five => 5,
-            MetaSectionNumber::Six => 6,
-            MetaSectionNumber::Seven => 7,
-            MetaSectionNumber::Eight => 8,
-            MetaSectionNumber::Nine => 9,
-            MetaSectionNumber::Ten => 10,
-            MetaSectionNumber::Eleven => 11,
-        }
-    }
 }
 
 impl std::fmt::Display for MetaSectionNumber {

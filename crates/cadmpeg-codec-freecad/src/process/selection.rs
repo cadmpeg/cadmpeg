@@ -18,7 +18,9 @@ use crate::native::ObjectRecord;
 
 fn pick(target: PickTarget, native: Option<NonBlankString>) -> Picked {
     Picked {
-        native: native.and_then(|name| crate::facts::native_name(name.as_str())),
+        native: native.map(|name| {
+            crate::facts::native_name_from(cadmpeg_ir::design::names::NativeNameValue::Text(name))
+        }),
         ..Picked::new(target)
     }
 }

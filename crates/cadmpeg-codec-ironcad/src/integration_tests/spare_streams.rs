@@ -174,3 +174,31 @@ fn a_spare_stream_whose_joined_copy_has_no_budget_is_given_up_with_its_digest() 
         .values()
         .any(|record| record.sha256() == digest && record.data().is_none()));
 }
+
+#[test]
+fn malformed_view_metainfo_and_hsf_streams_stay_pending_with_reason() {
+    for (stream, bad) in [
+        ("View", &[1_u8, 6, 0, 0][..]),
+        ("MetaInfo", &[45_u8, 0, 0, 0][..]),
+        ("HSF", &[11_u8, 0, 0, 0][..]),
+    ] {
+        let result = decode(
+            &[
+                (BREP_DATA, &one_part()),
+                (DOCUMENT_DATA, &[]),
+                (SHAPE_DATA, &framed(&[0; 16])),
+                (stream, bad),
+            ],
+            &DecodeOptions::default(),
+        );
+        assert_eq!(result.ir().geometry.bodies.len(), 1);
+        let messages = pending(&result, stream);
+        let [message] = messages.as_slice() else {
+            panic!("expected one loss for `{stream}`: {messages:?}");
+        };
+        assert!(
+            message.contains(" is not decoded: "),
+            "expected fail-closed reason for `{stream}`, got: {message}"
+        );
+    }
+}

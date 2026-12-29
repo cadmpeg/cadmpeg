@@ -45,7 +45,7 @@ use cadmpeg_ir::design::sketch_measure::{Residual, Tolerance};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 use super::assembly::is_supplemental_config_lane;
-use super::markers::sketch_marker_prefix_at;
+use super::markers::{sketch_marker_offsets, sketch_marker_prefix_at};
 use super::measure;
 use super::sketch_lists::{external_pointer, point_array_record};
 use super::sketch_projection::is_profile_stream_sketch;
@@ -246,17 +246,9 @@ pub(crate) fn row_id(lane_key: &str, offset: usize) -> String {
 }
 
 fn marker_offsets(payload: &[u8]) -> Vec<usize> {
-    let finder = memchr::memmem::Finder::new(&[0xff, 0xff]);
-    let mut out = Vec::new();
-    let mut offset = 0;
-    while let Some(found) = payload.get(offset..).and_then(|rest| finder.find(rest)) {
-        let at = offset + found;
-        if marker_at(payload, at) {
-            out.push(at);
-        }
-        offset = at + 1;
-    }
-    out
+    sketch_marker_offsets(payload, 0..payload.len())
+        .filter(|&at| marker_at(payload, at))
+        .collect()
 }
 
 /// A marker record: one of the three prefixes, `ff ff ff ff ?? ?? ff ff` at
@@ -312,22 +304,12 @@ pub(crate) fn handle_cells(payload: &[u8], mut offset: usize) -> (Vec<RowOperand
         };
         let (tag, slot_at) = match tag {
             0xffff => {
-                let Some(length) = View::u16_le_at(payload, offset + 4).map(usize::from) else {
+                let Some(declared) = crate::declaration::declaration_at(payload, offset) else {
                     break;
                 };
-                let Some(name) = payload.get(offset + 6..offset + 6 + length) else {
-                    break;
-                };
-                if name.is_empty()
-                    || !name
-                        .iter()
-                        .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-                {
-                    break;
-                }
                 (
-                    HandleTag::Declared(String::from_utf8_lossy(name).into_owned()),
-                    offset + 6 + length,
+                    HandleTag::Declared(declared.name.to_owned()),
+                    declared.body(),
                 )
             }
             LONG_TAG_WORD => {

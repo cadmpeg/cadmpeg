@@ -324,6 +324,9 @@ pub(crate) enum InventorLossCode {
     /// A copy of a retained occurrence pattern stores a state word other than
     /// 1, whose meaning is unknown (AS-03).
     AssemblyOccurrencePatternStateUnattributed,
+    /// The model-state count does not settle the form of the level-of-detail
+    /// table, and a form that fits is assumed.
+    AssemblyLodTableFormAssumed,
     /// An occurrence is read as suppressed from the occurrence state record's
     /// suppression bit, which no stored state of the document confirms.
     AssemblySuppressionAssumed,
@@ -762,6 +765,7 @@ impl InventorLossCode {
             Self::AssemblyOccurrencePatternStateUnattributed => {
                 "assembly.occurrence-pattern-state-unattributed"
             }
+            Self::AssemblyLodTableFormAssumed => "assembly.lod-table-form-assumed",
             Self::AssemblyOccurrenceRecordUnread => "assembly.occurrence-record-unread",
             Self::AssemblyOccurrenceNameBlockUnattributed => {
                 "assembly.occurrence-name-block-unattributed"
@@ -1139,6 +1143,7 @@ impl InventorLossCode {
             Self::AssemblyConstraintGeometryNative => LossTaxonomy::RecordNotTyped,
             Self::AssemblyConstraintNotSatisfied => LossTaxonomy::DecodeDiagnostic,
             Self::AssemblySuppressionAssumed
+            | Self::AssemblyLodTableFormAssumed
             | Self::AssemblyOccurrencePatternCountAssumed
             | Self::AssemblyOccurrencePatternIdUnlinked
             | Self::AssemblyOccurrencePatternPrototypeMismatch
@@ -1457,6 +1462,7 @@ mod tests {
                 "assembly.occurrence-pattern-prototype-mismatch",
                 "assembly.occurrence-pattern-version-assumed",
                 "assembly.occurrence-pattern-state-unattributed",
+                "assembly.lod-table-form-assumed",
                 "assembly.suppression-assumed",
                 "assembly.occurrence-without-block",
                 "assembly.constraint-kind-native",

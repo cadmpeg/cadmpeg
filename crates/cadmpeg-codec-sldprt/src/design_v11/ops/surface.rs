@@ -82,18 +82,21 @@ pub(super) fn thicken(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// The distance `distance`, with the opposite sign where `reversed`.
+pub(super) fn against(distance: Dimension<Length>, reversed: bool) -> Option<Dimension<Length>> {
+    match distance {
+        Dimension::Literal(value) if reversed => Length::new(-value.get()).map(Dimension::Literal),
+        Dimension::Parameter(parameter) if reversed => Some(Dimension::Negated(parameter)),
+        stated => Some(stated),
+    }
+}
+
 pub(super) fn offset(mut reader: Reader<'_>) -> FeatureOperation {
     let distance = reader.size(&LENGTH, Length::new, "the distance of a surface offset");
     let distance = match reader.context.read.surface_words(reader.record) {
         Some(SurfaceWords::Offset { reversed }) => {
             reader.out.offset_sides.push(reader.feature.id.clone());
-            distance.and_then(|distance| match distance {
-                Dimension::Literal(value) if reversed => {
-                    Length::new(-value.get()).map(Dimension::Literal)
-                }
-                Dimension::Parameter(parameter) if reversed => Some(Dimension::Negated(parameter)),
-                stated => Some(stated),
-            })
+            distance.and_then(|distance| against(distance, reversed))
         }
         _ => {
             reader.unread("the side of a surface offset");
@@ -298,11 +301,16 @@ fn contact_condition(word: u32) -> Option<SectionCondition> {
 fn passing_curves(reader: &mut Reader<'_>) -> Option<SetSelection> {
     let read = reader.context.read;
     let last = read.curve_contacts(reader.record).last()?;
-    let lists = read.reference_lists(reader.record).iter();
-    let mut lists = lists.filter(|list| list.at > last.end);
-    let list = lists.next()?;
-    let picks = list.items.iter().filter(|_| lists.next().is_none());
-    let picks = picks.flatten().map(|item| reader.entity(item.as_ref()?));
+    let list = sole(
+        read.reference_lists(reader.record)
+            .iter()
+            .filter(|list| list.at > last.end),
+    )?;
+    let picks = list
+        .items
+        .iter()
+        .flatten()
+        .map(|item| reader.entity(item.as_ref()?));
     Some(match picks::named(picks) {
         Some(picks) => reader.selection(picks),
         None => reader.unread_picks("the constraint curves of a patch"),

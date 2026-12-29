@@ -197,7 +197,7 @@ impl<'a> Sources<'a> {
     }
 }
 
-pub(super) const POINT_TOLERANCE: f64 = 1.0e-7;
+pub(super) use crate::native::CONFUSION_MM as POINT_TOLERANCE;
 
 pub(super) fn near(first: [f64; 2], second: [f64; 2]) -> bool {
     (first[0] - second[0]).hypot(first[1] - second[1]) <= POINT_TOLERANCE

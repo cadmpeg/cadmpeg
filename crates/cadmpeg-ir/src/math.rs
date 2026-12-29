@@ -21,13 +21,19 @@ pub mod point_grid;
 #[doc(hidden)]
 pub mod portable;
 
+/// Canonicalizes negative zero (`-0.0`) to positive zero (`+0.0`).
+#[must_use]
+pub fn normalize_zero(value: f64) -> f64 {
+    value + 0.0
+}
+
 pub(crate) trait OneZeroFloat: Copy + Serialize {
     fn normalized_zero(self) -> Self;
 }
 
 impl OneZeroFloat for f64 {
     fn normalized_zero(self) -> Self {
-        self + 0.0
+        normalize_zero(self)
     }
 }
 
@@ -111,6 +117,27 @@ impl Point3 {
             scale.mul_add(vector.y, self.y),
             scale.mul_add(vector.z, self.z),
         )
+    }
+
+    /// Euclidean distance from `self` to the closed segment `start..=end`.
+    /// Returns `None` when the segment's squared length is not positive and finite.
+    #[must_use]
+    pub fn segment_distance_if_nondegenerate(self, start: Point3, end: Point3) -> Option<f64> {
+        let along = end.vector_from(start);
+        let length = along.dot(along);
+        if !(length > 0.0 && length.is_finite()) {
+            return None;
+        }
+        let t = (self.vector_from(start).dot(along) / length).clamp(0.0, 1.0);
+        Some(self.distance(start.translated(along, t)))
+    }
+
+    /// Euclidean distance from `self` to the closed segment `start..=end`.
+    /// A degenerate segment returns the distance to `start`.
+    #[must_use]
+    pub fn segment_distance(self, start: Point3, end: Point3) -> f64 {
+        self.segment_distance_if_nondegenerate(start, end)
+            .unwrap_or_else(|| self.distance(start))
     }
 }
 

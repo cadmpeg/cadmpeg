@@ -1308,6 +1308,92 @@ fn compact_rolling_ball_head(cur: &mut Cur<'_>) -> Option<CompactRollingBallHead
     })
 }
 
+pub(super) fn unstamped_rb_blend_spl_sur(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    toks: &[Token],
+    table: &SubtypeTable,
+) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
+    let (_, name, scope) = toks::find_owned_subtype_scope(toks, &ROLLING_BALL_NAMES)?;
+    if name == "sss_blend_spl_sur" || name == "sssblndsur" {
+        return None;
+    }
+    let span = scope.tokens();
+    let mut cur = Cur::at(span, 2);
+    let caches = SupportCaches::Resolve(ctx, Some(table));
+    let mut supports = [None, None];
+    let mut uncached = false;
+    for support in &mut supports {
+        let side = propagate_resource!(read_rolling_ball_side(
+            &mut cur,
+            caches,
+            SideLayout::ZeroRevision
+        )?);
+        match side {
+            SideRead::Carried(side) => {
+                *support = solved_side(*side)?.surface.map(|s| s.surface);
+            }
+            SideRead::Uncached => uncached = true,
+        }
+    }
+    let (spine, spine_bounds) = take_bounded_base_curve(&mut cur)?;
+    let spine = spine.nurbs(spine_bounds, table);
+    let radius_offsets = [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM];
+    if !radius_offsets.iter().all(|r| r.is_finite()) {
+        return None;
+    }
+    (cur.take_ident()? == "no_radius").then_some(())?;
+    for _ in 0..4 {
+        cur.take_optional_range_value()?;
+    }
+    cur.take_long()?;
+    cur.take_f64()?;
+    cur.take_f64()?;
+    cur.take_long()?;
+    // Only `full` tails (form 0) carry a solved B-spline surface cache; the
+    // tolerance in `summary` (form 1) describes the parameter sample array.
+    let cache_fit_tolerance = match cur.take_enum()? {
+        0 => {
+            cur.take_surface_block()?;
+            Some(cur.take_f64()? * LEN_TO_MM)
+        }
+        1 => {
+            cur.take_float_array()?;
+            cur.take_float_array()?;
+            cur.take_f64()?;
+            for _ in 0..4 {
+                cur.take_enum()?;
+            }
+            None
+        }
+        2 => {
+            for _ in 0..4 {
+                cur.take_optional_range_value()?;
+            }
+            for _ in 0..4 {
+                cur.take_enum()?;
+            }
+            None
+        }
+        _ => return None,
+    };
+    cur.take_float_arrays::<6>()?;
+    cur.at_scope_end().then_some(())?;
+    if uncached {
+        return None;
+    }
+    Some(Ok(DecodedProceduralSurface::legacy(
+        DecodedProceduralSurfaceDefinition::Blend {
+            supports: Box::new(supports),
+            spine,
+            radius_offsets,
+            cross_section: BlendCrossSection::Circular,
+            native: None,
+        },
+        cache_fit_tolerance,
+    )
+    .with_dropped_pcurve(&cur)))
+}
+
 pub(super) fn compact_rb_blend_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     let names = ["rb_blend_spl_sur", "rbblnsur", "pipe_spl_sur", "pipesur"];
     let (_, _, scope) = toks::find_owned_subtype_scope(toks, &names)?;
