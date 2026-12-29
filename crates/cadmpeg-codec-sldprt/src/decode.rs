@@ -3313,8 +3313,10 @@ fn build_ir(
             &mut read.nodes,
             &mut read.sketches,
             &mut read.sketch_entities,
+            &held_handles.outside_profile,
             &histories,
             sketch_lanes,
+            &mut pmi_losses,
         );
         crate::history::bind::bind_unique_sketch_feature(
             &mut read.nodes,
@@ -3382,7 +3384,7 @@ fn build_ir(
             held_handles,
             &mut pmi_losses,
         );
-        let rows =
+        let (rows, relation_losses) =
             crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
                 ctx,
                 &mut read.sketch_constraints,
@@ -3399,6 +3401,7 @@ fn build_ir(
                     },
                 },
             )?;
+        pmi_losses.extend(relation_losses);
         read.row_relations.extend(rows);
         crate::resolved_features::relation_geometry::project_spatial_relation_bindings(
             &mut read.spatial_sketch_constraints,
