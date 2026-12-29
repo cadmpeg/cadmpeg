@@ -35,7 +35,9 @@ pub(super) fn parse_wrapper_path(frame: &[u8]) -> Option<u32> {
     }
     let mut at = wrapper::PATH_REFERENCE;
     let (path, _) = take_reference(frame, &mut at)?.into_local()?;
-    (at == frame.len()).then(|| u32::try_from(path).ok())?
+    let extra = at.checked_sub(wrapper::PATH_REFERENCE)?.checked_sub(11)?;
+    (at == frame.len() && frame.len() == wrapper::LEN.checked_add(extra)?)
+        .then(|| u32::try_from(path).ok())?
 }
 
 /// Validate a zero-count `96CBEA21` root occurrence-path frame and return its
