@@ -33,6 +33,7 @@ use cadmpeg_f3d_native::records::feature::work_geometry::joint_origin::DirectJoi
 use cadmpeg_f3d_native::records::feature::work_geometry::{
     DesignWorkPointConstruction, DesignWorkPointInput, DesignWorkPointInputCarrier,
 };
+use cadmpeg_f3d_native::records::placement_construction::PlacementFields;
 
 mod line_angle;
 mod one_selection;
@@ -433,6 +434,15 @@ fn evaluated(parameter: &cadmpeg_ir::design::parameter::DesignParameter) -> Opti
     }
 }
 
+/// Whether the edge-reference list of a placement holds a reference. A placement
+/// of type version `4` stores no such list.
+fn names_edges(fields: &PlacementFields) -> bool {
+    fields
+        .edge_references
+        .as_ref()
+        .is_some_and(|edges| edges.count.value != 0)
+}
+
 fn extra_offset_zero(
     source: &Source<'_>,
     placement: &cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction,
@@ -490,10 +500,7 @@ fn plane_rule_inputs(source: &Source<'_>) -> Option<(u32, Result<[u32; 2], &'sta
             }
             let fields = &placement.fields;
             if fields.plane_references.count.value != 0
-                || fields
-                    .edge_references
-                    .as_ref()
-                    .is_none_or(|edges| edges.count.value != 0)
+                || names_edges(fields)
                 || fields.values.count.value != 0
             {
                 return Err("its placement names references or values that the rule does not read");
@@ -701,10 +708,7 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
             return Err("its placement has no checked solved frame");
         }
         if fields.plane_references.count.value != 0
-            || fields
-                .edge_references
-                .as_ref()
-                .is_none_or(|edges| edges.count.value != 0)
+            || names_edges(fields)
             || source.scope.work_plane_reference().is_some()
         {
             return Err("its compact angle placement names unread references");
@@ -802,10 +806,7 @@ fn angle_rule_inputs(source: &Source<'_>) -> Option<Result<AngleInputs, &'static
             return Err("its placement names no single RotateAngle owner");
         };
         if fields.plane_references.count.value != 0
-            || fields
-                .edge_references
-                .as_ref()
-                .is_none_or(|edges| edges.count.value != 0)
+            || names_edges(fields)
         {
             return Err("its placement names references that the rule does not read");
         }
@@ -1048,10 +1049,7 @@ fn path_rule_inputs(
             return Err("its placement names no single PathDistance owner");
         };
         if fields.plane_references.count.value != 0
-            || fields
-                .edge_references
-                .as_ref()
-                .is_none_or(|edges| edges.count.value != 0)
+            || names_edges(fields)
             || [&fields.origin, &fields.x_axis, &fields.z_axis]
                 .into_iter()
                 .any(|reference| !reference.is_null())
