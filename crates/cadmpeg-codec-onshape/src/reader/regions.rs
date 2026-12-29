@@ -2882,7 +2882,7 @@ fn chain_joints(edges: &[Edge], roundoff: f64) -> Vec<[Joint; 2]> {
 fn region(edges: Vec<Edge>) -> Mapping<TrimmedRegion> {
     let roundoff = boundary_roundoff(&edges);
     let found = loops(&chain_joints(&edges, roundoff));
-    if !found.branched.is_empty() || !found.open.is_empty() {
+    if !found.branched.is_empty() || !found.loose.is_empty() {
         return Err("the directed sketch-region boundary is open or ambiguous".into());
     }
     let mut left = edges.into_iter().map(Some).collect::<Vec<_>>();

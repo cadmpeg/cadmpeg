@@ -315,14 +315,12 @@ fn resolve_limit<Q>(
     limit: &mut cadmpeg_ir::design::ops::shared::Limit<Q>,
     names: &NameIndex,
 ) -> Result<(), CodecError> {
-    use cadmpeg_ir::design::construction::InputReference;
     use cadmpeg_ir::design::ops::shared::Limit;
-    if let Limit::ToGeometry {
-        geometry: InputReference::Picks(picks),
-        ..
-    } = limit
-    {
-        resolve_selection(picks, None, names)?;
+    match limit {
+        Limit::ToGeometry { target, .. } => resolve_selection(target, None, names)?,
+        Limit::ToPlane(plane) => resolve_inputs(&mut plane.inputs, names)?,
+        Limit::ToPoint(point) => resolve_inputs(&mut point.inputs, names)?,
+        _ => {}
     }
     Ok(())
 }

@@ -167,8 +167,12 @@ impl<'a> Source<'a> {
             let Kind::Quantity(actual) = parameter.kind else {
                 return None;
             };
-            (actual == role && parameter.owner.as_deref() == Some(self.id.as_str()))
-                .then(|| parameter.id.clone())
+            (actual == role
+                && parameter
+                    .owner
+                    .as_ref()
+                    .is_some_and(|owner| owner.as_str() == self.id))
+            .then(|| parameter.id.clone())
         })
     }
 
