@@ -62,6 +62,7 @@ default = [
   "solidedge",
   "step",
   "svg",
+  "topsolid",
   "u3d",
   "usd",
   "vda",
@@ -120,6 +121,7 @@ solidcraft = ["_binary", "dep:cadmpeg-codec-solidcraft"]
 solidedge = ["_reader", "dep:cadmpeg-codec-solidedge"]
 step = ["_writer", "dep:cadmpeg-codec-step"]
 svg = ["_reader", "dep:cadmpeg-codec-svg"]
+topsolid = ["_reader", "dep:cadmpeg-codec-topsolid"]
 u3d = ["_reader", "dep:cadmpeg-codec-u3d"]
 usd = ["_writer", "dep:cadmpeg-codec-usd"]
 vda = ["_reader", "dep:cadmpeg-codec-vda"]
@@ -191,6 +193,7 @@ cadmpeg-codec-solidcraft = { workspace = true, optional = true }
 cadmpeg-codec-solidedge = { workspace = true, optional = true }
 cadmpeg-codec-step = { workspace = true, optional = true }
 cadmpeg-codec-svg = { workspace = true, optional = true }
+cadmpeg-codec-topsolid = { workspace = true, optional = true }
 cadmpeg-codec-u3d = { workspace = true, optional = true }
 cadmpeg-codec-usd = { workspace = true, optional = true }
 cadmpeg-codec-vda = { workspace = true, optional = true }
