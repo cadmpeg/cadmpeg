@@ -54,7 +54,7 @@ use crate::xt::carrier::intersection::chart_samples::ChartSamples;
 use crate::xt::carrier::intersection::native_parameters::{solve_shared_chart_batch, PointChart};
 use crate::xt::carrier::intersection::seam;
 use crate::xt::carrier::intersection::{
-    AbsentLimit, IntersectionCurve, SupportUv, SupportUvLane, UnchartedIntersection,
+    AbsentLimit, IntersectionCurve, SupportUv, UnchartedIntersection,
 };
 use crate::xt::carrier::mesh;
 use crate::xt::carrier::nurbs::{CarrierRefusal, UnresolvedControls};
@@ -788,7 +788,7 @@ fn decode_parsed<'a>(
                 retain_stream(
                     &mut state,
                     host,
-                    projection,
+                    projection_host.projection,
                     &container_scope,
                     (si, ordinal),
                     stream,
@@ -809,7 +809,7 @@ fn decode_parsed<'a>(
                 &budgets,
                 &StreamPass {
                     host,
-                    projection,
+                    projection: projection_host.projection,
                     projection_host,
                     container_scope: &container_scope,
                     si,
@@ -2138,7 +2138,7 @@ fn scan_intersections(
             Ok(Some((construction.xmt, support_uv, memo)))
         };
         let mut values = BTreeMap::new();
-        let (permit, workers) = acquire_fit_workers(pass.host);
+        let (_permit, workers) = acquire_fit_workers(pass.host);
         let workers = workers.min(intersection_constructions.len());
         let start_serial = if workers > 1
             && intersection_constructions.len() >= 16
@@ -2230,7 +2230,6 @@ fn emit_intersections(
         counts,
         ..
     } = state;
-    let si = pass.si;
     let host = pass.host;
     let projection = pass.projection;
     let container_scope = pass.container_scope;

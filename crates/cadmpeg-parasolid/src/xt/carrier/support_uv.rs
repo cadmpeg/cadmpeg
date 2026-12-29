@@ -2029,7 +2029,7 @@ fn pending_intersection<'m, 'o>(
     procedural_id: &ProceduralCurveId,
 ) -> Option<(
     &'o CurveId,
-    &'m cadmpeg_ir::geometry::procedural_curves::IntcurveSupportContext,
+    &'m cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
 )> {
     let procedural =
         model_index.procedural_curves(procedural_id.as_str(), cadmpeg_ir::index::StandardIndex)?;
@@ -4063,7 +4063,7 @@ fn complete_coupled_support_uv_tracking(
         [Option<cadmpeg_ir::geometry::procedural_curves::SupportPcurve>; 2],
     >,
     sinks: (&mut EndpointWitnesses, &CompletionLedger),
-    mut on_completed: impl FnMut(&ProceduralCurveId),
+    on_completed: impl FnMut(&ProceduralCurveId),
 ) -> Result<bool, cadmpeg_core::CodecError> {
     let (coupled_support_budget, geometry_budget, lane_work) = budgets;
     let (endpoint_witnesses, ledger) = sinks;
