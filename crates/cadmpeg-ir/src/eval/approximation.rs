@@ -1031,6 +1031,14 @@ fn fit_surface(
             analytic_blend,
         });
     }
+    if let Some(surface) = exact_ruled(index, procedural.definition(), ranges) {
+        budget.poles = (budget.poles).checked_sub(surface.u_count() * surface.v_count())?;
+        return Some(SurfaceFit {
+            surface,
+            free_form_blend,
+            analytic_blend,
+        });
+    }
     let Grid {
         rows,
         knots: [u_knots, v_knots],
@@ -2241,6 +2249,34 @@ fn spine_blend_face_domain(
                 spine_rolling_ball_domain(admission, index, payload, &points, whole_spine)
             }),
     )?
+}
+
+/// The exact spline of a ruled surface whose two curves have splines with their
+/// own parameter. The spline of a conic runs at another parameter, and a ruling
+/// joins the points at equal parameters.
+fn exact_ruled(
+    index: &ModelIndex<'_>,
+    definition: &ProceduralSurfaceDefinition,
+    [along, across]: [[f64; 2]; 2],
+) -> Option<NurbsSurface> {
+    let ProceduralSurfaceDefinition::Ruled { first, second, .. } = definition else {
+        return None;
+    };
+    let spline = |curve: &CurveId| {
+        let solved = index
+            .curves(curve.as_str(), StandardIndex)?
+            .geometry
+            .solved()?;
+        matches!(
+            solved,
+            SolvedCurveGeometry::Line(_)
+                | SolvedCurveGeometry::Parabola(_)
+                | SolvedCurveGeometry::Polyline(_)
+                | SolvedCurveGeometry::Nurbs(_)
+        )
+        .then(|| solved.to_nurbs(along, 1).ok())?
+    };
+    NurbsSurface::ruled(&spline(first)?, &spline(second)?, across).ok()
 }
 
 fn curve_domain(
