@@ -649,8 +649,7 @@ impl PreparedConversion {
         if matches!(self.destination, ResolvedDestination::Stdout) && !self.allow_binary_stdout {
             if let Some(dialect) = plan
                 .report()
-                .target
-                .as_ref()
+                .target()
                 .filter(|dialect| self.selection.format.is_binary_dialect(dialect))
             {
                 return Err(binary_stdout_refusal(self.selection.format, Some(dialect)));
