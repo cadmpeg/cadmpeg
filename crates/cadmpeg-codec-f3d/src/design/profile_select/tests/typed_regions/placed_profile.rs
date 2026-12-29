@@ -31,7 +31,7 @@ const LOST: u64 = 218;
 
 const SECTION: [SketchPoint; 4] = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)];
 
-fn place(u: f64, v: f64) -> DesignOccurrencePlace {
+pub(super) fn place(u: f64, v: f64) -> DesignOccurrencePlace {
     let mut rows = SketchPlacementMatrix::IDENTITY.rows();
     rows[0][3] = u;
     rows[1][3] = v;
@@ -41,7 +41,10 @@ fn place(u: f64, v: f64) -> DesignOccurrencePlace {
     }
 }
 
-fn places(own: DesignOccurrencePlace, source: DesignOccurrencePlace) -> DesignProfilePlaces {
+pub(super) fn places(
+    own: DesignOccurrencePlace,
+    source: DesignOccurrencePlace,
+) -> DesignProfilePlaces {
     DesignProfilePlaces {
         group_record_index: 9,
         own,
