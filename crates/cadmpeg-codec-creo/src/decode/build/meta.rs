@@ -39,19 +39,18 @@ fn insert_source_text(
     }
 }
 
+type SourceMetaOutput = (
+    SourceMeta,
+    cadmpeg_ir::report::decode::Coverage,
+    super::super::source_carriers::ResolvedSectionMap,
+);
+
 pub(super) fn source_meta(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     classification: &crate::dialect::DialectClassification,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<
-    (
-        SourceMeta,
-        cadmpeg_ir::report::decode::Coverage,
-        BTreeMap<(usize, u32), super::super::source_carriers::ResolvedSection>,
-    ),
-    cadmpeg_core::CodecError,
-> {
+) -> Result<SourceMetaOutput, cadmpeg_core::CodecError> {
     losses.extend(super::super::feature_history::dimensions::diameter_projection_losses(scan));
     let mut attributes = BTreeMap::new();
     let mut coverage = cadmpeg_ir::report::decode::Coverage::default();

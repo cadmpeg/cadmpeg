@@ -2379,7 +2379,7 @@ pub(super) fn tabulated_cylinder_curve_replay_records<'a>(
 
 pub(super) fn surface_parameter_records<'a>(
     scan: &'a ContainerScan,
-    rows: impl IntoIterator<Item = &'a crate::surface::SurfaceRow> + Clone,
+    rows: &(impl IntoIterator<Item = &'a crate::surface::SurfaceRow> + Clone),
     parameters: impl IntoIterator<Item = &'a crate::surface::SurfaceParameterRecord> + Clone,
     namespace: &str,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -2393,7 +2393,7 @@ pub(super) fn surface_parameter_records<'a>(
     let prefix = format!("creo:{namespace}:surface_parameter#");
     let mut records = Vec::new();
     for record in parameters {
-        let mut matches = rows
+        let mut matches = (*rows)
             .clone()
             .into_iter()
             .filter(|row| row.id == record.surface_id);
@@ -3425,7 +3425,7 @@ mod tests {
         let mut losses = Vec::new();
         let records = super::surface_parameter_records(
             &scan,
-            &rows,
+            &&rows[..],
             parameters.iter(),
             "visibgeom",
             &mut losses,
@@ -3468,7 +3468,7 @@ mod tests {
         let mut losses = Vec::new();
         let records = super::surface_parameter_records(
             &scan,
-            &rows,
+            &&rows[..],
             parameters.iter(),
             "visibgeom",
             &mut losses,
@@ -3489,7 +3489,7 @@ mod tests {
         let mut losses = Vec::new();
         let records = super::surface_parameter_records(
             &scan,
-            &rows,
+            &&rows[..],
             parameters.iter(),
             "actdatums",
             &mut losses,

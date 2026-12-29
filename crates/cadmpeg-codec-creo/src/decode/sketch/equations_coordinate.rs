@@ -193,7 +193,7 @@ fn section_equation_dimension_scalar_value(
     if !valid(dimension_value) {
         return None;
     }
-    let scalar_value = equation_scalar_value(&scalar_equality_values, scalar).ok()?;
+    let scalar_value = equation_scalar_value(scalar_equality_values, scalar).ok()?;
     match scalar_value {
         Some(value) if valid(value) && approximately_equal(value, dimension_value) => {
             Some(dimension_value)

@@ -181,7 +181,7 @@ pub(super) struct ResolvedSection {
     pub(super) points: BTreeMap<u32, [f64; 2]>,
 }
 
-type ResolvedSectionMap = BTreeMap<(usize, u32), ResolvedSection>;
+pub(super) type ResolvedSectionMap = BTreeMap<(usize, u32), ResolvedSection>;
 
 #[derive(Default)]
 pub(super) struct SourceUnitCarriers {
@@ -434,7 +434,11 @@ impl SourceUnitCarriers {
     }
 
     pub(super) fn init_resolved_sections(&self, sections: ResolvedSectionMap) {
-        let _ = self.resolved_sections.set(std::rc::Rc::new(sections));
+        let already_set = self
+            .resolved_sections
+            .set(std::rc::Rc::new(sections))
+            .is_err();
+        debug_assert!(!already_set, "resolved sections initialized twice");
     }
 
     pub(super) fn resolved_sections(&self) -> Option<std::rc::Rc<ResolvedSectionMap>> {

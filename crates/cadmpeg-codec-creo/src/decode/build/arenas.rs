@@ -569,14 +569,15 @@ pub(super) fn emit_geometry_arenas(
     )?;
     let mut surface_parameters = surface_parameter_records(
         scan,
-        &scan.surfaces.rows,
+        &scan.surfaces.rows.as_slice(),
         scan.surfaces.parameters.iter(),
         "visibgeom",
         &mut losses,
     );
     surface_parameters.extend(surface_parameter_records(
         scan,
-        scan.planes
+        &scan
+            .planes
             .datum_boundary_planes
             .iter()
             .map(|plane| &plane.row),
@@ -604,7 +605,7 @@ pub(super) fn emit_geometry_arenas(
     )?;
     let nonvisible_surface_parameters = surface_parameter_records(
         scan,
-        &scan.surfaces.nonvisible_rows,
+        &scan.surfaces.nonvisible_rows.as_slice(),
         scan.surfaces.nonvisible_parameters.iter(),
         "novisgeom",
         &mut losses,
@@ -626,7 +627,7 @@ pub(super) fn emit_geometry_arenas(
     )?;
     let cross_section_surface_parameters = surface_parameter_records(
         scan,
-        &scan.surfaces.cross_section_rows,
+        &scan.surfaces.cross_section_rows.as_slice(),
         scan.surfaces.cross_section_parameters.iter(),
         "cross_section_geometry",
         &mut losses,

@@ -58,14 +58,16 @@ where
     Some(component)
 }
 
-pub(super) fn complete_equation_inputs(
-    definition: &FeatureDefinition,
-) -> Option<(
-    JoinedIncidences<'_>,
-    &crate::feature::definitions::FeatureVariableTable,
+pub(super) type EquationInputs<'a> = (
+    JoinedIncidences<'a>,
+    &'a crate::feature::definitions::FeatureVariableTable,
     crate::feature::definitions::FeatureEquationTable,
     BTreeMap<SectionScalarVariable, Result<Option<f64>, ()>>,
-)> {
+);
+
+pub(super) fn complete_equation_inputs(
+    definition: &FeatureDefinition,
+) -> Option<EquationInputs<'_>> {
     let (variables, equations) = complete_section_equations(definition)?;
     Some((
         equation_incidences(definition),
@@ -163,7 +165,7 @@ fn section_equation_function_ten_axis_alignment(
     }
 
     let auxiliary_is_zero = |row: &crate::feature::definitions::FeatureVariableRow| {
-        equation_scalar_value(&scalar_equality_values, row) == Ok(Some(0.0))
+        equation_scalar_value(scalar_equality_values, row) == Ok(Some(0.0))
     };
     if !auxiliary_is_zero(first_auxiliary) || !auxiliary_is_zero(second_auxiliary) {
         return None;
