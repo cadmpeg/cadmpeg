@@ -676,8 +676,9 @@ pub(crate) fn project_spatial_sketch_design(
         if curve.owner_reference != Some(relation.owner_reference) {
             continue;
         }
-        let poles = geometry.poles().points().copied().collect::<Vec<_>>();
-        let Some(sides) = polygon_sides(members, &poles) else {
+        let poles = geometry.poles();
+        let Some(sides) = polygon_sides(members, poles.point_count(), poles.points().copied())
+        else {
             continue;
         };
         let mut segments = Vec::new();

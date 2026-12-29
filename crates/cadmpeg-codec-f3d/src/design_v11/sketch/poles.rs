@@ -71,15 +71,21 @@ fn polygon<'a>(
     let Some(PlanarCurve::Nurbs(curve)) = points.curve(spline) else {
         return None;
     };
+    let poles = curve.pole_rows();
+    let count = poles.count();
+    let sides = polygon_sides(
+        entities,
+        count,
+        (0..count).filter_map(|index| poles.point_at(index)),
+    )?;
     let weighted = curve
         .weights()
         .is_some_and(|weights| weights.windows(2).any(|pair| pair[0] != pair[1]));
     if curve.periodic() || weighted {
         return None;
     }
-    let poles = curve.control_points();
-    let mut held = Vec::<&SketchEntityId>::with_capacity(poles.len());
-    for (line, [first, second]) in polygon_sides(entities, &poles)? {
+    let mut held = Vec::<&SketchEntityId>::with_capacity(count);
+    for (line, [first, second]) in sides {
         let Some(PlanarCurve::Line { start, end }) = points.curve(line) else {
             return None;
         };

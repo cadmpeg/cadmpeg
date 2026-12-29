@@ -239,12 +239,12 @@ fn a_spline_group_that_is_no_control_polygon_stays_native() {
         group.groups = vec![vec!["line2", "line1", "spline"]];
     });
     case("a start is off its pole", 1, &|group| {
-        group.lines[0][0].u += 2.0e-6;
-        group.points[0].0.u += 2.0e-6;
+        group.lines[1][0].u += 1.5e-6;
+        group.points[1].0.u += 0.75e-6;
     });
     case("an end is off its pole", 1, &|group| {
-        group.lines[1][1].v += 2.0e-6;
-        group.points[2].0.v += 2.0e-6;
+        group.lines[0][1].u += 1.5e-6;
+        group.points[1].0.u += 0.75e-6;
     });
     case("no point at the first pole", 1, &|group| {
         group.points[0].1 = &[3];
