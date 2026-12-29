@@ -396,32 +396,29 @@ fn displacement(stored: &DesignRectangularPatternConstruction, position: usize) 
 }
 
 /// The pick of the axis or sketch curve that the selection of `record` names,
-/// unless its line is known and does not lie along `direction`.
+/// unless the entity is known and does not lie along `direction`.
 fn named_direction(
     record: &DesignRectangularPatternDirection,
     direction: Option<UnitVector3>,
     source: &mut Source<'_>,
 ) -> Option<Picked> {
-    let pick = source
-        .read
-        .axis_entity(source.scope, &record.selection_entity?, source.component)?
-        .pick(record.selection_record_index);
-    let line = source.read.line_direction(&pick).or_else(|| {
-        source
-            .read
-            .datum_direction(&pick)
-            .filter(|_| pick.context.is_none())
-    });
-    let along = line.is_none_or(|line| {
-        direction.is_some_and(|direction| {
-            crate::design::face_resolve::parallel_vectors(
-                direction.into(),
-                line,
-                EPS_DIRECTION_AGREEMENT,
-            )
-            .is_some()
-        })
-    });
+    let named = source.read.direction_entity(
+        source.scope,
+        &record.selection_entity?,
+        source.component,
+        source.feature,
+    )?;
+    let along = named.straight != Some(false)
+        && named.line.as_ref().is_none_or(|line| {
+            direction.is_some_and(|direction| {
+                crate::design::face_resolve::parallel_vectors(
+                    direction.into(),
+                    line.direction.into(),
+                    EPS_DIRECTION_AGREEMENT,
+                )
+                .is_some()
+            })
+        });
     if !along {
         source.assume(
             F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees,
@@ -432,7 +429,7 @@ fn named_direction(
         );
         return None;
     }
-    Some(pick)
+    Some(named.pick(record.selection_record_index))
 }
 
 fn run(

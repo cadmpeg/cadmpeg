@@ -18,7 +18,7 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, PathRef, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, PrincipalEntity, Witness};
+use cadmpeg_ir::design::selection::{PickTarget, Picks, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Point3;
@@ -570,11 +570,9 @@ fn axis_input(
     });
     let (pick, own, by_identity) = match named {
         Some(mut named) => {
-            let own = named.line.take();
-            let pick = named.pick(record);
-            let origin_axis = principal_axis(&pick);
-            let by_identity = origin_axis.is_none();
-            (pick, own.or(origin_axis), by_identity)
+            let own = named.line.take().or_else(|| named.unplaced_line.take());
+            let by_identity = !named.is_own_origin();
+            (named.pick(record), own, by_identity)
         }
         None => {
             let pick = source.read.pick(source.scope, record);
@@ -626,22 +624,6 @@ fn axis_input(
             relation.map(|relation| (Subject::Whole, relation)),
         )
     }
-}
-
-fn principal_axis(pick: &Picked) -> Option<AxisValue> {
-    let (PickTarget::Principal { entity, .. }, None) = (&pick.target, &pick.context) else {
-        return None;
-    };
-    let direction = match entity {
-        PrincipalEntity::XAxis => UnitVector3::X_AXIS,
-        PrincipalEntity::YAxis => UnitVector3::Y_AXIS,
-        PrincipalEntity::ZAxis => UnitVector3::Z_AXIS,
-        _ => return None,
-    };
-    Some(AxisValue {
-        origin: FinitePoint3::ZERO,
-        direction,
-    })
 }
 
 fn face_axis(surface: &InlineSurface) -> Option<AxisValue> {

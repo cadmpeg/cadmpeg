@@ -8,25 +8,49 @@ use crate::design_v11::body::tests::mirror_plane_placement::{
 };
 use crate::design_v11::body::tests::split_compact_selection::sketch_line;
 use crate::design_v11::body::tests::{circular_with, datum, picks, Stated};
-use crate::test_support::origin_types::{component_row, origin_design_types};
+use crate::test_support::origin_types::{axis_row, component_row, origin_design_types};
 use cadmpeg_f3d_native::records::feature::patterns::{
     DesignCircularPatternAxis, DesignPatternAxisEntity,
 };
 use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sketch_placement::{
+    DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
+};
 use cadmpeg_ir::design::construction::FrameValue;
-use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+use cadmpeg_ir::design::container::{Container, OrderedKind};
+use cadmpeg_ir::design::ids::{
+    ContainerId, SketchEntityId, SpatialSketchEntityId, SpatialSketchId,
+};
+use cadmpeg_ir::design::ops::sketch::{
+    BoundedCurve, EntityDefinition, PlanarCurve, SketchEntity, SpatialCurve,
+};
+use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::PickContext;
+use cadmpeg_ir::geometry::{analytic::LineCurve, InlineCurve};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, PositiveLength};
+use cadmpeg_ir::transform::Transform;
 
 const DISAGREES: F3dLossCode = F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees;
+const META: &str = "f3d:Design/MetaStream.dat";
+const X: [f64; 3] = [1.0, 0.0, 0.0];
+const Y: [f64; 3] = [0.0, 1.0, 0.0];
+const Z: [f64; 3] = [0.0, 0.0, 1.0];
+/// The identity that names work axis 459, which runs along Z.
+const WORK_AXIS: DesignPatternAxisEntity = names_entity(458, None);
+/// The identities that name the curve 120 of Sketch 494.
+const CURVE: DesignPatternAxisEntity = names_entity(494, Some(120));
 
-fn names_entity(identity: u64, curve: Option<u64>) -> DesignPatternAxisEntity {
-    let located = |value| Located { value, offset: 0 };
+const fn names_entity(identity: u64, curve: Option<u64>) -> DesignPatternAxisEntity {
     DesignPatternAxisEntity {
-        identity: located(identity),
-        curve: curve.map(located),
+        identity: Located {
+            value: identity,
+            offset: 0,
+        },
+        curve: match curve {
+            Some(value) => Some(Located { value, offset: 0 }),
+            None => None,
+        },
         curve_secondary: None,
     }
 }
@@ -43,42 +67,74 @@ fn pattern(
     })
 }
 
-/// A pattern along `displacement` beside work axis 459, whose axis entity is
-/// 458, and sketch line 120 of sketch 494 from the sketch origin to `end`.
-fn stated_beside_axes(
-    kind: u32,
-    displacement: [f64; 3],
-    entity: DesignPatternAxisEntity,
-    end: [f64; 2],
-) -> Stated {
-    let mut scopes = document(pattern(kind, displacement, entity));
-    scopes
-        .records
-        .design_parameter_scopes
-        .push(work_axis(1.0, 1.0));
-    scopes.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
-    scopes
-        .records
+fn circular(entity: DesignPatternAxisEntity, x: f64) -> DesignParameterScope {
+    let mut scope = circular_with(3, 1.5, Some((false, Vec::new())), false);
+    let construction = scope.circular_pattern_construction_mut().unwrap();
+    construction.axis_entity = Some(entity);
+    construction.axis = DesignCircularPatternAxis::inline(
+        crate::test_support::reals([x, 0.0, 0.0]),
+        0,
+        Z,
+        0,
+        Some(7),
+        Some(221),
+    )
+    .unwrap();
+    scope
+}
+
+fn planar(point: [f64; 2]) -> FinitePoint2 {
+    FinitePoint2::new(Point2::new(point[0], point[1])).unwrap()
+}
+
+fn line_to(end: [f64; 2]) -> PlanarCurve {
+    PlanarCurve::Line {
+        start: planar([0.0; 2]),
+        end: planar(end),
+    }
+}
+
+/// Work axis 459 and the scope 480 of Sketch 494, whose curve 120 is `curve`,
+/// beside `pattern`.
+fn beside_axes(pattern: DesignParameterScope, curve: PlanarCurve) -> Document {
+    let mut document = document(pattern);
+    let records = &mut document.records;
+    records.design_parameter_scopes.extend([
+        work_axis(1.0, 1.0),
+        scope_at(DesignFeatureKind::Sketch, 480),
+    ]);
+    records.design_types = origin_design_types(META, 40);
+    records
         .design_types
-        .push(component_row("f3d:Design/MetaStream.dat", [1]));
-    let (native, mut line) = sketch_line(494, 120, "line");
-    line.definition = EntityDefinition::Free(PlanarCurve::Line {
-        start: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
-        end: FinitePoint2::new(Point2::new(end[0], end[1])).unwrap(),
-    });
+        .extend([component_row(META, [1]), axis_row(META, 458)]);
+    records
+        .design_sketch_placements
+        .push(DesignSketchPlacement {
+            frame: DesignSketchFrame::new(0, DesignSketchFrameForm::ScopeCompact).unwrap(),
+            id: "f3d:Design/BulkStream.dat:placement#494".to_owned(),
+            scope_record_index: Some(480),
+            entity_id: "Sketch_494".to_owned().try_into().unwrap(),
+            visibility: None,
+            class_tag: "256".to_owned().try_into().unwrap(),
+            record_index: 494,
+            paired_class_tag: "257".to_owned().try_into().unwrap(),
+            display_name: None,
+        });
+    let (native, mut entity) = sketch_line(494, 120, "line");
+    entity.definition = EntityDefinition::Free(curve);
+    records.sketch_curve_identities.push(native);
     let frame = FrameValue {
         origin: FinitePoint3::ZERO,
         x_axis: UnitVector3::X_AXIS,
         y_axis: UnitVector3::Y_AXIS,
         z_axis: UnitVector3::Z_AXIS,
     };
-    scopes.records.sketch_curve_identities.push(native);
-    scopes
+    document
         .sketches
         .records
-        .push(sketch_in(line.sketch.clone(), frame));
-    scopes.sketches.entities.push(line);
-    scopes.stated()
+        .push(sketch_in(entity.sketch.clone(), frame));
+    document.sketches.entities.push(entity);
+    document
 }
 
 fn first_pick(stated: &Stated) -> Picked {
@@ -86,33 +142,50 @@ fn first_pick(stated: &Stated) -> Picked {
     picks(reference(&first.direction.inputs[0]))[0].clone()
 }
 
+fn is_native(pick: &Picked) -> bool {
+    matches!(pick.target, PickTarget::Native { .. }) && pick.context.is_none()
+}
+
+fn sketch_entity() -> PickTarget {
+    PickTarget::SketchEntity(SketchEntityId::mint("synthetic:test:sketch-entity#line").unwrap())
+}
+
+fn work_axis_target() -> PickTarget {
+    datum(&scope_at(DesignFeatureKind::WorkAxis, 459))
+}
+
+fn z_axis() -> PickTarget {
+    PickTarget::Principal {
+        entity: PrincipalEntity::ZAxis,
+        container: None,
+    }
+}
+
 #[test]
 fn a_direction_picks_the_work_axis_or_the_sketch_line_that_its_selection_names() {
-    let line = || {
-        PickTarget::SketchEntity(SketchEntityId::mint("synthetic:test:sketch-entity#line").unwrap())
+    let circle = PlanarCurve::Circle {
+        center: planar([0.0; 2]),
+        radius: PositiveLength::new(6.0).unwrap(),
     };
-    let work = || datum(&scope_at(DesignFeatureKind::WorkAxis, 459));
-    let native = || PickTarget::Native { within: None };
-    let (x, z) = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
-    let (sketched, datum_axis) = (names_entity(494, Some(120)), names_entity(458, None));
+    let line = || line_to([5.0, 0.0]);
     for kind in [8, 16] {
-        for (displacement, entity, end, target, disagrees) in [
-            (x, sketched, [5.0, 0.0], line(), false),
-            (x, sketched, [-5.0, 0.0], line(), false),
-            (x, sketched, [5.0, 1.0], native(), true),
-            (z, datum_axis, [5.0, 0.0], work(), false),
-            (x, datum_axis, [5.0, 0.0], native(), true),
-            (x, names_entity(494, Some(121)), [5.0, 0.0], native(), false),
-            (x, names_entity(700, None), [5.0, 0.0], native(), false),
+        for (displacement, entity, curve, target, disagrees) in [
+            (X, CURVE, line(), Some(sketch_entity()), false),
+            (X, CURVE, line_to([-5.0, 0.0]), Some(sketch_entity()), false),
+            (X, CURVE, line_to([5.0, 1.0]), None, true),
+            (Z, CURVE, circle, None, true),
+            (Z, WORK_AXIS, line(), Some(work_axis_target()), false),
+            (X, WORK_AXIS, line(), None, true),
+            (X, names_entity(494, Some(121)), line(), None, false),
+            (X, names_entity(700, None), line(), None, false),
         ] {
-            let stated = stated_beside_axes(kind, displacement, entity, end);
+            let stated = beside_axes(pattern(kind, displacement, entity), curve).stated();
             let pick = first_pick(&stated);
-            if target == native() {
-                assert!(matches!(pick.target, PickTarget::Native { .. }));
-            } else {
-                assert_eq!(pick.target, target);
+            match target {
+                Some(target) => assert_eq!(pick.target, target),
+                None => assert!(is_native(&pick), "{entity:?}"),
             }
-            assert_eq!(stated.noted(DISAGREES), disagrees, "{entity:?} {end:?}");
+            assert_eq!(stated.noted(DISAGREES), disagrees, "{entity:?}");
             let (first, _) = linear(&stated.operation);
             assert_eq!(
                 Vector3::from(first.direction.resolved.unwrap()),
@@ -122,76 +195,208 @@ fn a_direction_picks_the_work_axis_or_the_sketch_line_that_its_selection_names()
     }
 }
 
+#[test]
+fn a_direction_names_no_work_axis_that_the_type_table_does_not_list() {
+    let mut document = beside_axes(pattern(16, Z, WORK_AXIS), line_to([5.0, 0.0]));
+    document.records.design_types.pop();
+    let stated = document.stated();
+    assert!(is_native(&first_pick(&stated)));
+    assert!(!stated.noted(DISAGREES));
+}
+
+#[test]
+fn a_direction_picks_a_spatial_sketch_line_that_runs_along_it() {
+    let point = FinitePoint3::ZERO;
+    let line = |direction| {
+        SpatialCurve::Bounded(BoundedCurve::new(InlineCurve::Line(LineCurve::new(
+            point, direction,
+        ))))
+    };
+    for (curve, picked) in [
+        (line(UnitVector3::X_AXIS), true),
+        (line(UnitVector3::Y_AXIS), false),
+        (SpatialCurve::Point(point), false),
+    ] {
+        let mut document = beside_axes(pattern(16, X, CURVE), line_to([5.0, 0.0]));
+        let entity = document.sketches.entities.remove(0);
+        let id = SpatialSketchEntityId::mint("synthetic:test:spatial-entity#line").unwrap();
+        document.sketches.spatial_entities.push(SketchEntity {
+            native_ref: entity.native_ref,
+            ..SketchEntity::new(
+                id.clone(),
+                SpatialSketchId::mint("synthetic:test:spatial-sketch#one").unwrap(),
+                EntityDefinition::Free(curve),
+            )
+        });
+        let stated = document.stated();
+        let pick = first_pick(&stated);
+        assert_eq!(pick.target == PickTarget::SpatialSketchEntity(id), picked);
+        assert_eq!(is_native(&pick), !picked);
+        assert_eq!(stated.noted(DISAGREES), !picked);
+    }
+}
+
+#[test]
+fn a_direction_names_no_entity_of_a_later_feature() {
+    for (displacement, entity, record) in [(X, CURVE, 480), (Z, WORK_AXIS, 459)] {
+        for precedes in [true, false] {
+            let mut document = beside_axes(pattern(16, displacement, entity), line_to([5.0, 0.0]));
+            let scopes = &document.records.design_parameter_scopes;
+            let named = scopes
+                .iter()
+                .find(|scope| scope.record_index == record)
+                .unwrap();
+            let mut members = [named, &scopes[0]]
+                .map(|scope| Member::Feature(crate::record_ids::neutral_feature_id(scope)));
+            if !precedes {
+                members.reverse();
+            }
+            document.ir.design.containers = vec![Container::Ordered {
+                id: ContainerId::mint("synthetic:test:container#1").unwrap(),
+                name: None,
+                kind: OrderedKind::Timeline,
+                members: members.into(),
+                folders: Vec::new(),
+                rollback: None,
+                placement: None,
+            }];
+            let stated = document.stated();
+            assert_eq!(is_native(&first_pick(&stated)), !precedes, "{record}");
+            assert!(!stated.noted(DISAGREES));
+        }
+    }
+}
+
+/// The part stands turned in the root, so that its Z axis runs along the X axis
+/// of the root.
+fn turned() -> Option<Transform> {
+    Transform::affine([
+        [0.0, 0.0, 1.0, 20.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [-1.0, 0.0, 0.0, 0.0],
+    ])
+}
+
+/// `scope` in the root component or in the part, beside the axes of the other
+/// component.
+fn across(
+    mut scope: DesignParameterScope,
+    inside: bool,
+    place: Option<Transform>,
+    places: &[&str],
+) -> Stated {
+    let home = |inside| Some(owner(if inside { PART_UUID } else { ROOT_UUID }));
+    scope.product_owner = home(inside);
+    let mut document = beside_axes(scope, line_to([5.0, 0.0]));
+    for held in &mut document.records.design_parameter_scopes {
+        if matches!(held.record_index, 459 | 480) {
+            held.product_owner = home(!inside);
+        }
+    }
+    let mut document = with_part(document, inside, places);
+    document.records.design_types.push(axis_row(META, 458));
+    for occurrence in &mut document.occurrences {
+        occurrence.transform = place;
+    }
+    document.stated()
+}
+
 /// cadir-v11.md §5.8: a pick resolves in the component of its feature unless its
 /// context names another one.
 #[test]
-fn the_pick_of_an_origin_axis_states_the_component_that_holds_it() {
-    let from_part = || PickContext::InContext {
+fn a_direction_compares_an_entity_of_another_component_in_its_own_frame() {
+    let in_part = PickContext::Occurrence(placed_at("part"));
+    let from_part = PickContext::InContext {
         assembly: whole(crate::tree::file_root_id()),
         own: Some(placed_at("part")),
         target: None,
     };
-    let in_part = || PickContext::Occurrence(placed_at("part"));
-    for (inside, identity, context) in [
-        (true, 12, Some(from_part())),
-        (true, 62, None),
-        (false, 12, None),
-        (false, 62, Some(in_part())),
+    let minus_z = [0.0, 0.0, -1.0];
+    for (inside, entity, target, along, across_it) in [
+        (false, names_entity(62, None), z_axis(), X, Z),
+        (true, names_entity(12, None), z_axis(), X, Z),
+        (false, WORK_AXIS, work_axis_target(), X, Z),
+        (true, WORK_AXIS, work_axis_target(), X, Z),
+        (false, CURVE, sketch_entity(), minus_z, X),
+        (true, CURVE, sketch_entity(), Z, X),
     ] {
-        let home = Some(owner(if inside { PART_UUID } else { ROOT_UUID }));
-        let axis = PickTarget::Principal {
-            entity: PrincipalEntity::ZAxis,
-            container: None,
-        };
-
-        let mut scope = pattern(16, [0.0, 0.0, 1.0], names_entity(identity, None));
-        scope.product_owner.clone_from(&home);
-        let stated = with_part(document(scope), inside, &["part"]).stated();
+        let context = if inside { &from_part } else { &in_part };
+        // From the part, the axes of the root turn the other way.
+        let stated = across(pattern(16, along, entity), inside, turned(), &["part"]);
         let pick = first_pick(&stated);
-        assert_eq!((&pick.target, &pick.context), (&axis, &context));
-        assert!(!stated.noted(DISAGREES));
+        assert_eq!(pick.target, target, "{inside}");
+        assert_eq!(pick.context.as_ref(), Some(context), "{inside}");
+        assert!(!stated.noted(DISAGREES), "{inside} {target:?}");
 
-        let mut scope = circular_with(3, 1.5, Some((false, Vec::new())), false);
-        scope.product_owner = home;
-        let construction = scope.circular_pattern_construction_mut().unwrap();
-        construction.axis_entity = Some(names_entity(identity, None));
-        construction.axis = DesignCircularPatternAxis::inline(
-            crate::test_support::reals([0.0; 3]),
-            0,
-            [0.0, 0.0, 1.0],
-            0,
-            Some(7),
-            Some(221),
-        )
-        .unwrap();
-        let stated = with_part(document(scope), inside, &["part"]).stated();
-        let FeatureOperation::Pattern(circular) = &stated.operation else {
-            panic!("typed pattern");
-        };
-        let PatternLayout::Circular(layout) = &circular.layout else {
-            panic!("circular layout");
-        };
-        let input = &layout.axis.inputs[0];
-        let pick = &picks(reference(input))[0];
-        assert_eq!((&pick.target, &pick.context), (&axis, &context));
-        if context.is_some() {
-            assert_eq!(input.reversed, None);
-        }
+        let stated = across(pattern(16, across_it, entity), inside, turned(), &["part"]);
+        assert!(is_native(&first_pick(&stated)));
+        assert!(stated.noted(DISAGREES));
     }
 
-    let other = pattern(16, [1.0, 0.0, 0.0], names_entity(62, None));
-    for (component, context, disagrees) in
-        [(PART_UUID, None, true), (ROOT_UUID, Some(in_part()), false)]
-    {
-        let mut scope = other.clone();
-        scope.product_owner = Some(owner(component));
-        let stated = with_part(document(scope), component == PART_UUID, &["part"]).stated();
-        let pick = first_pick(&stated);
-        assert_eq!(pick.context, context);
+    let twice = across(
+        pattern(16, Y, WORK_AXIS),
+        false,
+        turned(),
+        &["part", "second"],
+    );
+    let pick = first_pick(&twice);
+    assert_eq!(pick.target, work_axis_target());
+    assert!(matches!(pick.context, Some(PickContext::Definition(_))));
+    assert!(!twice.noted(DISAGREES));
+}
+
+#[test]
+fn an_origin_plane_of_another_component_is_no_direction_and_no_axis() {
+    let identity = names_entity(63, None);
+    let stated = across(pattern(16, Z, identity), false, None, &["part"]);
+    assert!(is_native(&first_pick(&stated)));
+    let stated = across(circular(identity, 0.0), false, None, &["part"]);
+    assert!(is_native(&axis_pick(&stated).0));
+}
+
+fn axis_pick(stated: &Stated) -> (Picked, Option<bool>) {
+    let FeatureOperation::Pattern(circular) = &stated.operation else {
+        panic!("typed pattern");
+    };
+    let PatternLayout::Circular(layout) = &circular.layout else {
+        panic!("circular layout");
+    };
+    let input = &layout.axis.inputs[0];
+    (picks(reference(input))[0].clone(), input.reversed)
+}
+
+#[test]
+fn a_circular_axis_states_the_component_that_holds_it() {
+    const ASSUMED: F3dLossCode = F3dLossCode::FeatureCircularPatternControlsAssumed;
+    let upside_down = Transform::affine([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0, 0.0],
+    ]);
+    let at_the_axis = Transform::affine([
+        [1.0, 0.0, 0.0, -10.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]);
+    for (entity, target, place, reversed) in [
+        (names_entity(62, None), z_axis(), None, Some(false)),
+        (names_entity(62, None), z_axis(), upside_down, Some(true)),
+        (WORK_AXIS, work_axis_target(), at_the_axis, Some(false)),
+        (WORK_AXIS, work_axis_target(), None, None),
+    ] {
+        let stated = across(circular(entity, 0.0), false, place, &["part"]);
+        let (pick, sense) = axis_pick(&stated);
+        assert_eq!(pick.target, target);
         assert_eq!(
-            pick.target == PickTarget::Native { within: None },
-            disagrees
+            pick.context,
+            Some(PickContext::Occurrence(placed_at("part")))
         );
-        assert_eq!(stated.noted(DISAGREES), disagrees);
+        assert_eq!(sense, reversed, "{target:?}");
+        assert_eq!(stated.noted(ASSUMED), reversed.is_none(), "{target:?}");
     }
+    // A line that is not placed is compared in the frame of its own component.
+    let scope = circular(WORK_AXIS, 1.0);
+    let (pick, sense) = axis_pick(&across(scope, false, None, &["part", "second"]));
+    assert_eq!(pick.target, work_axis_target());
+    assert_eq!(sense, Some(false));
 }

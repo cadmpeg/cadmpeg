@@ -75,6 +75,7 @@ use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfile
 use cadmpeg_f3d_native::records::feature::hole::{DesignHoleFaceSelection, StartFaceEvidence};
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::feature::patterns::DesignPatternAxisEntity;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignWorkPlaneInputSelection,
 };
@@ -2148,19 +2149,41 @@ impl<'a> Read<'a> {
             .or_else(|| self.within(stream, sketch))
     }
 
-    fn curve_axis(&self, target: &PickTarget) -> Option<AxisValue> {
-        let PickTarget::SketchEntity(id) = target else {
-            return None;
+    /// The axis of the sketch curve `target`, and whether the curve is a line,
+    /// where each of them reads.
+    fn curve_axis(&self, target: &PickTarget) -> (Option<AxisValue>, Option<bool>) {
+        let curve = match target {
+            PickTarget::SketchEntity(id) => self.planar_entity_curve(id),
+            PickTarget::SpatialSketchEntity(id) => {
+                let solved = self
+                    .spatial_entities_by_id
+                    .get(id)
+                    .and_then(|entity| entity.definition.solved_curve());
+                let line = solved.and_then(|curve| match curve {
+                    SpatialCurve::Bounded(curve) => match &curve.carrier {
+                        InlineCurve::Line(line) => Some(AxisValue {
+                            origin: line.origin(),
+                            direction: *line.direction(),
+                        }),
+                        _ => None,
+                    },
+                    SpatialCurve::Point(_) => None,
+                });
+                return (line.clone(), solved.map(|_| line.is_some()));
+            }
+            _ => None,
         };
-        let curves = self.planar_curves(&[id])?;
-        let [curve] = curves.as_slice() else {
-            return None;
-        };
+        let axis = curve.and_then(|(sketch, curve)| self.placed_axis(sketch, curve));
+        let straight = curve.map(|(_, curve)| matches!(curve, PlanarCurve::Line { .. }));
+        (axis, straight)
+    }
+
+    fn planar_entity_curve(&self, id: &SketchEntityId) -> Option<(&'a SketchId, &'a PlanarCurve)> {
         let entity = self
             .planar_entities
             .iter()
             .find(|entity| entity.id == *id)?;
-        self.placed_axis(&entity.sketch, curve)
+        Some((&entity.sketch, entity.definition.solved_curve()?))
     }
 
     /// The only line of the Sketch `sketch` that lies on `axis`.
@@ -2226,44 +2249,122 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// where it reads.
+    /// The axis or sketch curve that `entity` names, for a pattern of `component`.
     pub(super) fn axis_entity(
         &self,
         scope: &'a DesignParameterScope,
-        entity: &cadmpeg_f3d_native::records::feature::patterns::DesignPatternAxisEntity,
+        entity: &DesignPatternAxisEntity,
         component: Option<&ProductDefinitionId>,
     ) -> Option<NamedAxis> {
+        let stream = native_stream(&scope.id)?;
         let identity = entity.identity.value;
-        let own = |target, line| NamedAxis {
-            target,
-            context: None,
-            line,
-        };
         if let Some(curve) = entity.curve {
             let target = self.owned_curve(
-                native_stream(&scope.id)?,
+                stream,
                 identity,
                 curve.value,
                 entity.curve_secondary.map(|secondary| secondary.value),
             )?;
-            let line = self.curve_axis(&target);
-            return Some(own(target, line));
+            let holder = self
+                .index
+                .sketch_placements
+                .get(&(stream, identity))
+                .copied()
+                .flatten()
+                .and_then(|placement| self.scope(scope, placement.scope_record_index?));
+            let (line, straight) = self.curve_axis(&target);
+            return Some(NamedAxis {
+                straight,
+                ..self.held_axis(scope, (target, line), holder, component)
+            });
         }
         if let Some(axis) = self.origin_axis(scope, identity) {
-            return Some(own(principal(OriginEntity::Axis(axis)), None));
+            return Some(NamedAxis::new(
+                principal(OriginEntity::Axis(axis)),
+                Some(origin_line(axis)),
+            ));
         }
-        if let Some((entity @ OriginEntity::Axis(_), context)) =
-            self.origin_elsewhere(scope, identity, component)
-        {
+        if let Some((OriginEntity::Axis(axis), home)) = self.origin_home(scope, identity) {
             return Some(NamedAxis {
-                target: principal(entity),
-                context: Some(context),
-                line: None,
+                line: self.moved_line(origin_line(axis), home, component),
+                context: Some(self.component_context(home, component)?),
+                ..NamedAxis::new(principal(OriginEntity::Axis(axis)), None)
             });
         }
         let axis = self.work_axis_for_identity(scope, identity)?;
         let line = crate::design::datum::axis::solved_line(axis);
-        self.datum(axis).map(|pick| own(pick.target, line))
+        let target = self.datum(axis)?.target;
+        Some(self.held_axis(scope, (target, line), Some(axis), component))
+    }
+
+    /// The axis or sketch curve that the direction of the pattern `holder`
+    /// names. The type table lists a work axis as an axis, and the feature that
+    /// makes the entity precedes the pattern.
+    pub(super) fn direction_entity(
+        &self,
+        scope: &'a DesignParameterScope,
+        entity: &DesignPatternAxisEntity,
+        component: Option<&ProductDefinitionId>,
+        holder: &FeatureId,
+    ) -> Option<NamedAxis> {
+        let axis = self.axis_entity(scope, entity, component)?;
+        let listed = !matches!(axis.target, PickTarget::Datum { .. })
+            || self.work_axis(scope, entity.identity.value).is_some();
+        let ordered = axis
+            .feature
+            .as_ref()
+            .is_none_or(|feature| self.precedes_if_ordered(feature, holder));
+        (listed && ordered).then_some(axis)
+    }
+
+    /// The entity `target` with the line `line` that the feature `holder` makes,
+    /// for a pattern of `component`.
+    fn held_axis(
+        &self,
+        scope: &DesignParameterScope,
+        (target, line): (PickTarget, Option<AxisValue>),
+        holder: Option<&DesignParameterScope>,
+        component: Option<&ProductDefinitionId>,
+    ) -> NamedAxis {
+        let axis = NamedAxis {
+            feature: holder.map(crate::record_ids::neutral_feature_id),
+            ..NamedAxis::new(target, line)
+        };
+        let elsewhere = holder
+            .filter(|holder| holder.product_owner != scope.product_owner)
+            .and_then(|holder| self.datum_home(holder))
+            .and_then(|home| Some((home, self.component_context(home, component)?)));
+        let Some((home, context)) = elsewhere else {
+            return axis;
+        };
+        NamedAxis {
+            context: Some(context),
+            line: axis
+                .line
+                .clone()
+                .and_then(|line| self.moved_line(line, home, component)),
+            unplaced_line: axis.line,
+            ..axis
+        }
+    }
+
+    /// `line` of the component `home`, in the frame of `component`.
+    fn moved_line(
+        &self,
+        line: AxisValue,
+        home: &ProductDefinitionId,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<AxisValue> {
+        let Scope {
+            definition, places, ..
+        } = self.scope;
+        let place = places.between(home, component.unwrap_or(definition), definition)?;
+        Some(AxisValue {
+            origin: place.apply_point(line.origin.get())?,
+            direction: UnitVector3::normalized(
+                place.apply_vector(*line.direction.as_raw())?.get(),
+            )?,
+        })
     }
 
     /// The work plane that the persistent identity `primary_identity` names.
@@ -2480,21 +2581,25 @@ impl<'a> Read<'a> {
         }
     }
 
+    /// The component that holds the construction entity of `datum`.
+    fn datum_home(&self, datum: &DesignParameterScope) -> Option<&'a ProductDefinitionId> {
+        let stream = native_stream(&datum.id)?;
+        match datum.product_owner.as_ref()? {
+            DesignScopeOwner::Component(_) => {
+                self.component_definition(stream, &scope_component_uuid(datum)?)
+            }
+            DesignScopeOwner::Document => cadmpeg_f3d_native::ids::member_key(stream)
+                .is_none()
+                .then_some(self.scope.definition),
+        }
+    }
+
     pub(super) fn datum_context(
         &self,
         plane: &DesignParameterScope,
         component: Option<&ProductDefinitionId>,
     ) -> Option<PickContext> {
-        let stream = native_stream(&plane.id)?;
-        let home = match plane.product_owner.as_ref()? {
-            DesignScopeOwner::Component(_) => {
-                self.component_definition(stream, &scope_component_uuid(plane)?)?
-            }
-            DesignScopeOwner::Document => cadmpeg_f3d_native::ids::member_key(stream)
-                .is_none()
-                .then_some(self.scope.definition)?,
-        };
-        self.component_context(home, component)
+        self.component_context(self.datum_home(plane)?, component)
     }
 
     pub(super) fn origin_plane_elsewhere(
@@ -2523,6 +2628,16 @@ impl<'a> Read<'a> {
         identity: u64,
         component: Option<&ProductDefinitionId>,
     ) -> Option<(OriginEntity, PickContext)> {
+        let (entity, home) = self.origin_home(scope, identity)?;
+        Some((entity, self.component_context(home, component)?))
+    }
+
+    /// The origin entity that `identity` names, and the component of its origin.
+    fn origin_home(
+        &self,
+        scope: &DesignParameterScope,
+        identity: u64,
+    ) -> Option<(OriginEntity, &'a ProductDefinitionId)> {
         let stream = native_stream(&scope.id)?;
         let (uuid, entity) = self
             .index
@@ -2530,8 +2645,7 @@ impl<'a> Read<'a> {
             .get(stream)?
             .iter()
             .find_map(|(uuid, entities)| Some((uuid, *entities.get(&identity)?)))?;
-        let home = self.component_definition(stream, uuid)?;
-        Some((entity, self.component_context(home, component)?))
+        Some((entity, self.component_definition(stream, uuid)?))
     }
 
     pub(super) fn origin_axis(&self, scope: &DesignParameterScope, identity: u64) -> Option<usize> {
@@ -3633,16 +3747,50 @@ pub(super) struct NamedAxis {
     target: PickTarget,
     /// Where another component than that of the pattern holds the entity.
     context: Option<PickContext>,
-    /// The line of a sketch curve or a work axis, in the frame of the pattern.
+    /// The feature that makes the entity.
+    feature: Option<FeatureId>,
+    /// The line of the entity in the frame of the component of the pattern.
     pub(super) line: Option<AxisValue>,
+    /// The line of a work axis or a sketch curve of another component, in the
+    /// frame of that component.
+    pub(super) unplaced_line: Option<AxisValue>,
+    /// Whether a sketch curve is a line, where the curve reads.
+    pub(super) straight: Option<bool>,
 }
 
 impl NamedAxis {
+    fn new(target: PickTarget, line: Option<AxisValue>) -> Self {
+        Self {
+            target,
+            context: None,
+            feature: None,
+            line,
+            unplaced_line: None,
+            straight: None,
+        }
+    }
+
+    /// Whether the entity is an axis of the origin of the pattern's component.
+    pub(super) fn is_own_origin(&self) -> bool {
+        self.context.is_none() && matches!(self.target, PickTarget::Principal { .. })
+    }
+
     pub(super) fn pick(self, record: u32) -> Picked {
         Picked {
             context: self.context,
             ..named(self.target, record)
         }
+    }
+}
+
+fn origin_line(axis: usize) -> AxisValue {
+    AxisValue {
+        origin: FinitePoint3::ZERO,
+        direction: match axis {
+            0 => UnitVector3::X_AXIS,
+            1 => UnitVector3::Y_AXIS,
+            _ => UnitVector3::Z_AXIS,
+        },
     }
 }
 
