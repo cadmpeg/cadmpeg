@@ -208,9 +208,7 @@ fn arc_piece(
     reversed: bool,
     tolerance: f64,
 ) -> Option<PlanarSegment> {
-    let Some(sense) = parallel_sense(arc.normal, frame.normal()) else {
-        return None;
-    };
+    let sense = parallel_sense(arc.normal, frame.normal())?;
     if frame.height(arc.center).abs() > tolerance
         || arc.radius.get().partial_cmp(&tolerance) != Some(std::cmp::Ordering::Greater)
         || arc.end.partial_cmp(&arc.start) != Some(std::cmp::Ordering::Greater)

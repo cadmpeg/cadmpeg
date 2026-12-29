@@ -358,8 +358,10 @@ mod tests {
                 .unwrap();
             scope
         };
-        let mut native = F3dNative::default();
-        native.design_parameter_scopes = vec![scope(1, 5, 7), scope(2, 7, 5), scope(3, 9, 7)];
+        let native = F3dNative {
+            design_parameter_scopes: vec![scope(1, 5, 7), scope(2, 7, 5), scope(3, 9, 7)],
+            ..F3dNative::default()
+        };
         let feature = Owned {
             scope: 2,
             id: cadmpeg_ir::design::ids::FeatureId::mint("f3d:stream:feature#3").unwrap(),
