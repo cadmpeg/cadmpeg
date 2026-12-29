@@ -2295,9 +2295,14 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
-        if let Some(whole) =
-            divide_loop_regions(profile, sketches, &resolution, fast, feature_id, losses)
-        {
+        if let Some(whole) = divide_loop_regions(
+            profile,
+            sketches,
+            &resolution,
+            fast,
+            feature_id.as_str(),
+            losses,
+        ) {
             let own = own_ring_profile(
                 scope,
                 false,
