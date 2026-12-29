@@ -41,6 +41,7 @@ use crate::xt::emitted::project::{
 };
 
 const EPS_PARAMETER: f64 = 1.0e-9;
+const EPS_CACHE_FIT_MM: f64 = 1.0e-5;
 
 fn charted_blend_with_native(lift: f64) -> (ProjectedBrep, PcurveNurbs) {
     let cache = NurbsSurface::new(
@@ -567,7 +568,9 @@ fn parametric_poles(brep: &ProjectedBrep) -> Vec<Point2> {
 
 /// A fillet of radius 1 between a floor and a pipe of radius 5 that stands on
 /// it, with a face from `low` to `high` around the pipe. The curve of the edge
-/// at `high` is the line at spine parameter `at` across the fillet. No
+/// at `high` is the line at spine parameter `at` across the fillet, from the
+/// floor to the pipe: against the spine tangent, the section starts at the
+/// pipe. No
 /// intersection curve runs on the fillet.
 fn pipe_foot_with_parametric_edge([low, high]: [f64; 2], at: f64) -> ProjectedBrep {
     let axis = Vector3::new(0.0, 0.0, 1.0);
@@ -614,7 +617,7 @@ fn pipe_foot_with_parametric_edge([low, high]: [f64; 2], at: f64) -> ProjectedBr
         1,
         vec![0.0, 0.0, 1.0, 1.0],
         PcurveNurbsPoles::Polynomial {
-            points: vec![Point2::new(at, 0.0), Point2::new(at, 1.0)],
+            points: vec![Point2::new(at, 1.0), Point2::new(at, 0.0)],
         },
         false,
     )
@@ -695,5 +698,57 @@ fn a_parametric_edge_curve_moves_on_a_blend_without_an_intersection_chart() {
             let turns = (pole.u - high) / TAU;
             assert!((turns - turns.round()).abs() <= EPS_PARAMETER, "{at}");
         }
+    }
+}
+
+#[test]
+fn a_blend_cache_starts_at_the_support_that_the_spine_direction_selects() {
+    let high = 0.5;
+    for floor_first in [true, false] {
+        let mut brep = pipe_foot_with_parametric_edge([0.3, high], high);
+        if !floor_first {
+            brep.procedural_surfaces[0].edit_definition(|definition| {
+                let ProceduralSurfaceDefinition::Blend(blend) = definition else {
+                    panic!("a blend");
+                };
+                let [first, second] = blend.supports().clone();
+                blend.set_supports([second, first]);
+            });
+        }
+        with_decode_context(|ctx| {
+            complete_blend_surface_caches(ctx, None, &mut brep, &StoredSpineCharts::new()).unwrap();
+            let ProceduralSurfaceDefinition::Blend(blend) =
+                brep.procedural_surfaces[0].definition()
+            else {
+                panic!("a blend");
+            };
+            let supports = blend
+                .supports()
+                .each_ref()
+                .map(|support| support.as_ref().unwrap().surface.clone());
+            assert_eq!(supports, [1, 0].map(|slot| brep.surfaces[slot].id.clone()));
+            let SurfaceGeometry::Procedural {
+                cache: Some(cache @ SolvedSurfaceGeometry::Nurbs(nurbs)),
+                ..
+            } = &brep.surfaces[2].geometry
+            else {
+                panic!("the fillet receives a cache");
+            };
+            assert!(!nurbs.normal_reversed());
+            // The stated line runs from the vertex on the floor to the one on
+            // the pipe.
+            let ends = [
+                Point3::new(6.0 * high.cos(), 6.0 * high.sin(), 0.0),
+                Point3::new(5.0 * high.cos(), 5.0 * high.sin(), 1.0),
+            ];
+            for (pole, end) in parametric_poles(&brep).into_iter().zip(ends) {
+                let point = cadmpeg_ir::eval::surface_partials(ctx, cache, pole.u, pole.v)
+                    .unwrap()
+                    .into_raw()
+                    .point;
+                let miss = point.distance(end);
+                assert!(miss < EPS_CACHE_FIT_MM, "{floor_first}: {miss}");
+            }
+        });
     }
 }

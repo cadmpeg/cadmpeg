@@ -2071,7 +2071,7 @@ pub fn complete_blend_surface_caches(
             &level,
             &mut issues,
         )?;
-        for (members, surface, construction, cache, fit_tolerance) in caches {
+        for (members, surface, construction, mut cache, fit_tolerance) in caches {
             let id = &brep.surfaces[surface].id;
             if charted.contains(id) {
                 recharted.insert(id.clone());
@@ -2081,6 +2081,7 @@ pub fn complete_blend_surface_caches(
                 .get(&construction)
                 .and_then(|&slot| brep.procedural_surfaces.get_mut(slot))
             {
+                state_cache_in_rail_order(procedural, &mut cache);
                 procedural
                     .set_cache_fit_tolerance(Some(fit_tolerance))
                     .map_err(CodecError::malformed)?;
@@ -2110,6 +2111,31 @@ pub fn complete_blend_surface_caches(
         issues: issues.into_iter().map(|(_, issue)| issue).collect(),
         dropped,
     })
+}
+
+/// Puts a blend and its cache in rail order: the section of the stored
+/// `(t, s)` parameters turns against the spine tangent (`parasolid.md` §6.5).
+///
+/// The cache runs from the first listed support. Where its natural normal
+/// points to the ball center, its sections turn with the tangent. Then the cache
+/// is reversed across the blend and the supports change places, so that the
+/// pcurves which the file states on the blend keep their parameters.
+fn state_cache_in_rail_order(
+    procedural: &mut cadmpeg_ir::geometry::ProceduralSurface,
+    cache: &mut cadmpeg_ir::geometry::SolvedSurfaceGeometry,
+) {
+    let cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(nurbs) = cache else {
+        return;
+    };
+    if !nurbs.normal_reversed() {
+        return;
+    }
+    let mut reversed = nurbs.clone();
+    if reversed.reverse_v_parameterization().is_some()
+        && crate::xt::carrier::blend::swap_blend_supports(procedural)
+    {
+        *nurbs = reversed;
+    }
 }
 
 type SolvedBlendCache = (

@@ -196,6 +196,44 @@ fn surface_transposition_preserves_every_pole_and_weight() {
 }
 
 #[test]
+fn a_surface_reversed_in_v_keeps_its_points_and_its_oriented_normal() {
+    let points = vec![
+        vec![
+            Point3::new(1.0, 2.0, 3.0),
+            Point3::new(4.0, 5.0, 6.0),
+            Point3::new(7.0, 8.0, 9.0),
+        ],
+        vec![
+            Point3::new(10.0, 11.0, 12.0),
+            Point3::new(13.0, 14.0, 15.0),
+            Point3::new(16.0, 17.0, 18.0),
+        ],
+    ];
+    for weights in [None, Some(vec![vec![1.0, 2.0, 3.0], vec![4.0, 5.0, 6.0]])] {
+        let mut surface = NurbsSurface::from_lanes(
+            crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![2.0, 2.0, 3.0, 6.0, 6.0], false),
+            crate::geometry::nurbs::NurbsSurfaceLanes::new(points.clone(), weights),
+            false,
+        )
+        .unwrap();
+        let original = surface.clone();
+        surface.reverse_v_parameterization().unwrap();
+        assert_eq!(surface.u_knots(), original.u_knots());
+        assert_eq!(surface.v_knots().as_slice(), [2.0, 2.0, 5.0, 6.0, 6.0]);
+        assert!(surface.normal_reversed());
+        for u in 0..2 {
+            for v in 0..3 {
+                assert_eq!(surface.pole(u, 2 - v), original.pole(u, v));
+                assert_eq!(surface.weight(u, 2 - v), original.weight(u, v));
+            }
+        }
+        surface.reverse_v_parameterization().unwrap();
+        assert_eq!(surface, original);
+    }
+}
+
+#[test]
 fn bspline_surface_numeric_admission_and_transactional_edit() {
     use crate::geometry::nurbs::BsplineSurface;
     use crate::math::Point3;
