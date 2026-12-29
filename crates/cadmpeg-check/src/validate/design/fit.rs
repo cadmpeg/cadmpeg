@@ -261,16 +261,25 @@ pub(super) fn possible_kinds(
                 Some(DatumFeature::Unstated) | None => None,
             },
         },
-        PickTarget::Principal { entity, .. } | PickTarget::SketchFrame { entity, .. } => {
-            Some(KindSet::of_target(principal_kind(*entity)))
-        }
-        PickTarget::Native { .. }
-        | PickTarget::FeatureResult(_)
-        | PickTarget::ContainerResult(_)
-        | PickTarget::Publication(_)
-        | PickTarget::TemplateInput { .. } => None,
-        PickTarget::Sketch(_) | PickTarget::Feature(_) => Some(KindSet(0x3f)),
-        PickTarget::Component => Some(KindSet::EMPTY),
+        PickTarget::SketchFrame { entity, .. } => Some(KindSet::of_target(principal_kind(*entity))),
+        _ => match super::ops::picks::target_class(target) {
+            super::ops::picks::Class::SketchRegion => Some(KindSet::SURFACE),
+            super::ops::picks::Class::Principal(entity) => {
+                Some(KindSet::of_target(principal_kind(entity)))
+            }
+            super::ops::picks::Class::Sketch | super::ops::picks::Class::Feature => {
+                Some(KindSet(0x3f))
+            }
+            super::ops::picks::Class::Component => Some(KindSet::EMPTY),
+            super::ops::picks::Class::FeatureResult
+            | super::ops::picks::Class::ContainerResult
+            | super::ops::picks::Class::Unknown
+            | super::ops::picks::Class::Name(_)
+            | super::ops::picks::Class::SketchEntity
+            | super::ops::picks::Class::SpatialSketchEntity
+            | super::ops::picks::Class::SketchFrame
+            | super::ops::picks::Class::Datum => None,
+        },
     }
 }
 

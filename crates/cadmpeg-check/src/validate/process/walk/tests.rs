@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::walk;
+use super::{walk, At};
 use cadmpeg_ir::design::dimension::ParamRef;
 use cadmpeg_ir::test_support::process::document;
 
@@ -8,27 +8,37 @@ use cadmpeg_ir::test_support::process::document;
 fn the_walk_finds_the_values_a_record_holds() {
     let ir = document();
     let mill = &ir.process.operations[2];
-    let found = walk(mill);
-    let at: Vec<&str> = found
+    let found = walk(mill).unwrap();
+    let at: Vec<String> = found
         .choices
         .iter()
-        .map(|choice| choice.at.as_str())
+        .map(|choice| choice.at.to_string())
         .collect();
     assert_eq!(at, ["/heights/bottom/from"]);
     assert!(matches!(
         found.references.as_slice(),
-        [(at, ParamRef::Process(id))] if at == "/heights/bottom/offset/value" && id.as_str() == "test:process:parameter#depth"
+        [(at, ParamRef::Process(id))]
+            if at.to_string() == "/heights/bottom/offset/value"
+                && id.as_str() == "test:process:parameter#depth"
     ));
     assert_eq!(
         found.workpieces,
-        [("/geometry/0/source/value/0".to_owned(), Some(0))]
+        [(
+            At(vec![
+                "geometry".to_owned(),
+                "0".to_owned(),
+                "source".to_owned(),
+                "value".to_owned(),
+                "0".to_owned(),
+            ]),
+            Some(0)
+        )]
     );
     assert_eq!(found.anchors.len(), 1);
 }
 
 #[test]
 fn enclosing_does_not_match_map_key_containing_slash() {
-    use super::walk;
     use cadmpeg_ir::design::ids::FeatureId;
     use cadmpeg_ir::design::names::TopoName;
     use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Picks, SetSelection};
@@ -50,7 +60,7 @@ fn enclosing_does_not_match_map_key_containing_slash() {
     }));
     map.insert("a".to_owned(), Entry::Sel(sel));
     map.insert("a/b".to_owned(), Entry::Wrap { pick });
-    let found = walk(&map);
+    let found = walk(&map).unwrap();
     assert_eq!(found.anchors.len(), 1);
     assert_eq!(found.picks.len(), 1);
     assert!(
@@ -61,7 +71,6 @@ fn enclosing_does_not_match_map_key_containing_slash() {
 
 #[test]
 fn walk_reports_serialization_error_instead_of_truncating() {
-    use super::walk;
     use serde::ser::{SerializeStruct, Serializer};
     struct FailingRecord;
     impl serde::Serialize for FailingRecord {
@@ -72,10 +81,5 @@ fn walk_reports_serialization_error_instead_of_truncating() {
             Err(serde::ser::Error::custom("boom"))
         }
     }
-    let found = walk(&FailingRecord);
-    assert!(
-        found.choices.is_empty(),
-        "walk swallowed Err and returned {} truncated choices",
-        found.choices.len()
-    );
+    assert!(walk(&FailingRecord).is_err());
 }

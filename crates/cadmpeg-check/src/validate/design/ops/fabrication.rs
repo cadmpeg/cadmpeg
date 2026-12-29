@@ -7,7 +7,8 @@ use cadmpeg_ir::design::ops::fabrication::{
 };
 use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::queries::design::DesignRecords;
-use cadmpeg_ir::report::check::Finding;
+use cadmpeg_ir::report::check::{Check, Finding};
+use cadmpeg_ir::rule_name;
 
 pub(super) fn check_cell_field(
     index: &DesignRecords<'_>,
@@ -67,14 +68,17 @@ fn check_plates(
     plates: &OrderedSelection,
     findings: &mut Vec<Finding>,
 ) {
-    if let Some(class) = picks::refused(plates, picks::is_body) {
-        error(
-            findings,
-            site.entity,
-            cadmpeg_ir::rule!(
-                "design.plate-joint-picks-not-body",
-                "{field} picks {class}, not a body"
-            ),
-        );
-    }
+    picks::check_class(
+        site,
+        plates,
+        picks::is_body,
+        &(
+            Check::Design,
+            rule_name!("design.plate-joint-picks-not-body"),
+        )
+            .1,
+        format_args!("{field} picks"),
+        ", not a body",
+        findings,
+    );
 }

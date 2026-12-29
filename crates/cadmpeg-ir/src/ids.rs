@@ -363,15 +363,16 @@ impl Identity {
         &self.0
     }
 
+    /// Borrow the key portion of this identity (after `#`), or `""` if absent.
+    #[must_use]
+    pub fn key_str(&self) -> &str {
+        self.0.split_once('#').map_or("", |(_, key)| key)
+    }
+
     /// Copy the key whose grammar was admitted with this identity.
     #[must_use]
     pub fn key(&self) -> IdentityKey {
-        match self.0.split_once('#') {
-            Some((_, rest)) => IdentityKey(IdentityKeyRepr::from_str_copied(rest)),
-            None => IdentityKey(IdentityKeyRepr::from_string(
-                self.0.split('#').skip(1).collect(),
-            )),
-        }
+        IdentityKey(IdentityKeyRepr::from_str_copied(self.key_str()))
     }
 
     /// Replace the kind while retaining the admitted format, scope, and key.
@@ -380,8 +381,15 @@ impl Identity {
         let mut components = self.0.splitn(3, ':');
         let format = components.next().unwrap_or("");
         let scope = components.next().unwrap_or("");
-        let key = self.0.split_once('#').map_or("", |(_, key)| key);
-        Self(joined(&[format, ":", scope, ":", kind.as_str(), "#", key]))
+        Self(joined(&[
+            format,
+            ":",
+            scope,
+            ":",
+            kind.as_str(),
+            "#",
+            self.key_str(),
+        ]))
     }
 
     /// Append an admitted tail to this identity's key.

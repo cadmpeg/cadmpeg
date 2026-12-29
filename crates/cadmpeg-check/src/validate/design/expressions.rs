@@ -26,7 +26,7 @@ use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::program::{ProgramBody, Statement};
-use cadmpeg_ir::design::selection::{Anchor, Picks};
+use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::design::walk::{ExpressionPlace, Walk};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -470,9 +470,8 @@ fn check_measure(site: Site<'_>, measure: &Measure, findings: &mut Vec<Finding>)
             ),
         ),
     }
-    let count = match &selection.picks {
-        Picks::Named(picks) => picks.as_slice().len(),
-        Picks::Unread | Picks::Rule { .. } => return,
+    let Some(count) = super::ops::picks::count(selection) else {
+        return;
     };
     if two && count != 2 {
         super::error(

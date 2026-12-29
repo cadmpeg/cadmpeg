@@ -516,8 +516,7 @@ fn unheld_records(
         .map(|cloud| (cloud.id.as_str(), of(Some(&cloud.definition))));
     let files: BTreeMap<&str, &ProductDefinitionId> = definitions
         .iter()
-        .filter(|(_, definition)| matches!(definition.storage, Storage::File { .. }))
-        .filter_map(|(id, _)| Some((id.as_str().split_once('#')?.1, *id)))
+        .filter_map(|(id, definition)| Some((definition.component_key()?, *id)))
         .collect();
     let scoped = |id: &str| crate::ids::component::key(id).map(|key| of(files.get(key).copied()));
     let mut others = Vec::new();

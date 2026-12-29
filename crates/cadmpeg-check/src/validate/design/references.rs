@@ -2,9 +2,9 @@
 //! Every record a design record names by a typed id is in the document
 //! (part 10: every reference of a neutral record resolves).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
-use crate::validate::message_names;
+use crate::validate::OwnerFindings;
 use cadmpeg_ir::design::walk::{Named, Reference};
 use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::report::check::{Check, Finding};
@@ -98,34 +98,77 @@ fn label(kind: Named) -> &'static str {
     }
 }
 
+const MISSING_REFERENCE_RULES: &[&str] = &[
+    "design.active-arrangement-no-arrangement-scope",
+    "design.arrangement-names-no-configuration-scope",
+    "design.arrangement-reference-names-no-arrangement-prototype",
+    "design.arrangement-scope-no-design-scope",
+    "design.configuration-parent-no-configuration-design",
+    "design.configuration-reference-names-no-configuration-prototype",
+    "design.configuration-scope-no-design-scope",
+    "design.container-lists-no-record-design",
+    "design.dimension-binds-no-parameter-design",
+    "design.evaluation-evaluates-tool-body-no-feature",
+    "design.evaluation-names-no-configuration-scope",
+    "design.evaluation-scope-no-design-scope",
+    "design.expression-references-no-parameter-design",
+    "design.expression-references-parameter-no-product-definition",
+    "design.feature-component-names-no-definition-scope",
+    "design.feature-driven-names-no-feature-design",
+    "design.feature-sketch-operation-names-no-sketch",
+    "design.feature-spreadsheet-no-spreadsheet-design",
+    "design.material-target-picks-no-definition-scope",
+    "design.meshkind-section-names-sketch-no-sketch",
+    "design.names-no-definition-owns",
+    "design.names-no-occurrence-model",
+    "design.nested-arrangement-no-arrangement-path-prototype",
+    "design.no-feature-design",
+    "design.occurrence-overrides-no-parameter-prototype-scope",
+    "design.override-names-no-definition-scope-spans",
+    "design.override-names-no-feature-design",
+    "design.override-names-no-occurrence-model",
+    "design.override-names-no-parameter-design",
+    "design.override-names-prototype-no-product-definition",
+    "design.parameter-assigned-no-program-design",
+    "design.parameter-owner-no-container-design",
+    "design.parameter-owner-no-container-scope",
+    "design.parameter-owner-no-feature-design",
+    "design.parameter-owner-no-feature-scope",
+    "design.program-owner-no-feature-design",
+    "design.program-owner-no-feature-scope",
+    "design.record-names-sketch-no-sketch",
+    "design.rollback-names-no-member-container",
+    "design.scope-active-configuration-no-configuration-scope",
+    "design.scope-names-active-configuration-no-configurations",
+    "design.scope-root-no-container-design",
+    "design.scope-states-design-no-occurrence-model",
+    "design.sheet-metal-rule-no-rule-feature",
+    "design.sketch-owner-no-feature-design",
+    "design.spreadsheet-cell-parameter-no-parameter-owned",
+    "design.spreadsheet-named-no-feature-spreadsheet-operation",
+    "design.stored-feature-names-no-tessellation-model",
+    "design.template-parameter-no-parameter-instance-scope",
+];
+
+fn is_prior_missing_reference(finding: &Finding) -> bool {
+    finding.check == Check::Design
+        && finding.severity == Severity::Error
+        && MISSING_REFERENCE_RULES
+            .binary_search(&finding.rule.as_str())
+            .is_ok()
+}
+
 pub(super) fn report<'a>(dangling: Vec<(&'a str, Reference<'a>)>, findings: &mut Vec<Finding>) {
     if dangling.is_empty() {
         return;
     }
-    let mut named: BTreeMap<&str, Vec<&str>> = dangling
-        .iter()
-        .map(|(record, _)| (*record, Vec::new()))
-        .collect();
-    for finding in findings.iter() {
-        if finding.check != Check::Design || finding.severity != Severity::Error {
-            continue;
-        }
-        if let Some(messages) = finding
-            .entity
-            .as_deref()
-            .and_then(|entity| named.get_mut(entity))
-        {
-            messages.push(&finding.message);
-        }
-    }
+    let mut owned = OwnerFindings::default();
     let mut seen = HashSet::new();
     let dangling: Vec<_> = dangling
         .into_iter()
         .filter(|(record, reference)| {
             (*record == reference.id
-                || !named[record]
-                    .iter()
-                    .any(|message| message_names(message, reference.id)))
+                || !owned.names(findings, record, reference.id, is_prior_missing_reference))
                 && seen.insert((*record, reference.kind, reference.id))
         })
         .collect();

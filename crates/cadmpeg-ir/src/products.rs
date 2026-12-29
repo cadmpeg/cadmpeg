@@ -257,8 +257,9 @@ impl ProductDefinition {
     /// (§2.2); `None` for a definition that is no component file.
     #[must_use]
     pub fn component_key(&self) -> Option<&str> {
-        let (_, key) = self.id.as_str().split_once('#')?;
-        self.is_component_file().then_some(key)
+        self.is_component_file()
+            .then(|| self.id.key_str())
+            .filter(|_| self.id.as_str().contains('#'))
     }
 
     /// The bodies that this definition lists: its own, then those of its

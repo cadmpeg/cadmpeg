@@ -25,12 +25,13 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     BendSet, Convert, ConvertBend, ConvertFrom, FlangeWidth, SheetMetalKind, StampForm,
     StampOutline,
 };
-use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Selection};
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::report::check::{Finding, Ruled};
+use cadmpeg_ir::report::check::{Check, Finding, Ruled};
+use cadmpeg_ir::rule_name;
 use cadmpeg_ir::scalar::NonNegativeLength;
 use cadmpeg_ir::topology::BodyKind;
 
@@ -107,6 +108,13 @@ enum Entity<'a> {
 }
 
 impl<'a> Entity<'a> {
+    fn id(self) -> Option<&'a str> {
+        match self {
+            Self::Body(id) | Self::Face(id) | Self::Edge(id) | Self::Vertex(id) => Some(id),
+            Self::Other => None,
+        }
+    }
+
     /// The entity `id` where the state holds it.
     fn of_id(topology: &StateTopology<'a>, id: &'a str) -> Option<Self> {
         if topology.bodies.contains_key(id) {
@@ -135,10 +143,7 @@ struct InState<'a> {
 }
 
 fn picks<O: MemberOrder>(selection: &Selection<O>) -> &[Picked] {
-    match &selection.picks {
-        Picks::Named(members) => members.as_slice(),
-        Picks::Unread | Picks::Rule { .. } => &[],
-    }
+    super::ops::picks::named(selection).unwrap_or(&[])
 }
 
 fn is_resolvable_pick(pick: &Picked) -> bool {
@@ -213,6 +218,28 @@ fn all_from<'a>(
         found.extend(entities_from(topology, group.as_deref())?);
     }
     Some(found)
+}
+
+fn all_of_kind<'a>(
+    topology: &StateTopology<'a>,
+    groups: &[Option<Vec<&'a str>>],
+    extract: impl Fn(Entity<'a>) -> Option<&'a str>,
+) -> Option<Vec<&'a str>> {
+    all_from(topology, groups)?
+        .into_iter()
+        .map(extract)
+        .collect()
+}
+
+fn sole_of_kind<'a>(
+    topology: &StateTopology<'a>,
+    groups: &[Option<Vec<&'a str>>],
+    extract: impl Fn(Entity<'a>) -> Option<&'a str>,
+) -> Option<&'a str> {
+    match all_of_kind(topology, groups, extract)?.as_slice() {
+        [only] => Some(only),
+        _ => None,
+    }
 }
 
 fn surface_shape<'a>(
@@ -458,70 +485,130 @@ impl<'a> Probe<'_, 'a> {
         }
     }
 
+    fn collect_across_states<O: MemberOrder>(
+        &self,
+        selection: &'a Selection<O>,
+        require_all: bool,
+        include_loops: bool,
+        mut collect: impl FnMut(
+            &InState<'a>,
+            &StateTopology<'a>,
+            &[Option<Vec<&'a str>>],
+            &mut BTreeSet<&'a str>,
+        ),
+    ) -> BTreeSet<&'a str> {
+        let ready = if require_all {
+            all_resolvable_picks(selection)
+        } else {
+            has_resolvable_picks(selection)
+        };
+        if !ready {
+            return BTreeSet::new();
+        }
+        let mut found = BTreeSet::new();
+        for state in self.states(&selection.at) {
+            let groups = resolve_selection_ids(&state.matcher, selection);
+            if require_all && groups.iter().any(Option::is_none) {
+                continue;
+            }
+            let mut seeds = Vec::new();
+            push_ids(&groups, &mut seeds);
+            let Some(topology) = self.topology_for(&state, &seeds, include_loops) else {
+                continue;
+            };
+            collect(&state, &topology, &groups, &mut found);
+        }
+        found
+    }
+
+    fn check_face_planarity<O: MemberOrder>(
+        &mut self,
+        selection: &'a Selection<O>,
+        want_planar: bool,
+        rule: &cadmpeg_ir::report::check::RuleName,
+        prefix: std::fmt::Arguments<'_>,
+        suffix: &str,
+    ) {
+        let bad =
+            self.collect_across_states(selection, false, false, |_, topology, groups, bad| {
+                for entity in resolved_from(topology, groups) {
+                    if let Entity::Face(face) = entity {
+                        if planar(topology, face) == Some(!want_planar) {
+                            bad.insert(face);
+                        }
+                    }
+                }
+            });
+        for face in bad {
+            self.error(Ruled {
+                rule,
+                message: format_args!("{prefix} {face}{suffix}"),
+            });
+        }
+    }
+
     /// `Unfold.fixed`, `FlatPattern.fixed`, `ExtrudedHole.entry`, and
     /// `Stamp.entry` select a planar face (§6.6).
     fn planar_faces<O: MemberOrder>(&mut self, selection: &'a Selection<O>, field: &str) {
-        if !has_resolvable_picks(selection) {
-            return;
-        }
-        let mut curved = BTreeSet::new();
-        for state in self.states(&selection.at) {
-            let groups = resolve_selection_ids(&state.matcher, selection);
-            let mut seeds = Vec::new();
-            push_ids(&groups, &mut seeds);
-            let Some(topology) = self.topology_for(&state, &seeds, false) else {
-                continue;
-            };
-            for entity in resolved_from(&topology, &groups) {
-                if let Entity::Face(face) = entity {
-                    if planar(&topology, face) == Some(false) {
-                        curved.insert(face);
-                    }
-                }
-            }
-        }
-        for face in curved {
-            self.error(cadmpeg_ir::rule!(
-                "design.picked-face-not-planar",
-                "{field} picks face {face}, which is not planar"
-            ));
-        }
+        self.check_face_planarity(
+            selection,
+            true,
+            &(Check::Design, rule_name!("design.picked-face-not-planar")).1,
+            format_args!("{field} picks face"),
+            ", which is not planar",
+        );
     }
 
     /// `BendSet::Selected` and `StiffeningRib.bend` select bend faces, which
     /// are not planar (§6.6).
     fn bend_faces<O: MemberOrder>(&mut self, selection: &'a Selection<O>, field: &str) {
-        if !has_resolvable_picks(selection) {
-            return;
-        }
-        let mut flat = BTreeSet::new();
-        for state in self.states(&selection.at) {
-            let groups = resolve_selection_ids(&state.matcher, selection);
-            let mut seeds = Vec::new();
-            push_ids(&groups, &mut seeds);
-            let Some(topology) = self.topology_for(&state, &seeds, false) else {
-                continue;
-            };
-            for entity in resolved_from(&topology, &groups) {
-                if let Entity::Face(face) = entity {
-                    if planar(&topology, face) == Some(true) {
-                        flat.insert(face);
-                    }
-                }
-            }
-        }
-        for face in flat {
-            self.error(cadmpeg_ir::rule!(
-                "design.bend-pick-planar-face",
-                "{field} picks planar face {face}, which is no bend face"
-            ));
-        }
+        self.check_face_planarity(
+            selection,
+            false,
+            &(Check::Design, rule_name!("design.bend-pick-planar-face")).1,
+            format_args!("{field} picks planar face"),
+            ", which is no bend face",
+        );
     }
 
     fn one_face(topology: &StateTopology<'a>, groups: &[Option<Vec<&'a str>>]) -> Option<&'a str> {
-        match all_from(topology, groups)?.as_slice() {
-            [Entity::Face(face)] => Some(face),
+        sole_of_kind(topology, groups, |entity| match entity {
+            Entity::Face(face) => Some(face),
             _ => None,
+        })
+    }
+
+    fn check_point_on_face<O: MemberOrder>(
+        &mut self,
+        selection: &'a Selection<O>,
+        point: &'a Construction<kinds::Point>,
+        require_planar: bool,
+        rule: &cadmpeg_ir::report::check::RuleName,
+        prefix: &str,
+    ) {
+        let off =
+            self.collect_across_states(selection, true, false, |state, topology, groups, off| {
+                let Some(point) = self.point_in(point, state.configuration) else {
+                    return;
+                };
+                let Some(face) = Self::one_face(topology, groups) else {
+                    return;
+                };
+                if require_planar && planar(topology, face) != Some(true) {
+                    return;
+                }
+                let tolerance = self.face_tolerance(topology, face);
+                if surface_distance(topology, face, point)
+                    .is_some_and(|distance| distance > tolerance)
+                {
+                    off.insert(face);
+                }
+            });
+        for face in off {
+            self.warning(Ruled {
+                rule,
+                message: format_args!("{prefix} {face}"),
+            });
         }
     }
 
@@ -535,38 +622,17 @@ impl<'a> Probe<'_, 'a> {
         let StampOutline::Circle { center, .. } = outline else {
             return;
         };
-        if !all_resolvable_picks(entry) {
-            return;
-        }
-        let mut off = BTreeSet::new();
-        for state in self.states(&entry.at) {
-            let Some(point) = self.point_in(center, state.configuration) else {
-                continue;
-            };
-            let groups = resolve_selection_ids(&state.matcher, entry);
-            let mut seeds = Vec::new();
-            push_ids(&groups, &mut seeds);
-            let Some(topology) = self.topology_for(&state, &seeds, false) else {
-                continue;
-            };
-            let Some(face) = Self::one_face(&topology, &groups) else {
-                continue;
-            };
-            if planar(&topology, face) != Some(true) {
-                continue;
-            }
-            let tolerance = self.face_tolerance(&topology, face);
-            if surface_distance(&topology, face, point).is_some_and(|distance| distance > tolerance)
-            {
-                off.insert(face);
-            }
-        }
-        for face in off {
-            self.warning(cadmpeg_ir::rule!(
-                "design.circle-outline-center-off-entry-plane",
-                "a Circle outline's center does not lie on the plane of entry face {face}"
-            ));
-        }
+        self.check_point_on_face(
+            entry,
+            center,
+            true,
+            &(
+                Check::Design,
+                rule_name!("design.circle-outline-center-off-entry-plane"),
+            )
+                .1,
+            "a Circle outline's center does not lie on the plane of entry face",
+        );
     }
 
     /// A `StiffeningRib.at` lies on the bend face (§6.6, Warning).
@@ -575,35 +641,17 @@ impl<'a> Probe<'_, 'a> {
         bend: &'a Selection<O>,
         at: &'a Construction<kinds::Point>,
     ) {
-        if !all_resolvable_picks(bend) {
-            return;
-        }
-        let mut off = BTreeSet::new();
-        for state in self.states(&bend.at) {
-            let Some(point) = self.point_in(at, state.configuration) else {
-                continue;
-            };
-            let groups = resolve_selection_ids(&state.matcher, bend);
-            let mut seeds = Vec::new();
-            push_ids(&groups, &mut seeds);
-            let Some(topology) = self.topology_for(&state, &seeds, false) else {
-                continue;
-            };
-            let Some(face) = Self::one_face(&topology, &groups) else {
-                continue;
-            };
-            let tolerance = self.face_tolerance(&topology, face);
-            if surface_distance(&topology, face, point).is_some_and(|distance| distance > tolerance)
-            {
-                off.insert(face);
-            }
-        }
-        for face in off {
-            self.warning(cadmpeg_ir::rule!(
-                "design.stiffening-rib-point-off-bend",
-                "a StiffeningRib's at does not lie on bend face {face}"
-            ));
-        }
+        self.check_point_on_face(
+            bend,
+            at,
+            false,
+            &(
+                Check::Design,
+                rule_name!("design.stiffening-rib-point-off-bend"),
+            )
+                .1,
+            "a StiffeningRib's at does not lie on bend face",
+        );
     }
 
     fn face_tolerance(&self, topology: &StateTopology<'_>, face: &str) -> f64 {
@@ -744,29 +792,20 @@ impl<'a> Probe<'_, 'a> {
         wanted: &str,
         refused: impl Fn(&BodyKind) -> bool,
     ) {
-        if !has_resolvable_picks(selection) {
-            return;
-        }
-        let mut wrong = BTreeSet::new();
-        for state in self.states(&selection.at) {
-            let groups = resolve_selection_ids(&state.matcher, selection);
-            let mut seeds = Vec::new();
-            push_ids(&groups, &mut seeds);
-            let Some(topology) = self.topology_for(&state, &seeds, false) else {
-                continue;
-            };
-            for entity in resolved_from(&topology, &groups) {
-                if let Entity::Body(id) = entity {
-                    if topology
-                        .bodies
-                        .get(id)
-                        .is_some_and(|body| refused(&body.kind))
-                    {
-                        wrong.insert(id);
+        let wrong =
+            self.collect_across_states(selection, false, false, |_, topology, groups, wrong| {
+                for entity in resolved_from(topology, groups) {
+                    if let Entity::Body(id) = entity {
+                        if topology
+                            .bodies
+                            .get(id)
+                            .is_some_and(|body| refused(&body.kind))
+                        {
+                            wrong.insert(id);
+                        }
                     }
                 }
-            }
-        }
+            });
         for body in wrong {
             self.error(cadmpeg_ir::rule!(
                 "design.graft-pick-body-wrong-kind",

@@ -28,7 +28,8 @@ use cadmpeg_ir::design::selection::{
     SelectionRule, SetSelection, StepRef,
 };
 use cadmpeg_ir::ids::OccurrenceId;
-use cadmpeg_ir::report::check::Finding;
+use cadmpeg_ir::report::check::{Check, Finding};
+use cadmpeg_ir::rule_name;
 use cadmpeg_ir::scalar::{Angle, Length};
 
 use super::super::constructions::input_selections;
@@ -493,17 +494,19 @@ fn check_component_seeds(
     seeds: &cadmpeg_ir::design::selection::OrderedSelection,
     findings: &mut Vec<Finding>,
 ) {
-    let allowed = |class| class == Class::Component;
-    if let Some(class) = picks::refused(seeds, allowed) {
-        error(
-            findings,
-            site.entity,
-            cadmpeg_ir::rule!(
-                "design.picks-picks-only-component-targets",
-                "{field} picks {class}; it picks only Component targets"
-            ),
-        );
-    }
+    picks::check_class(
+        site,
+        seeds,
+        |class| class == Class::Component,
+        &(
+            Check::Design,
+            rule_name!("design.picks-picks-only-component-targets"),
+        )
+            .1,
+        format_args!("{field} picks"),
+        "; it picks only Component targets",
+        findings,
+    );
 }
 
 pub(super) fn check_component_pattern(

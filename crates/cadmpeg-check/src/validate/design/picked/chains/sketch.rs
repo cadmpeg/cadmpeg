@@ -9,15 +9,16 @@ use cadmpeg_ir::design::ops::sketch::{
     SpatialCurve,
 };
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Selection};
-use cadmpeg_ir::geometry::InlineCurve;
-use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::decode::curve_point;
+use cadmpeg_ir::geometry::{InlineCurve, SolvedCurveGeometry};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::super::super::index::DesignIndex;
 use super::super::picks;
-use super::{link, Shape};
+use super::{collinear_points, link, Shape};
 
 #[derive(Clone, Copy)]
 enum Curve<'a> {
@@ -52,44 +53,22 @@ fn ends(curve: Curve<'_>) -> Option<Ends> {
 
 fn spatial_ends(piece: &BoundedCurve) -> Option<Ends> {
     let range = piece.range.map(|range| [range.lower(), range.upper()]);
-    let ellipse = |center: Point3, axis: Vector3, major: Vector3, radii: [f64; 2]| {
-        let minor = axis.cross(major);
-        let at = |angle: f64| {
-            let offset = major.scale(radii[0] * angle.portable_cos())
-                + minor.scale(radii[1] * angle.portable_sin());
-            Point3::new(
-                center.x + offset.x,
-                center.y + offset.y,
-                center.z + offset.z,
-            )
+    let eval_range = |geometry: &SolvedCurveGeometry, closed_if_unbounded: bool| {
+        let Some([start, end]) = range else {
+            return closed_if_unbounded.then_some(Ends::Closed);
         };
-        range.map_or(Ends::Closed, |[start, end]| Ends::Two(at(start), at(end)))
+        let point = |t| match curve_point(EvaluationAdmission::Standard, geometry, t) {
+            Ok(point) => Some(point.get()),
+            Err(cadmpeg_ir::eval::EvaluationFailure::Resource(_))
+            | Err(cadmpeg_ir::eval::EvaluationFailure::NonFinite(_))
+            | Err(cadmpeg_ir::eval::EvaluationFailure::NoValue) => None,
+        };
+        Some(Ends::Two(point(start)?, point(end)?))
     };
     match &piece.carrier {
-        InlineCurve::Line(line) => {
-            let (origin, direction) = (line.origin().get(), Vector3::from(line.direction()));
-            let at = |parameter: f64| {
-                let offset = direction.scale(parameter);
-                Point3::new(
-                    origin.x + offset.x,
-                    origin.y + offset.y,
-                    origin.z + offset.z,
-                )
-            };
-            range.map(|[start, end]| Ends::Two(at(start), at(end)))
-        }
-        InlineCurve::Circle(circle) => Some(ellipse(
-            circle.center().get(),
-            *circle.frame().axis().as_raw(),
-            *circle.frame().reference().as_raw(),
-            [circle.radius().get(); 2],
-        )),
-        InlineCurve::Ellipse(curve) => Some(ellipse(
-            curve.center().get(),
-            *curve.frame().axis().as_raw(),
-            *curve.frame().reference().as_raw(),
-            [curve.major_radius().get(), curve.minor_radius().get()],
-        )),
+        InlineCurve::Line(line) => eval_range(&SolvedCurveGeometry::Line(*line), false),
+        InlineCurve::Circle(circle) => eval_range(&SolvedCurveGeometry::Circle(*circle), true),
+        InlineCurve::Ellipse(curve) => eval_range(&SolvedCurveGeometry::Ellipse(*curve), true),
         InlineCurve::Nurbs(nurbs) if !nurbs.periodic() => {
             let whole = clamped(nurbs.knots().as_slice(), nurbs.degree())?;
             let points = nurbs.control_points();
@@ -196,23 +175,6 @@ pub(super) fn shape<'a, O: MemberOrder>(
     Some(link(&points, &curves, tolerance).shape)
 }
 
-fn collinear(points: &[Point3], tolerance: f64) -> Option<bool> {
-    let (&first, rest) = points.split_first()?;
-    let far = rest
-        .iter()
-        .copied()
-        .max_by(|a, b| first.distance(*a).total_cmp(&first.distance(*b)))?;
-    if first.distance(far) <= tolerance {
-        return None;
-    }
-    let direction = far.vector_from(first).unit()?;
-    Some(
-        points
-            .iter()
-            .all(|point| point.vector_from(first).cross(direction).norm() <= tolerance),
-    )
-}
-
 fn straight(curve: Curve<'_>, tolerance: f64) -> Option<bool> {
     let curve = match curve {
         Curve::Planar(PlanarCurve::Spatial(curve)) | Curve::Spatial(curve) => {
@@ -232,7 +194,7 @@ fn straight(curve: Curve<'_>, tolerance: f64) -> Option<bool> {
         | PlanarCurve::Hyperbola { .. } => Some(false),
         PlanarCurve::Nurbs(nurbs) => {
             let points: Vec<Point3> = nurbs.control_points().into_iter().map(at).collect();
-            collinear(&points, tolerance)
+            collinear_points(&points, tolerance)
         }
         PlanarCurve::Point(_) | PlanarCurve::Spatial(_) => None,
     }
@@ -251,7 +213,7 @@ fn straight_piece(piece: &BoundedCurve, tolerance: f64) -> Option<bool> {
                 .into_iter()
                 .map(FinitePoint3::get)
                 .collect();
-            collinear(&points, tolerance)
+            collinear_points(&points, tolerance)
         }
         InlineCurve::Polyline(_) | InlineCurve::Transformed { .. } => None,
     }

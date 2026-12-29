@@ -31,6 +31,18 @@ fn a_file_spans_its_unplaced_embedded_definitions_by_file_key() {
         BTreeSet::from([
             "test:design:definition#part",
             "test:design:definition#unplaced",
+        ])
+    );
+
+    let source = ir.source.clone();
+    ir.model.product_definitions[0].storage = Storage::File {
+        document: ExternalDocument::document_id("part"),
+        source: Some(source),
+    };
+    assert_eq!(
+        *DesignRecords::new(&ir).spanned_definitions("test:design:definition#part"),
+        BTreeSet::from([
+            "test:design:definition#part",
             "test:part@stream:definition#local",
         ])
     );
@@ -203,11 +215,12 @@ fn a_root_file_does_not_span_a_component_files_embedded_definition_with_same_key
         source: None,
     };
     ir.design.scopes[0].definition = "test:a:definition#1".try_into().unwrap();
+    let source = ir.source.clone();
     ir.model.product_definitions.push(ProductDefinition::new(
         "test:b:definition#1".try_into().unwrap(),
         Storage::File {
             document: ExternalDocument::document_id("comp"),
-            source: Some("comp.f3d".try_into().unwrap()),
+            source: Some(source),
         },
     ));
     ir.model.product_definitions.push(ProductDefinition::new(

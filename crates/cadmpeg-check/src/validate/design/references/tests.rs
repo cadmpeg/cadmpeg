@@ -205,14 +205,8 @@ fn a_duplicate_increment_error_does_not_suppress_dangling_reference() {
     let missing = id("parameter", "missing");
     let run = PatternRun {
         increments: vec![
-            Increment::new(
-                missing.clone(),
-                Dimension::Literal(cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap()),
-            ),
-            Increment::new(
-                missing.clone(),
-                Dimension::Literal(cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap()),
-            ),
+            Increment::new(missing.clone()),
+            Increment::new(missing.clone()),
         ],
         ..PatternRun::new(
             Spacing::Pitch {
@@ -223,12 +217,15 @@ fn a_duplicate_increment_error_does_not_suppress_dangling_reference() {
         )
     };
     let pattern = Pattern::new(
-        PatternSeeds::Features(Selection::new(Anchor::Input, Picks::Unread)),
-        PatternLayout::Linear(LinearLayout::new(LinearRun::new(
-            cadmpeg_ir::test_support::unsolved_construction(),
+        PatternSeeds::Features {
+            features: Selection::new(Anchor::Input, Picks::Unread),
+            method: None,
+        },
+        PatternLayout::Linear(LinearLayout::new(LinearRun {
+            direction: cadmpeg_ir::test_support::unsolved_construction(),
             run,
-        ))),
-        PatternInstances::new(),
+        })),
+        PatternInstances::Implicit(Vec::new()),
     );
     ir.design.features[0].definition.operation = FeatureOperation::Pattern(Box::new(pattern));
     let found = design_findings(&ir);

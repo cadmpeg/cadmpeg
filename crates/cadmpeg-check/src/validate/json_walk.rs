@@ -1,0 +1,371 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Stream a `Serialize` value through `write_json` with [`Structs`]
+//! callbacks, tracking JSON container paths and capturing selected struct
+//! slices as `serde_json::Map<String, Value>`.
+
+use std::cell::RefCell;
+
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+use cadmpeg_ir::hash::finite_json::admission::CanonicalAdmission;
+use cadmpeg_ir::hash::finite_json::{write_json, CanonicalJsonError, JsonFloats, Structs};
+
+pub(in crate::validate) enum Action<T> {
+    Enter,
+    SkipSubtree,
+    Capture { token: T, skip_children: bool },
+}
+
+pub(in crate::validate) trait StructVisitor {
+    type Token;
+
+    fn enter(&mut self, name: &'static str, path: &[String]) -> Action<Self::Token>;
+    fn finish(&mut self, token: Self::Token, path: Vec<String>, object: Map<String, Value>);
+}
+
+pub(in crate::validate) fn walk_structs<T: Serialize + ?Sized, V: StructVisitor>(
+    value: &T,
+    track_kind_tags: bool,
+    visitor: &mut V,
+) -> Result<(), CanonicalJsonError> {
+    let reader = RefCell::new(Reader {
+        track_kind_tags,
+        visitor,
+        containers: Vec::new(),
+        in_string: false,
+        escaped: false,
+        in_key: false,
+        map_next: false,
+        in_tag: false,
+        tag_depth: 0,
+        tag: Vec::new(),
+        structs: Vec::new(),
+        unentered: 0,
+        captures: 0,
+        text: Vec::new(),
+    });
+    let structs: &dyn Structs = &Sink(&reader);
+    write_json(
+        CanonicalAdmission::unlimited(),
+        JsonFloats::SerdeJson,
+        Some(structs),
+        &mut Sink(&reader),
+        value,
+    )
+}
+
+enum Role<T> {
+    Entered,
+    Skipped,
+    Captured {
+        token: T,
+        path: Vec<String>,
+        start: usize,
+        skipped: bool,
+    },
+}
+
+enum Container {
+    Array {
+        index: usize,
+    },
+    Object {
+        map: bool,
+        tags: Vec<String>,
+        key: Vec<u8>,
+        expects_key: bool,
+        has_key: bool,
+    },
+}
+
+struct Reader<'v, V: StructVisitor> {
+    track_kind_tags: bool,
+    visitor: &'v mut V,
+    containers: Vec<Container>,
+    in_string: bool,
+    escaped: bool,
+    in_key: bool,
+    map_next: bool,
+    in_tag: bool,
+    tag_depth: usize,
+    tag: Vec<u8>,
+    structs: Vec<Role<V::Token>>,
+    unentered: usize,
+    captures: usize,
+    text: Vec<u8>,
+}
+
+impl<V: StructVisitor> Reader<'_, V> {
+    fn finish_tag(&mut self) {
+        if !self.in_tag {
+            return;
+        }
+        self.in_tag = false;
+        let parsed = (self.tag_depth == 0)
+            .then(|| json_value(&self.tag))
+            .flatten()
+            .and_then(|value| match value {
+                Value::String(text) => Some(text),
+                Value::Bool(flag) => Some(flag.to_string()),
+                Value::Number(number) if !number.is_f64() => Some(number.to_string()),
+                _ => None,
+            });
+        self.tag.clear();
+        self.tag_depth = 0;
+        if let (Some(text), Some(Container::Object { tags, .. })) =
+            (parsed, self.containers.last_mut())
+        {
+            tags.push(text);
+        }
+    }
+
+    fn read(&mut self, byte: u8) {
+        if self.captures > 0 {
+            self.text.push(byte);
+        }
+        if self.in_string {
+            let push_tag = self.in_tag && self.tag_depth == 0;
+            if self.escaped {
+                self.escaped = false;
+            } else if byte == b'\\' {
+                self.escaped = true;
+            } else if byte == b'"' {
+                self.in_string = false;
+                if self.in_key {
+                    self.in_key = false;
+                } else if push_tag {
+                    self.tag.push(byte);
+                }
+                return;
+            }
+            if self.in_key {
+                if let Some(Container::Object { key, .. }) = self.containers.last_mut() {
+                    key.push(byte);
+                }
+            } else if push_tag {
+                self.tag.push(byte);
+            }
+            return;
+        }
+        match byte {
+            b'"' => {
+                self.in_string = true;
+                if let Some(Container::Object {
+                    key,
+                    expects_key,
+                    has_key,
+                    ..
+                }) = self.containers.last_mut()
+                {
+                    if *expects_key {
+                        *expects_key = false;
+                        *has_key = true;
+                        key.clear();
+                        self.in_key = true;
+                        return;
+                    }
+                }
+                if self.in_tag && self.tag_depth == 0 {
+                    self.tag.push(byte);
+                }
+            }
+            b'{' => {
+                if self.in_tag {
+                    self.tag_depth += 1;
+                }
+                self.containers.push(Container::Object {
+                    map: std::mem::take(&mut self.map_next),
+                    tags: Vec::new(),
+                    key: Vec::new(),
+                    expects_key: true,
+                    has_key: false,
+                });
+            }
+            b'[' => {
+                if self.in_tag {
+                    self.tag_depth += 1;
+                }
+                self.containers.push(Container::Array { index: 0 });
+            }
+            b'}' | b']' => {
+                if self.in_tag {
+                    if self.tag_depth == 0 {
+                        self.finish_tag();
+                    } else {
+                        self.tag_depth -= 1;
+                    }
+                }
+                self.containers.pop();
+            }
+            b':' => {
+                if self.track_kind_tags {
+                    if let Some(Container::Object {
+                        map: false,
+                        key,
+                        has_key: true,
+                        ..
+                    }) = self.containers.last()
+                    {
+                        if key == b"kind" && !self.in_tag {
+                            self.in_tag = true;
+                            self.tag_depth = 0;
+                            self.tag.clear();
+                            return;
+                        }
+                    }
+                }
+                if self.in_tag && self.tag_depth == 0 {
+                    self.tag.push(byte);
+                }
+            }
+            b',' => {
+                if self.in_tag && self.tag_depth == 0 {
+                    self.finish_tag();
+                }
+                match self.containers.last_mut() {
+                    Some(Container::Array { index }) => *index += 1,
+                    Some(Container::Object {
+                        expects_key,
+                        has_key,
+                        ..
+                    }) => {
+                        *expects_key = true;
+                        *has_key = false;
+                    }
+                    None => {}
+                }
+            }
+            _ => {
+                if self.in_tag && self.tag_depth == 0 {
+                    self.tag.push(byte);
+                }
+            }
+        }
+    }
+
+    fn path(&self) -> Vec<String> {
+        let mut path = Vec::new();
+        for container in &self.containers {
+            match container {
+                Container::Array { index } => path.push(index.to_string()),
+                Container::Object {
+                    tags, key, has_key, ..
+                } => {
+                    path.extend(tags.iter().cloned());
+                    if *has_key {
+                        path.push(key_text(key));
+                    }
+                }
+            }
+        }
+        path
+    }
+
+    fn begin(&mut self, name: &'static str) {
+        if self.unentered > 0 {
+            self.unentered += 1;
+            self.structs.push(Role::Skipped);
+            return;
+        }
+        let path = self.path();
+        let role = match self.visitor.enter(name, &path) {
+            Action::Enter => Role::Entered,
+            Action::SkipSubtree => {
+                self.unentered += 1;
+                Role::Skipped
+            }
+            Action::Capture {
+                token,
+                skip_children,
+            } => {
+                self.captures += 1;
+                if skip_children {
+                    self.unentered += 1;
+                }
+                Role::Captured {
+                    token,
+                    path,
+                    start: self.text.len(),
+                    skipped: skip_children,
+                }
+            }
+        };
+        self.structs.push(role);
+    }
+
+    fn end(&mut self) {
+        match self.structs.pop() {
+            Some(Role::Captured {
+                token,
+                path,
+                start,
+                skipped,
+            }) => {
+                if skipped {
+                    self.unentered -= 1;
+                }
+                let parsed = json_value(&self.text[start..]);
+                self.captures -= 1;
+                if self.captures == 0 {
+                    self.text.clear();
+                }
+                if let Some(Value::Object(object)) = parsed {
+                    self.visitor.finish(token, path, object);
+                }
+            }
+            Some(Role::Skipped) => self.unentered -= 1,
+            Some(Role::Entered) | None => {}
+        }
+    }
+}
+
+fn json_value(bytes: &[u8]) -> Option<Value> {
+    std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|text| cadmpeg_ir::json_text::replay::value(text).ok())
+}
+
+fn key_text(raw: &[u8]) -> String {
+    if !raw.contains(&b'\\') {
+        return String::from_utf8_lossy(raw).into_owned();
+    }
+    let mut quoted = Vec::with_capacity(raw.len() + 2);
+    quoted.push(b'"');
+    quoted.extend_from_slice(raw);
+    quoted.push(b'"');
+    match json_value(&quoted) {
+        Some(Value::String(text)) => text,
+        _ => String::new(),
+    }
+}
+
+struct Sink<'a, V: StructVisitor>(&'a RefCell<Reader<'a, V>>);
+
+impl<V: StructVisitor> Structs for Sink<'_, V> {
+    fn begin(&self, name: &'static str) {
+        self.0.borrow_mut().begin(name);
+    }
+
+    fn end(&self) {
+        self.0.borrow_mut().end();
+    }
+
+    fn map(&self) {
+        self.0.borrow_mut().map_next = true;
+    }
+}
+
+impl<V: StructVisitor> std::io::Write for Sink<'_, V> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let mut reader = self.0.borrow_mut();
+        for &byte in bytes {
+            reader.read(byte);
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}

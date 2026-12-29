@@ -168,7 +168,7 @@ pub(super) fn check_design<'a>(
     let _depth = ctx.enter_nested("IR design validation")?;
     let (held, dangling) = collect(ctx, ir, &index)?;
     caches::check_caches(ctx, &index.records, &held, findings)?;
-    dimensions::check_dimensions(&index.records, &held, findings);
+    dimensions::check_dimensions(&index.records, &held, findings)?;
     index.add_dependencies(&held);
     sheet_metal::check(&index, findings);
     selections::check_dependency_cycles(&index, findings);

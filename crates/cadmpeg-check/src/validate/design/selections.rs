@@ -567,21 +567,15 @@ fn of_workpiece(
     bodies: &BTreeSet<&str>,
     id: &str,
 ) -> Option<bool> {
-    if topology.bodies.contains_key(id) {
-        return Some(bodies.contains(id));
+    if let Some(owners) = topology.entity_bodies(id) {
+        return Some(owners.iter().any(|body| bodies.contains(body)));
     }
-    if topology.faces.contains_key(id) {
-        return topology
-            .face_body(id)
-            .map(|body| bodies.contains(body.id.as_str()));
-    }
-    if topology.edges.contains_key(id) {
-        let owners = topology.edge_bodies(id);
-        return (!owners.is_empty()).then(|| owners.iter().any(|body| bodies.contains(body)));
-    }
-    if topology.vertices.contains_key(id) {
-        let owners = topology.vertex_bodies(id);
-        return (!owners.is_empty()).then(|| owners.iter().any(|body| bodies.contains(body)));
+    if topology.bodies.contains_key(id)
+        || topology.faces.contains_key(id)
+        || topology.edges.contains_key(id)
+        || topology.vertices.contains_key(id)
+    {
+        return None;
     }
     if topology.surfaces.contains_key(id) {
         return Some(topology.faces.values().any(|face| {
@@ -863,10 +857,7 @@ impl<'x, 'a: 'x> AnchoredStates<'x> for SiteStates<'x, 'a> {
     }
 
     fn rollback_position(&self, position: PositionKey<'x>) -> Option<PositionKey<'x>> {
-        let PositionKey::After(MemberKey::Container(id)) = position else {
-            return Some(position);
-        };
-        match self.index.records.containers.get(id).copied() {
+        match self.index.records.container_after(position) {
             Some(container @ Container::Ordered { .. }) => {
                 DesignRecords::rollback_position(container)
             }

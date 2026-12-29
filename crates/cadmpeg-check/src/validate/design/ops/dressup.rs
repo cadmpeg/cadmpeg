@@ -27,7 +27,8 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::queries::design::DesignRecords;
-use cadmpeg_ir::report::check::Finding;
+use cadmpeg_ir::report::check::{Check, Finding};
+use cadmpeg_ir::rule_name;
 use cadmpeg_ir::scalar::PositiveLength;
 
 pub(super) fn check_fillet(site: Site<'_, '_>, fillet: &Fillet, findings: &mut Vec<Finding>) {
@@ -260,28 +261,34 @@ fn check_controls(
     findings: &mut Vec<Finding>,
 ) {
     for corner in &controls.corners {
-        if let Some(class) = picks::refused(&corner.vertex, picks::is_vertex) {
-            error(
-                findings,
-                site.entity,
-                cadmpeg_ir::rule!(
-                    "design.corner-vertex-picks-not-vertex",
-                    "Corner.vertex picks {class}, not a vertex"
-                ),
-            );
-        }
+        picks::check_class(
+            site,
+            &corner.vertex,
+            picks::is_vertex,
+            &(
+                Check::Design,
+                rule_name!("design.corner-vertex-picks-not-vertex"),
+            )
+                .1,
+            format_args!("Corner.vertex picks"),
+            ", not a vertex",
+            findings,
+        );
         if let Some(Setbacks::PerEdge(setbacks)) = &corner.setbacks {
             for (at, setback) in setbacks.iter().enumerate() {
-                if let Some(class) = picks::refused(&setback.edge, picks::is_edge) {
-                    error(
-                        findings,
-                        site.entity,
-                        cadmpeg_ir::rule!(
-                            "design.edgesetback-edge-picks-not-edge",
-                            "EdgeSetback.edge picks {class}, not an edge"
-                        ),
-                    );
-                }
+                picks::check_class(
+                    site,
+                    &setback.edge,
+                    picks::is_edge,
+                    &(
+                        Check::Design,
+                        rule_name!("design.edgesetback-edge-picks-not-edge"),
+                    )
+                        .1,
+                    format_args!("EdgeSetback.edge picks"),
+                    ", not an edge",
+                    findings,
+                );
                 if setbacks[..at]
                     .iter()
                     .any(|other| picks::share_pick(&other.edge, &setback.edge))
@@ -1072,17 +1079,19 @@ fn check_face_edge_or_plane(
     selection: &cadmpeg_ir::design::selection::SetSelection,
     findings: &mut Vec<Finding>,
 ) {
-    let allowed = |class| picks::is_edge(class) || picks::is_plane(class);
-    if let Some(class) = picks::refused(selection, allowed) {
-        error(
-            findings,
-            site.entity,
-            cadmpeg_ir::rule!(
-                "design.picks-resolves-faces-edges-planes",
-                "{field} picks {class}; it resolves to faces, edges, or planes"
-            ),
-        );
-    }
+    picks::check_class(
+        site,
+        selection,
+        |class| picks::is_edge(class) || picks::is_plane(class),
+        &(
+            Check::Design,
+            rule_name!("design.picks-resolves-faces-edges-planes"),
+        )
+            .1,
+        format_args!("{field} picks"),
+        "; it resolves to faces, edges, or planes",
+        findings,
+    );
 }
 
 pub(super) fn check_thread(
@@ -1137,16 +1146,19 @@ pub(super) fn check_emboss(
 }
 
 pub(super) fn check_dome(site: Site<'_, '_>, dome: &Dome, findings: &mut Vec<Finding>) {
-    if let Some(class) = picks::refused(&dome.faces, picks::is_face) {
-        error(
-            findings,
-            site.entity,
-            cadmpeg_ir::rule!(
-                "design.dome-faces-picks-not-face",
-                "Dome.faces picks {class}, not a face"
-            ),
-        );
-    }
+    picks::check_class(
+        site,
+        &dome.faces,
+        picks::is_face,
+        &(
+            Check::Design,
+            rule_name!("design.dome-faces-picks-not-face"),
+        )
+            .1,
+        format_args!("Dome.faces picks"),
+        ", not a face",
+        findings,
+    );
     if dome.points.is_some() && dome.height.is_some() {
         error(
             findings,
@@ -1160,14 +1172,17 @@ pub(super) fn check_dome(site: Site<'_, '_>, dome: &Dome, findings: &mut Vec<Fin
 }
 
 pub(super) fn check_decal(site: Site<'_, '_>, decal: &Decal, findings: &mut Vec<Finding>) {
-    if let Some(class) = picks::refused(&decal.faces, picks::is_face) {
-        error(
-            findings,
-            site.entity,
-            cadmpeg_ir::rule!(
-                "design.decal-faces-picks-not-face",
-                "Decal.faces picks {class}, not a face"
-            ),
-        );
-    }
+    picks::check_class(
+        site,
+        &decal.faces,
+        picks::is_face,
+        &(
+            Check::Design,
+            rule_name!("design.decal-faces-picks-not-face"),
+        )
+            .1,
+        format_args!("Decal.faces picks"),
+        ", not a face",
+        findings,
+    );
 }

@@ -32,8 +32,8 @@ use super::super::matching::StateTopology;
 use super::super::ops::picks::{class, is_point_or_plane, Class};
 use super::apart::{apart, curve_distance, placed_position};
 use super::{
-    all_from, all_resolvable_picks, has_resolvable_picks, picks, planar, push_ids,
-    resolve_pick_ids, resolve_selection_ids, Entity, InState, Probe,
+    all_from, all_of_kind, all_resolvable_picks, has_resolvable_picks, picks, planar, push_ids,
+    resolve_pick_ids, resolve_selection_ids, sole_of_kind, Entity, InState, Probe,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -60,13 +60,11 @@ fn edges_from<'a>(
     topology: &StateTopology<'a>,
     groups: &[Option<Vec<&'a str>>],
 ) -> Option<BTreeSet<&'a str>> {
-    all_from(topology, groups)?
-        .into_iter()
-        .map(|entity| match entity {
-            Entity::Edge(edge) => Some(edge),
-            _ => None,
-        })
-        .collect()
+    all_of_kind(topology, groups, |entity| match entity {
+        Entity::Edge(edge) => Some(edge),
+        _ => None,
+    })
+    .map(BTreeSet::from_iter)
 }
 
 fn chain<'a>(
@@ -158,24 +156,48 @@ fn one_vertex<'a>(
     topology: &StateTopology<'a>,
     groups: &[Option<Vec<&'a str>>],
 ) -> Option<&'a str> {
-    match all_from(topology, groups)?.as_slice() {
-        [Entity::Vertex(vertex)] => Some(vertex),
+    sole_of_kind(topology, groups, |entity| match entity {
+        Entity::Vertex(vertex) => Some(vertex),
         _ => None,
-    }
+    })
 }
 
-fn on_line(topology: &StateTopology<'_>, edge: &str) -> Option<bool> {
+fn collinear_points(points: &[Point3], tolerance: f64) -> Option<bool> {
+    let (&first, rest) = points.split_first()?;
+    let far = rest
+        .iter()
+        .copied()
+        .max_by(|a, b| first.distance(*a).total_cmp(&first.distance(*b)))?;
+    if first.distance(far) <= tolerance {
+        return None;
+    }
+    let direction = far.vector_from(first).unit()?;
+    Some(
+        points
+            .iter()
+            .all(|point| point.vector_from(first).cross(direction).norm() <= tolerance),
+    )
+}
+
+fn on_line(topology: &StateTopology<'_>, edge: &str, tolerance: f64) -> Option<bool> {
     let (EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded(curve, _)) =
         &topology.edges.get(edge)?.carrier
     else {
         return None;
     };
-    topology
-        .curves
-        .get(curve.as_str())?
-        .geometry
-        .solved()?
-        .stated_line()
+    let geometry = topology.curves.get(curve.as_str())?.geometry.solved()?;
+    let flat = geometry.flattened();
+    match flat.as_deref().unwrap_or(geometry) {
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(nurbs) => {
+            let points: Vec<Point3> = nurbs
+                .control_points()
+                .into_iter()
+                .map(cadmpeg_ir::scalar::FinitePoint3::get)
+                .collect();
+            collinear_points(&points, tolerance)
+        }
+        other => other.stated_line(),
+    }
 }
 
 fn support(condition: &SectionCondition) -> Option<&SetSelection> {
@@ -387,26 +409,14 @@ impl<'a> Probe<'_, 'a> {
                 "CornerRound::Round occurs with a profile that picks curve {curve}, which is no line segment"
             ));
         }
-        if !all_resolvable_picks(profile) {
-            return;
-        }
-        let mut curved = BTreeSet::new();
-        for state in self.states(&profile.at) {
-            let groups = resolve_selection_ids(&state.matcher, profile);
-            if groups.iter().any(Option::is_none) {
-                continue;
-            }
-            let mut seeds = Vec::new();
-            push_ids(&groups, &mut seeds);
-            let Some(topology) = self.topology_for(&state, &seeds, false) else {
-                continue;
-            };
-            for edge in edges_from(&topology, &groups).into_iter().flatten() {
-                if on_line(&topology, edge) == Some(false) {
-                    curved.insert(edge);
+        let curved =
+            self.collect_across_states(profile, true, false, |_, topology, groups, curved| {
+                for edge in edges_from(topology, groups).into_iter().flatten() {
+                    if on_line(topology, edge, self.linear) == Some(false) {
+                        curved.insert(edge);
+                    }
                 }
-            }
-        }
+            });
         for edge in curved {
             self.error(cadmpeg_ir::rule!(
                 "design.round-corner-profile-not-lines",
@@ -523,38 +533,26 @@ impl<'a> Probe<'_, 'a> {
     /// or wire edges (§6.6). An edge that no face loop of the state uses, a
     /// wire edge among them, is not judged.
     fn natural<O: MemberOrder>(&mut self, selection: &'a Selection<O>) {
-        if !all_resolvable_picks(selection) {
-            return;
-        }
-        let mut loose = BTreeSet::new();
-        for state in self.states(&selection.at) {
-            let groups = resolve_selection_ids(&state.matcher, selection);
-            if groups.iter().any(Option::is_none) {
-                continue;
-            }
-            let mut seeds = Vec::new();
-            push_ids(&groups, &mut seeds);
-            let Some(topology) = self.topology_for(&state, &seeds, true) else {
-                continue;
-            };
-            let Some(picked) = edges_from(&topology, &groups) else {
-                continue;
-            };
-            for &edge in &picked {
-                let Some(loops) = topology.edge_loops.get(edge) else {
-                    continue;
+        let loose =
+            self.collect_across_states(selection, true, true, |_, topology, groups, loose| {
+                let Some(picked) = edges_from(topology, groups) else {
+                    return;
                 };
-                let whole = loops.iter().any(|id| {
-                    topology
-                        .loop_edges
-                        .get(id)
-                        .is_some_and(|all| all.iter().all(|edge| picked.contains(edge)))
-                });
-                if !whole {
-                    loose.insert(edge);
+                for &edge in &picked {
+                    let Some(loops) = topology.edge_loops.get(edge) else {
+                        continue;
+                    };
+                    let whole = loops.iter().any(|id| {
+                        topology
+                            .loop_edges
+                            .get(id)
+                            .is_some_and(|all| all.iter().all(|edge| picked.contains(edge)))
+                    });
+                    if !whole {
+                        loose.insert(edge);
+                    }
                 }
-            }
-        }
+            });
         for edge in loose {
             self.error(cadmpeg_ir::rule!(
                 "design.natural-extend-edge-not-loop",

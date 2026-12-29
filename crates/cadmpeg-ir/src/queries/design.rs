@@ -378,17 +378,21 @@ impl<'a> DesignRecords<'a> {
         self.containers.get(id).copied()
     }
 
+    /// The container named by `After(Container(id))`, if present.
+    pub fn container_after(&self, position: PositionKey<'_>) -> Option<&'a Container> {
+        let PositionKey::After(MemberKey::Container(id)) = position else {
+            return None;
+        };
+        self.containers.get(id).copied()
+    }
+
     /// Whether `position` is `After(Container(c))` for a container `c` that
     /// states no rollback and may be ordered, the one spelling of the state
     /// at it (§5.3).
     pub fn at_unstated_rollback(&self, position: PositionKey<'_>) -> bool {
         matches!(
-            position,
-            PositionKey::After(MemberKey::Container(id))
-                if matches!(
-                    self.containers.get(id),
-                    Some(Container::Ordered { rollback: None, .. } | Container::Unstated { .. })
-                )
+            self.container_after(position),
+            Some(Container::Ordered { rollback: None, .. } | Container::Unstated { .. })
         )
     }
 
@@ -542,7 +546,7 @@ impl<'a> DesignRecords<'a> {
         let several = self.holds_several_definitions(scope);
         let mut pending = vec![scope];
         if matches!(root.storage, Storage::File { .. }) {
-            let key = scope.split_once('#').map(|(_, key)| key);
+            let key = root.component_key();
             let placed = self.placed_prototypes();
             for (&id, definition) in &self.definitions {
                 let same_file = match crate::ids::component::key(id) {

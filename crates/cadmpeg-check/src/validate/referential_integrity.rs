@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Registry-driven validation of every typed entity reference.
 
-use super::{message_names, record_finding};
+use super::{record_finding, OwnerFindings};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::index::identities::IdentitySet;
 use cadmpeg_ir::report::check::{Check, Finding};
@@ -25,32 +25,8 @@ fn design_identities(
     cadmpeg_ir::document::every_arena_registry!(collect)
 }
 
-#[derive(Default)]
-struct OwnerFindings {
-    by_owner: std::collections::HashMap<String, Vec<usize>>,
-    seen: usize,
-}
-
-impl OwnerFindings {
-    fn names(&mut self, findings: &[Finding], owner: &str, target: &str) -> bool {
-        for (position, finding) in findings.iter().enumerate().skip(self.seen) {
-            if finding.check != Check::ReferentialIntegrity {
-                continue;
-            }
-            if let Some(entity) = &finding.entity {
-                self.by_owner
-                    .entry(entity.clone())
-                    .or_default()
-                    .push(position);
-            }
-        }
-        self.seen = findings.len();
-        self.by_owner.get(owner).is_some_and(|positions| {
-            positions
-                .iter()
-                .any(|&position| message_names(&findings[position].message, target))
-        })
-    }
+fn is_referential_finding(finding: &Finding) -> bool {
+    finding.check == Check::ReferentialIntegrity
 }
 
 pub(super) fn check_typed_references(
@@ -245,7 +221,7 @@ fn check_entity_slice<T: EntitySchema>(
             if targets.index.contains(target) {
                 return Ok(());
             }
-            if owned.names(findings, owner, target) {
+            if owned.names(findings, owner, target, is_referential_finding) {
                 return Ok(());
             }
             record_finding(
@@ -337,7 +313,7 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
                 if par_index.contains(target) {
                     return Ok(());
                 }
-                if local_owned.names(&local_findings, owner, target) {
+                if local_owned.names(&local_findings, owner, target, is_referential_finding) {
                     return Ok(());
                 }
                 record_finding(
@@ -380,7 +356,7 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
     let committed = checked.len();
     for (target, finding) in checked.into_iter().flatten() {
         if let (Some(target), Some(owner)) = (&target, &finding.entity) {
-            if owned.names(findings, owner, target) {
+            if owned.names(findings, owner, target, is_referential_finding) {
                 continue;
             }
         }
