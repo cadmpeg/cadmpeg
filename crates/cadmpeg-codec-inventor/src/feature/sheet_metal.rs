@@ -617,7 +617,7 @@ pub(crate) fn valid_references<'a>(
 }
 
 const PARAMETER_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d26);
-const DIRECTION_TYPE: [u8; 16] = crate::pmdc::sketch_entity_id(0xce52_df40);
+const DIRECTION_TYPE: [u8; 16] = crate::sketch::sketch_entity_id(0xce52_df40);
 const ATTACHMENT_STATE_TYPE: [u8; 16] = [
     0x93, 0x59, 0x6b, 0xa9, 0xd3, 0x11, 0xef, 0xa8, 0x60, 0x00, 0xb3, 0xa9, 0x9d, 0xcc, 0xef, 0xb0,
 ];

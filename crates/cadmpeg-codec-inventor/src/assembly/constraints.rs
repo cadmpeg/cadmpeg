@@ -64,12 +64,12 @@ pub(crate) const PARAMETER_UNIT_TYPE: [u8; 16] = [
 pub(crate) const CONTEXT_TYPE: [u8; 16] = [
     0xe5, 0xae, 0x5e, 0x37, 0xd1, 0x11, 0xe6, 0xf4, 0x60, 0x00, 0xe5, 0xb1, 0xf1, 0xbc, 0x87, 0xb0,
 ];
-pub(crate) const COPY_PLANE_TYPE: [u8; 16] = crate::pmdc::sketch_entity_id(0xce52_df42);
+pub(crate) const COPY_PLANE_TYPE: [u8; 16] = crate::sketch::sketch_entity_id(0xce52_df42);
 pub(crate) const COPY_LINE_TYPE: [u8; 16] = [
     0x89, 0x6c, 0xf0, 0x8e, 0xd1, 0x11, 0x3c, 0x04, 0x60, 0x00, 0x7c, 0xb8, 0x01, 0xf3, 0x1b, 0xb0,
 ];
-pub(crate) const COPY_DIRECTION_TYPE: [u8; 16] = crate::pmdc::sketch_entity_id(0xce52_df40);
-pub(crate) const COPY_POINT_TYPE: [u8; 16] = crate::pmdc::sketch_entity_id(0xce52_df3e);
+pub(crate) const COPY_DIRECTION_TYPE: [u8; 16] = crate::sketch::sketch_entity_id(0xce52_df40);
+pub(crate) const COPY_POINT_TYPE: [u8; 16] = crate::sketch::sketch_entity_id(0xce52_df3e);
 pub(crate) const COPY_CIRCLE_TYPE: [u8; 16] = [
     0x6a, 0x71, 0x43, 0x9e, 0xd2, 0x11, 0xa5, 0x0f, 0x60, 0x00, 0x84, 0xb7, 0xb0, 0x35, 0xc3, 0xb0,
 ];

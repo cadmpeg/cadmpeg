@@ -1625,9 +1625,11 @@ mod tests {
 
         // MultipleDefaultStyles
         let mut multiple = parse_default_and_style(&arena, &default_bytes, &style_bytes);
-        multiple
+        let extra = parse_default_and_style(&arena, &default_bytes, &style_bytes)
             .default_styles
-            .push(multiple.default_styles[0].clone());
+            .pop()
+            .expect("second default style");
+        multiple.default_styles.push(extra);
         let projection =
             project_default_bindings(&ctx, &multiple, &[], std::slice::from_ref(&body))
                 .expect("multiple default styles projection");

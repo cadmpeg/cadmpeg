@@ -163,7 +163,7 @@ fn parse_text(
     expect_u32(cursor, 0, "text reserved 0")?;
     let code_unit_count = cursor.u32("text code-unit count")?;
     expect_u32(cursor, 1, "text style count")?;
-    let font_scale = cursor.f32("text font scale")?.get();
+    let _font_scale = cursor.f32("text font scale")?;
     if cursor
         .take(TEXT_RESERVED_ZERO_LEN, "text reserved zeros")?
         .iter()

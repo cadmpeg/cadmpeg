@@ -3,8 +3,6 @@
 //! and Presentation (`.ipn`) companion documents, `.ipt`/`.iam` non-regression,
 //! and OLE2 CFB disambiguation against other CAD formats.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_container::compound::CompoundClassId;
 use cadmpeg_container::property_set::{DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, InspectOptions};
@@ -12,7 +10,7 @@ use cadmpeg_core::dialect::Admission;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::Severity;
-use cadmpeg_test_support::bytes::{push_fields, put_u16, put_u32};
+use cadmpeg_test_support::bytes::push_fields;
 
 use crate::container::{
     INVENTOR_ASSEMBLY_CLASS, INVENTOR_DRAWING_CLASS, INVENTOR_PART_CLASS,

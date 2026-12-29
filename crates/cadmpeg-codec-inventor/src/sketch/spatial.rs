@@ -48,7 +48,7 @@ pub(crate) const CENTER_POINT_TYPE: [u8; 16] = [
     0x05, 0xc5, 0x74, 0x25, 0x39, 0x45, 0x68, 0xb8, 0x3e, 0xf5, 0xd1, 0xb5, 0x0c, 0x90, 0x88, 0x1b,
 ];
 
-pub(crate) const WORK_POINT_TYPE: [u8; 16] = crate::pmdc::sketch_entity_id(0xce52_df3e);
+pub(crate) const WORK_POINT_TYPE: [u8; 16] = crate::sketch::sketch_entity_id(0xce52_df3e);
 
 pub(crate) const POINT_TYPE: [u8; 16] = WORK_POINT_TYPE;
 
