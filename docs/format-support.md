@@ -112,6 +112,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Kubotek KeyCreator / CADKEY `.ckd`                            | L0    |
 | ASCON KOMPAS-3D `.m3d`, `.a3d`, and `.cdw`                    | L0    |
 | C3D Labs Geometric Kernel `.c3d`                              | L0    |
+| TopSolid (`.TopPrt`, `.TopAsm`, and `.top`)                   | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -614,18 +615,19 @@ See [`formats/alibre.md`](formats/alibre.md) and [`formats/alibre-open-items.md`
 
 <!-- /generated: dialects usd -->
 
-Placed meshes, NURBS geometry, intrinsic primitives, and `BrepArray` bodies scaled to millimeters establish L2. L4 and L6 are inapplicable to OpenUSD layers.
+Placed meshes, NURBS geometry, intrinsic primitives, and `PrelimBrep` bodies scaled to millimeters establish L2. L4 and L6 are inapplicable to OpenUSD layers.
 
 ### Read profile
 
 - **Container and composition (Partial):** Parses USDA `1.0`–`1.3`, `#sdf 1.4.32`, USDC `0.0.1`–`0.15.0`, and USDZ packages, composing sublayers, variants, references, payloads, inherits, specializes, `over`, `class`, `active`, and instancing. Unopened external arcs become external prototypes.
-- **Geometry, physics, and materials (Partial):** Transfers scene prims as product definitions/occurrences, `Mesh` prims (with normals, UVs, subsets), `BasisCurves`/`NurbsCurves`, `NurbsPatch` sheets, intrinsic primitives, `BrepArray` B-rep bodies (`UsdSolid`), `UsdPhysics` and PhysX solver/joint/drive records (also projecting design `Joint` features at full decode depth), display colors, and `UsdPreviewSurface`, `MaterialX` (OpenPBR / Standard Surface), and MDL/OmniPBR materials with embedded or external textures.
-- **Known gaps:** USDC splines/array edits, unequal-radius `Capsule_1`, subdivision evaluation (control cage kept), `BrepArray` wire/point shells and two-solid faces (`USD-07`, `USD-08`), open NURBS trim loops and assumed loop winding (`USD-01`), custom primvars/procedural texture networks, and animations (default/first sample kept).
+- **Geometry, physics, and materials (Partial):** Transfers scene prims as product definitions/occurrences, `Mesh` prims (with normals, UVs, subsets), `BasisCurves`/`NurbsCurves`, `NurbsPatch` sheets, intrinsic primitives, `PrelimBrep` and `BrepArray` B-rep bodies (`UsdSolid`) with exact conic and quadric carriers, `UsdPhysics` and PhysX solver/joint/drive records (also projecting design `Joint` features at full decode depth), display colors, and `UsdPreviewSurface`, `MaterialX` (OpenPBR / Standard Surface), and MDL/OmniPBR materials with embedded or external textures.
+- **Design history (Partial):** Reads and writes parameters, sketches, histories, features, persistent names, configurations, annotations, and process records in the prototype `Cadmpeg` schemas ([`formats/usd.md`](formats/usd.md) §19). Stored states of a history have no prim and report `usd/export.design-not-written`.
+- **Known gaps:** USDC splines/array edits, unequal-radius `Capsule_1`, subdivision evaluation (control cage kept), `PrelimBrep` wire/point shells and two-solid faces, open NURBS trim loops and assumed loop winding (`USD-01`), custom primvars/procedural texture networks, and animations (default/first sample kept).
 
 ### Write and round trip
 
-- **Native write (Partial):** Emits USDA (`1.0`–`1.3`), USDC `0.8.0` (LZ4 compressed), or USDZ in meters or caller-selected scene units and up axis (`EncodeInput::scene`). Writes `Xform` occurrences, shared `Prototypes`, `Mesh` prims with `GeomSubset` bindings, `BrepArray` rational NURBS B-reps alongside tessellated/`NurbsPatch` fallbacks, `NurbsCurves`, `Points`, multi-context materials (`UsdPreviewSurface`, `MaterialX`, MDL), and `UsdPhysics`/PhysX rigid-body and joint schemas. Output passes `usdchecker`. An occurrence's bill-of-materials exclusion has no USD form and reports `usd/export.bom-exclusion-not-written`.
-- **Round trip (Partial):** Preserves geometry within `f32` rounding (and B-rep within model tolerance), occurrences, materials, and physics joints; [`scripts/check-usd-simulation.py`](../scripts/check-usd-simulation.py) verifies round-trip dynamics agreement in PhysX and Newton.
+- **Native write (Partial):** Emits USDA (`1.0`–`1.3`), USDC `0.8.0` (LZ4 compressed), or USDZ in meters or caller-selected scene units and up axis (`EncodeInput::scene`). Writes `Xform` occurrences, shared `Prototypes`, `Mesh` prims with `GeomSubset` bindings, `PrelimBrep` rational NURBS B-reps with their exact carriers alongside a tessellated fallback, `NurbsCurves`, `Points`, multi-context materials (`UsdPreviewSurface`, `MaterialX`, MDL), and `UsdPhysics`/PhysX rigid-body and joint schemas. Output passes `usdchecker`. An occurrence's bill-of-materials exclusion has no USD form and reports `usd/export.bom-exclusion-not-written`.
+- **Round trip (Partial):** Preserves geometry within `f32` rounding (and B-rep within model tolerance), occurrences, materials, physics joints, and design records; [`scripts/check-usd-simulation.py`](../scripts/check-usd-simulation.py) verifies round-trip dynamics agreement in PhysX and Newton.
 
 See [`formats/usd.md`](formats/usd.md) and [`formats/usd-open-items.md`](formats/usd-open-items.md).
 
@@ -666,9 +668,10 @@ Connected neutral B-rep from the container model cache, body and face appearance
 - **Design (Partial):** Decodes features in timeline order with name, suppression, sketch dependencies, and final-state created bodies:
   - Sketches include plane frames, lines, circles, arcs, ellipses, control splines, points, geometric constraints, and parameter-driving dimensions.
   - Parameters include expressions, evaluated values, referenced parameters, and owning features.
-  - Typed operations include extrudes (profile, direction, start, extent, boolean), revolves (axis, turning sense, angles), primitives (box, cylinder, cone, sphere, torus), fillets, chamfers, shells, face offsets/moves/removes, combines, scales, rectangular/circular/path/mirror patterns, sweeps, lofts, coils, and construction planes, alongside components, occurrences, and joints.
+  - Typed operations include extrudes (profile, direction, start, extent, boolean), revolves (axis, turning sense, angles), primitives (box, cylinder, cone, sphere, torus), fillets, chamfers, shells, face offsets/moves/removes, combines, scales, rectangular/circular/path/mirror patterns, sweeps, lofts, coils, and construction planes, cell grids, living hinges, finger joints, and tab and slot joints, alongside components, occurrences, joints, and the couplings between joints.
+  - Welds with their sequence, cable routes, motion studies and traces, contact sets, and conditional configuration rules are records of the root scope.
 - **Geometry (Partial):** Decodes the final state of a container's model cache into connected neutral B-rep (bodies, regions, shells, faces, loops, coedges, edges, vertices) and mesh bodies into tessellations. Planes, cylinders, cones, spheres, tori, lines, circles, ellipses, splines, and rational splines are typed carriers; polylines become degree-one NURBS curves. Stale caches computed by another document report `solidcraft/cache.model-stale`; malformed caches report `solidcraft/cache.model-malformed`.
-- **Presentation and application data (Partial):** Body and face looks bind as appearances with physically based parameters, coloring their owning bodies and faces; body materials bind to `physical_material`, and user materials map to appearance plus physical material with density. Hidden bodies and hidden occurrences preserve hidden visibility. Unmapped application sections (including named views) are retained individually by section identity.
+- **Presentation and application data (Partial):** Body and face looks bind as appearances with physically based parameters, coloring their owning bodies and faces; body materials bind to `physical_material`, and user materials map to appearance plus physical material with density and the engineering data of their card. Named views and saved sections are saved views. Hidden bodies and hidden occurrences preserve hidden visibility. Unmapped application sections are retained individually by section identity.
 
 ### Known gaps
 
@@ -676,9 +679,9 @@ Connected neutral B-rep from the container model cache, body and face appearance
 - **Earlier format upgrades (`SC-08`):** History from earlier formats runs upgrade steps that affect decoded data, whereas stored-name marking steps (legacy face-name marks and split piece order) are omitted so earlier stored names remain verbatim.
 - **Sketches:** Sketch pattern, arc-length, slot, circle-distance, linear-diameter, offset, pierce, and point-along constraints stay native (`solidcraft/history.sketch-constraint-native`), and constraints on spline control points or ellipse axis ends stay in the retained document. Sketch profiles are not computed. Conics decode as rational quadratics and control splines with knots/weights as NURBS, while periodic splines and fit splines with tangent handles lack sketch entities (`solidcraft/history.sketch-curve-untyped`, `SC-05`). Sketches on a datum or midplane are unplaced (`solidcraft/history.sketch-plane-unresolved`).
 - **Caches and blobs:** Model states prior to the final state are retained undecoded (`solidcraft/cache.model-undecoded`), designs without a cache lack evaluated geometry (`solidcraft/cache.model-absent`), blob payloads remain undecoded (`solidcraft/blob.payload-undecoded`), and drawing containers remain undecoded (`solidcraft/document.drawing-undecoded`).
-- **Assemblies:** Joints snapping to geometry (face or circular-edge centers) and pin-slot, planar, point-on-plane, point-on-line, and line-on-plane joints remain in the retained document (`SC-07`, `solidcraft/assembly.joint-unresolved`), while parallel, perpendicular, and angle joints map to neutral families. Joint links, motion studies, and drive values stay undecoded (`solidcraft/assembly.links-undecoded`), body transfers between components stay native, and edge names are not neutral names.
+- **Assemblies:** Joints snapping to geometry (face or circular-edge centers) and pin-slot, planar, point-on-plane, point-on-line, and line-on-plane joints remain in the retained document (`SC-07`, `solidcraft/assembly.joint-unresolved`), while parallel, perpendicular, and angle joints map to neutral families. Joint links, contacts, motion studies, and traces that do not resolve stay in the retained document (`solidcraft/assembly.motion-undecoded`), as do the other assembly members (`solidcraft/assembly.links-undecoded`), body transfers between components stay native, and edge names are not neutral names.
 - **Surfaces:** Face NURBS-form pcurves are omitted where the face retains its analytic carrier (`solidcraft/geometry.pcurve-omitted`), blend, sweep, ball patch, and placed revolution faces retain their net without their definition (`solidcraft/geometry.blend-reduced`, `solidcraft/geometry.sweep-reduced`, `solidcraft/geometry.ball-patch-reduced`, `solidcraft/geometry.revolution-reduced`), and placed revolution faces without a NURBS form lack a carrier (`solidcraft/geometry.surface-untyped`).
-- **Application data and evaluations:** Notes become anchored PMI notes, canvas images become embedded assets (placements stay in the section), and point clouds become placed neutral clouds (segments, triangles, file properties, filters, and display settings stay in the section). Component-wide looks, named views, render setups, metadata, plugin data, browser groups, and other application sections retain per-section identity (`solidcraft/document.section-undecoded`). No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+- **Application data and evaluations:** Notes become anchored PMI notes, canvas images become embedded assets (placements stay in the section), and point clouds become placed neutral clouds (segments, triangles, file properties, filters, and display settings stay in the section). Component-wide looks, render setups, metadata, plugin data, browser groups, and other application sections retain per-section identity (`solidcraft/document.section-undecoded`). No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
 
 ### Write and round trip
 
@@ -1869,6 +1872,31 @@ Content detection distinguishing C3D Labs binary, ASCII, and ZIP-wrapped `.c3d` 
 - **Write:** None.
 
 See [`formats/c3d.md`](formats/c3d.md) and [`formats/c3d-open-items.md`](formats/c3d-open-items.md).
+
+## TopSolid (`.TopPrt`, `.TopAsm`, and `.top`)
+
+<!-- generated: dialects topsolid -->
+
+**Ladder: L0.**
+
+| Dialect            | Read     | Write |
+| ------------------ | -------- | ----- |
+| `topsolid:v7-part` | detected | none  |
+| `topsolid:v7-asm`  | detected | none  |
+| `topsolid:v6`      | detected | none  |
+| `topsolid:unknown` | refused  | none  |
+
+<!-- /generated: dialects topsolid -->
+
+Content detection distinguishing TopSolid 7 ZIP packages and binary streams (`.TopPrt`, `.TopAsm`) and legacy Missler TopSolid 6 OLE2 CFBF/binary containers (`.top`) from DWF, 3DXML, F3D, FCStd, SCDOC, Shapr3D, PVZ, SolidWorks, Inventor, Alibre, IronCAD, Solid Edge, Revit, Navisworks, OOXML, and generic ZIP/OLE2 containers, container member/stream inventory, header/XML/OLE2 metadata extraction, bounded embedded Parasolid transmit boundary scanning under `WorkBudget`, and explicit typed `topsolid/*` losses establish L0. Opaque TopSolid feature trees, B-rep/Parasolid body lowering, assembly constraints, and PDM vault properties block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects TopSolid 7 ZIP packages (`is_package`, `is_package_member`, `detect`, `detect_whole`) and native binary streams across `topsolid:v7-part` and `topsolid:v7-asm`, plus legacy TopSolid 6 OLE2 CFBF and binary stream containers under `topsolid:v6`. Refuses unrecognized inputs (`topsolid:unknown`) with `WrongFormat`.
+- **Metadata and Parasolid boundary scanning:** Extracts version, application, author, title, subject, company, units, and PDM summary attributes from TopSolid XML manifests/properties, UTF-8/UTF-16LE records, and OLE2 `\x05SummaryInformation`/`\x05DocumentSummaryInformation`; locates embedded Parasolid text (`**ABCDEFGHIJKLMNOPQRSTUVWXYZ**`), binary (`PS\0\0` + `TRANSMIT FILE`), and `SCH_` schema boundaries under `WorkBudget`; and emits explicit typed losses (`topsolid/feature-tree.decode-pending`, `topsolid/brep.decode-pending`, `topsolid/parasolid.decode-pending`, `topsolid/assembly-constraints.decode-pending`, `topsolid/pdm-properties.decode-pending`, `topsolid/preview.decode-pending`).
+- **Write:** None.
+
+See [`formats/topsolid.md`](formats/topsolid.md) and [`formats/topsolid-open-items.md`](formats/topsolid-open-items.md).
 
 ## Maintaining these profiles
 

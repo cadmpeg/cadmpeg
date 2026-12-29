@@ -235,8 +235,8 @@ fn rounded_patch_midpoints_keep_their_control_bounds() {
         .map(|i| {
             let x: f64 = (0..=i)
                 .map(|k| {
-                    power[k] * crate::eval::bezier::binomial_coefficient(i, k).unwrap()
-                        / crate::eval::bezier::binomial_coefficient(4, k).unwrap()
+                    power[k] * crate::geometry::nurbs::bezier::binomial(i, k).unwrap()
+                        / crate::geometry::nurbs::bezier::binomial(4, k).unwrap()
                 })
                 .sum();
             vec![Point3::new(x, 0.0, 0.0), Point3::new(x, 1.0, 0.0)]
@@ -1002,7 +1002,7 @@ fn a_tilted_patch_clears_a_point_whose_nearest_parameters_run_out_of_work() {
     );
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let work = || WorkBudget::new(100_000);
-    assert!(crate::eval::nurbs_surface_closest_parameter_with_budget(
+    let nearest = crate::eval::nurbs_surface_closest_parameter_with_budget(
         &ctx,
         &surface,
         point,
@@ -1010,7 +1010,9 @@ fn a_tilted_patch_clears_a_point_whose_nearest_parameters_run_out_of_work() {
         &work(),
     )
     .expect("search the nearest parameters")
-    .is_none());
+    .expect("separating plane bound solves the tilted patch within budget");
+    assert!((nearest.u - 0.3).abs() < 1.0e-6, "got u={}", nearest.u);
+    assert!((nearest.v - 0.7).abs() < 1.0e-6, "got v={}", nearest.v);
     let clears = |point, radius| {
         crate::eval::surface_clearance::nurbs_surface_clears_point_with_budget(
             &surface,
@@ -1031,5 +1033,56 @@ fn a_tilted_patch_clears_a_point_whose_nearest_parameters_run_out_of_work() {
             &WorkBudget::new(3),
         ),
         None
+    );
+}
+
+#[test]
+fn a_restart_that_runs_out_of_work_keeps_the_initial_foot() {
+    let u_count = 33usize;
+    let mut u_knots = vec![0.0; 4];
+    for i in 1..=(u_count - 4) {
+        u_knots.push(
+            f64::from(u32::try_from(i).unwrap()) / f64::from(u32::try_from(u_count - 3).unwrap()),
+        );
+    }
+    u_knots.extend([1.0; 4]);
+    let u_axis = NurbsSurfaceAxis::new(3, u_knots, false);
+    let v_axis = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    let denom = f64::from(u32::try_from(u_count - 1).unwrap());
+    let rows: Vec<Vec<Point3>> = (0..u_count)
+        .map(|i| {
+            let u = f64::from(u32::try_from(i).unwrap()) / denom;
+            let x = 100.0 * u;
+            let z = 20.0 * (std::f64::consts::TAU * 8.0 * u).sin();
+            vec![Point3::new(x, -10.0, z), Point3::new(x, 10.0, z)]
+        })
+        .collect();
+    let surface =
+        NurbsSurface::from_lanes(u_axis, v_axis, NurbsSurfaceLanes::new(rows, None), false)
+            .unwrap();
+    let point = crate::eval::decode::nurbs_surface_point(
+        crate::eval::admission::EvaluationAdmission::Standard,
+        &surface,
+        1.0 / 32.0,
+        0.5,
+    )
+    .unwrap()
+    .get();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let full = WorkBudget::new(100_000);
+    let exact = crate::eval::nurbs_surface_closest_parameter_with_budget(
+        &ctx, &surface, point, None, &full,
+    )
+    .unwrap()
+    .expect("full budget solves the folded surface");
+    let full_work = full.consumed();
+    let tight = WorkBudget::new(full_work.checked_sub(1).expect("restart consumes work"));
+    let found = crate::eval::nurbs_surface_closest_parameter_with_budget(
+        &ctx, &surface, point, None, &tight,
+    )
+    .unwrap();
+    assert!(
+        found.is_some(),
+        "tight budget {full_work}-1 (exact={exact:?}) must keep the initial foot instead of returning None"
     );
 }

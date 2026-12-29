@@ -1,0 +1,1 @@
+Solid Edge: retain external key-point limits and their document and occurrence texts with `feature.external-vertex-assumed`. Read construction suppression from state-word bit `0x10` with `feature.construction-state-assumed`.

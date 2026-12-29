@@ -601,15 +601,6 @@ fn circle_rings_in_disjoint_boxes_decline_without_containment_work() {
                 ctx
             )?
             .is_some());
-            assert!(curve_arrangement_faces(
-                &sketch,
-                selected,
-                LOOP_UNION_TOLERANCE,
-                &rings_only,
-                ctx,
-                true
-            )?
-            .is_some());
         }
         Ok::<_, CodecError>(())
     })

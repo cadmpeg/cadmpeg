@@ -11,7 +11,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::nested_override::NestedOverride;
-use cadmpeg_ir::design::ops::shared::{AxisLimits, Bounds, Joint};
+use cadmpeg_ir::design::ops::shared::{AxisLimits, Bounds, Joint, JointConnector};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, StepRef, Witness};
@@ -473,6 +473,31 @@ fn coordinate(joint: &Joint, freedom: Freedom) -> Option<(CodecName, f64)> {
     Some((name, value))
 }
 
+/// The joint origin of `connector`, a frame on an occurrence.
+pub(super) fn joint_origin(
+    connector: &JointConnector,
+    plan: &AssemblyPlan,
+) -> Result<Value, &'static str> {
+    let (path, frame) = connector
+        .component_frame()
+        .ok_or("has a connector without a frame, which has no snap")?;
+    let Some(StepRef::Occurrence(component)) = path
+        .and_then(|path| path.0.last())
+        .map(|step| &step.occurrence)
+    else {
+        return Err("has a connector on no occurrence, which has no snap");
+    };
+    let occurrence = plan
+        .occurrences
+        .get(component)
+        .ok_or("names an occurrence that has no record")?;
+    let rows = frame.affine_rows();
+    let [x, z, origin] = [0, 2, 3].map(|column| rows.map(|row| row[column]));
+    Ok(
+        json!({"occurrence": occurrence, "snap": {"type": "frame", "origin": origin, "x": x, "z": z}}),
+    )
+}
+
 pub(super) fn joint_record(
     joint: &Joint,
     id: u64,
@@ -480,31 +505,10 @@ pub(super) fn joint_record(
     plan: &AssemblyPlan,
     placement: impl Fn(&OccurrenceId) -> Option<Transform>,
 ) -> Result<(Value, Option<LossNote>), CodecError> {
-    use cadmpeg_ir::design::ops::shared::{JointConnector, JointKind, JointMotion};
-    use cadmpeg_ir::design::selection::StepRef;
+    use cadmpeg_ir::design::ops::shared::{JointKind, JointMotion};
     let refuse =
         |reason: &str| CodecError::NotImplemented(format!("joint {name} {reason} in SolidCraft"));
-    let connector = |connector: &JointConnector| -> Result<Value, CodecError> {
-        let (path, frame) = connector
-            .component_frame()
-            .ok_or_else(|| refuse("has a connector without a frame, which has no snap"))?;
-        let Some(StepRef::Occurrence(component)) = path
-            .and_then(|path| path.0.last())
-            .map(|step| &step.occurrence)
-        else {
-            return Err(refuse(
-                "has a connector on no occurrence, which has no snap",
-            ));
-        };
-        let occurrence = plan.occurrences.get(component);
-        let occurrence =
-            occurrence.ok_or_else(|| refuse("names an occurrence that has no record"))?;
-        let rows = frame.affine_rows();
-        let [x, z, origin] = [0, 2, 3].map(|column| rows.map(|row| row[column]));
-        Ok(
-            json!({"occurrence": occurrence, "snap": {"type": "frame", "origin": origin, "x": x, "z": z}}),
-        )
-    };
+    let connector = |connector: &JointConnector| joint_origin(connector, plan).map_err(&refuse);
     let [a, b] = [&joint.connectors[0], &joint.connectors[1]].map(connector);
     let flip = joint.opposed(&placement) != Some(true);
     let mut record = json!({"id": id, "name": name, "a": a?, "b": b?, "flip": flip});

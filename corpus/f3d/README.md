@@ -43,6 +43,15 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `occurrence_ground_pin_suppressed.f3d` | `isGroundToParent` of both occurrences turned off, `isGrounded` of `B:1` turned on, and its timeline item `Pin1` suppressed; the API reads `isGrounded` false |
 | `occurrence_ground_pin_nested.f3d` | `A:1`, and component `S` with `S:1` at `(0, 60, 0) mm` that holds `P:1` and `Q:1`. `A:1` and `P:1` are pinned, `Q:1` is grounded to its parent, and a rigid as-built joint connects `P:1` to `Q:1`. A rigid joint that needs `S:1` to move by `30 mm` fails with a conflict |
 
+### Assembly constraints
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` is a `40 × 30 × 10 mm` box with occurrence `A:1` at identity; component `B` is a `10 mm` cube with occurrence `B:1` at `(50, 0, 0) mm`. One constraint relates the bottom face of `B:1`, picked first, to the top face of `A:1`. The API read back the parameter of the constraint and the solved occurrence transforms.
+
+| File | Description |
+| --- | --- |
+| `assembly_constraint_angle.f3d` | Angle of `0 deg`; the outward normals of the faces are opposed and no occurrence moves |
+| `assembly_constraint_mate_offset.f3d` | Offset of `5 mm`; `B:1` moves to `(0, 0, 15) mm` |
+
 ### Rigid as-built joint and rigid group
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` is a `40 × 30 × 10 mm` box with occurrence `A:1` at identity; component `B` is a `10 mm` cube with occurrence `B:1` at `(50, 0, 0) mm`. The API read back the joint, the group, and its members.
@@ -100,7 +109,7 @@ Built through the Fusion API in Fusion `2706.1.17` (`mirror_component_with_remov
 
 ### Profile regions
 
-Built through the Fusion API in Fusion `2704.1.53`; `region_loop_added_later.f3d`, `region_overlapping_lines.f3d`, `region_three_of_four_cells.f3d`, and `region_two_holes_joined_by_line.f3d` in `2706.1.17`. Each file extrudes a nested sketch profile-region selection.
+Built through the Fusion API in Fusion `2704.1.53`; `region_ellipse.f3d`, `region_loop_added_later.f3d`, `region_overlapping_lines.f3d`, `region_three_of_four_cells.f3d`, `region_two_holes_joined_by_line.f3d`, and `region_two_sketches.f3d` in `2706.1.17`. Each file extrudes a nested sketch profile-region selection.
 
 | File | Description | API measurements |
 | --- | --- | --- |
@@ -108,10 +117,12 @@ Built through the Fusion API in Fusion `2704.1.53`; `region_loop_added_later.f3d
 | `region_B.f3d` | One selected region consisting of two arrangement faces | `80.0 mm³` |
 | `region_C.f3d` | One selected region with a hole | `543.4513 mm³` |
 | `region_D.f3d` | Two separate selected regions | `40.0 mm³` |
+| `region_ellipse.f3d` | `5 mm` Extrude of a whole ellipse with radii of `10 mm` and `5 mm` | `785.3982 mm³`, `3 faces` |
 | `region_loop_added_later.f3d` | `5 mm` Extrude of a `20 × 10 mm` rectangle without a circle of radius `2 mm`; the Sketch then gained a concentric circle of radius `3 mm`. Fusion lists the regions outside and inside the later circle (`171.7257` and `15.708 mm²`) as the profiles | `937.1681 mm³`, `7 faces` |
 | `region_overlapping_lines.f3d` | `5 mm` Extrude of both parts (`80` and `120 mm²`) of a `20 × 10 mm` rectangle that a line at `x = 8 mm` divides. Two more lines run along its bottom side, from `x = 0` to `12 mm` and from `x = 20` to `8 mm` | `1000.0 mm³`, `6 faces` |
 | `region_three_of_four_cells.f3d` | `5 mm` Extrude of three of the four `10 × 10 mm` cells of one Sketch | `1500.0 mm³`, `8 faces` |
 | `region_two_holes_joined_by_line.f3d` | `5 mm` Extrude of a `40 × 20 mm` rectangle without two `15 × 14 mm` rectangles (`380 mm²`); a line joins the two inner rectangles | `1900.0 mm³`, `14 faces` |
+| `region_two_sketches.f3d` | `5 mm` New Body Extrude of one `10 × 10 mm` square of each of two Sketches on the XY plane | two bodies of `500.0 mm³`, `6 faces` each |
 | `strip_cut.f3d` | Cut whose single Sketch-profile operand selects 3 of 5 profiles (`3.0`, `14.61354`, and `2.0 mm²`), followed by a rectangular pattern of the cut | `Extrude1`: `990 mm³`, `6 faces`; cut: `975.38646 mm³`, `10 faces`; pattern: `898.882541 mm³`, `30 faces` |
 
 ### Extrude of a face and a sketch region

@@ -55,6 +55,8 @@ members = [
   "crates/cadmpeg-codec-kompas",
 
   "crates/cadmpeg-codec-c3d",
+
+  "crates/cadmpeg-codec-topsolid",
   "crates/cadmpeg-codec-brep",
   "crates/cadmpeg-codec-zw3d",
   "crates/cadmpeg-codec-plasticity",
@@ -156,6 +158,8 @@ cadmpeg-codec-ckd = { path = "crates/cadmpeg-codec-ckd", version = "=0.7.18" }
 cadmpeg-codec-kompas = { path = "crates/cadmpeg-codec-kompas", version = "=0.7.18" }
 
 cadmpeg-codec-c3d = { path = "crates/cadmpeg-codec-c3d", version = "=0.7.18" }
+
+cadmpeg-codec-topsolid = { path = "crates/cadmpeg-codec-topsolid", version = "=0.7.18" }
 cadmpeg-codec-brep = { path = "crates/cadmpeg-codec-brep", version = "=0.7.18" }
 cadmpeg-codec-zw3d = { path = "crates/cadmpeg-codec-zw3d", version = "=0.7.18" }
 cadmpeg-codec-plasticity = { path = "crates/cadmpeg-codec-plasticity", version = "=0.7.18" }

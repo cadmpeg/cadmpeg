@@ -898,52 +898,13 @@ pub(crate) mod fillet_set_current_flags {
     pub(crate) const ZERO_BYTE: usize = 27;
 }
 
-/// Byte offsets for the `fillet_set_compact_constant` record.
-///
-/// Spec §3.1. Record length 93 B.
-pub(crate) mod fillet_set_compact_constant {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 93;
-    /// Offset of `form_marker` (`u8`). Spec §3.1.
-    pub(crate) const FORM_MARKER: usize = 22;
-    /// Offset of `flag` (`u8`). Spec §3.1.
-    pub(crate) const FLAG: usize = 24;
-    /// Offset of `edge_group_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const EDGE_GROUP_REFERENCE: usize = 27;
-    /// Offset of `radius_owner_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const RADIUS_OWNER_REFERENCE: usize = 59;
-    /// Offset of `radius_owner_padding` (`bytes[4]`). Spec §3.1.
-    pub(crate) const RADIUS_OWNER_PADDING: usize = 70;
-    /// Offset of `set_ordinal` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const SET_ORDINAL: usize = 74;
-    /// Offset of `tangency_weight_owner_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const TANGENCY_WEIGHT_OWNER_REFERENCE: usize = 78;
-    /// Offset of `tangency_weight_owner_padding` (`bytes[4]`). Spec §3.1.
-    pub(crate) const TANGENCY_WEIGHT_OWNER_PADDING: usize = 89;
-}
-
 /// Byte offsets for the `fillet_set_short_constant` record.
 ///
 /// Spec §3.1. Record length 80 B.
 pub(crate) mod fillet_set_short_constant {
     /// Record length in bytes. Spec §3.1.
+    #[cfg(test)]
     pub(crate) const LEN: usize = 80;
-    /// Offset of `zero_run_at_11` (`bytes[11]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_AT_11: usize = 11;
-    /// Offset of `form_marker` (`u8`). Spec §3.1.
-    pub(crate) const FORM_MARKER: usize = 22;
-    /// Stated value of `form_marker` (`u8`). Spec §3.1.
-    pub(crate) const FORM_MARKER_VALUE: u8 = 1;
-    /// Offset of `zero_run_at_23` (`bytes[3]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_AT_23: usize = 23;
-    /// Offset of `edge_group_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const EDGE_GROUP_REFERENCE: usize = 26;
-    /// Offset of `zero_run_at_37` (`bytes[20]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_AT_37: usize = 37;
-    /// Offset of `radius_owner_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const RADIUS_OWNER_REFERENCE: usize = 57;
-    /// Offset of `zero_run_at_68` (`bytes[12]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_AT_68: usize = 68;
 }
 
 /// Byte offsets for the `fillet_set_full_round` record.
@@ -8202,7 +8163,7 @@ pub(crate) mod rectangular_pattern_payload_prefix {
 /// Spec §Assembly operands. Record length 29 B.
 ///
 /// ```text
-/// Offsets are relative to the byte after the leading zero byte or V-direction reference. Each body reference moves every field after `body_count` eleven bytes later. The block of a circular pattern payload starts directly after the prefix.
+/// Offsets are relative to the byte after the leading zero byte or V-direction reference. Each body reference moves every field after `body_count` eleven bytes later. The short form has a four-byte `zero_run`, and every field after it is four bytes earlier. The block of a circular pattern payload starts directly after the prefix.
 /// ```
 pub(crate) mod rectangular_pattern_payload_distribution {
     /// Record length in bytes. Spec §Assembly operands.
@@ -13988,6 +13949,8 @@ pub(crate) mod geometric_relationship_angular_relation {
     pub(crate) const LEN: usize = 171;
     /// Offset of `owner` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const OWNER: usize = 21;
+    /// Offset of `sense_word` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const SENSE_WORD: usize = 40;
     /// Offset of `first_point` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const FIRST_POINT: usize = 48;
     /// Offset of `first_locator` (`bytes[11]`). Spec §Assembly operands.

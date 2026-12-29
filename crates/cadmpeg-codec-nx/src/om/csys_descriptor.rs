@@ -42,25 +42,23 @@ pub(crate) struct CsysDescriptor {
 
 impl CsysDescriptor {
     fn identity_bounds(bytes: &[u8]) -> Option<(usize, usize)> {
-        let mut candidate = None;
         let mut at = 0;
-        while at < bytes.len() {
-            if !is_identity_byte(bytes[at]) {
-                at += 1;
-                continue;
-            }
-            let start = at;
-            while at < bytes.len() && is_identity_byte(bytes[at]) {
-                at += 1;
-            }
-            if (30..=32).contains(&(at - start)) {
-                if candidate.is_some() {
+        super::unique_candidate(
+            std::iter::from_fn(|| {
+                while at < bytes.len() && !is_identity_byte(bytes[at]) {
+                    at += 1;
+                }
+                if at >= bytes.len() {
                     return None;
                 }
-                candidate = Some((start, at));
-            }
-        }
-        candidate
+                let start = at;
+                while at < bytes.len() && is_identity_byte(bytes[at]) {
+                    at += 1;
+                }
+                Some((start, at))
+            })
+            .filter(|(start, end)| (30..=32).contains(&(end - start))),
+        )
     }
 
     pub(super) fn read(bytes: &[u8]) -> Option<Self> {
@@ -131,32 +129,12 @@ impl LocatedCsysDescriptor {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
 #[repr(u8)]
+#[wire(repr = u8, error = "reference_ordinal must be 5, 6, or 7")]
 pub(crate) enum CsysDescriptorSlot {
     Five = 5,
     Six = 6,
     Seven = 7,
-}
-
-impl TryFrom<u8> for CsysDescriptorSlot {
-    type Error = &'static str;
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            5 => Ok(Self::Five),
-            6 => Ok(Self::Six),
-            7 => Ok(Self::Seven),
-            _ => Err("reference_ordinal must be 5, 6, or 7"),
-        }
-    }
-}
-impl From<CsysDescriptorSlot> for u8 {
-    fn from(value: CsysDescriptorSlot) -> Self {
-        match value {
-            CsysDescriptorSlot::Five => 5,
-            CsysDescriptorSlot::Six => 6,
-            CsysDescriptorSlot::Seven => 7,
-        }
-    }
 }

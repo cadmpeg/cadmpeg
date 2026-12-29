@@ -23,6 +23,8 @@ pub(crate) struct ScrubArgs {
     /// files to this new file.
     #[arg(long)]
     report: PathBuf,
+    #[command(flatten)]
+    limits: crate::LimitArgs,
 }
 
 pub(crate) fn run(args: &ScrubArgs) -> anyhow::Result<ExitCode> {
@@ -31,11 +33,16 @@ pub(crate) fn run(args: &ScrubArgs) -> anyhow::Result<ExitCode> {
     output_dest.check(&args.file)?;
     report_dest.check(&args.file)?;
     check_distinct_output_paths(&args.output, "output", &args.report, "report")?;
-    let limits = DecodeOptions::default().policy.limits;
+    let limits = args.limits.resource_limits();
+    let options = DecodeOptions {
+        policy: cadmpeg_core::decode::DecodePolicy { limits },
+        ..DecodeOptions::default()
+    };
     let source = read_bounded(&args.file, limits)?;
-    let (output, report) = cadmpeg_codec_sldprt::scrub::scrub(&source)?;
-    let before = SldprtCodec.decode(&mut Cursor::new(&source), &DecodeOptions::default())?;
-    let after = SldprtCodec.decode(&mut Cursor::new(&output), &DecodeOptions::default())?;
+    let (output, report) =
+        cadmpeg_codec_sldprt::scrub::scrub_with_policy(&source, &options.policy)?;
+    let before = SldprtCodec.decode(&mut Cursor::new(&source), &options)?;
+    let after = SldprtCodec.decode(&mut Cursor::new(&output), &options)?;
     let geometry_equal = to_value(&before.ir().geometry)? == to_value(&after.ir().geometry)?;
     let history_equal = to_value(&before.ir().design)? == to_value(&after.ir().design)?;
     finish_scrub(args, &output, &report, geometry_equal, history_equal)?;
@@ -85,6 +92,13 @@ fn finish_scrub(
 mod tests {
     use super::{finish_scrub, run, ScrubArgs};
 
+    fn default_limits() -> crate::LimitArgs {
+        crate::LimitArgs {
+            profile: crate::LimitProfile::Desktop,
+            max_input_bytes: None,
+        }
+    }
+
     #[test]
     fn scrub_rejects_aliased_paths_before_reading() {
         let dir = tempfile::tempdir().unwrap();
@@ -99,6 +113,7 @@ mod tests {
             file: input.clone(),
             output: aliased_input,
             report: report.clone(),
+            limits: default_limits(),
         })
         .unwrap_err();
         assert!(
@@ -110,6 +125,7 @@ mod tests {
             file: input.clone(),
             output: aliased_out,
             report: out.clone(),
+            limits: default_limits(),
         })
         .unwrap_err();
         assert!(
@@ -123,10 +139,45 @@ mod tests {
             file: input,
             output: out.clone(),
             report,
+            limits: default_limits(),
         })
         .unwrap_err();
         assert!(err.to_string().contains("exists"), "{err:#}");
         assert_eq!(std::fs::read(&out).unwrap(), b"existing");
+    }
+
+    #[test]
+    fn scrub_honors_configured_input_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("input.sldprt");
+        let output = dir.path().join("out.sldprt");
+        let report = dir.path().join("report.json");
+        std::fs::write(&input, b"not-a-compound-file").unwrap();
+
+        let err = run(&ScrubArgs {
+            file: input,
+            output: output.clone(),
+            report: report.clone(),
+            limits: crate::LimitArgs {
+                profile: crate::LimitProfile::Service,
+                max_input_bytes: Some(4),
+            },
+        })
+        .unwrap_err();
+        let limit = err
+            .downcast_ref::<cadmpeg_core::CodecError>()
+            .expect("typed CodecError");
+        assert!(
+            matches!(
+                limit,
+                cadmpeg_core::CodecError::ResourceLimit(info)
+                    if info.dimension == cadmpeg_core::decode::ResourceDimension::InputBytes
+                        && info.limit == 4
+            ),
+            "{err:#}"
+        );
+        assert!(!output.exists());
+        assert!(!report.exists());
     }
 
     #[test]
@@ -140,6 +191,7 @@ mod tests {
             file: input,
             output: output.clone(),
             report: report.clone(),
+            limits: default_limits(),
         };
         let err =
             finish_scrub(&args, b"scrubbed", &cadmpeg_core::json!({}), true, true).unwrap_err();
@@ -159,6 +211,7 @@ mod tests {
             file: input,
             output: output.clone(),
             report: report.clone(),
+            limits: default_limits(),
         };
         let err =
             finish_scrub(&args, b"scrubbed", &cadmpeg_core::json!({}), false, true).unwrap_err();

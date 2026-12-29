@@ -93,7 +93,9 @@ impl Segment<'_> {
         let Some(group_record) = self.index.record(u64::from(entity), group_tag) else {
             return Ok(None);
         };
-        let fields = Fields::after_header(group_record.members, &self.types);
+        let Some(fields) = Fields::after_header(group_record.members, &self.types) else {
+            return Ok(None);
+        };
         let Some(group) = read_group(ctx, fields) else {
             return Ok(None);
         };

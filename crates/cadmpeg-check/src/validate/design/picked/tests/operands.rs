@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
 
-use cadmpeg_ir::test_support::design::id;
+use cadmpeg_ir::design::configuration::{Arrangement, FeatureStateOverride, Overrides};
+use cadmpeg_ir::test_support::design::{feature, id};
 
 use super::{body, bottom, current, edge, face, positive, ruled, sheet, turn_body, with};
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -293,6 +294,51 @@ fn a_break_corner_reads_the_sheet_of_its_state_configuration() {
         },
     );
     assert_eq!(ruled(&ir, rule).len(), 1);
+}
+
+#[test]
+fn a_break_corner_reads_the_sheet_of_an_arrangement() {
+    let rule = "design.break-corner-edge-shorter-than-sheet";
+    let mut ir = cadmpeg_ir::test_support::design::document();
+    ir.design.features[1].definition.operation = sheet(SheetMetalKind::BreakCorner {
+        corners: input(current(vec![edge(&ir, 0)])),
+        size: Some(positive(0.5)),
+        shape: CornerBreak::Chamfer,
+    });
+    let wall = |thickness| {
+        sheet(SheetMetalKind::Wall {
+            profile: current(Vec::new()),
+            thickness: Some(positive(thickness)),
+            side: None,
+            rule: None,
+        })
+    };
+    with(&mut ir, |_| wall(0.1));
+    assert!(ruled(&ir, rule).is_empty());
+    let mut thick = ir.design.features[0].definition.clone();
+    thick.operation = wall(100.0);
+    let mut overrides = Overrides::default();
+    overrides.features.insert(
+        feature("extrude"),
+        FeatureStateOverride {
+            definition: Some(thick),
+            ..FeatureStateOverride::new()
+        },
+    );
+    ir.design.arrangements.push(Arrangement::new(
+        id("arrangement", "display"),
+        id("definition", "part"),
+        overrides,
+    ));
+    assert_eq!(ruled(&ir, rule).len(), 1);
+    ir.design.arrangements[0].overrides.features.insert(
+        ir.design.features[1].id.clone(),
+        FeatureStateOverride {
+            suppressed: Some(true),
+            ..FeatureStateOverride::new()
+        },
+    );
+    assert!(ruled(&ir, rule).is_empty());
 }
 
 #[test]

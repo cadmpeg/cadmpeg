@@ -35,6 +35,7 @@ impl EncoderBackend for StepWriter {
     const DEMAND: DecodeDemand = StepCodec::DEMAND;
     const REUSES_SOURCE: bool = StepCodec::REUSES_SOURCE;
     const EDIT_SUPPORT: EditSupport = StepCodec::EDIT_SUPPORT;
+    const USES_SPOOL: bool = StepCodec::USES_SPOOL;
     const COMPARES_UNEDITED: bool = StepCodec::COMPARES_UNEDITED;
     const APPLIES_DEACTIVATION: bool = StepCodec::APPLIES_DEACTIVATION;
     const DEFINITION_PER_FILE: bool = StepCodec::DEFINITION_PER_FILE;

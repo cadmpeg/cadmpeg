@@ -25,7 +25,8 @@ The archive version is the decimal value in the header. Version `5` and version
 field is syntactically valid.
 
 V1 uses a flat-chunk grammar and may omit the end marker. V2 and later use the
-table sequence below and require an end-of-file chunk.
+table sequence below and write an end-of-file chunk. The object table does not
+depend on that chunk: an archive cut after its object table keeps its objects.
 
 ## 2. Header
 

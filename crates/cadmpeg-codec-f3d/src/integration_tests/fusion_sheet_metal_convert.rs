@@ -39,10 +39,11 @@ fn a_converted_plate_passes_the_check_and_states_its_rule_body_and_fixed_face() 
     assert_eq!(plane["kind"], "plane", "{sheet}");
     let height = plane["origin"]["z"].as_f64().expect("origin z");
     assert!((height - 2.0).abs() < 1e-9, "{plane}");
-    let rule = rows(&ir["design"]["sheet_metal_rules"])
-        .iter()
-        .find(|rule| rule["id"] == convert["rule"])
-        .unwrap_or_else(|| panic!("the rule of {sheet}"));
+    let rule = cadmpeg_test_support::wire::row(
+        &ir["design"]["sheet_metal_rules"],
+        "id",
+        convert["rule"].as_str().expect("rule id"),
+    );
     for stated in [&rule["thickness"], &convert["thickness"]] {
         assert!((scalar(&ir, stated) - 2.0).abs() < 1e-9, "{rule} {sheet}");
     }

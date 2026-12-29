@@ -85,3 +85,31 @@ fn a_start_off_the_profile_plane_outweighs_a_profile_plane_reading_of_the_same_o
         StartCondition::ProfilePlane
     );
 }
+
+/// The archive walk accepts a 34-byte drafted tail whose flag is 0 and a
+/// 28-byte second-slot tail. A start that follows either one is a start.
+#[test]
+fn a_start_after_the_long_drafted_tail_or_the_second_slot_tail_is_read() {
+    let tail = |leading: usize, flag: u32, trailing: usize| {
+        let mut bytes = vec![0; leading];
+        bytes.extend_from_slice(&flag.to_le_bytes());
+        bytes.extend(std::iter::repeat_n(0, trailing));
+        bytes
+    };
+    let start_after = |tail: &[u8]| {
+        let mut payload = tail.to_vec();
+        payload.extend_from_slice(&START_TOKEN);
+        payload.extend_from_slice(&5u32.to_le_bytes());
+        payload.extend(dimension_child());
+        payload.extend_from_slice(&[0; 40]);
+        payload
+    };
+    let token = u16::from_le_bytes(START_TOKEN);
+    for payload in [start_after(&tail(22, 0, 8)), start_after(&tail(20, 1, 4))] {
+        let starts = object_starts(&payload, 0..payload.len(), &[token]);
+        assert!(
+            starts.iter().any(|&(_, kind)| kind == 5),
+            "no offset start in {starts:?}"
+        );
+    }
+}

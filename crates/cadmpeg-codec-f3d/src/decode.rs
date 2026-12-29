@@ -1631,6 +1631,7 @@ struct DeferredBodylessInputs {
     model_body_maps_empty: bool,
     model_body_maps_explicitly_empty: bool,
     has_appearance: bool,
+    decoded_appearances: usize,
     mesh_projection: MeshProjection,
 }
 
@@ -2425,6 +2426,7 @@ impl<'a> F3dDecodeSession<'a> {
         self.native.act_table_references = act.table_references;
 
         let occurrence_appearances;
+        let placeholders;
         let finalize_path = match path {
             SessionPath::Geometry(geometry_path) => {
                 let GeometrySessionPath { index } = *geometry_path;
@@ -2435,6 +2437,7 @@ impl<'a> F3dDecodeSession<'a> {
                     &prereqs.design_material_assignments,
                     &prereqs.design_body_bindings,
                 )?;
+                let decoded_appearances = materials.decoded_appearances();
                 if materials.untyped_distance_properties != 0 {
                     self.untyped.insert(cadmpeg_core::decode::ArenaClass::Model);
                 }
@@ -2445,12 +2448,16 @@ impl<'a> F3dDecodeSession<'a> {
                 );
                 self.given_up.extend(materials.given_up);
                 occurrence_appearances = materials.occurrence_appearances;
+                placeholders = materials.placeholders;
                 self.ir.model.appearances = materials.appearances;
                 self.ir.model.appearance_bindings = materials.bindings;
                 self.ir.model.physical_materials = materials.physical_materials;
                 self.ir.model.mass_properties = materials.mass_properties;
-                let face_losses =
-                    resolve_face_appearance_bindings(&mut self.ir, &materials.face_assignments)?;
+                let face_losses = resolve_face_appearance_bindings(
+                    &mut self.ir,
+                    &materials.face_assignments,
+                    &placeholders,
+                )?;
                 let name_losses = apply_body_presentation_names_map(
                     &mut self.ir,
                     &materials.body_presentation_names,
@@ -2464,6 +2471,7 @@ impl<'a> F3dDecodeSession<'a> {
                     &mut self.report,
                     &self.ir,
                     materials.has_topology_assignments,
+                    decoded_appearances,
                 );
                 self.report.losses.extend(materials.losses);
                 self.report.losses.extend(face_losses);
@@ -2495,6 +2503,7 @@ impl<'a> F3dDecodeSession<'a> {
                     &prereqs.design_material_assignments,
                     &[],
                 )?;
+                let decoded_appearances = decoded_materials.decoded_appearances();
                 if decoded_materials.untyped_distance_properties != 0 {
                     self.untyped.insert(cadmpeg_core::decode::ArenaClass::Model);
                 }
@@ -2505,6 +2514,7 @@ impl<'a> F3dDecodeSession<'a> {
                 );
                 self.given_up.extend(decoded_materials.given_up);
                 occurrence_appearances = decoded_materials.occurrence_appearances;
+                placeholders = decoded_materials.placeholders;
                 self.ir.model.appearances = decoded_materials.appearances;
                 self.ir.model.appearance_bindings = decoded_materials.bindings;
                 self.ir.model.physical_materials = decoded_materials.physical_materials;
@@ -2519,6 +2529,7 @@ impl<'a> F3dDecodeSession<'a> {
                     model_body_maps_empty,
                     model_body_maps_explicitly_empty,
                     has_appearance: decoded_materials.has_topology_assignments,
+                    decoded_appearances,
                     mesh_projection,
                 })
             }
@@ -2690,8 +2701,10 @@ impl<'a> F3dDecodeSession<'a> {
                     .map_or(&[], |table| table.references.as_slice()),
             ),
             &occurrence_appearances,
+            &placeholders,
             materials::occurrences::MAX_BOUND_INSTANCES,
         );
+        materials::identifiers::uncover(&mut self.ir, &placeholders);
         self.report.losses.extend(unstated.losses());
         self.report
             .losses
@@ -2927,7 +2940,12 @@ impl<'a> F3dDecodeSession<'a> {
                     }
                     DesignState::Absent => false,
                 };
-                reconcile_appearance_loss(&mut self.report, &self.ir, inputs.has_appearance);
+                reconcile_appearance_loss(
+                    &mut self.report,
+                    &self.ir,
+                    inputs.has_appearance,
+                    inputs.decoded_appearances,
+                );
                 let mesh_projection = inputs.mesh_projection;
                 if projected && history {
                     report_design_projection_gaps(&mut self.report, &self.native, &self.sketches)?;
@@ -6037,13 +6055,17 @@ impl SelectedBreps {
             workers,
             max_inflight_weight: Some(inflight_bytes),
         };
+        let active_breps = std::sync::atomic::AtomicUsize::new(0);
         if let [range] = waves.as_slice() {
             let wave = &breps[range.clone()];
             let (forks, wave_pending) = ctx.fork_each_with_beside(
                 schedule,
                 wave,
                 |candidate| candidate.uncompressed_len,
-                |local, candidate| self.stream(local, scan, candidate).ok(),
+                |local, candidate| {
+                    self.stream(local, scan, candidate, workers, &active_breps)
+                        .ok()
+                },
                 Some(|local: &DecodeContext<'_>| decode_beside(local, scan, self.prereq_mode).ok()),
             );
             let mut streams = forks
@@ -6052,8 +6074,9 @@ impl SelectedBreps {
                 .collect::<Vec<_>>();
             let done = streams.len();
             let all_committed = done == wave.len();
+            let serial_active = std::sync::atomic::AtomicUsize::new(0);
             for candidate in &wave[done..] {
-                streams.push(self.stream(ctx, scan, candidate));
+                streams.push(self.stream(ctx, scan, candidate, workers, &serial_active));
             }
             merge(wave, streams)?;
             for candidate in wave {
@@ -6086,7 +6109,10 @@ impl SelectedBreps {
                     schedule,
                     wave,
                     |candidate| candidate.uncompressed_len,
-                    |local, candidate| self.stream(local, scan, candidate).ok(),
+                    |local, candidate| {
+                        self.stream(local, scan, candidate, workers, &active_breps)
+                            .ok()
+                    },
                 );
                 let mut streams = forks
                     .into_iter()
@@ -6096,8 +6122,9 @@ impl SelectedBreps {
                 if done < wave.len() {
                     all_committed = false;
                 }
+                let serial_active = std::sync::atomic::AtomicUsize::new(0);
                 for candidate in &wave[done..] {
-                    streams.push(self.stream(ctx, scan, candidate));
+                    streams.push(self.stream(ctx, scan, candidate, workers, &serial_active));
                 }
                 if let Err(err) = merge(wave, streams) {
                     wave_err = Some(err);
@@ -6125,7 +6152,22 @@ impl SelectedBreps {
         ctx: &DecodeContext<'_>,
         scan: &ContainerScan<'_>,
         candidate: &BrepFacts,
+        outer_workers: usize,
+        active_breps: &std::sync::atomic::AtomicUsize,
     ) -> Result<ModelStream, CodecError> {
+        struct ActiveBrepGuard<'a>(&'a std::sync::atomic::AtomicUsize);
+        impl Drop for ActiveBrepGuard<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        let active = active_breps.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let _active_guard = ActiveBrepGuard(active_breps);
+        let item_workers = if outer_workers <= 1 {
+            1
+        } else {
+            (outer_workers / active.max(1)).clamp(1, outer_workers)
+        };
         let Self {
             selected_body_keys,
             map_selectors,
@@ -6145,6 +6187,7 @@ impl SelectedBreps {
                     scan,
                     candidate,
                     self.solved.get(&candidate.name).map(AsRef::as_ref),
+                    item_workers,
                 )
             })?;
         let mut part = match decoded_part {
@@ -6396,15 +6439,13 @@ fn try_decode_brep(
     scan: &ContainerScan,
     brep_entry: &BrepFacts,
     solved: Option<&[u8]>,
+    item_workers: usize,
 ) -> Result<(Result<Brep, BrepFailure>, Option<KernelFraming>), CodecError> {
     if brep_entry.lazy {
         return scan.with_entry_bytes(&brep_entry.name, |bytes| {
             let kernel = KernelFraming::of_stream(bytes);
             let workers = if bytes.len() >= PARALLEL_BREP_BYTES {
-                match cadmpeg_core::parallelism() {
-                    0 | 1 => 1,
-                    total => (total / 2).clamp(2, 8),
-                }
+                item_workers.max(1)
             } else {
                 1
             };
@@ -6421,11 +6462,21 @@ fn try_decode_brep(
     };
     let Some(bytes) = solved else {
         return scan.with_entry_bytes(&brep_entry.name, |bytes| {
-            decode_asm_stream(ctx, &brep_entry.name, bytes, header, 1)
+            let workers = if bytes.len() >= PARALLEL_BREP_BYTES {
+                item_workers.max(1)
+            } else {
+                1
+            };
+            decode_asm_stream(ctx, &brep_entry.name, bytes, header, workers)
                 .map(|decoded| (decoded, None))
         });
     };
-    decode_asm_stream(ctx, &brep_entry.name, bytes, header, 1).map(|decoded| (decoded, None))
+    let workers = if bytes.len() >= PARALLEL_BREP_BYTES {
+        item_workers.max(1)
+    } else {
+        1
+    };
+    decode_asm_stream(ctx, &brep_entry.name, bytes, header, workers).map(|decoded| (decoded, None))
 }
 
 fn decode_asm_stream(
@@ -6933,20 +6984,23 @@ pub(crate) fn reconcile_appearance_loss(
     report: &mut DecodeBody,
     ir: &CadIr,
     has_topology_assignments: bool,
+    decoded: usize,
 ) {
     if ir.model.appearances.is_empty() {
         return;
     }
     let untransferred = F3dLossCode::MaterialNotTransferred.kind();
     if has_topology_assignments && ir.model.appearance_bindings.is_empty() {
+        if decoded == 0 {
+            return;
+        }
         if let Some(loss) = report
             .losses
             .iter_mut()
             .find(|loss| loss.code == untransferred)
         {
             loss.message = format!(
-                "{} Protein appearance asset(s) were decoded, but no topology assignment was resolved.",
-                ir.model.appearances.len()
+                "{decoded} Protein appearance asset(s) were decoded, but no topology assignment was resolved."
             );
         }
         return;
@@ -6960,6 +7014,7 @@ pub(crate) fn reconcile_appearance_loss(
 pub(crate) fn resolve_face_appearance_bindings(
     ir: &mut CadIr,
     face_assignments: &[materials::FaceAppearanceAssignment],
+    placeholders: &std::collections::BTreeSet<cadmpeg_ir::ids::AppearanceId>,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
     use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
@@ -7090,6 +7145,9 @@ pub(crate) fn resolve_face_appearance_bindings(
                     continue;
                 }
             };
+            if placeholders.contains(&appearance.id) {
+                unresolved.push(face.as_str());
+            }
             if let Some(existing) = bound_faces.get(*face) {
                 if *existing != &appearance.id {
                     return Err(CodecError::malformed(format_args!(
