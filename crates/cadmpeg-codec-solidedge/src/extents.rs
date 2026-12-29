@@ -22,7 +22,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin, Revolve};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, SolidOutput, SymmetricMeasure, Targets,
@@ -986,11 +986,9 @@ fn profile_from_iter<'a>(
             && filter.as_ref().is_none_or(|set| set.contains(&entity.id))
     });
     let curves = entities
-        .filter_map(|entity| match &entity.definition {
-            EntityDefinition::Free(PlanarCurve::Point(_)) | EntityDefinition::Defined { .. } => {
-                None
-            }
-            EntityDefinition::Free(curve) => Some(curve.clone()),
+        .filter_map(|entity| match entity.definition.solved_curve()? {
+            PlanarCurve::Point(_) => None,
+            curve => Some(curve.clone()),
         })
         .collect();
     Some(Profile { frame, curves })

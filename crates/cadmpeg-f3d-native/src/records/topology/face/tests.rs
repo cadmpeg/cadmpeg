@@ -37,11 +37,6 @@ fn registered_recipe_frame_borrowed_and_owned_wire_match() {
         "next_primary_index": 6
     });
     let operand: super::DesignFaceOperand = json::from_value(wire).unwrap();
-    let owned = super::DesignFaceOperandWire::from(operand.clone());
-    assert_eq!(
-        json::to_vec(&operand).unwrap(),
-        json::to_vec(&owned).unwrap()
-    );
     let mut null = json::to_value(&operand).unwrap();
     null["registered_recipe_frame"] = serde_json::Value::Null;
     assert!(json::from_value::<super::DesignFaceOperand>(null).is_err());

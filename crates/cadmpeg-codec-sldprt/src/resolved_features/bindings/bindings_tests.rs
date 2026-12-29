@@ -1,7 +1,7 @@
 //! Tests for the `bindings` module.
 
 use super::{
-    bind_detached_legacy_sketch_objects, bind_scalar_operands_beside,
+    bind_detached_legacy_sketch_objects, bind_scalar_operands_beside, bind_shared_sketch_objects,
     bind_unresolved_detached_sketch_objects,
 };
 use crate::records::FeatureSource;
@@ -491,4 +491,52 @@ fn a_sketch_that_a_main_lane_represents_owns_no_detached_run_after_projection() 
         lanes[0].sketch_entities[0].feature_ref.as_deref(),
         Some("detached")
     );
+}
+
+/// The profiles name the sketch objects of the earlier stream, in another order than that of the
+/// source identifiers.
+#[test]
+fn the_records_of_a_sketch_object_follow_the_profile_that_names_it() {
+    use crate::carchive::reader::{WalkedRecordKind, WalkedSketch};
+    use crate::resolved_features::profiles::ExactProfiles;
+    use crate::test_support::carchive::walk_of;
+
+    const MAIN_LANE: &str = "sldprt:feature-input:resolved-features#1";
+    let history = history(vec![
+        user_sketch("first", 3, 0, "Sketch1"),
+        user_sketch("second", 4, 1, "Sketch2"),
+    ]);
+    let owners = |named: [(&str, u32); 2]| {
+        let points = [("a", 100), ("b", 9000)];
+        let mut configs = [handle_lane(12_000, 11_000, &points)];
+        let main = feature_input_lane(MAIN_LANE, 200, Vec::new(), Vec::new(), Vec::new());
+        assert_eq!(main.configuration, configs[0].configuration);
+        let mut exact = ExactProfiles::default();
+        let named = named.map(|(name, index)| (name.to_owned(), index));
+        walk_of(&mut exact, MAIN_LANE).shared_sketches = named.to_vec();
+        let object = |index, record| WalkedSketch {
+            index: Some(index),
+            records: vec![(record, WalkedRecordKind::Point)],
+            ..WalkedSketch::default()
+        };
+        walk_of(&mut exact, CONFIG_LANE).sketches = vec![object(7, 100), object(8, 9000)];
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let histories = std::slice::from_ref(&history);
+        let represented = HashSet::new();
+        bind_detached_legacy_sketch_objects(&ctx, histories, &represented, &mut configs[0])
+            .unwrap();
+        let linear = cadmpeg_ir::units::Tolerances::default().linear;
+        bind_shared_sketch_objects(histories, &mut configs, &[main], &exact, linear).unwrap();
+        let entities = configs[0].sketch_entities.iter();
+        entities
+            .map(|entity| entity.feature_ref.clone().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let paired = [("Sketch1", 7), ("Sketch2", 8)];
+    assert_eq!(owners(paired), ["first", "second"]);
+    let crossed = [("Sketch1", 8), ("Sketch2", 7)];
+    assert_eq!(owners(crossed), ["second", "first"]);
+    // One object with two features.
+    let doubled = [("Sketch1", 8), ("Sketch2", 8)];
+    assert_eq!(owners(doubled), ["first", "second"]);
 }

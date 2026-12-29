@@ -93,7 +93,7 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
             record_index: 21,
             scope_record_index: 10,
             local_ordinal: 0,
-            evaluated_value: 0.2,
+            evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(0.2).unwrap(),
             evaluated_value_offset: 40,
             parameter_record_index: 20,
             owned_ordinal: 0,

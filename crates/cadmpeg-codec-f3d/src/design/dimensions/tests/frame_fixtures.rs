@@ -36,7 +36,7 @@ pub(super) fn placement() -> DesignSketchPlacement {
 
 pub(super) fn owner(evaluated_value: f64) -> DesignParameterOwner {
     DesignParameterOwner::try_from(DesignParameterOwnerWire {
-        evaluated_value,
+        evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(evaluated_value).unwrap(),
         parameter_record_index: PARAMETER,
         companion_record_index: COMPANION,
         ..crate::design::test_support::parameter_owner_wire(STREAM, 10, OWNER)

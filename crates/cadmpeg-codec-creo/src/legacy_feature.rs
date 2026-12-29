@@ -24,6 +24,8 @@ pub(crate) struct LegacyRoundFeature {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct LegacyFeatureScan {
     pub(crate) rounds: Vec<LegacyRoundFeature>,
+    /// Feature identities that more than one round states.
+    pub(crate) repeated_ids: Vec<u32>,
 }
 
 type IntegerIndex<'a> = legacy::ValueIndex<'a, legacy::IntegerCode>;
@@ -128,9 +130,14 @@ pub(crate) fn scan(
         };
         Some((feature_id, round))
     });
-    LegacyFeatureScan {
-        rounds: unique_btree_index(rounds).into_values().flatten().collect(),
+    let mut scan = LegacyFeatureScan::default();
+    for (feature_id, round) in unique_btree_index(rounds) {
+        match round {
+            Some(round) => scan.rounds.push(round),
+            None => scan.repeated_ids.push(feature_id),
+        }
     }
+    scan
 }
 
 fn full_data_dimension_rows<'a>(index: &Index<'a>) -> Option<Vec<&'a ObjectRecord>> {
@@ -278,6 +285,32 @@ mod tests {
             )
         );
         assert_eq!(result.rounds[0].edge_ids, Some(vec![7, 8]));
+    }
+
+    #[test]
+    fn two_rounds_with_one_identity_are_named() {
+        let mut persistence = persistence(&[2.0]);
+        persistence.objects.extend([
+            object(
+                "second",
+                "next_feat_ptr",
+                Some("features"),
+                ObjectPayload::Arrow,
+            ),
+            object(
+                "second_type",
+                "feat_type_ptr",
+                Some("second"),
+                ObjectPayload::Arrow,
+            ),
+        ]);
+        persistence.integer_values.rows.extend([
+            integer_record("second", "id", 139, 50),
+            integer_record("second_type", "type", 913, 51),
+        ]);
+        let result = scan(&persistence, &[]);
+        assert!(result.rounds.is_empty());
+        assert_eq!(result.repeated_ids, [139]);
     }
 
     #[test]
