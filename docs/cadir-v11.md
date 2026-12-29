@@ -5995,6 +5995,7 @@ pub enum HardnessScale { Brinell, Vickers, RockwellB, RockwellC, ShoreA, ShoreD 
 pub enum MaterialBasis { Minimum, Typical, Nominal, Characteristic, ABasis, BBasis, Maximum }
 pub struct MaterialConditions {
     pub temperature: Option<PositiveReal>,
+    pub temperature_range: Option<[Option<PositiveReal>; 2]>,
     pub moisture: Option<NonNegativeReal>,
     pub strain_rate: Option<NonNegativeReal>,
     pub state: Option<String>,
