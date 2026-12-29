@@ -20,7 +20,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, Identity, IdentityKey, MassPropertiesId};
-use cadmpeg_ir::physics::{MassProperties, PhysicsTarget};
+use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Body, Color};
 use serde_json::{Map, Value};
@@ -131,6 +131,10 @@ fn paths(appearances: &Value) -> BTreeSet<String> {
     paths
 }
 
+fn name_of(material: &Value) -> Option<&str> {
+    material.get("name").and_then(Value::as_str)
+}
+
 pub(crate) struct Looks<'a> {
     appearances: Option<&'a Value>,
     faces: BTreeMap<Option<&'a str>, Vec<(usize, &'a Value)>>,
@@ -145,6 +149,7 @@ pub(crate) struct Looks<'a> {
     unplaced: BTreeSet<String>,
     unread_opacities: BTreeSet<String>,
     unread_fields: BTreeSet<String>,
+    unread_data: BTreeSet<String>,
 }
 
 impl<'a> Looks<'a> {
@@ -184,6 +189,7 @@ impl<'a> Looks<'a> {
             unplaced: appearances.map(paths).unwrap_or_default(),
             unread_opacities: BTreeSet::new(),
             unread_fields: BTreeSet::new(),
+            unread_data: BTreeSet::new(),
         }
     }
 
@@ -214,7 +220,7 @@ impl<'a> Looks<'a> {
             let user = self
                 .user_materials
                 .iter()
-                .find(|user| user.get("name").and_then(Value::as_str) == Some(name));
+                .find(|user| name_of(user) == Some(name));
             let look = user
                 .and_then(|user| user.get("appearance"))
                 .filter(|look| !look.is_null());
@@ -314,10 +320,42 @@ impl<'a> Looks<'a> {
         }
     }
 
-    /// The losses of the looks that `object` states, where no body of the
-    /// design is decoded.
-    pub(crate) fn without_bodies(object: &'a Map<String, Value>) -> Vec<LossNote> {
-        Self::new(Some(object)).losses()
+    /// Adds the materials that `object` states to `ir`, where no body of the
+    /// design is decoded, and gives the losses of its looks.
+    pub(crate) fn without_bodies(
+        object: &'a Map<String, Value>,
+        ir: &mut CadIr,
+    ) -> Result<Vec<LossNote>, CodecError> {
+        let mut looks = Self::new(Some(object));
+        looks.physical(ir)?;
+        Ok(looks.losses())
+    }
+
+    /// Adds the design's own materials to `ir`.
+    fn physical(&mut self, ir: &mut CadIr) -> Result<(), CodecError> {
+        for user in self.user_materials {
+            let Some(name) = name_of(user) else {
+                continue;
+            };
+            let mut record = json!({"id": id("material", name), "name": name});
+            if let Some(density) = user
+                .get("density")
+                .and_then(Value::as_f64)
+                .filter(|density| *density > 0.0)
+            {
+                record["density"] = json!(density * KG_PER_MM3_PER_G_PER_CM3);
+            }
+            let mut material: PhysicalMaterial =
+                cadmpeg_core::serde_erase::json::from_value(record).map_err(malformed)?;
+            if let Some(card) = user.get("physical_card").filter(|card| !card.is_null()) {
+                let (data, unread) = crate::materials::data(card);
+                material.data = data.map(Box::new);
+                self.unread_data
+                    .extend(unread.into_iter().map(|part| format!("{name}/{part}")));
+            }
+            ir.model.physical_materials.push(material);
+        }
+        Ok(())
     }
 
     /// The looks and their fields that no neutral record states.
@@ -338,6 +376,11 @@ impl<'a> Looks<'a> {
                 SolidcraftLossCode::LookParameterUnread,
                 self.unread_fields,
                 "look fields that are not numbers stay in the retained section",
+            ),
+            (
+                SolidcraftLossCode::MaterialDataUndecoded,
+                self.unread_data,
+                "material data that does not read stays in the retained section",
             ),
         ]
         .into_iter()
@@ -370,25 +413,12 @@ impl<'a> Looks<'a> {
             .flat_map(Map::values)
             .filter_map(Value::as_str)
             .collect();
-        for user in self.user_materials {
-            let Some(name) = user.get("name").and_then(Value::as_str) else {
-                continue;
-            };
+        for name in self.user_materials.iter().filter_map(name_of) {
             if materials.contains(name) {
                 self.material(name);
             }
-            let mut record = json!({"id": id("material", name), "name": name});
-            if let Some(density) = user
-                .get("density")
-                .and_then(Value::as_f64)
-                .filter(|density| *density > 0.0)
-            {
-                record["density"] = json!(density * KG_PER_MM3_PER_G_PER_CM3);
-            }
-            ir.model
-                .physical_materials
-                .push(cadmpeg_core::serde_erase::json::from_value(record).map_err(malformed)?);
         }
+        self.physical(ir)?;
         let materials: BTreeMap<_, _> = ir
             .model
             .physical_materials

@@ -1585,7 +1585,9 @@ the reason. Its stored shape stays where it has one. The reasons are: `Fuse` or 
 true; `Base` is absent, in another document, a link, a datum, or a member of a `PartDesign::Body`;
 `Count` is absent or different from the number of placements; the array stores neither carrier, or a
 `PlacementList` and a `Shape` that place different copies; a value does not read; the stored compound
-does not have the form above; another object takes the stored shape as an operand; the chain of
+does not have the form above; another object takes the stored shape as an operand (entries in
+`Group`, `ElementList`, `LinkedObject`, and the `App::PropertyLinkList` `Objects` selection of an
+`App::FeaturePython` with `Proxy` `ArchSectionPlane._SectionPlane` are excluded); the chain of
 bases returns to the array; or the base is such an array and stores no shape.
 
 A `Part::Mirroring` whose `Source` is an `App::Part`, an assembly, or an array of its own container
@@ -2125,10 +2127,16 @@ Part `Revolution` uses `Symmetric` and `Solid`; PartDesign `Revolution` and `Gro
 `Midplane`, `Reversed`, and `AllowMultiFace`. These are `App::PropertyBool` values with direct
 `Bool` values `false` and `true` and absent defaults `false`. `Symmetric` and `Midplane` select a
 symmetric angular extent, `Solid` selects solid construction, `Reversed` reverses the resolved
-axis, and `AllowMultiFace` permits multiple profile faces. A PartDesign `Revolution` with `Reversed`
-`false` turns `Angle` right-handed about the resolved axis and turns `Angle2` the opposite way. A present carrier with another runtime
-type, without exactly one direct `Bool`, or with any other value does not select a neutral
-revolution or groove; the operation remains native.
+axis, and `AllowMultiFace` permits multiple profile faces. A positive `Angle` of a Part
+`Revolution`, PartDesign `Revolution`, or PartDesign `Groove` turns right-handed about the
+resolved axis. PartDesign `Reversed=true` turns right-handed about the reversed axis. In
+`Type=4`, `Angle2` turns the opposite way about that same axis.
+`corpus/freecad_fcstd/fixtures/PartRev.FCStd`,
+`corpus/freecad_fcstd/fixtures/GrooveFwdtwo.FCStd`,
+`corpus/freecad_fcstd/fixtures/GrooveRevtwo.FCStd`, and
+`corpus/freecad_fcstd/fixtures/RevolutionRevtwo.FCStd` store these angular travels.
+A present carrier with another runtime type, without exactly one direct `Bool`, or with any
+other value does not select a neutral revolution or groove; the operation remains native.
 Part and PartDesign thickness and Part offset `Mode` carriers use indices `0`, `1`, and `2` for
 Skin, Pipe, and BothSides. `Part::Thickness` and `Part::Offset` `Join` carriers use indices `0`,
 `1`, and `2` for Arc, Tangent, and Intersection. `PartDesign::Thickness` uses the same `Mode`

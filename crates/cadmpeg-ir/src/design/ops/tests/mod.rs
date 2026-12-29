@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Strict round trips, wire forms, and schemas of the sketch operation types.
 
+mod fabrication;
 pub(in crate::design) mod sketch;
 mod unit_variants;
 

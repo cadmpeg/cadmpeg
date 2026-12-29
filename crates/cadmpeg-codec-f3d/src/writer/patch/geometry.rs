@@ -17,7 +17,7 @@ use cadmpeg_asm::brep::attributes::{attribute_chain_color_carrier, DirectColorCa
 use cadmpeg_asm::brep::records::EndpointSlot;
 use cadmpeg_asm::edit::{
     AsmEditSet, CacheTarget, InlinePcurveEdit, NurbsCurveEdit as AsmNurbsCurveEdit,
-    NurbsSurfaceEdit as AsmNurbsSurfaceEdit, PcurveEdit as AsmPcurveEdit,
+    NurbsSurfaceEdit as AsmNurbsSurfaceEdit, PcurveEdit as AsmPcurveEdit, ProceduralCacheKind,
 };
 use cadmpeg_asm::nurbs::support_chart::{plane_record_chart, NativeChart};
 use cadmpeg_asm::sab;
@@ -457,7 +457,12 @@ fn patch_asm_geometry(
         let procedural_curve_id = format!("f3d:brep:procedural_curve#{}", record.index);
         if let Some(edit) = procedural_curve_edits.get(&procedural_curve_id) {
             if let Some(tolerance) = edit.fit_tolerance() {
-                asm_edits.patch_procedural_curve_fit(bytes, record, tolerance)?;
+                asm_edits.patch_procedural_fit(
+                    bytes,
+                    record,
+                    ProceduralCacheKind::Curve,
+                    tolerance,
+                )?;
             }
             if let Some(definition) = edit.definition() {
                 asm_edits.patch_procedural_curve_definition(bytes, record, definition)?;
@@ -500,7 +505,12 @@ fn patch_asm_geometry(
         }
         let procedural_id = format!("f3d:brep:procedural_surface#{}", record.index);
         if let Some(tolerance) = procedural_surface_fits.get(&procedural_id) {
-            asm_edits.patch_procedural_surface_fit(bytes, record, *tolerance)?;
+            asm_edits.patch_procedural_fit(
+                bytes,
+                record,
+                ProceduralCacheKind::Surface,
+                *tolerance,
+            )?;
         }
         if let Some(edit) = procedural_surface_edits.get(&procedural_id) {
             if record.head() != "spline" {

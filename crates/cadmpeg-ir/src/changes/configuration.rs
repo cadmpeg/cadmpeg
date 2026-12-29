@@ -650,6 +650,54 @@ impl CadIr {
         )?;
         all(
             design
+                .welds
+                .iter_mut()
+                .filter(|record| &record.scope == scope),
+            outgoing,
+            incoming,
+        )?;
+        all(
+            design
+                .cable_routes
+                .iter_mut()
+                .filter(|record| &record.scope == scope),
+            outgoing,
+            incoming,
+        )?;
+        all(
+            design
+                .motion_studies
+                .iter_mut()
+                .filter(|record| &record.scope == scope),
+            outgoing,
+            incoming,
+        )?;
+        all(
+            design
+                .motion_traces
+                .iter_mut()
+                .filter(|record| &record.scope == scope),
+            outgoing,
+            incoming,
+        )?;
+        all(
+            design
+                .contact_sets
+                .iter_mut()
+                .filter(|record| &record.scope == scope),
+            outgoing,
+            incoming,
+        )?;
+        all(
+            design
+                .configuration_rules
+                .iter_mut()
+                .filter(|record| &record.scope == scope),
+            outgoing,
+            incoming,
+        )?;
+        all(
+            design
                 .configurations
                 .iter_mut()
                 .filter(|configuration| &configuration.scope == scope)

@@ -6,8 +6,8 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use super::payload_content::blocks_share_one_store;
 use super::payload_content::FeaturePayloadContent;
 use super::{
-    format_feature_history_id, offset_data_block_bytes, unique_offset_data_block_id,
-    visit_feature_history_operation_records, FeatureConstructionOwner, FeatureConstructionPayload,
+    offset_data_block_bytes, unique_offset_data_block_id, FeatureConstructionOwner,
+    FeatureConstructionPayload,
 };
 use crate::container::Container;
 use crate::om::fset_references::{word_reference_bytes, FsetReferences};
@@ -202,40 +202,20 @@ pub(in crate::native) fn feature_fset_reference_graphs(
     container: &Container,
 ) -> Result<Vec<FeatureFsetReferenceGraph>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut graphs = Vec::new();
-    visit_feature_history_operation_records(
+    super::collect_operation_lanes(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let projected = (|| -> Option<FeatureFsetReferenceGraph> {
-                let graph = FsetReferences::read(record.payload_view())?;
-                let references = graph.resolve(entry_offset, |index| {
-                    unique_offset_data_block_id(&indexed, u32::from(index))
-                })?;
-                let id = format_feature_history_id(
-                    "fset-reference-graph",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                );
-                let operation_label = format_feature_history_id(
-                    "operation-label",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                );
-
-                Some(FeatureFsetReferenceGraph {
-                    id,
-                    operation_label,
-                    references,
-                })
-            })();
-            if let Some(graph) = projected {
-                graphs.push(graph);
-            }
+        "fset-reference-graph",
+        |payload, entry_offset| {
+            FsetReferences::read(payload)?.resolve(entry_offset, |index| {
+                unique_offset_data_block_id(&indexed, u32::from(index))
+            })
         },
-    )?;
-    Ok(graphs)
+        |id, operation_label, _, references| FeatureFsetReferenceGraph {
+            id,
+            operation_label,
+            references,
+        },
+    )
 }
 
 pub(in crate::native) fn feature_fset_construction_payloads(
