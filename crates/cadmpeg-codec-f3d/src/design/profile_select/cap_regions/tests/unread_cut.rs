@@ -226,7 +226,7 @@ fn a_lost_edge_that_leaves_the_regions_between_its_ends_refuses_them() {
 
 #[test]
 fn an_edge_on_another_unread_plane_does_not_keep_a_lost_face() {
-    let before = vec![(0.0, vec![plate(), aside()]), (RAISED, vec![aside()])];
+    let before = vec![(0.0, vec![plate()]), (RAISED, vec![aside()])];
     let after = vec![
         (0.0, vec![plate(), aside(), outline()]),
         (0.0, vec![island()]),
