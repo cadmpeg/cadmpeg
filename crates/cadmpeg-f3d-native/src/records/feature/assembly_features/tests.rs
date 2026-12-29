@@ -3,6 +3,47 @@
 use cadmpeg_core::serde_erase::json;
 
 #[test]
+fn unread_pose_record_indices_round_trip_and_empty_lists_are_omitted() {
+    use super::{
+        DesignComponentOccurrence, DesignComponentOccurrenceDraft,
+        DesignComponentOccurrencePlacement,
+    };
+    let mut occurrence = DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
+        id: "f3d:Design/BulkStream.dat:design-component-occurrence#10".to_owned(),
+        class_tag: "290".to_owned().try_into().unwrap(),
+        record_index: 10,
+        byte_offset: 0,
+        component_record_index: 159,
+        component_guid: "2ad641b3-9ea3-4e5f-a4da-926c3faeccae"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        occurrence_guid: crate::records::mesh::DesignRelaxedGuidText::try_from(
+            "9d257e32-3a1f-45da-bbec-cfc658b575dc".to_owned(),
+        )
+        .unwrap()
+        .into(),
+        placement: DesignComponentOccurrencePlacement::Base,
+        owner_entity: 1,
+    })
+    .unwrap();
+    let wire = json::to_value(&occurrence).unwrap();
+    assert!(wire.get("unread_pose_records").is_none());
+    assert_eq!(
+        json::from_value::<DesignComponentOccurrence>(wire).unwrap(),
+        occurrence
+    );
+    occurrence.unread_pose_records = vec![11, 12];
+    let wire = json::to_value(&occurrence).unwrap();
+    assert_eq!(wire["unread_pose_records"], cadmpeg_core::json!([11, 12]));
+    assert_eq!(
+        json::from_value::<DesignComponentOccurrence>(wire).unwrap(),
+        occurrence
+    );
+    assert_eq!(occurrence.clone().unread_pose_records, [11, 12]);
+}
+
+#[test]
 fn derived_instance_optional_keys_distinguish_omission_values_and_null() {
     use super::{
         DesignDerivedInstanceReference, DesignDerivedInstanceRelation, DesignDerivedInstanceSource,

@@ -195,3 +195,152 @@ fn a_two_element_path_reads_with_the_types_of_the_records_it_names() {
         &foreign, magic
     ));
 }
+
+#[test]
+fn typed_elements_with_zero_discriminators_supply_a_local_pose() {
+    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
+    let mut bytes = carrier_record(
+        b"257",
+        11,
+        &[
+            element(local_reference(159), 0),
+            element(local_reference(10), 0),
+        ],
+        Some(TRANSLATION_HALF),
+        &single_closing_reference(10, true),
+    );
+    bytes = with_typed_reference(&bytes, 159, COMPONENT_TYPE);
+    bytes = with_typed_reference(&bytes, 10, OCCURRENCE_TYPE);
+    let pose = crate::xref::local_component_path_pose(&bytes, magic).expect("typed pose");
+    assert_eq!(
+        (pose.component_record_index, pose.occurrence_record_index),
+        (159, 10)
+    );
+    assert_eq!(pose.transform, Some(TRANSLATION_HALF));
+    let carrier = crate::xref::component_path_carrier(&bytes, magic).expect("typed carrier");
+    assert_eq!(carrier.elements, [(159, 0), (10, 0)]);
+    assert_eq!(carrier.transform, Some(TRANSLATION_HALF));
+    assert!(!crate::xref::local_component_path_unadmitted(&bytes, magic));
+}
+
+#[test]
+fn an_unadmitted_component_path_marks_only_the_occurrence_and_component_it_names() {
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
+        DesignComponentOccurrence, DesignComponentOccurrenceDraft,
+        DesignComponentOccurrencePlacement,
+    };
+    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
+    let occurrence = |record_index, component_record_index| {
+        DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
+            id: format!("f3d:Design/BulkStream.dat:design-component-occurrence#{record_index}"),
+            class_tag: "290".to_owned().try_into().unwrap(),
+            record_index,
+            byte_offset: u64::from(record_index),
+            component_record_index,
+            component_guid: "2ad641b3-9ea3-4e5f-a4da-926c3faeccae"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            occurrence_guid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                "9d257e32-3a1f-45da-bbec-cfc658b575dc".to_owned(),
+            )
+            .unwrap()
+            .into(),
+            placement: DesignComponentOccurrencePlacement::Base,
+            owner_entity: 1,
+        })
+        .unwrap()
+    };
+    let carrier = local_component_path_carrier(11, 159, 10, TRANSLATION_HALF);
+    assert_eq!(
+        crate::xref::unadmitted_local_component_path(&carrier, magic),
+        None
+    );
+    let foreign = with_typed_reference(&carrier, 159, "2ad641b3-9ea3-4e5f-a4da-926c3faeccae");
+    assert!(crate::xref::local_component_path_pose(&foreign, magic).is_none());
+    assert!(crate::xref::component_path_carrier(&foreign, magic).is_none());
+    let path = crate::xref::unadmitted_local_component_path(&foreign, magic).unwrap();
+    assert_eq!(path.carrier_record_index, 11);
+    assert_eq!(path.elements, [159, 10]);
+    let mut occurrences = [
+        occurrence(10, 159),
+        occurrence(20, 159),
+        occurrence(10, 160),
+    ];
+    let stored = occurrences[0].clone();
+    super::super::bind_unread_poses(&mut occurrences, &[path]);
+    assert_eq!(occurrences[0].unread_pose_records, [11]);
+    assert!(occurrences[1].unread_pose_records.is_empty());
+    assert!(occurrences[2].unread_pose_records.is_empty());
+    assert_eq!(occurrences[0].placement(), stored.placement());
+    assert_eq!(occurrences[0].current_pose, None);
+    assert_eq!(
+        super::super::unadmitted_paths_loss(1, "f3d:Design/BulkStream.dat")
+            .unwrap()
+            .code,
+        crate::loss::F3dLossCode::LocalComponentPathNative.kind(),
+    );
+}
+
+#[test]
+fn a_design_retains_unadmitted_path_indices_on_the_named_occurrence() {
+    use crate::test_support::component_design::{nested_local_component_design_with, ExtraRecord};
+    use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrencePlacement;
+
+    let foreign = with_typed_reference(
+        &local_component_path_carrier(600, 300, 402, TRANSLATION_HALF),
+        300,
+        "2ad641b3-9ea3-4e5f-a4da-926c3faeccae",
+    );
+    let (bulk, meta) = nested_local_component_design_with(
+        &[],
+        &[],
+        &[ExtraRecord {
+            type_guid: crate::xref::COMPONENT_PATH_TYPE_GUID,
+            version: 0,
+            module: "CommonData",
+            entity: 600,
+            payload: foreign[crate::layout::indexed_design_record_header::LEN..].to_vec(),
+        }],
+    );
+    let archive = crate::test_support::zip_fixture::design_stream_archive(
+        "FusionAssetName[Active]/Design1/BulkStream.dat",
+        &bulk,
+        &meta,
+    );
+    let decoded = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        crate::test_support::with_decode_context(|ctx| {
+            super::super::decode_component_occurrences(ctx, scan).unwrap()
+        })
+    });
+    assert_eq!(
+        decoded
+            .occurrences
+            .iter()
+            .map(|occurrence| occurrence.record_index)
+            .collect::<std::collections::BTreeSet<_>>(),
+        [401, 402, 403, 404].into_iter().collect()
+    );
+    assert!(decoded.paths.is_empty());
+    for occurrence in &decoded.occurrences {
+        if occurrence.record_index == 402 {
+            assert_eq!(occurrence.component_record_index, 300);
+            assert_eq!(occurrence.unread_pose_records, [600]);
+            assert!(occurrence.current_pose.is_none());
+            assert_eq!(
+                occurrence.placement(),
+                &DesignComponentOccurrencePlacement::Base
+            );
+        } else {
+            assert!(occurrence.unread_pose_records.is_empty());
+        }
+    }
+    assert_eq!(
+        decoded
+            .losses
+            .iter()
+            .filter(|loss| loss.code == crate::loss::F3dLossCode::LocalComponentPathNative.kind())
+            .count(),
+        1,
+    );
+}

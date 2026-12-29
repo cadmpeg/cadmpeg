@@ -1566,10 +1566,12 @@ not STEP unit ownership. It does not identify or select a unit occurrence,
 and entity-id or source order never selects the scale. When the exchange states no
 `LENGTH_UNIT` in any context or unscoped record, unscoped coordinates remain
 unscaled with an assumed `millimeter` default (`factor_to_mm: 1.0`), and the
-reader reports a `geometry.document-length-unit-assumed` warning. An exchange
-whose DATA sections hold no instance states no length and no angle, so the
-reader reports neither this warning nor
-`geometry.document-angle-unit-unresolved` for it. When at least
+reader reports a `geometry.document-length-unit-assumed` warning. When the
+exchange states no `PLANE_ANGLE_UNIT` in any context or unscoped record, angles
+remain unscaled with an assumed radian default, and the reader reports a
+`geometry.document-angle-unit-assumed` warning. An exchange whose DATA sections
+hold no instance states no length and no angle, so the reader reports neither
+warning nor `geometry.document-angle-unit-unresolved` for it. When at least
 one declared or unscoped `LENGTH_UNIT` fails to resolve or contexts state
 conflicting length scales, unscoped values remain unscaled (`millimeter`
 default, `factor_to_mm: 1.0`) and the reader reports a

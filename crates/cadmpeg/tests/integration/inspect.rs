@@ -359,3 +359,95 @@ fn f3d_inspect_states_each_dialect_once_and_names_the_dump_command() {
     assert!(text.contains("run `cadmpeg dump` to resolve"), "{text}");
     assert!(!text.contains("run `decode`"), "{text}");
 }
+
+#[test]
+fn inspect_checks_report_path_before_reading_input() {
+    let dir = tempdir().unwrap();
+    let missing = dir.path().join("missing.bin");
+    let report = dir.path().join("report.json");
+    std::fs::write(&report, b"keep").unwrap();
+
+    let output = cadmpeg()
+        .args([
+            "inspect",
+            missing.to_str().unwrap(),
+            "--report",
+            report.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("pass --force to overwrite"),
+        "expected report path refusal before opening input, got: {stderr}"
+    );
+    assert_eq!(std::fs::read(&report).unwrap(), b"keep");
+}
+
+#[test]
+fn inspect_writes_failed_report_for_operational_errors() {
+    let dir = tempdir().unwrap();
+    let missing = dir.path().join("missing.bin");
+    let report = dir.path().join("out.json");
+
+    let output = cadmpeg()
+        .args([
+            "inspect",
+            missing.to_str().unwrap(),
+            "--report",
+            report.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        report.exists(),
+        "expected failed report file at {}",
+        report.display()
+    );
+    let bytes = std::fs::read(&report).unwrap();
+    let value: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    assert_eq!(value["command"], "inspect");
+    assert_eq!(value["status"], "failed");
+    assert!(
+        value["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("missing.bin")),
+        "{value}"
+    );
+    assert_eq!(output.stdout, bytes);
+}
+
+#[test]
+fn inspect_refusal_without_selection_keeps_null_summary() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("compound.bin");
+    let mut bytes = vec![0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+    bytes.extend(std::iter::repeat_n(0_u8, 64));
+    std::fs::write(&input, &bytes).unwrap();
+    let report = dir.path().join("refusal.json");
+
+    let output = cadmpeg()
+        .args([
+            "inspect",
+            input.to_str().unwrap(),
+            "--max-input-bytes",
+            "16",
+            "--report",
+            report.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let report_bytes = std::fs::read(&report).unwrap();
+    assert_eq!(output.stdout, report_bytes);
+    let value: serde_json::Value =
+        cadmpeg_core::serde_erase::json::from_slice(&report_bytes).unwrap();
+    assert_eq!(value["command"], "inspect");
+    assert_eq!(value["refusal"]["code"], "resource_limit");
+    assert!(value.get("selection").is_none(), "{value}");
+    assert!(value["summary"].is_null(), "{value}");
+}
