@@ -93,6 +93,7 @@ pub(super) struct Source<'a> {
     quantities: BTreeMap<&'static str, f64>,
     pub(super) legacy: Option<Legacy>,
     pub(super) parameters: Vec<Parameter>,
+    owned_from_history: Vec<(&'static str, cadmpeg_ir::design::ids::ParameterId)>,
     pub(super) dependencies: BTreeMap<String, BTreeMap<String, String>>,
     pub(super) dependency_identities: DependencyIdentities,
     pub(super) derived: Option<super::derived::Captured>,
@@ -139,6 +140,7 @@ impl<'a> Source<'a> {
             quantities: BTreeMap::new(),
             legacy: None,
             parameters: Vec::new(),
+            owned_from_history: Vec::new(),
             dependencies: BTreeMap::new(),
             dependency_identities: DependencyIdentities::default(),
             derived: None,
@@ -163,17 +165,26 @@ impl<'a> Source<'a> {
         &self,
         role: &str,
     ) -> Option<cadmpeg_ir::design::ids::ParameterId> {
-        self.parameters.iter().rev().find_map(|parameter| {
-            let Kind::Quantity(actual) = parameter.kind else {
-                return None;
-            };
-            (actual == role
-                && parameter
-                    .owner
-                    .as_ref()
-                    .is_some_and(|owner| owner.as_str() == self.id))
-            .then(|| parameter.id.clone())
-        })
+        self.parameters
+            .iter()
+            .rev()
+            .find_map(|parameter| {
+                let Kind::Quantity(actual) = parameter.kind else {
+                    return None;
+                };
+                (actual == role
+                    && parameter
+                        .owner
+                        .as_ref()
+                        .is_some_and(|owner| owner.as_str() == self.id))
+                .then(|| parameter.id.clone())
+            })
+            .or_else(|| {
+                self.owned_from_history
+                    .iter()
+                    .rev()
+                    .find_map(|(actual, id)| (*actual == role).then(|| id.clone()))
+            })
     }
 
     pub(super) fn independently_projected(record: &Value) -> bool {
@@ -601,7 +612,16 @@ impl Source<'_> {
                 continue;
             }
             let id = parameter::mint(&format!("{native}/{row}"))?;
-            if history.parameters.iter().any(|known| known.id == id) {
+            if let Some(known) = history.parameters.iter().rfind(|known| known.id == id) {
+                if let Kind::Quantity(role) = known.kind {
+                    if known
+                        .owner
+                        .as_ref()
+                        .is_some_and(|owner| owner.as_str() == self.id)
+                    {
+                        self.owned_from_history.push((role, known.id.clone()));
+                    }
+                }
                 continue;
             }
             let role =
