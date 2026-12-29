@@ -130,7 +130,14 @@ fn plane_namespace_collision_withholds_equation() {
         offset: 11,
     };
     assert_eq!(
-        plane_equation(7, &[datum(7, crate::axis::Axis::Y, 2.0)], &[model], &[]),
+        plane_equation(
+            7,
+            &PlacementSources {
+                datums: &[datum(7, crate::axis::Axis::Y, 2.0)],
+                model_planes: &[model],
+                ..NO_SOURCES
+            }
+        ),
         None
     );
 
@@ -142,7 +149,14 @@ fn plane_namespace_collision_withholds_equation() {
         offset: 12,
     };
     assert_eq!(
-        plane_equation(7, &[datum(7, crate::axis::Axis::Y, 2.0)], &[], &[outline]),
+        plane_equation(
+            7,
+            &PlacementSources {
+                datums: &[datum(7, crate::axis::Axis::Y, 2.0)],
+                outline_planes: &[outline],
+                ..NO_SOURCES
+            }
+        ),
         None
     );
 }
@@ -248,6 +262,108 @@ fn rejects_duplicate_selected_positional_reference_rows() {
         &[],
     )
     .is_empty());
+}
+
+#[test]
+fn a_section_without_one_reference_row_takes_its_own_frame() {
+    let mut definition = blank_definition(42, Some(42));
+    definition.section_3d = Some(FeatureSection3d {
+        sketch_plane_entity_id: Some(2),
+        reference_planes: ReferencePlanes::Positional(vec![
+            positional_reference(4, 4, BinaryFlag::Clear),
+            positional_reference(4, 5, BinaryFlag::Set),
+        ]),
+        offset: 100,
+        ..crate::test_support::blank_section()
+    });
+    definition.parameter_frames = vec![FeatureParameterFrame {
+        kind: FeatureParameterFrameKind::LocalSystem,
+        owner: FeatureParameterFrameOwner::SectionLocation,
+        body: Vec::new(),
+        decoded_values: Some(finite_frame([
+            0.0, 0.6, 0.8, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 7.0, -11.0, 13.0,
+        ])),
+        offset: 1,
+    }];
+    let transforms = resolve(
+        &[definition],
+        &PlacementSources {
+            datums: &[
+                datum(2, crate::axis::Axis::X, 2.0),
+                datum(4, crate::axis::Axis::Z, 3.0),
+            ],
+            ..NO_SOURCES
+        },
+        &[],
+    );
+    assert_eq!(transforms.len(), 1);
+    assert_eq!(transforms[0].origin(), [7.0, -11.0, 13.0]);
+}
+
+#[test]
+fn a_parent_plane_stated_twice_with_opposite_normals_is_one_plane() {
+    let face = |x| OutlinePlane {
+        surface_id: 50,
+        origin: [x, 0.0, 0.0],
+        u_axis: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+        normal: cadmpeg_ir::scalar::UnitVector3::X_AXIS.reversed(),
+        offset: 12,
+    };
+    let table = FeatureEntityTable::new(
+        20,
+        29,
+        vec![FeatureEntityTableEntry {
+            payload: crate::feature::entity::entry_payload(0, None, None, None),
+            entity_id: 90,
+            prefixed: false,
+            offset: 1,
+            end_offset: 2,
+        }],
+        &std::collections::BTreeSet::new(),
+        0,
+    );
+    assert_eq!(table.single_generated_datum(), Some(90));
+    let equation = |face: OutlinePlane| {
+        super::generated_datum_plane_equation(
+            90,
+            4,
+            [0.0, 0.0, 1.0],
+            &PlacementSources {
+                datums: &[
+                    datum(2, crate::axis::Axis::X, 2.0),
+                    datum(4, crate::axis::Axis::Z, 3.0),
+                ],
+                surface_rows: &[surface_row(50, SurfaceKind::Plane, 1, 200)],
+                outline_planes: &[face],
+                geometry_tables: &[crate::feature::rows::FeatureGeometryTable {
+                    feature_id: 20,
+                    kind: crate::feature::rows::FeatureGeometryTableKind::DatumIds(Some(vec![90])),
+                    count: 1,
+                    entity_class: 0,
+                    offset: 0,
+                }],
+                affected_ids: &[crate::feature::rows::FeatureAffectedIds {
+                    feature_id: 20,
+                    kind: crate::feature::rows::AffectedIdKind::Parents,
+                    ids: vec![3, 1],
+                    offset: 0,
+                }],
+                ..NO_SOURCES
+            },
+            std::slice::from_ref(&table),
+        )
+    };
+    let stated = equation(face(2.0)).expect("the datum and the face state one plane");
+    assert_eq!((stated.normal, stated.offset), ([1.0, 0.0, 0.0], 2.0));
+    assert!(equation(face(5.0)).is_none());
+}
+
+#[test]
+fn a_box_with_an_undecided_axis_holds_no_plane() {
+    let held = |second| crate::surface::sole_held_axis([Some(true), second, Some(false)]);
+    assert_eq!(held(Some(false)), Some(0));
+    assert_eq!(held(None), None);
+    assert_eq!(held(Some(true)), None);
 }
 
 #[test]
@@ -422,6 +538,21 @@ fn resolves_oblique_reference_from_an_earlier_extruded_line() {
     assert_eq!(transforms[1].u_axis(), [0.0, 1.0, 0.0]);
     assert_eq!(transforms[1].v_axis(), [-1.0, 0.0, 0.0]);
     assert_eq!(transforms[1].normal(), [0.0, 0.0, 1.0]);
+
+    let stored_first = resolve(
+        &[dependent.clone(), source.clone()],
+        &PlacementSources {
+            datums: &[
+                datum(2, crate::axis::Axis::X, 0.0),
+                datum(4, crate::axis::Axis::Z, 0.0),
+                datum(799, crate::axis::Axis::Z, 1.0),
+            ],
+            surface_rows: std::slice::from_ref(&generated_plane),
+            ..NO_SOURCES
+        },
+        &[],
+    );
+    assert_eq!(stored_first, transforms, "the stored order does not matter");
 
     let duplicate_plane = SurfaceRow {
         offset: 51,
