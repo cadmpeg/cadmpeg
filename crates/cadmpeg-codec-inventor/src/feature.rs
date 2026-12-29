@@ -2987,26 +2987,7 @@ pub(crate) fn project(
         .iter()
         .filter(|item| item.neutral && history.placement(item.record).is_none())
         .count();
-    let duplicate_ordinals =
-        cadmpeg_core::decode::repeated_keys(projected.iter().map(|item| item.node.ordinal));
-    let mut dropped_duplicates = 0_usize;
-    projected.retain(|item| {
-        let keep = !duplicate_ordinals.contains(&item.node.ordinal);
-        if !keep {
-            dropped_duplicates += 1;
-            if item.neutral {
-                neutral -= 1;
-            }
-        }
-        keep
-    });
-    operand_losses.extend(
-        InventorLossCode::FeatureHistoryStateUnplaced.counted(dropped_duplicates, |count| {
-            format!(
-                "Removed {count} history node(s) sharing a duplicate ordinal; their records cannot be ordered unambiguously."
-            )
-        }),
-    );
+    drop_duplicate_ordinals(&mut projected, &mut neutral, &mut operand_losses);
     neutral += 2 * projected
         .iter()
         .filter(|item| {
@@ -3188,6 +3169,33 @@ pub(crate) fn project(
         selection_reads,
         nodes,
     })
+}
+
+fn drop_duplicate_ordinals(
+    projected: &mut Vec<HistoryItem<'_>>,
+    neutral: &mut usize,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let duplicate_ordinals =
+        cadmpeg_core::decode::repeated_keys(projected.iter().map(|item| item.node.ordinal));
+    let mut dropped = 0_usize;
+    projected.retain(|item| {
+        let keep = !duplicate_ordinals.contains(&item.node.ordinal);
+        if !keep {
+            dropped += 1;
+            if item.neutral {
+                *neutral -= 1;
+            }
+        }
+        keep
+    });
+    losses.extend(
+        InventorLossCode::FeatureHistoryStateUnplaced.counted(dropped, |count| {
+            format!(
+                "Removed {count} history node(s) sharing a duplicate ordinal; their records cannot be ordered unambiguously."
+            )
+        }),
+    );
 }
 
 struct HistoryItem<'a> {
@@ -6309,63 +6317,32 @@ pub(crate) mod tests {
 
     #[test]
     fn duplicate_ordinal_nodes_report_removal_loss() {
-        let pattern = |ordinal: u32| {
-            Located::new(
-                super::PmDcPatternFeaturePayload {
-                    save_version_major: 16,
-                    header: test_header(),
-                    state: 0,
-                    outline_value: 0,
-                    properties: reference_list(&[]),
-                    value: 0,
-                    participants: reference_list(&[]),
-                    family: super::PmDcPatternFamily::Rectangular,
-                    property_slots: Vec::new(),
-                    control: 0,
-                    extension_values: Vec::new(),
-                },
-                crate::record_identity::RecordTypeId::from_bytes(
-                    super::RECTANGULAR_PATTERN_CLASS_ID
-                        .0
-                        .as_ref()
-                        .try_into()
-                        .expect("type id"),
-                ),
-                segment(),
-                ordinal,
-            )
+        let item = |ordinal: u32, node_ordinal: u64, neutral: bool| {
+            let feature = test_feature(ordinal, 0, &[]);
+            let mut node =
+                super::node::Node::feature(&feature.identity, feature.id(), 0, None).expect("node");
+            node.ordinal = node_ordinal;
+            super::HistoryItem {
+                record: ordinal,
+                node,
+                label: None,
+                result: None,
+                neutral,
+            }
         };
-        let inventory = super::FeatureInventory {
-            pattern_features: vec![pattern(10), pattern(11)],
-            labels: vec![
-                test_label(10, 7, EXTRUSION_CLASS_ID, &[]),
-                test_label(11, 7, EXTRUSION_CLASS_ID, &[]),
-            ],
-            ..super::FeatureInventory::default()
-        };
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("ctx");
-        let projected = super::project(
-            &ctx,
-            &inventory,
-            &crate::design::DesignInventory::default(),
-            &crate::sketch::SketchInventory::default(),
-            &crate::sketch::spatial::Inventory::default(),
-            &[],
-            &super::ProjectedSketches::default(),
-        )
-        .expect("project");
-        assert!(projected.nodes.is_empty());
-        assert!(
-            projected
-                .operand_losses
-                .iter()
-                .any(|loss| loss.code.local_code()
-                    == crate::loss::InventorLossCode::FeatureHistoryStateUnplaced.code()),
-            "expected a loss for dropped duplicate-ordinal nodes: {:?}",
-            projected.operand_losses
+        let mut projected = vec![item(10, 7, true), item(11, 7, false), item(12, 8, true)];
+        let mut neutral = 2_usize;
+        let mut losses = Vec::new();
+        super::drop_duplicate_ordinals(&mut projected, &mut neutral, &mut losses);
+        assert_eq!(projected.len(), 1);
+        assert_eq!(projected[0].record, 12);
+        assert_eq!(neutral, 1);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code.local_code(),
+            crate::loss::InventorLossCode::FeatureHistoryStateUnplaced.code()
         );
+        assert_eq!(losses[0].count, Some(2));
     }
 
     mod body_selection;
