@@ -929,14 +929,13 @@ fn a_restated_evaluation_past_the_chain_ceiling_refuses_the_session() {
     assert_eq!(limit.scope, LimitScope::Session);
     assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
     assert_eq!((limit.limit, limit.additional), (0, 1));
-    let plan_refused = crate::writer::generate::design::plan(
+    let Err(CodecError::ResourceLimit(plan_limit)) = crate::writer::generate::design::plan(
         &decoded,
         MissingStateForm::HistoryTrue,
         &zero,
         &crate::writer::generate::design::Fallback::default(),
-    );
-    let Err(CodecError::ResourceLimit(plan_limit)) = &plan_refused else {
-        panic!("design::plan must propagate a ResourceLimit from restated: {plan_refused:?}");
+    ) else {
+        panic!("design::plan must propagate a ResourceLimit from restated");
     };
     assert_eq!(plan_limit.scope, LimitScope::Session);
     assert_eq!(plan_limit.dimension, ResourceDimension::RecursionDepth);

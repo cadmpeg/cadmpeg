@@ -848,9 +848,9 @@ fn inactive_constraint_names_the_omitted_constraint() {
 #[test]
 fn a_mirror_referencing_a_preceding_datum_plane_writes_a_construction_plane_ref() {
     use cadmpeg_ir::design::construction::{Construction, ConstructionInput};
-    use cadmpeg_ir::design::ops::body::Pattern;
+    use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
     use cadmpeg_ir::design::ops::shared::{MirrorLayout, PatternLayout};
-    use cadmpeg_ir::design::selection::Selection;
+    use cadmpeg_ir::design::selection::{Anchor, Picked, Selection};
 
     let mut features = plate();
     features.push(json!({"id": 3, "name": "MirrorPlane", "type": "construction_plane",
@@ -864,7 +864,7 @@ fn a_mirror_referencing_a_preceding_datum_plane_writes_a_construction_plane_ref(
     };
     let mirror_plane = Construction::new(
         vec![ConstructionInput::coincident(
-            Selection::named(vec![cadmpeg_ir::design::selection::Picked::new(datum)]).unwrap(),
+            Selection::named(Anchor::Input, vec![Picked::new(datum)]).unwrap(),
         )],
         None,
     );
@@ -872,13 +872,16 @@ fn a_mirror_referencing_a_preceding_datum_plane_writes_a_construction_plane_ref(
         FeatureId::mint("solidedge:design:feature#mirror").unwrap(),
         cadmpeg_ir::design::feature::FeatureDefinition::new(FeatureOperation::Pattern(Box::new(
             Pattern::new(
-                cadmpeg_ir::design::ops::body::PatternSeeds::Features(
-                    Selection::named(vec![cadmpeg_ir::design::selection::Picked::new(
-                        PickTarget::Feature(body_id),
-                    )])
+                PatternSeeds::Features {
+                    features: Selection::named(
+                        Anchor::Input,
+                        vec![Picked::new(PickTarget::FeatureResult(body_id))],
+                    )
                     .unwrap(),
-                ),
+                    method: None,
+                },
                 PatternLayout::Mirror(MirrorLayout::new(mirror_plane)),
+                PatternInstances::Implicit(Vec::new()),
             ),
         ))),
     );

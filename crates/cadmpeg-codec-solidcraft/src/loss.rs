@@ -397,7 +397,6 @@ impl SolidcraftLossCode {
             | Self::WriterTextParameterOmitted
             | Self::WriterSketchJointAssumed
             | Self::WriterFeatureBodiesAssumed
-            | Self::WriterStoredCurrentAssumed
             | Self::DocumentSectionUndecoded
             | Self::EntryRetained
             | Self::DrawingUndecoded

@@ -722,7 +722,11 @@ pub(in crate::writer::generate) fn native_or_neutral(
         };
         let name = match &parameter.name {
             Some(name) if name.as_str() != record.name() => {
-                let name = held.taken.unique(&legal_name(name.as_str()), "_", 2);
+                let name = held.taken.unique(
+                    &cadmpeg_ir::codec::taken_names::legal_identifier(name.as_str(), reserved),
+                    "_",
+                    2,
+                );
                 edits.names.insert(record.id.clone(), name.clone());
                 name
             }
