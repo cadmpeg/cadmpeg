@@ -1409,6 +1409,15 @@ pub(super) struct NamedEntityHeader {
 
 pub(super) fn parse_genesis_entity_header(bytes: &[u8], start: usize) -> Option<NamedEntityHeader> {
     let entity_suffix = View::u32_le_at(bytes, start + 7).map(u64::from)?;
+    let header = parse_genesis_entity_header_unchecked(bytes, start)?;
+    (header.entity_id.suffix() == entity_suffix).then_some(header)
+}
+
+pub(super) fn parse_genesis_entity_header_unchecked(
+    bytes: &[u8],
+    start: usize,
+) -> Option<NamedEntityHeader> {
+    let entity_suffix = View::u32_le_at(bytes, start + 7).map(u64::from)?;
     if entity_suffix == 0 {
         return None;
     }
@@ -1433,7 +1442,7 @@ pub(super) fn parse_genesis_entity_header(bytes: &[u8], start: usize) -> Option<
     else {
         return None;
     };
-    (entity_id.suffix() == entity_suffix).then_some(NamedEntityHeader {
+    Some(NamedEntityHeader {
         entity_id,
         entity_id_offset: at + 4,
         optional_slot_present: false,

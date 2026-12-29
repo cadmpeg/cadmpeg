@@ -17,7 +17,7 @@ use crate::design::decode::meta::{
     scan_design_primary_frames, DesignPrimaryFrame, TypedPrimaryFrame,
 };
 use crate::design::decode::sketch::{
-    parse_genesis_entity_header, parse_settled_entity_header_unchecked, NamedEntityHeader,
+    parse_genesis_entity_header_unchecked, parse_settled_entity_header_unchecked, NamedEntityHeader,
 };
 use cadmpeg_f3d_native::bytes::{
     is_guid_prefix, local_reference_target, lp_utf16_bytes, take_reference,
@@ -457,7 +457,7 @@ fn body_presentation(
     };
     let named_header = match parse_settled_entity_header_unchecked(framed_bytes, frame.start) {
         Some(header) => Some(header),
-        None => parse_genesis_entity_header(framed_bytes, frame.start),
+        None => parse_genesis_entity_header_unchecked(framed_bytes, frame.start),
     };
     let (entity_suffix, name, owner, material) = if let Some(NamedEntityHeader {
         entity_id,
@@ -1671,6 +1671,41 @@ mod tests {
         let mut meta = presentation_meta(good, good + 1);
         meta.types.push(presentation_type(bad));
         meta.records.push(primary_record(bad, bad_start));
+        let (presentations, losses) = read_presentations(&bytes, &meta);
+        assert_eq!(presentations.len(), 1);
+        assert_eq!(presentations[0].entity_suffix, good);
+        assert_eq!(presentations[0].name.as_deref(), Some("Good"));
+        assert_eq!(losses, [F3dLossCode::BodyPresentationUnread.kind()]);
+    }
+
+    #[test]
+    fn a_genesis_body_presentation_with_a_wrong_entity_number_reports_a_loss() {
+        let good = 42u64;
+        let bad = 50u32;
+        let node_guid = "11111111-2222-8333-A444-555555555555";
+        let visual_guid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE_Post2015";
+        let mut bytes = named_frame(256, good);
+        push_node_material(&mut bytes, node_guid, visual_guid, good + 1, "Good");
+        let bad_start = bytes.len();
+        lp_ascii(&mut bytes, "259");
+        bytes.extend_from_slice(&bad.to_le_bytes());
+        bytes.extend_from_slice(&[0; 9]);
+        bytes.push(1);
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        lp_ascii(&mut bytes, "EntityGenesis");
+        lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        lp_utf16(&mut bytes, &format!("0_{}", bad + 1));
+        push_node_material(
+            &mut bytes,
+            node_guid,
+            visual_guid,
+            u64::from(bad + 1),
+            "Bad",
+        );
+        let mut meta = presentation_meta(good, good + 1);
+        meta.types.push(presentation_type(u64::from(bad)));
+        meta.records.push(primary_record(u64::from(bad), bad_start));
         let (presentations, losses) = read_presentations(&bytes, &meta);
         assert_eq!(presentations.len(), 1);
         assert_eq!(presentations[0].entity_suffix, good);
