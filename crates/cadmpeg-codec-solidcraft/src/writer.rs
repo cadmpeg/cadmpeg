@@ -153,17 +153,16 @@ pub(crate) fn plan(
         KeptSource::Unedited(image) => return retained_body(input.ir, image, None),
         KeptSource::Edited(image) => image,
     };
-    let in_catalog = target.entry().is_some();
     let patch = match semantic::patch(ctx, input.ir, image) {
         Ok(patch) => patch,
-        Err(error) if in_catalog && !matches!(error, CodecError::ResourceLimit(_)) => {
+        Err(error) if !matches!(error, CodecError::ResourceLimit(_)) => {
             return generate(Consumption::Degraded {
                 reason: error.to_string(),
             });
         }
         Err(error) => return Err(error),
     };
-    if !in_catalog || patch.dropped.is_empty() {
+    if patch.dropped.is_empty() {
         return retained_body(input.ir, image, Some(patch));
     }
     new_or_patched(patch.declined(), generate, || {

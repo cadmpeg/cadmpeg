@@ -225,24 +225,37 @@ pub(super) fn emit(
     }
     sink.tally.add(SolidcraftLossCode::FaceShared, shared);
 
-    let mut radial: HashMap<(usize, usize, usize), CoedgeId> = HashMap::new();
-    for record in &brep.edges {
-        let uses: Vec<(usize, usize, usize)> = record
-            .uses
-            .iter()
-            .map(|edge_use| {
-                Ok((
-                    index(edge_use.face, brep.faces.len(), "face")?,
-                    usize::try_from(edge_use.loop_)
-                        .map_err(|_| CodecError::malformed("cached loop index"))?,
-                    usize::try_from(edge_use.position)
-                        .map_err(|_| CodecError::malformed("cached use index"))?,
-                ))
-            })
-            .collect::<Result<_, CodecError>>()?;
-        for (at, key) in uses.iter().enumerate() {
-            let next = uses[(at + 1) % uses.len()];
-            radial.insert(*key, ids.coedge(next.0, next.1, next.2));
+    let mut stated_rings: Vec<(EdgeId, Vec<(usize, usize, usize)>)> = Vec::new();
+    for (edge, record) in brep.edges.iter().enumerate() {
+        let mut uses: Vec<(usize, usize, usize)> = Vec::with_capacity(record.uses.len());
+        let mut valid = !record.uses.is_empty();
+        for edge_use in &record.uses {
+            let Ok(face) = index(edge_use.face, brep.faces.len(), "face") else {
+                valid = false;
+                break;
+            };
+            let Ok(loop_) = usize::try_from(edge_use.loop_) else {
+                valid = false;
+                break;
+            };
+            let Ok(pos) = usize::try_from(edge_use.position) else {
+                valid = false;
+                break;
+            };
+            let matches_edge = matches!(
+                brep.faces[face].loops.get(loop_),
+                Some(NativeLoop::Edges { edges })
+                    if edges.get(pos).is_some_and(|oe| usize::try_from(oe.edge).ok() == Some(edge))
+            );
+            let key = (face, loop_, pos);
+            if !matches_edge || uses.contains(&key) {
+                valid = false;
+                break;
+            }
+            uses.push(key);
+        }
+        if valid {
+            stated_rings.push((ids.edge(edge), uses));
         }
     }
 
@@ -311,6 +324,7 @@ pub(super) fn emit(
     sink.tally
         .add(SolidcraftLossCode::CurveApproximated, approximated);
 
+    let coedge_start = sink.geometry.coedges.len();
     let mut untyped_surfaces = 0;
     let mut omitted = 0;
     for (face, record) in brep.faces.iter().enumerate() {
@@ -429,10 +443,7 @@ pub(super) fn emit(
                                 coedge.clone(),
                                 loop_id.clone(),
                                 ids.edge(edge),
-                                radial
-                                    .get(&(face, loop_index, position))
-                                    .cloned()
-                                    .unwrap_or_else(|| coedge.clone()),
+                                coedge.clone(),
                                 if runs {
                                     Sense::Forward
                                 } else {
@@ -477,6 +488,32 @@ pub(super) fn emit(
     sink.tally
         .add(SolidcraftLossCode::SurfaceUntyped, untyped_surfaces);
     sink.tally.add(SolidcraftLossCode::PcurveOmitted, omitted);
+
+    let body_coedges = &mut sink.geometry.coedges[coedge_start..];
+    cadmpeg_ir::topology::radial_rings::link(body_coedges);
+    if !stated_rings.is_empty() {
+        let mut counts: HashMap<&EdgeId, usize> = HashMap::new();
+        let mut positions_by_id: HashMap<CoedgeId, usize> = HashMap::new();
+        for (at, coedge) in body_coedges.iter().enumerate() {
+            *counts.entry(&coedge.edge).or_default() += 1;
+            positions_by_id.insert(coedge.id.clone(), at);
+        }
+        let mut updates = Vec::new();
+        for (edge_id, uses) in stated_rings {
+            if counts.get(&edge_id).copied() != Some(uses.len()) {
+                continue;
+            }
+            for (at, key) in uses.iter().enumerate() {
+                let next = uses[(at + 1) % uses.len()];
+                if let Some(&idx) = positions_by_id.get(&ids.coedge(key.0, key.1, key.2)) {
+                    updates.push((idx, ids.coedge(next.0, next.1, next.2)));
+                }
+            }
+        }
+        for (idx, next) in updates {
+            body_coedges[idx].radial_next = next;
+        }
+    }
 
     let body = ids.body();
     let mut region_shells: BTreeMap<usize, Vec<ShellId>> = BTreeMap::new();
