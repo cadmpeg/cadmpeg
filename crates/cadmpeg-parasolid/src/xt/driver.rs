@@ -24,19 +24,19 @@ use cadmpeg_ir::geometry::{
     blends::BlendCrossSection,
     blends::BlendRadiusLaw,
     intersection_curves::IntcurveSupportContext,
-    pcurve::{Pcurve, PcurveGeometry, PcurveNurbs},
+    pcurve::{PcurveGeometry, PcurveNurbs},
     procedural_curves::ProceduralCurveDefinition,
     procedural_surfaces::ProceduralSurfaceDefinition,
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CurveId, Identity, PcurveId, PointId, ProceduralCurveId, SurfaceId, UnknownId, VertexId,
+    BodyId, CurveId, Identity, PcurveId, PointId, ProceduralCurveId, SurfaceId, UnknownId,
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, Carrier};
-use cadmpeg_ir::topology::{BodyKind, Point, Vertex};
+use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::SourceMeta;
@@ -99,7 +99,7 @@ use crate::xt::policy::{
     ParasolidProjectionPolicy, XtProjectionSite,
 };
 use crate::xt::project::{
-    annotate_node, bound_trim_range_solved, canonical_pcurve_trim_range, classify_body_kinds,
+    bound_trim_range_solved, canonical_pcurve_trim_range, classify_body_kinds,
     copy_endpoint_witnesses, curve_tag, decoded_tolerance, emit_topology,
     extend_endpoint_witnesses, extend_linear_pcurve_domains, finalize_point_topology,
     move_trims_into_pcurve_domains, ordered_curve_candidates, ordered_surface_candidates,
@@ -1490,7 +1490,7 @@ fn emit_points_and_surfaces(
             fi,
             Some(node.xmt()),
             node.pos(),
-            (tag, XtProjectionSite::Surface, true),
+            (Some(tag), XtProjectionSite::Surface, true),
             geometry,
         )?;
         surfaces_by_xmt.insert(node.xmt(), id);
@@ -1747,7 +1747,7 @@ fn emit_curves(
             ci,
             Some(node.xmt()),
             node.pos(),
-            (tag, XtProjectionSite::Curve, true),
+            (Some(tag), XtProjectionSite::Curve, true),
             geometry,
         )?;
         curves_by_xmt.insert(node.xmt(), id);

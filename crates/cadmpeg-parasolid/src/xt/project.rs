@@ -4311,7 +4311,7 @@ pub(crate) struct CarrierEmitter<'a> {
 impl CarrierEmitter<'_> {
     fn annotate(
         &mut self,
-        id: &cadmpeg_ir::annotations::AnnotationKey,
+        id: impl Into<cadmpeg_ir::annotations::AnnotationKey> + Copy,
         pos: usize,
         (label, site, record_provenance): (Option<&str>, XtProjectionSite, bool),
     ) -> Result<(), CodecError> {
@@ -4320,20 +4320,20 @@ impl CarrierEmitter<'_> {
                 self.annotations,
                 self.projection,
                 self.source_stream,
-                id.clone(),
+                id,
                 pos,
                 label,
                 site,
             )
         } else {
-            write_fields(self.annotations, self.projection, site, id.clone())
+            write_fields(self.annotations, self.projection, site, id)
         }
     }
 
     pub(crate) fn point(
         &mut self,
         pid: cadmpeg_ir::ids::PointId,
-        key: u32,
+        key: crate::xt::identity::CarrierKey,
         position: cadmpeg_ir::scalar::FinitePoint3,
         pos: usize,
         label: Option<&str>,
@@ -4342,11 +4342,7 @@ impl CarrierEmitter<'_> {
             self.profiles.identity.kind(XtIdentityKind::VertexCarrier),
             key,
         )?;
-        self.annotate(
-            &pid.clone().into(),
-            pos,
-            (label, XtProjectionSite::Point, true),
-        )?;
+        self.annotate(&pid, pos, (label, XtProjectionSite::Point, true))?;
         self.ir
             .geometry
             .points
@@ -4375,7 +4371,7 @@ impl CarrierEmitter<'_> {
             self.profiles.identity.kind(kind),
             self.profiles.identity.carrier_key(ordinal, xmt),
         )?;
-        self.annotate(&id.clone().into(), pos, annotation)?;
+        self.annotate(&id, pos, annotation)?;
         self.ir
             .geometry
             .surfaces
@@ -4399,7 +4395,7 @@ impl CarrierEmitter<'_> {
             ordinal,
             xmt,
         )?;
-        self.annotate(&id.clone().into(), pos, annotation)?;
+        self.annotate(&id, pos, annotation)?;
         self.ir
             .geometry
             .curves
@@ -4419,7 +4415,7 @@ impl CarrierEmitter<'_> {
             xmt,
         )?;
         self.annotate(
-            &id.clone().into(),
+            &id,
             pos,
             (
                 Some(self.profiles.annotation.label(XtAnnotationSite::Polyline)),
@@ -4462,7 +4458,7 @@ impl CarrierEmitter<'_> {
             self.profiles.identity.carrier_key(ordinal, xmt),
         )?;
         self.annotate(
-            &id.clone().into(),
+            &id,
             pos,
             (
                 Some(self.profiles.annotation.label(XtAnnotationSite::BCurve2d)),
