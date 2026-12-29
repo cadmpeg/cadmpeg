@@ -1407,7 +1407,7 @@ fn loop_vertex_use_with_non_finite_point_reports_loss() {
     use std::collections::BTreeMap;
 
     let mut ir = CadIr::empty();
-    let surface_id = crate::ids::surface(&crate::ids::Stem::directory(1));
+    let surface_id = crate::ids::surface(&crate::ids::Stem::directory(1_u32));
     let plane = PlaneSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
