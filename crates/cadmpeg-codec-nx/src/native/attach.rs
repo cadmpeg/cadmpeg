@@ -304,7 +304,7 @@ fn retain_unreadable_asset(
     unknowns: &mut Vec<UnknownRecord>,
     losses: &mut Vec<LossNote>,
     stream: &StreamHandle,
-    (id, note, label): (UnknownId, &str, &str),
+    (id, note, label): (UnknownId, &str, &'static str),
     (source_offset, bytes): (u64, &[u8]),
     message: String,
 ) -> Result<(), CodecError> {
