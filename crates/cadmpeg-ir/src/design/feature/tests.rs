@@ -34,7 +34,8 @@ fn native_geometry_round_trips_with_unknown_absent() {
 #[test]
 fn promote_leading_new_body_promotes_join_on_solid_rib_and_boundary_fill() {
     use crate::design::ids::SketchId;
-    use crate::design::ops::{BoundaryFill, Extrude, Rib};
+    use crate::design::ops::surface::BoundaryFill;
+    use crate::design::ops::swept::{Extrude, Rib};
     use crate::design::options::{Boolean, BooleanOp, SolidOutput};
     use crate::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, SetSelection};
 
