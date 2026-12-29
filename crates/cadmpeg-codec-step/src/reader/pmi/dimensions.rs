@@ -464,7 +464,7 @@ mod tests {
             .insert(1, NonzeroVector::new([0.6, 0.8, 0.0]).expect("unit"));
         statements.directions.insert(
             2,
-            NonzeroVector::new([0.6000000000000001, 0.8, 0.0]).expect("unit"),
+            NonzeroVector::new([0.600_000_000_000_000_1, 0.8, 0.0]).expect("unit"),
         );
         let mut dimension = PmiDimension::new(PmiDimensionKind::Linear);
         let mut losses = Vec::new();

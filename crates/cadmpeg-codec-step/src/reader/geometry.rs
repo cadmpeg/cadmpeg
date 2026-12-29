@@ -3341,19 +3341,31 @@ pub(super) fn associate_topology_carriers(
         else {
             continue;
         };
-        attach_unowned_carrier(ir, index, owned, (curve_step, edge_id), None);
+        if let Some(curve_index) = index.curves.get(&curve_step) {
+            if !owned.curves.contains(curve_index) {
+                attach_geometry_source(ir, FreeCarrier::Curve(curve_index.0), edge_id, None);
+            }
+        }
     }
     for (face_id, face) in exchange.entities_any(&["ADVANCED_FACE", "FACE_SURFACE"]) {
         let Some(surface_step) = face_surface_reference(face) else {
             continue;
         };
-        attach_unowned_carrier(ir, index, owned, (surface_step, face_id), None);
+        if let Some(surface_index) = index.surfaces.get(&surface_step) {
+            if !owned.surfaces.contains(surface_index) {
+                attach_geometry_source(ir, FreeCarrier::Surface(surface_index.0), face_id, None);
+            }
+        }
     }
     for (vertex_id, vertex) in exchange.entities("VERTEX_POINT") {
         let Some(point_step) = vertex_point_reference(vertex) else {
             continue;
         };
-        attach_unowned_carrier(ir, index, owned, (point_step, vertex_id), None);
+        if let Some(point_index) = index.points.get(&point_step).map(|point| &point.index) {
+            if !owned.points.contains(point_index) {
+                attach_geometry_source(ir, FreeCarrier::Point(point_index.0), vertex_id, None);
+            }
+        }
     }
 }
 

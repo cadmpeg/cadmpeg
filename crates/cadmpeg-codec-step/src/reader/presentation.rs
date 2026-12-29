@@ -513,9 +513,14 @@ pub(super) fn decode(
         let mut styles_by_ancestor: HashMap<u64, Vec<u64>> =
             HashMap::with_capacity(bindings_by_style.len());
         for &binding_style_id in bindings_by_style.keys() {
-            for current in override_chain(binding_style_id, exchange) {
+            for current in override_chain(
+                binding_style_id,
+                exchange,
+                ctx,
+                "step_presentation_style_inheritance_walk",
+            ) {
                 styles_by_ancestor
-                    .entry(current)
+                    .entry(current?)
                     .or_default()
                     .push(binding_style_id);
             }
@@ -1551,7 +1556,15 @@ fn propagate_suppression(
     if origin_targets.is_empty() {
         return Ok(());
     }
-    for current in override_chain(origin, exchange).skip(1) {
+    for current in override_chain(
+        origin,
+        exchange,
+        ctx,
+        "step_presentation_style_override_walk",
+    )
+    .skip(1)
+    {
+        let current = current?;
         let current_targets = exchange
             .records()
             .get(current)
@@ -1911,38 +1924,56 @@ fn overridden_style(style: &RawRecord) -> Option<u64> {
         .and_then(ValueExt::reference)
 }
 
-struct OverrideChain<'a> {
+struct OverrideChain<'a, 'ctx, 'arena> {
     exchange: &'a Exchange,
     next: Option<u64>,
     visited: BTreeSet<u64>,
     cut_by_cycle: bool,
+    ctx: &'ctx DecodeContext<'arena>,
+    operation: &'static str,
+    guards: Vec<cadmpeg_core::decode::DepthGuard<'ctx>>,
 }
 
-fn override_chain(start: u64, exchange: &Exchange) -> OverrideChain<'_> {
+fn override_chain<'a, 'ctx, 'arena>(
+    start: u64,
+    exchange: &'a Exchange,
+    ctx: &'ctx DecodeContext<'arena>,
+    operation: &'static str,
+) -> OverrideChain<'a, 'ctx, 'arena> {
     OverrideChain {
         exchange,
         next: Some(start),
         visited: BTreeSet::new(),
         cut_by_cycle: false,
+        ctx,
+        operation,
+        guards: Vec::new(),
     }
 }
 
-impl Iterator for OverrideChain<'_> {
-    type Item = u64;
+impl Iterator for OverrideChain<'_, '_, '_> {
+    type Item = Result<u64, CodecError>;
 
-    fn next(&mut self) -> Option<u64> {
+    fn next(&mut self) -> Option<Self::Item> {
         let current = self.next?;
         if !self.visited.insert(current) {
             self.next = None;
             self.cut_by_cycle = true;
             return None;
         }
+        match self.ctx.enter_nested(self.operation) {
+            Ok(guard) => self.guards.push(guard),
+            Err(error) => {
+                self.next = None;
+                return Some(Err(error));
+            }
+        }
         self.next = self
             .exchange
             .records()
             .get(current)
             .and_then(overridden_style);
-        Some(current)
+        Some(Ok(current))
     }
 }
 
@@ -2092,21 +2123,25 @@ pub(super) fn styled_item_target(record: &RawRecord) -> Option<u64> {
 fn style_application_order(
     id: u64,
     exchange: &Exchange,
-    _ctx: &DecodeContext<'_>,
+    ctx: &DecodeContext<'_>,
 ) -> Result<(bool, Option<u32>), CodecError> {
-    let mut chain = override_chain(id, exchange);
+    let mut chain = override_chain(id, exchange, ctx, "step_presentation_style_depth_walk");
     let mut count = 0u32;
     let mut last = None;
-    let depth = (|| {
-        for current in chain.by_ref() {
-            last = Some(current);
-            count = count.checked_add(1)?;
-        }
-        if chain.cut_by_cycle || !exchange.records().contains_key(last?) {
-            return None;
-        }
-        count.checked_sub(1)
-    })();
+    for current in chain.by_ref() {
+        last = Some(current?);
+        let Some(next) = count.checked_add(1) else {
+            return Ok((true, None));
+        };
+        count = next;
+    }
+    let Some(last) = last else {
+        return Ok((true, None));
+    };
+    if chain.cut_by_cycle || !exchange.records().contains_key(last) {
+        return Ok((true, None));
+    }
+    let depth = count.checked_sub(1);
     Ok((depth.is_none(), depth))
 }
 

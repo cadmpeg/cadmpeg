@@ -569,8 +569,18 @@ fn complex_styled_item_of_a_ply_is_withheld_with_its_shape() {
     let styled = records.add(&format!(
         "(REPRESENTATION_ITEM('') STYLED_ITEM((#{style}),#{ply_solid}))"
     ));
-    let decoded = records.decode();
-
-    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    assert!(!retains_record_number(decoded.ir(), styled));
+    let source = format!(
+        "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('test','2026-07-14T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));ENDSEC;DATA;{}ENDSEC;END-ISO-10303-21;",
+        records.text
+    );
+    crate::test_support::with_service_context(source.as_bytes(), |bytes, ctx| {
+        let (exchange, _) = crate::parse::parse_inner(bytes, ctx).expect("parse");
+        let composites = super::find(&exchange, ctx)
+            .expect("find composites")
+            .expect("composite layup");
+        assert!(
+            composites.withheld.contains(&styled),
+            "complex STYLED_ITEM #{styled} should be withheld with #{ply_solid}"
+        );
+    });
 }

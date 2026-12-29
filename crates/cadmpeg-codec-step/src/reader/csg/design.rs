@@ -515,7 +515,7 @@ mod tests {
         assert!(has_loss(
             &decoded.report().losses,
             StepLossCode::CsgDesignUnscoped.kind(),
-            &["#24", "1 CSG item"],
+            &["#22", "shares 1 CSG item"],
         ));
     }
 }

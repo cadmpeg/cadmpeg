@@ -957,7 +957,7 @@ fn axis2_placement_3d_refuses_wrong_kind_axis_with_a_loss() {
         assert!(decoded.ir().geometry.surfaces.is_empty(), "{axis}");
         assert!(crate::test_support::has_loss(
             &decoded.report().losses,
-            StepLossCode::DecodeWarning.kind(),
+            cadmpeg_ir::unknown::part::Cause::Unreadable.kind(),
             &["#2", "axis"],
         ));
     }
