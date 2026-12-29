@@ -113,8 +113,13 @@ pub(crate) fn parasolid_group_partition_stream() -> Vec<u8> {
     stream
 }
 
+/// The stream of a part that names one child, `child.prt`.
 pub(crate) fn external_reference_stream() -> Vec<u8> {
-    external_reference_stream_with_strings(&["child.prt", "dirA", "dirB", "extra"])
+    let mut p =
+        external_reference_stream_with_strings(&["own.prt", "dirA", "dirB", "extra", "child.prt"]);
+    // Slot zero of record 6 follows its count and marker.
+    p[58] = 4;
+    p
 }
 
 pub(crate) fn external_reference_stream_with_strings(strings: &[&str]) -> Vec<u8> {

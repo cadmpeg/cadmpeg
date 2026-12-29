@@ -31,6 +31,12 @@ const MIN_OVERLAP_FRACTION_TOLERANCE: f64 = 1.0e-6;
 
 pub(super) const COVERAGE_GAP_TOLERANCE: f64 = 1.0e-4;
 
+#[derive(Clone, Copy)]
+pub(super) enum CircleSeams {
+    Include,
+    Omit,
+}
+
 pub(super) fn ring_holds(
     ring: &ArrangementRing,
     members: &[(SketchEntityUse, [u32; 2])],
@@ -38,70 +44,7 @@ pub(super) fn ring_holds(
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
-) -> Result<bool, CodecError> {
-    ring_holds_with_seams(ring, members, entities, tolerance, work, ctx, true)
-}
-
-pub(in crate::design) fn leaves_out_pieces(
-    ring: &[(&SketchEntityId, [u32; 2])],
-    entities: &[SketchEntity],
-    tolerance: f64,
-) -> bool {
-    let names_every_piece = |curve: &SketchEntityId, count: u32| {
-        (1..=count).all(|ordinal| ring.contains(&(curve, [ordinal, count])))
-    };
-    ring.iter()
-        .filter(|(curve, [_, count])| *count > 1 && !names_every_piece(curve, *count))
-        .any(|(curve, [_, count])| {
-            pieces_in_ring(curve, ring, entities, tolerance)
-                .is_none_or(|pieces| u32::try_from(pieces) == Ok(*count))
-        })
-}
-
-fn pieces_in_ring(
-    curve: &SketchEntityId,
-    ring: &[(&SketchEntityId, [u32; 2])],
-    entities: &[SketchEntity],
-    tolerance: f64,
-) -> Option<usize> {
-    let find = |id: &SketchEntityId| entities.iter().find(|entity| entity.id() == id);
-    let entity = find(curve)?;
-    let kind = ArrangementCurveKind::of(entity)?;
-    let mut cuts = Vec::new();
-    let mut met = HashSet::from([curve]);
-    for (other, _) in ring {
-        if met.insert(other)
-            && !kind.meet(
-                &ArrangementCurveKind::of(find(other)?)?,
-                tolerance,
-                &mut cuts,
-            )
-        {
-            return None;
-        }
-    }
-    Some(CurvePieces::of(entity, &cuts, tolerance)?.ranges.len())
-}
-
-pub(super) fn ring_holds_without_circle_seams(
-    ring: &ArrangementRing,
-    members: &[(SketchEntityUse, [u32; 2])],
-    entities: &[SketchEntity],
-    tolerance: f64,
-    work: &ProfileGeometryWork,
-    ctx: &DecodeContext<'_>,
-) -> Result<bool, CodecError> {
-    ring_holds_with_seams(ring, members, entities, tolerance, work, ctx, false)
-}
-
-fn ring_holds_with_seams(
-    ring: &ArrangementRing,
-    members: &[(SketchEntityUse, [u32; 2])],
-    entities: &[SketchEntity],
-    tolerance: f64,
-    work: &ProfileGeometryWork,
-    ctx: &DecodeContext<'_>,
-    use_circle_seams: bool,
+    seams: CircleSeams,
 ) -> Result<bool, CodecError> {
     let has_coincident = ring
         .fragments
@@ -191,7 +134,7 @@ fn ring_holds_with_seams(
         let Some(mut pieces) = CurvePieces::of(curves[curve_index], &cuts, tolerance) else {
             return Ok(false);
         };
-        if use_circle_seams
+        if matches!(seams, CircleSeams::Include)
             && usize::try_from(*count).ok() != Some(pieces.ranges.len())
             && !circle_seams.is_empty()
         {
@@ -340,6 +283,47 @@ fn runs_piece(
         tolerance,
         ctx,
     )?)
+}
+
+pub(in crate::design) fn leaves_out_pieces(
+    ring: &[(&SketchEntityId, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+) -> bool {
+    let names_every_piece = |curve: &SketchEntityId, count: u32| {
+        (1..=count).all(|ordinal| ring.contains(&(curve, [ordinal, count])))
+    };
+    ring.iter()
+        .filter(|(curve, [_, count])| *count > 1 && !names_every_piece(curve, *count))
+        .any(|(curve, [_, count])| {
+            pieces_in_ring(curve, ring, entities, tolerance)
+                .is_none_or(|pieces| u32::try_from(pieces) == Ok(*count))
+        })
+}
+
+fn pieces_in_ring(
+    curve: &SketchEntityId,
+    ring: &[(&SketchEntityId, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+) -> Option<usize> {
+    let find = |id: &SketchEntityId| entities.iter().find(|entity| entity.id() == id);
+    let entity = find(curve)?;
+    let kind = ArrangementCurveKind::of(entity)?;
+    let mut cuts = Vec::new();
+    let mut met = HashSet::from([curve]);
+    for (other, _) in ring {
+        if met.insert(other)
+            && !kind.meet(
+                &ArrangementCurveKind::of(find(other)?)?,
+                tolerance,
+                &mut cuts,
+            )
+        {
+            return None;
+        }
+    }
+    Some(CurvePieces::of(entity, &cuts, tolerance)?.ranges.len())
 }
 
 /// Whether the fragments of a face ring and the resolved member pieces cover

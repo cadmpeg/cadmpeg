@@ -1,0 +1,1 @@
+Solid Edge: read extruded cutout body targets from selected-body proxies and owner records. Report unread targets without guessing. State recorded body creators as new bodies. Apply settled cutout profile combination rules without an assumption loss to profiles of one sketch: disjoint loops, up to three nested levels, and two loops with two crossings.

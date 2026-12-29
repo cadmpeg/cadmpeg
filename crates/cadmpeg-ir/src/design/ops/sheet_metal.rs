@@ -433,7 +433,7 @@ pub enum SheetMetalKind {
         /// The edges in this bend's input state.
         attachment: OrderedSelection,
         /// The inside radius.
-        inside_radius: Dimension<PositiveLength>,
+        inside_radius: Dimension<NonNegativeLength>,
         /// The bend relief.
         relief: AttachedRelief,
         /// The transition form.

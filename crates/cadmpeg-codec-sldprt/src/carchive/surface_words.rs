@@ -23,6 +23,8 @@ pub(crate) enum SurfaceWords {
     Offset { reversed: bool },
     /// A thicken (`moThicken_c`): the words after its thickness.
     Thicken { side: u32, merge: u32 },
+    /// A shell (`moShell_c`) whose closing bytes are zero.
+    Shell,
 }
 
 /// The box of one piece (`moBBoxCenterData_c`).
@@ -66,6 +68,11 @@ const OFFSET_CLASS: &str = "moOffsetRefSurface_c";
 const THICKEN_CLASS: &str = "moThicken_c";
 /// The class of the list of the surfaces that a thicken thickens.
 const LIST_CLASS: &str = "suObList";
+const SHELL_CLASS: &str = "moShell_c";
+/// The class of the last object of a display dimension.
+const HANDLE_CLASS: &str = "moFavoriteHandle_c";
+/// The zero bytes after the display dimension of a shell.
+const SHELL_ZEROS: usize = 48;
 /// The classes whose objects are read up to their ends.
 pub(super) const CLOSED_CLASSES: &[&str] = &[
     KNIT_CLASS,
@@ -73,6 +80,7 @@ pub(super) const CLOSED_CLASSES: &[&str] = &[
     OFFSET_CLASS,
     THICKEN_CLASS,
     FACE_MOVE_CLASS,
+    SHELL_CLASS,
 ];
 /// The class of the arrays after the words of a face deletion.
 const ARRAY_CLASS: &str = "su_CDWordArray";
@@ -93,6 +101,7 @@ fn closings(reader: &Reader<'_>) -> Vec<(usize, SurfaceWords)> {
             DELETION_CLASS => deletion(reader, nested, end),
             OFFSET_CLASS => offset(reader, end),
             THICKEN_CLASS => thicken(reader, nested, end),
+            SHELL_CLASS => shell(reader, nested, end),
             _ => None,
         };
         Some((end, words?))
@@ -163,6 +172,20 @@ fn thicken(reader: &Reader<'_>, nested: &[Trace], end: usize) -> Option<SurfaceW
         .then_some(SurfaceWords::Thicken { side, merge })
 }
 
+/// Zero bytes end the display dimension of a shell before the next object, or
+/// before the end of the shell.
+fn shell(reader: &Reader<'_>, nested: &[Trace], end: usize) -> Option<SurfaceWords> {
+    let inside = nested.partition_point(|object| object.at < end);
+    let inside = nested.get(..inside)?;
+    let handle = inside
+        .iter()
+        .rposition(|object| &*object.class == HANDLE_CLASS)?;
+    let next = inside.get(handle + 1).map_or(end, |object| object.at);
+    let from = next.checked_sub(SHELL_ZEROS)?;
+    let after = inside.get(handle)?.body <= from;
+    (after && reader.zeros(from, SHELL_ZEROS)).then_some(SurfaceWords::Shell)
+}
+
 /// The boxes of pieces that the walk of `reader` read, in stream order: u32
 /// `1`, the center, a size and the number of a body of the result. The u16
 /// before the chooser of the first piece of a list counts the pieces, and u16
@@ -200,7 +223,10 @@ fn boxes(reader: &Reader<'_>) -> Vec<PieceBox> {
 
 #[cfg(test)]
 mod tests {
-    use super::{deletion, knit, offset, surfaces, thicken, PieceBox, SurfaceWords, ARRAY_CLASS};
+    use super::{
+        deletion, knit, offset, shell, surfaces, thicken, PieceBox, SurfaceWords, ARRAY_CLASS,
+        HANDLE_CLASS,
+    };
     use crate::carchive::reader::Trace;
     use crate::test_support::carchive::read_with;
 
@@ -284,6 +310,21 @@ mod tests {
             let read = read_with(&bytes, None, |reader| offset(reader, bytes.len()));
             let stated = reversed.map(|reversed| SurfaceWords::Offset { reversed });
             assert_eq!(read, stated);
+        }
+    }
+
+    #[test]
+    fn a_shell_has_zero_bytes_after_its_thickness() {
+        for (zeros, plain) in [(48, true), (47, false)] {
+            let mut bytes = vec![7; 2];
+            bytes.extend(vec![0; zeros]);
+            let nested = [Trace {
+                class: HANDLE_CLASS.into(),
+                body: 1,
+                at: 0,
+            }];
+            let read = read_with(&bytes, None, |reader| shell(reader, &nested, bytes.len()));
+            assert_eq!(read, plain.then_some(SurfaceWords::Shell));
         }
     }
 

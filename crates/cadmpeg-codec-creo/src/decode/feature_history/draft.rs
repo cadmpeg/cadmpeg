@@ -535,16 +535,24 @@ pub(in super::super) fn schema_operation(
             .or_else(|| drilled_dimensions.and_then(|(diameter, _, _)| Length::new(diameter)))
             .or_else(|| stepped_dimensions.and_then(|(diameter, _, _)| Length::new(diameter)))
             .and_then(|diameter| PositiveLength::try_from(diameter).ok());
-        return Ok(Operation::Hole(Hole {
-            entry,
-            placements,
-            direction_from_axis,
-            form,
-            diameter,
-            depth: depth
-                .or_else(|| drilled_dimensions.and_then(|(_, _, depth)| NonZeroLength::new(depth))),
-            flat_bottom,
-        }));
+        return Ok(Operation::Hole(
+            crate::decode::holes::stored::with_stored_placement(
+                scan,
+                source_carriers,
+                feature_id,
+                Hole {
+                    entry,
+                    placements,
+                    direction_from_axis,
+                    form,
+                    diameter,
+                    depth: depth.or_else(|| {
+                        drilled_dimensions.and_then(|(_, _, depth)| NonZeroLength::new(depth))
+                    }),
+                    flat_bottom,
+                },
+            ),
+        ));
     }
     if schema_class == Some(SchemaClass::Round) {
         return Ok(Operation::Round(Round {

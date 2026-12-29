@@ -237,6 +237,7 @@ const SYNTHESIS_COVERAGE: ArenaDispositions = {
         drawings: Omitted,
         tessellations: Omitted,
         point_clouds: Omitted,
+        saved_views: Omitted,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Omitted,

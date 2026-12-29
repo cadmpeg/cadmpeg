@@ -1847,8 +1847,11 @@ fn typed_local_target(bytes: &[u8], at: usize) -> Option<(u64, &str)> {
     Some((target, guid?))
 }
 
-fn typed_body_run_entry(bytes: &[u8], cursor: &mut usize) -> Option<DesignBaseFeatureEntry<u64>> {
-    use crate::layout::timeline_owned_base_feature_typed_body_entry as typed_row;
+fn inline_body_reference_entry(
+    bytes: &[u8],
+    cursor: &mut usize,
+) -> Option<DesignBaseFeatureEntry<u64>> {
+    use cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
     let at = *cursor;
     let (target, guid) = typed_local_target(bytes, at)?;
     if !guid.eq_ignore_ascii_case(
@@ -1856,15 +1859,25 @@ fn typed_body_run_entry(bytes: &[u8], cursor: &mut usize) -> Option<DesignBaseFe
     ) {
         return None;
     }
+    *cursor = at.checked_add(TYPED_LOCAL_REFERENCE_LEN)?;
+    Some(DesignBaseFeatureEntry {
+        value: target,
+        offset: u64::try_from(at.checked_add(1)?).ok()?,
+        field: [0; 6],
+    })
+}
+
+fn typed_body_run_entry(bytes: &[u8], cursor: &mut usize) -> Option<DesignBaseFeatureEntry<u64>> {
+    use crate::layout::timeline_owned_base_feature_typed_body_entry as typed_row;
+    const _: () = assert!(typed_row::REFERENCE_VALUE == 1);
+    let at = *cursor;
+    let mut next = at;
+    let entry = inline_body_reference_entry(bytes, &mut next)?;
     let end = at.checked_add(typed_row::LEN)?;
     let field =
         local_reference_field(bytes.get(at.checked_add(typed_row::REFERENCE_FIELD)?..end)?)?;
     *cursor = end;
-    Some(DesignBaseFeatureEntry {
-        value: target,
-        offset: u64::try_from(at.checked_add(typed_row::REFERENCE_VALUE)?).ok()?,
-        field,
-    })
+    Some(DesignBaseFeatureEntry { field, ..entry })
 }
 
 /// One 51-byte typed reference without a member: its u32 target, its offset

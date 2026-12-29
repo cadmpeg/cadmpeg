@@ -40,7 +40,7 @@ fn a_stored_chain_of_five_states_stands_in_node_index_order() {
         .collect::<Option<Vec<_>>>()
         .expect("four preamble references");
     assert_eq!(references, [-1, 0, 1, -1]);
-    let headers = delta_state_offsets(&stream)
+    let headers = delta_state_offsets(&stream, RefWidth::Four)
         .into_iter()
         .map(|offset| {
             let Ok(Some((header, _))) = read_delta_state(&stream, offset, RefWidth::Four, |_| {})

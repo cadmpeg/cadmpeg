@@ -640,10 +640,7 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
         records.push(bind(
             index,
             FeatureHistoryState {
-                id: format!(
-                    "inventor:pmdc:feature-history-state#{}-{}",
-                    feature.identity.segment_token, feature.identity.record_ordinal
-                ),
+                id: feature.identity.id("feature-history-state"),
                 feature: native.to_owned(),
                 source_index,
                 kind,
