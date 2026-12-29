@@ -1597,6 +1597,7 @@ modules = [
 [cadmpeg-codec-sldprt]
 modules = [
     "src/appearance.rs",
+    "src/appearance/component_colours.rs",
     "src/appearance/visual_states.rs",
     "src/archive.rs",
     "src/assembly.rs",
@@ -1618,6 +1619,7 @@ modules = [
     "src/brep/site.rs",
     "src/brep/xt_host.rs",
     "src/cam/records.rs",
+    "src/carchive/display_states.rs",
     "src/carchive/face_moves.rs",
     "src/carchive/flex.rs",
     "src/carchive/layered_map.rs",

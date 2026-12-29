@@ -301,6 +301,8 @@ pub(crate) enum SldprtLossCode {
     AppearanceAssignmentUnresolved,
     NativeAppearanceScopeUnresolved,
     AppearanceFaceTargetAssumed,
+    AppearanceDisplayStateAssumed,
+    AppearanceTextureNotTransferred,
     TessellationFaceOwnershipUnresolved,
     TessellationOwnerWorkCapped,
     TessellationReusedTagAmbiguous,
@@ -885,6 +887,8 @@ impl SldprtLossCode {
             Self::AppearanceAssignmentUnresolved => "appearance.assignment-unresolved",
             Self::NativeAppearanceScopeUnresolved => "appearance.native-scope-unresolved",
             Self::AppearanceFaceTargetAssumed => "appearance.face-target-assumed",
+            Self::AppearanceDisplayStateAssumed => "appearance.display-state-assumed",
+            Self::AppearanceTextureNotTransferred => "appearance.texture-not-transferred",
             Self::TessellationFaceOwnershipUnresolved => "tessellation.face-ownership-unresolved",
             Self::TessellationOwnerWorkCapped => "tessellation.owner-work-capped",
             Self::TessellationReusedTagAmbiguous => "tessellation.reused-tag-ambiguous",
@@ -1428,6 +1432,8 @@ impl SldprtLossCode {
             | Self::AppearanceAssignmentUnresolved
             | Self::NativeAppearanceScopeUnresolved
             | Self::AppearanceFaceTargetAssumed
+            | Self::AppearanceDisplayStateAssumed
+            | Self::AppearanceTextureNotTransferred
             | Self::TessellationFaceOwnershipUnresolved
             | Self::TessellationOwnerWorkCapped
             | Self::TessellationReusedTagAmbiguous
@@ -1950,7 +1956,9 @@ impl SldprtLossCode {
             Self::AppearanceFaceColorUnresolved
             | Self::AppearanceAssignmentUnresolved
             | Self::NativeAppearanceScopeUnresolved
-            | Self::AppearanceFaceTargetAssumed => LossTaxonomy::MaterialNotTransferred,
+            | Self::AppearanceFaceTargetAssumed
+            | Self::AppearanceDisplayStateAssumed
+            | Self::AppearanceTextureNotTransferred => LossTaxonomy::MaterialNotTransferred,
             Self::TopologyShellEdgeUnpaired
             | Self::TessellationFaceOwnershipUnresolved
             | Self::TessellationOwnerWorkCapped
@@ -2389,6 +2397,8 @@ mod tests {
                 "appearance.assignment-unresolved",
                 "appearance.native-scope-unresolved",
                 "appearance.face-target-assumed",
+                "appearance.display-state-assumed",
+                "appearance.texture-not-transferred",
                 "tessellation.face-ownership-unresolved",
                 "tessellation.owner-work-capped",
                 "tessellation.reused-tag-ambiguous",

@@ -16,6 +16,7 @@ use crate::layout::visual_states_feature_appearance_prefix as feature_visual;
 use crate::sole::sole;
 use crate::tessellation::DisplayFace;
 
+pub(crate) mod component_colours;
 pub(crate) mod face_colors;
 pub(crate) mod visual_states;
 
@@ -51,6 +52,8 @@ pub(crate) struct FeatureAppearanceAssignment {
     color: Color,
     source_name: StreamName,
     record_offset: usize,
+    /// The loss of a colour whose display state is an assumption.
+    assumed: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -63,16 +66,19 @@ pub(crate) struct UnresolvedAppearanceBinding {
     pub(crate) packed_hex: Option<String>,
 }
 
-/// One face-scope appearance record whose target face stores no colour, so the
-/// stored colour does not confirm the join (`sldprt.md` §8). The plan binds the
-/// record to that face and the diagnostic charges the assumption.
+/// One face-scope appearance record that the plan joins to a face on an
+/// assumption (`sldprt.md` §8). The diagnostic charges the assumption.
 #[derive(Debug, Clone)]
 pub(crate) struct AssumedFaceTarget {
     pub(crate) owner_class: String,
     pub(crate) identity: String,
+    pub(crate) reason: &'static str,
     pub(crate) source_offset: usize,
     pub(crate) packed_hex: String,
 }
+
+/// The stored colour of the face does not confirm the join.
+const NO_STORED_COLOUR: &str = "the face it names stores no colour";
 
 pub(crate) struct ResolvedDisplayDefinition {
     pub(crate) definition: AppearanceDefinition,
@@ -81,6 +87,8 @@ pub(crate) struct ResolvedDisplayDefinition {
 pub(crate) struct ResolvedDisplayAppearances {
     pub(crate) by_face: BTreeMap<usize, ResolvedDisplayDefinition>,
     pub(crate) matched_feature_sources: BTreeSet<FeatureSourceId>,
+    /// The losses of the features whose colour the display faces take on an assumption.
+    pub(crate) assumed_states: BTreeSet<String>,
     pub(crate) unresolved: Vec<UnresolvedAppearanceBinding>,
 }
 
@@ -306,6 +314,12 @@ pub(crate) fn feature_assignments(
             Some("ThirdPtyStore/VisualStates" | "ThirdPtyStore/VisualStates__ZLB")
         )
     }) {
+        let (read, whole) = component_colours::feature_assignments(ctx, section, configurations)?;
+        let given: BTreeSet<_> = read.iter().map(|row| row.feature_source_id).collect();
+        assignments.extend(read);
+        if whole {
+            continue;
+        }
         let bytes = section.payload();
         if !configurations.is_empty()
             && visual_states::selected_bodies(ctx, bytes, configurations)?.is_none()
@@ -358,6 +372,7 @@ pub(crate) fn feature_assignments(
             let Some(feature_source_id) =
                 View::u32_le_at(record, feature_visual::FEATURE_SOURCE_ID)
                     .and_then(|value| FeatureSourceId::try_from(value).ok())
+                    .filter(|source| !given.contains(source))
             else {
                 continue;
             };
@@ -381,6 +396,7 @@ pub(crate) fn feature_assignments(
                 color: packed_rgb(packed_color),
                 source_name,
                 record_offset,
+                assumed: None,
             });
         }
     }
@@ -421,6 +437,7 @@ pub(crate) fn resolve_display_appearances(
             .push(assignment);
     }
     let mut matched_feature_sources = BTreeSet::new();
+    let mut assumed_states = BTreeMap::new();
     let mut faces_by_source = BTreeMap::<FeatureSourceId, Vec<usize>>::new();
     for (table_index, face) in faces.iter().enumerate() {
         if let Some(source_id) = face.feature_source_id() {
@@ -463,6 +480,10 @@ pub(crate) fn resolve_display_appearances(
         }
         let assignment = first;
         matched_feature_sources.insert(source_id);
+        let assumed = candidates
+            .iter()
+            .all(|candidate| candidate.assumed.is_some());
+        let assumed = assignment.assumed.as_ref().filter(|_| assumed);
         let name = FEATURE_APPEARANCE_NAME.to_owned();
         let definition = AppearanceDefinition {
             name,
@@ -472,6 +493,9 @@ pub(crate) fn resolve_display_appearances(
             record_offset: assignment.record_offset,
         };
         for face_index in face_indexes {
+            if let Some(message) = assumed {
+                assumed_states.insert(face_index, message.clone());
+            }
             by_face.insert(
                 face_index,
                 ResolvedDisplayDefinition {
@@ -482,6 +506,7 @@ pub(crate) fn resolve_display_appearances(
     }
     for assignment in native_assignments {
         if let DisplayAppearanceTarget::Face(face_index) = assignment.target {
+            assumed_states.remove(&face_index);
             by_face.insert(
                 face_index,
                 ResolvedDisplayDefinition {
@@ -493,6 +518,7 @@ pub(crate) fn resolve_display_appearances(
     Ok(ResolvedDisplayAppearances {
         by_face,
         matched_feature_sources,
+        assumed_states: assumed_states.into_values().collect(),
         unresolved,
     })
 }

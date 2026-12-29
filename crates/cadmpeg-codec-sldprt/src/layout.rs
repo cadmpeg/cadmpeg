@@ -3407,6 +3407,58 @@ pub(crate) mod display_lists_extended_metadata {
     pub(crate) const FACE_KEY: usize = 100;
 }
 
+/// Byte offsets for the `visual_states_lead` record.
+///
+/// Spec §8. Record length 8 B.
+///
+/// ```text
+/// The archive map of the stream counts from 1, and its first object follows.
+/// ```
+pub(crate) mod visual_states_lead {
+    /// Record length in bytes. Spec §8.
+    pub(crate) const LEN: usize = 8;
+    /// Offset of `version` (`u32`, little-endian). Spec §8.
+    pub(crate) const VERSION: usize = 0;
+}
+
+/// Byte offsets for the `visual_component_face_end` record.
+///
+/// Spec §8. Record length 2 B.
+///
+/// ```text
+/// Follows the object of a moCompFace_c whose pointer is not null. An entry that follows the object at once shows that it is absent.
+/// ```
+pub(crate) mod visual_component_face_end {
+    /// Record length in bytes. Spec §8.
+    pub(crate) const LEN: usize = 2;
+}
+
+/// Byte offsets for the `visual_component_body_end` record.
+///
+/// Spec §8. Record length 12 B.
+///
+/// ```text
+/// Follows the counted identifiers of a moCompSolidBody_c or moCompSurfaceBody_c.
+/// ```
+pub(crate) mod visual_component_body_end {
+    /// Record length in bytes. Spec §8.
+    pub(crate) const LEN: usize = 12;
+}
+
+/// Byte offsets for the `visual_component_entries_lead` record.
+///
+/// Spec §8. Record length 12 B.
+///
+/// ```text
+/// The first entry continues with its two archive pointers.
+/// ```
+pub(crate) mod visual_component_entries_lead {
+    /// Offset of `attributes` (`u32`, little-endian). Spec §8.
+    pub(crate) const ATTRIBUTES: usize = 8;
+    /// Stated value of `attributes` (`u32`). Spec §8.
+    pub(crate) const ATTRIBUTES_VALUE: u32 = 0x0000_0002;
+}
+
 /// Byte offsets for the `visual_component_body_prefix` record.
 ///
 /// Spec §8. Record length 17 B.
@@ -3427,6 +3479,30 @@ pub(crate) mod visual_component_body_prefix {
     pub(crate) const IDENTITY: usize = 9;
     /// Offset of `identity_copy` (`u32`, little-endian). Spec §8.
     pub(crate) const IDENTITY_COPY: usize = 13;
+}
+
+/// Byte offsets for the `visual_component_named_bodies` record.
+///
+/// Spec §8. Record length 17 B.
+///
+/// ```text
+/// Relative to the body of the component object.
+/// ```
+pub(crate) mod visual_component_named_bodies {
+    /// Record length in bytes. Spec §8.
+    pub(crate) const LEN: usize = 17;
+    /// Offset of `class_token` (`u16`, little-endian). Spec §8.
+    pub(crate) const CLASS_TOKEN: usize = 0;
+    /// Offset of `zero_padding` (`bytes[3]`). Spec §8.
+    pub(crate) const ZERO_PADDING: usize = 2;
+    /// Stated value of `zero_padding` (`bytes[3]`). Spec §8.
+    pub(crate) const ZERO_PADDING_VALUE: [u8; 3] = [0x00, 0x00, 0x00];
+    /// Offset of `kind` (`u32`, little-endian). Spec §8.
+    pub(crate) const KIND: usize = 5;
+    /// Offset of `body` (`u32`, little-endian). Spec §8.
+    pub(crate) const BODY: usize = 9;
+    /// Offset of `earlier_body` (`u32`, little-endian). Spec §8.
+    pub(crate) const EARLIER_BODY: usize = 13;
 }
 
 /// Byte offsets for the `named_padding_header` record.

@@ -2392,7 +2392,7 @@ The `Contents/Config-N` stream of an assembly holds one `moAssembly_c` object, w
 
 The *marker block* writes `aaaaaaaa bbbbbbbb`. Before `swVersion` 12000 it continues with a fixed 74 bytes (10000) or 82 (11000). Otherwise it writes a little-endian u32 *a*; when *a* is `1`, u32 `0x18`, u32 `0x10`, u32 `1`, a u32 count and that many points of three f64; then 78 bytes (12000) or 82 (14000 and above), the next object identifier as u32, from 19000 a u32 count *k*, *k* eight-byte entries and a u32, and u16 `0`.
 
-A `moVisualProperties_c` body writes u32 colour, u32, u32 colour, two `CString` values (the second the material), six f64 and a u32 flag. With the flag set: two f64, 88 bytes, a `CString`, six bytes, two f64 and six u32 (five before 15000); with it clear, five u32. Then a `CString`, a u32 and a u32 appearance flag. With an appearance: u32 count, u32, the appearance name, 81 bytes, the texture path, twelve bytes, a `CString`, 76 bytes; from 13000 a `CString` and u32; from 13000 up to 19000 three `CString` values and 92 bytes. Then a `CString`, a u32 and, except in 13000–14999, a second u32 (before 12000, one u32 in place of these); a `CString`, two u32, a `CString` and twenty bytes. A 13000 body can omit the blocks from 13000 on and write this end with its second u32 directly after the 76 bytes. From 17000 a u32 follows; when it is non-zero, 192 bytes, five `CString` values, four bytes, two `CString` values, 28 bytes, two `CString` values, eight bytes and three `CString` values. In files of `swVersion` 18000 the block can end after the five `CString` values and the four bytes, where the next object follows.
+A `moVisualProperties_c` body writes u32 colour, u32, u32 colour, two `CString` values (the second the material), six f64 and a u32 flag. With the flag set: two f64, 88 bytes, a `CString`, six bytes, two f64 and six u32 (five before 15000); with it clear, five u32. Then a `CString`, a u32 and a u32 appearance flag. With an appearance: u32 count, u32, the appearance name, 81 bytes, the texture path, twelve bytes, a `CString`, 76 bytes (68 before 6000); from 13000 a `CString` and u32; from 13000 up to 19000 three `CString` values and 92 bytes. Then a `CString`, a u32 and, except in 13000–14999, a second u32 (before 12000, one u32 in place of these); a `CString`, two u32, a `CString` and twenty bytes (sixteen in 10000–10999, twelve in 6000–9999, eight before 6000). A 13000 body can write the u32 of the earlier form in place of the `CString` and its u32 values. A 13000 body can omit the blocks from 13000 on and write this end with its second u32 directly after the 76 bytes. From 17000 a u32 follows; when it is non-zero, 192 bytes, five `CString` values, four bytes, two `CString` values, 28 bytes, two `CString` values, eight bytes and three `CString` values. In files of `swVersion` 18000 the block can end after the five `CString` values and the four bytes, where the next object follows.
 
 A `moUnitsTable_c` writes a little-endian u16 count (12, 16 or 17) and that many unit objects. One of them is a `moLengthUserUnits_c`, the document's length unit. A table writes it in one of two places, in block-container and compound documents alike. Either the length unit is the table's first object, or the table opens with `moAngleUserUnits_c` and its last two objects are the length unit and a `moDensityUnits_c`, the other unit class that holds a length-unit pointer. In both, the first `moLengthUserUnits_c` declaration after the count opens the length unit itself. The base writes u32 display decimal places, u32, f64 value, u32, u32, f64 and three or four u32 words. A compound document writes the three-word base, 44 bytes, or the four-word base, 48 bytes. A block-container document writes the four words, then an f64, a u32 and a u16, 62 bytes. `moAngleUserUnits_c`, `moUnitSysUnits_c`, `moForceUnits_c`, `moPowerUnits_c`, `moEnergyUnits_c` and `moTimeUnits_c` add a u16; `moLengthUserUnits_c` adds a u16 and an object pointer to a dual length unit or null; `moPercentUserUnits_c` adds a u32; `moDensityUnits_c` adds u16, u16, a flag byte, a length-unit pointer when the flag is set, u16 and u32. The other unit classes add nothing. A class declaration opens the object after the table's `moNumberUserUnits_c`, so the bytes from the end of the `moNumberUserUnits_c` declaration to the next class declaration are one base, and their count selects the base form; DI-87 asks whether every unit object of the table has that form.
 
@@ -4714,7 +4714,20 @@ The neutral curve carries a solved cache: a cubic model-space B-curve in the SP_
 
   A DisplayFace metadata slot can contain duplicated framed UTF-16LE strings. Their frame is `ff fe ff`, a u8 code-unit count, then the UTF-16LE payload. A payload of the form `<SurfIdRep class>,<feature source ID>,<local surface ID>[,<signed path field>...],` is a persistent surface reference when the class begins with `mo` and ends with `SurfIdRep_c`. The terminal comma is part of the framed text convention. A signed path field is a decimal signed 32-bit value compared by its u32 bit pattern; decimal `-1` therefore denotes `0xffffffff`. When every trailing field is signed numeric, the complete identity is the source ID, local surface ID, and ordered trailing fields. All complete references in one slot must agree on that identity, which joins the slot to the surviving face whose `FACE_ID_2001` carries the same values; the join is valid only when it selects one face and that face has one body. A reference with an opaque trailing field remains a source-level reference for appearance matching but cannot establish face ownership. A missing, conflicting, or multiply resolved complete identity leaves face ownership unresolved. The feature source ID alone remains sufficient for feature-appearance matching only when all references agree on that source ID.
 
-  A `ThirdPtyStore/VisualStates` appearance instance begins with an unconstrained u32 LE object prelude, the feature source ID, the feature timestamp, u32 LE values `1`, `1`, and `2`, bytes `07 80 01 00 00 00`, and marker `09 80`. The packed `0x00BBGGRR` colour follows the marker. The source and timestamp select a feature assignment only through one Keywords feature, one neutral model feature, and one feature-input object. Current `FACE_ID_2001` owners with that source and timestamp establish the generated-face scope, including four-word feature-scoped owners. A matching DisplayFace persistent surface source ID binds a validated feature appearance to the table. Effective appearance precedence is part, body, feature, then face. Equal-rank conflicting assignments supply no unique native face appearance. An unresolved VisualStates relation supplies no colour. The independently stored DisplayFace colour remains bound to its display mesh.
+  A `moCompFeature_c` component of a `ThirdPtyStore/VisualStates` stream names a feature by its source ID and its timestamp. They select a feature assignment only through one Keywords feature, one neutral model feature, and one feature-input object. Current `FACE_ID_2001` owners with that source and timestamp establish the generated-face scope, including four-word feature-scoped owners. A stored face colour takes precedence over the colour of a feature, a body or the part. A feature can have faces that store a colour and faces that store none. A generated face without a stored colour takes the colour of the component, which charges `appearance.face-target-assumed` where another generated face of the feature stores a colour. The object of the feature can name faces that an earlier feature generated. Such a face without a stored colour takes no colour from the feature, its body or the part, and charges `appearance.native-scope-unresolved`. Where the feature or its object is not unique, the component is settled only while each face with that source and timestamp, and each face without a `FACE_ID_2001` list, stores a colour. A component of a feature that generated no current face, and that is not in the feature history of the part, colours nothing. Without a history that reads, such a feature counts as one without an object. Where another feature generated no current face, a face without a `FACE_ID_2001` list and without a stored colour can be one of the feature: it takes no colour from the feature, its body or the part, and the component charges `appearance.native-scope-unresolved`. The component charges the same where neither one object states the faces that the feature changes nor each face stores a colour; the faces with a list then keep the colour of their body or the part. A matching DisplayFace persistent surface source ID binds a validated feature appearance to the table. Effective appearance precedence is part, body, feature, then face. Equal-rank conflicting assignments supply no unique native face appearance. An unresolved component supplies no colour. The independently stored DisplayFace colour remains bound to its display mesh.
+
+  The reader searches for appearance instances in a stream that does not open with a list of display states that reads (below), and in one that stops. A `ThirdPtyStore/VisualStates` appearance instance begins with an unconstrained u32 LE object prelude, the feature source ID, the feature timestamp, u32 LE values `1`, `1`, and `2`, bytes `07 80 01 00 00 00`, and marker `09 80`. The packed `0x00BBGGRR` colour follows the marker. The source and timestamp select a feature assignment only through one Keywords feature, one neutral model feature, and one feature-input object. Current `FACE_ID_2001` owners with that source and timestamp establish the generated-face scope, including four-word feature-scoped owners. A matching DisplayFace persistent surface source ID binds a validated feature appearance to the table. Effective appearance precedence is part, body, feature, then face. Equal-rank conflicting assignments supply no unique native face appearance. An unresolved VisualStates relation supplies no colour. The independently stored DisplayFace colour remains bound to its display mesh.
+
+  A `moCompFace_c` component holds a `moFaceRef_c` object, whose identity objects have the class and the own words that §2.3 defines; the class map of the stream gives the class of an identity object that opens with a class tag. The component names the faces of the active configuration whose `FACE_ID_2001` list starts with the face identity of that object. An identity object of a class without a face list names a face through its own words: the longest run of one or more of them that exactly one face carries after its producer, its timestamp and its zero word. The colour stored on a face is the witness of the join (Rule H1, `cadir-v11.md` §3.1), compared as eight-bit red, green and blue:
+
+  - A named face that stores the colour of the component confirms the component. Two components can name the same faces, and each is then the component of the faces that store its colour. Another named face that stores no colour leaves the component unresolved.
+  - One named face that stores no colour takes the colour and charges `appearance.face-target-assumed`, because no stored colour confirms that join.
+  - A colour whose display name is `Thread` belongs to the appearance of a cosmetic thread. It does not replace a colour of the face: a named face keeps a different colour that it stores or that another component gives it, also one for the part, and `appearance.face-target-assumed` names the colour of the thread. A named face without any other colour takes it.
+  - One named face that stores another colour, or several named faces of which none stores the colour, leave the component unresolved.
+  - Where a face has a `FACE_ID_2001` list with which the identity starts, the component can name that face or a face without a list. It adds nothing where the face with the list stores the colour of the component and each face of the scope stores a colour. Otherwise it is unresolved.
+  - Where no face has the identity, the component names a face that the configuration does not have, or a face without a `FACE_ID_2001` list. A face without a list keeps the colour that it stores. Where each face has a list, or a face without a list stores the colour of the component and no other lacks a stored colour, the component adds nothing. Where a face without a stored colour has the identity in another class, the component is unresolved. Where each face without a list stores another colour, it adds nothing either, and all such components of a stream together charge `appearance.native-scope-unresolved` once. Where another face of the configuration has neither a list nor a stored colour, a face without a list that stores the colour of the component is the face that the component names, which charges `appearance.face-target-assumed`. Without such a witness the component is unresolved. A component whose identity is of a class without a face list and names no face is unresolved too.
+
+  An unresolved component charges `appearance.native-scope-unresolved` and withholds the part, body and feature colours of the faces that it can name; the one of a cosmetic thread withholds none. Which store states the face's appearance where the two differ is open item AL-11.
 
   The target of a face-scope appearance instance is the identity object that ends at the instance's first byte, or one or two words before it: a 14-byte `moFR_c` head (§2.3: u16 `0`, the u16 class tag of `moFR_c`, the u16 document reference without its high bit, the u32 producer, and the u32 producer timestamp) followed by the own words of its class. A class declaration that opens at that head supplies the class and the count of own words the class writes; no word after those own words is one of them, and a head that holds fewer words than its class writes names no face. Without a declaration, the class code is not compared and the own words are the longest run of one or more of the words before the instance that names exactly one current face. A run that compares no word states no own word and names no face, so a face that carries only the producer and the timestamp of the instance names none of its records. The instance names the face whose `FACE_ID_2001` list carries the producer, the timestamp and those own words as its first words after the zero word, where further path fields may extend the list, and only while exactly one current face carries that prefix. The colour stored on that face is the witness of the join (Rule H1, `cadir-v11.md` §3.1). The instance states its colour where the face stores the instance's colour. It states the colour on a face that stores no colour and charges `appearance.face-target-assumed`, because no stored colour confirms that join. A face that stores another colour leaves the instance unresolved and charges `appearance.native-scope-unresolved`, as does an instance with no abutting identity object, a run that no current face carries, and a run that more than one current face carries. Which store states the face's appearance where the two differ is open item AL-11.
   A framed string with a u8 code-unit count of `ff` stores its count in the following u16 LE; the payload then begins after that u16.
@@ -4760,6 +4773,91 @@ The direct `moTransRefPlaneData_c` declaration has the six-byte prefix `ff ff 01
 
 `ThirdPtyStore/VisualStates` and the inflated payload of
 `ThirdPtyStore/VisualStates__ZLB` carry the same semantic appearance stream.
+The 8 bytes before the first object of a `VisualStates` stream are the `swVersion` of the last save as u32 LE at `+0` and an opaque u32 LE at `+4`. An MFC archive
+of its own follows (§2.2): its class map starts at index 1, and no part object
+precedes its components, so the part reference of a `moUnitComponent_c` is null.
+
+The first object is of class `visStateKeyData_c` and lists the display states. All
+its words are u32 LE:
+
+| field | type | meaning |
+| --- | --- | --- |
+| word | u32 | opaque |
+| word | u32 | opaque |
+| row count | u32 | the number of rows |
+| rows | 3 × u32 each | the identifier of a configuration, the key of the display state that it shows, and an opaque word |
+| state count | u32 | the number of display states |
+| states | see below | |
+| word | u32 | opaque |
+
+The identifier of a configuration is its `id` in the Keywords. A state is its u32
+key, a framed UTF-16LE name, and opaque u32 values: three from `swVersion` 8000,
+two in 6000–7999, and one before 6000. A name can start with the name
+of a configuration, mostly in angle brackets, and `_`; the name of a state added later has
+no such prefix. The prefix does not state which configuration shows the state.
+
+The display state that the active configuration shows is the one of the row with
+that configuration's identifier. Where the Keywords state no identifier for it, it is
+the one key that all rows have. Where these give no single listed state, the reader
+assumes one: without an identifier the one shown state whose name has the prefix with the
+name of the configuration, or else the only display state that the stream lists. Where
+neither is there, each component has the colour that all its entries state. A display mesh
+takes the colour of a feature in the same way. Each charges
+`appearance.display-state-assumed` where a face takes such a colour.
+
+A u32 LE count of components follows. A component is an object of class
+`moCompHolder_c` (the part), `moCompFeature_c`, `moCompSolidBody_c`,
+`moCompSurfaceBody_c` or `moCompFace_c`. The end of a `VisualStates` face component is two zero bytes at `+0` after its object, where its pointer is not null; an entry that follows the object at once shows that they
+are absent. A face component without an entry is not known. A body has a u32 LE count and that many u32 LE identifiers. The end of a `VisualStates` body component is 12 bytes after them: three opaque u32 LE at `+0`. A u32 LE count and that many
+entries end each component. The entries of a `VisualStates` component open with 12 bytes: the u32 LE count of entries at `+0`, the u32 LE key of a display state at `+4` and u32 LE `2` at `+8`.
+An entry is such a key, such a `2`, and two archive pointers: a `visStateVisualPropertiesAttribute_c` object and
+a `visStateVisualStateAttribute_c` object. Each pointer writes its object in place
+or names an earlier one by its map index. The entries can include the key of a
+state that the list does not have, and have the key of each state that a
+configuration shows. A u32 LE `0` ends the components. A count of strings follows. They state no colour, and the reader does not read them.
+
+A component states no length. The components before the first one that does not read
+keep their colours, and `appearance.native-scope-unresolved` stands for the rest of the
+stream. A face whose own component is in that rest can have the colour of its feature,
+its body or the part, unless the search below finds its own. A stream that does not declare the class `moVisualProperties_c`
+has no colour, and charges nothing where it does not read.
+
+A component without an entry for the display state that the configuration shows has the
+colour that all its entries state, and charges `appearance.display-state-assumed` where
+a face takes that colour. A component without an entry has no colour of its own. The
+colour of a component is not known where its entries for that state, or without one all
+its entries, state different colours, or where it refers to an object that is no colour
+attribute. Such a component charges `appearance.native-scope-unresolved` where it can
+name a face that stores no colour and has none of a component with a higher precedence.
+
+A row can state a configuration that the Keywords do not have. The first row whose display
+state is not in the list charges `appearance.native-scope-unresolved`, once for the stream.
+
+A `visStateVisualPropertiesAttribute_c` body is u32 LE `1` and a pointer: a
+`moVisualProperties_c` object with the colour, or null where the component has no
+colour of its own in that state. A `visStateVisualStateAttribute_c` body is
+five opaque u32 LE. The colour of a component is the one of its entry
+for the display state that the active configuration shows. The scope of the
+stream is every face of the bodies that the active configuration stores. A face
+that stores a colour keeps it, and the stream adds no appearance to it. The colour of
+a `moVisualProperties_c` object with a texture image path is the one below the image. That
+path is the `CString` after the 88 bytes, and not the texture path of the appearance.
+A face takes it, and `appearance.texture-not-transferred` names the image, also where the
+face stores that colour itself.
+
+In the stream of an assembly, component objects can follow the u32 values of a
+state. The reader does not read this form, takes no appearance from it, and charges
+`appearance.native-scope-unresolved` where the stream declares `moVisualProperties_c`.
+
+Where this list does not read, or a component does not, the reader searches the stream
+for appearance instances. The rest of this section states what the search takes. A colour
+that a component before the stop gives to a face itself or to its feature stays. A colour
+of the part or of a body gives way to one with a higher precedence. A withheld colour gives
+way to one with at least its precedence. After a stop, only the instances that stand after it
+count. A stream that does not open has the losses of the search, and
+one `appearance.native-scope-unresolved` of its own where the search gives none for any
+such stream.
+
 One `visStateKeyData_c` interval carries a framed UTF-16LE key formed from a
 configuration name and a nonempty display-state name separated by `_`.
 A configuration name can appear inside angle brackets. An exact name prefix of
@@ -4788,6 +4886,16 @@ seven zero bytes at `+2..+8`, and equal nonzero u32 LE body identity scalars
 at `+9` and `+13`. The complete scalar resolves through a unique current
 BODY `ATOM_ID_2001` owner. A conflicting or missing owner supplies no body
 appearance scope.
+
+The bodies that a `VisualStates` body component names are stated in 17 bytes, where the
+archive reader reads the component: the u16 LE class token at `+0`, three zero bytes at `+2`, a u32 LE kind at `+5`,
+the body u32 LE at `+9` and an earlier body u32 LE at `+13`. The kind is `0` in a
+`moCompSolidBody_c` and `4` in a `moCompSurfaceBody_c`. The two identities are equal unless
+another body became a part of the body. The first one names the one body of the active configuration whose
+`ATOM_ID_2001` has it. Where each of those bodies has one `ATOM_ID_2001` value and
+none has either identity, the component names a body that the configuration does
+not have, and colours nothing. Every other component is unresolved, unless each face
+of the scope stores a colour.
 
 
 ### 8.1 Default document properties
