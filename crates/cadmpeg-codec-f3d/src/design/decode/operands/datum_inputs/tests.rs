@@ -561,3 +561,136 @@ fn a_decal_member_whose_type_is_no_recipe_selection_names_nothing() {
         (SELECTION, &DatumInputName::Unread)
     );
 }
+
+#[test]
+fn a_null_and_local_point_direction_carrier_is_unread() {
+    use cadmpeg_f3d_native::records::feature::scope::{
+        DesignJointOriginTransform, DesignScopePayload,
+    };
+    use cadmpeg_f3d_native::records::feature::work_geometry::joint_origin::DesignJointOriginCarrierEvidence;
+    use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
+
+    // DirectJointOriginCarrier (v16, length 388) names POINT = 210. It stands 30 bytes after the
+    // paired record of the scope, which `try_empty` puts at offset 130.
+    let carrier_at = 130 + 30;
+    let mut bulk = vec![0u8; carrier_at + 388];
+    let count_at = carrier_at + 285;
+    bulk[count_at..count_at + 4].copy_from_slice(&1_u32.to_le_bytes());
+    bulk[count_at + 4] = 1;
+    bulk[count_at + 5..count_at + 13].copy_from_slice(&u64::from(POINT).to_le_bytes());
+    // POINT = 210: version-1 point-direction carrier with inputs [Null, Local(SELECTION)].
+    indexed_header(&mut bulk, *b"256", POINT);
+    bulk.extend_from_slice(&[0; 10]);
+    bulk.extend_from_slice(&7_u32.to_le_bytes());
+    for value in [1.25_f64, -2.5, 3.75, 2.4, 0.0, 0.0, 0.125, -0.25] {
+        bulk.extend_from_slice(&value.to_le_bytes());
+    }
+    bulk.extend_from_slice(&19_u32.to_le_bytes());
+    bulk.extend_from_slice(&2_u32.to_le_bytes());
+    bulk.push(0); // Null slot before Local(SELECTION)
+    bulk.push(1);
+    bulk.extend_from_slice(&u64::from(SELECTION).to_le_bytes());
+    bulk.extend_from_slice(&[0, 0]);
+    indexed_header(&mut bulk, *b"257", POINT);
+    // Append a valid recipe selection record so the old local_inputs()-filtering code would resolve it.
+    let sel_start = bulk.len();
+    let (sel_bytes, sel_record_at, sel_name_at) = selection(b"face_recipe_data", &[0, -1]);
+    bulk.extend_from_slice(&sel_bytes);
+
+    let bulk_name = format!("{FOLDER}/BulkStream.dat");
+    let stream = cadmpeg_f3d_native::ids::native_scope(&bulk_name);
+    let meta = cadmpeg_f3d_native::ids::native_scope(&format!("{FOLDER}/MetaStream.dat"));
+    let recipe_offset = sel_start + sel_name_at;
+    let recipe = ConstructionRecipe {
+        id: format!("{stream}:construction-recipe#{recipe_offset}"),
+        byte_offset: u64::try_from(recipe_offset).unwrap(),
+        kind: ConstructionRecipeKind::Face,
+        design: None,
+        recipe_index: 0,
+        record_index: Some(RecordedValue {
+            value: 203,
+            offset: u64::try_from(sel_start + sel_record_at + 7).unwrap(),
+        }),
+    };
+    let header = DesignRecordHeader {
+        id: format!("{stream}:record#{SELECTION}"),
+        byte_offset: u64::try_from(sel_start).unwrap(),
+        class_tag: "369".to_owned().try_into().unwrap(),
+        record_index: SELECTION,
+    };
+    let types = [
+        type_row(&meta, 0, RECIPE_GUID, SELECTION),
+        SegmentType::try_new(
+            format!("{meta}:design-type#1"),
+            SegmentTypeData {
+                byte_offset: 1,
+                entities: ReferenceRun::located(vec![Located {
+                    value: u64::from(POINT),
+                    offset: 0,
+                }]),
+                ..crate::design::test_support::design_type(
+                    POINT_DIRECTION_TYPE_GUID,
+                    None,
+                    1,
+                    "Fusion",
+                    Vec::new(),
+                )
+            },
+        )
+        .unwrap(),
+    ];
+    let mut scope = DesignParameterScope::try_empty(
+        &format!("{stream}:design-parameter-scope#1"),
+        DesignFeatureKind::JointOrigin,
+        1,
+    )
+    .unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.reference_members = ReferenceRun::located(vec![Located {
+                value: 2,
+                offset: 14,
+            }]);
+            draft.payload = DesignScopePayload::JointOrigin(Some(DesignJointOriginTransform {
+                joint_origin_transform: SketchPlacementMatrix::IDENTITY,
+                joint_origin_transform_offset: 0,
+                reference: None,
+                carrier: Some(DesignJointOriginCarrierEvidence {
+                    frame_length: 388,
+                    prefix: cadmpeg_ir::native::bytes::NativeBytes::new(vec![0; 48]),
+                    scope_backlink: cadmpeg_ir::native::bytes::NativeBytes::new([0; 11]),
+                }),
+            }));
+        })
+        .unwrap();
+
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
+    zip.start_file(&bulk_name, stored).unwrap();
+    zip.write_all(&bulk).unwrap();
+    let archive = zip.finish().unwrap().into_inner();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let picks = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        read(
+            &ctx,
+            scan,
+            std::slice::from_ref(&scope),
+            DatumInputRecords {
+                headers: std::slice::from_ref(&header),
+                groups: &[],
+                recipes: std::slice::from_ref(&recipe),
+                sketch_points: &[],
+                types: &types,
+                decals: &[],
+                bodies: &[],
+            },
+        )
+        .unwrap()
+    });
+    assert_eq!(picks.len(), 1);
+    assert_eq!(
+        (picks[0].record_index, &picks[0].name),
+        (POINT, &DatumInputName::Unread)
+    );
+}

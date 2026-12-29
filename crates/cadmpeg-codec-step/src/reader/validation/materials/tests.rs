@@ -534,3 +534,204 @@ fn a_conversion_based_unit_without_the_mass_kind_is_no_mass_unit() {
     );
     assert!(ir.model.mass_properties.is_empty());
 }
+
+const KG_MM2: &str = "#901=(MASS_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.GRAM.));\n\
+     #902=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
+     #903=DERIVED_UNIT_ELEMENT(#901,1.);\n\
+     #904=DERIVED_UNIT_ELEMENT(#902,2.);\n\
+     #905=DERIVED_UNIT((#903,#904));\n";
+
+const KG_M2: &str = "#901=(MASS_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.GRAM.));\n\
+     #902=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.METRE.));\n\
+     #903=DERIVED_UNIT_ELEMENT(#901,1.);\n\
+     #904=DERIVED_UNIT_ELEMENT(#902,2.);\n\
+     #905=DERIVED_UNIT((#903,#904));\n";
+
+const KELVIN_AND_INV_KELVIN: &str =
+    "#910=(NAMED_UNIT(*) SI_UNIT($,.KELVIN.) THERMODYNAMIC_TEMPERATURE_UNIT());\n\
+     #911=DERIVED_UNIT_ELEMENT(#910,-1.);\n\
+     #912=DERIVED_UNIT((#911));\n";
+
+#[test]
+fn a_part_reads_mass_centroid_and_inertia_with_unit_normalization() {
+    let p = part(&[CUBE]);
+    let (ir, unread) = decode(&format!(
+        "{KG_MM2}\
+         #920=PROPERTY_DEFINITION('material property','mass of part',#6);\n\
+         #921=PROPERTY_DEFINITION_REPRESENTATION(#920,#922);\n\
+         #922=REPRESENTATION('',(#923),#{ctx});\n\
+         #923=MEASURE_REPRESENTATION_ITEM('mass measure',MASS_MEASURE(0.156),#901);\n\
+         #930=PROPERTY_DEFINITION('material property','centre of mass',#6);\n\
+         #931=PROPERTY_DEFINITION_REPRESENTATION(#930,#932);\n\
+         #932=REPRESENTATION('',(#933),#{ctx});\n\
+         #933=CARTESIAN_POINT('centre of mass',(50.,10.,5.));\n\
+         #940=PROPERTY_DEFINITION('material property','moments of inertia',#6);\n\
+         #941=PROPERTY_DEFINITION_REPRESENTATION(#940,#942);\n\
+         #942=REPRESENTATION('moments of inertia',(#943,#944,#945,#949),#{ctx});\n\
+         #943=MEASURE_REPRESENTATION_ITEM('principal moment 1',NUMERIC_MEASURE(6.5),#905);\n\
+         #944=MEASURE_REPRESENTATION_ITEM('principal moment 2',NUMERIC_MEASURE(131.3),#905);\n\
+         #945=MEASURE_REPRESENTATION_ITEM('principal moment 3',NUMERIC_MEASURE(135.2),#905);\n\
+         #946=CARTESIAN_POINT('',(0.,0.,0.));\n\
+         #947=DIRECTION('',(0.,0.,1.));\n\
+         #948=DIRECTION('',(0.,1.,0.));\n\
+         #949=AXIS2_PLACEMENT_3D('principal axes',#946,#947,#948);\n",
+        ctx = p.context
+    ));
+    assert!(unread.is_empty(), "{unread:?}");
+    let mass = only_mass(&ir);
+    assert!((mass.mass.unwrap().get() - 0.156).abs() < 1e-12);
+    let cg = mass.center_of_mass.unwrap().get();
+    assert_eq!([cg.x, cg.y, cg.z], [50.0, 10.0, 5.0]);
+    let inertia = mass.inertia.as_ref().expect("inertia");
+    assert!((inertia.moments[0].get() - 6.5).abs() < 1e-12);
+    assert!((inertia.moments[1].get() - 131.3).abs() < 1e-12);
+    assert!((inertia.moments[2].get() - 135.2).abs() < 1e-12);
+    let axes = inertia.axes.expect("axes frame");
+    let rows = axes.affine_rows();
+    // X axis rotated +90 deg about Z -> (0, 1, 0)
+    assert!((rows[0][0] - 0.0).abs() < 1e-12);
+    assert!((rows[1][0] - 1.0).abs() < 1e-12);
+
+    // Second file in metres and kg·m² normalizes to the same canonical values.
+    let mut p_m = part(&[CUBE]);
+    let mm_unit = "(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))";
+    assert!(p_m.records.contains(mm_unit));
+    p_m.records = p_m
+        .records
+        .replace(mm_unit, "(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.METRE.))");
+    let res_m = decode_inline(&format!(
+        "{}{KG_M2}\
+         #930=PROPERTY_DEFINITION('material property','centre of mass',#6);\n\
+         #931=PROPERTY_DEFINITION_REPRESENTATION(#930,#932);\n\
+         #932=REPRESENTATION('',(#933),#{ctx});\n\
+         #933=CARTESIAN_POINT('centre of mass',(0.05,0.01,0.005));\n\
+         #940=PROPERTY_DEFINITION('material property','moments of inertia',#6);\n\
+         #941=PROPERTY_DEFINITION_REPRESENTATION(#940,#942);\n\
+         #942=REPRESENTATION('moments of inertia',(#943,#944,#945),#{ctx});\n\
+         #943=MEASURE_REPRESENTATION_ITEM('principal moment 1',NUMERIC_MEASURE(6.5E-6),#905);\n\
+         #944=MEASURE_REPRESENTATION_ITEM('principal moment 2',NUMERIC_MEASURE(131.3E-6),#905);\n\
+         #945=MEASURE_REPRESENTATION_ITEM('principal moment 3',NUMERIC_MEASURE(135.2E-6),#905);\n",
+        p_m.records,
+        ctx = p_m.context
+    ));
+    let mass_m = only_mass(res_m.ir());
+    let cg_m = mass_m.center_of_mass.unwrap().get();
+    assert!((cg_m.x - 50.0).abs() < 1e-9);
+    assert!((cg_m.y - 10.0).abs() < 1e-9);
+    assert!((cg_m.z - 5.0).abs() < 1e-9);
+    let i_m = mass_m.inertia.as_ref().expect("inertia in kg.m2");
+    assert!((i_m.moments[0].get() - 6.5).abs() < 1e-9);
+    assert!((i_m.moments[1].get() - 131.3).abs() < 1e-9);
+    assert!((i_m.moments[2].get() - 135.2).abs() < 1e-9);
+}
+
+#[test]
+fn missing_unit_extra_centroid_point_and_incomplete_inertia_stay_unread() {
+    let p = part(&[CUBE]);
+    // Missing unit on mass
+    let (ir, unread) = decode(&format!(
+        "#920=PROPERTY_DEFINITION('material property','mass of part',#6);\n\
+         #921=PROPERTY_DEFINITION_REPRESENTATION(#920,#922);\n\
+         #922=REPRESENTATION('',(#923),#{ctx});\n\
+         #923=MEASURE_REPRESENTATION_ITEM('mass measure',MASS_MEASURE(0.156),$);\n",
+        ctx = p.context
+    ));
+    assert!(ir.model.mass_properties.is_empty());
+    assert!(unread.iter().any(|m| m.contains("missing mass unit")));
+
+    // Multiple CARTESIAN_POINTs in centre of mass
+    let (ir, unread) = decode(&format!(
+        "#930=PROPERTY_DEFINITION('material property','centre of mass',#6);\n\
+         #931=PROPERTY_DEFINITION_REPRESENTATION(#930,#932);\n\
+         #932=REPRESENTATION('',(#933,#934),#{ctx});\n\
+         #933=CARTESIAN_POINT('centre of mass',(50.,10.,5.));\n\
+         #934=CARTESIAN_POINT('centre of mass',(0.,0.,0.));\n",
+        ctx = p.context
+    ));
+    assert!(ir.model.mass_properties.is_empty());
+    assert!(unread.iter().any(|m| m.contains("no single item")));
+
+    // Incomplete inertia tensor (2 components instead of 3) never becomes zero
+    let (ir, unread) = decode(&format!(
+        "{KG_MM2}\
+         #940=PROPERTY_DEFINITION('material property','moments of inertia',#6);\n\
+         #941=PROPERTY_DEFINITION_REPRESENTATION(#940,#942);\n\
+         #942=REPRESENTATION('moments of inertia',(#943,#944),#{ctx});\n\
+         #943=MEASURE_REPRESENTATION_ITEM('principal moment 1',NUMERIC_MEASURE(6.5),#905);\n\
+         #944=MEASURE_REPRESENTATION_ITEM('principal moment 2',NUMERIC_MEASURE(131.3),#905);\n",
+        ctx = p.context
+    ));
+    assert!(ir.model.mass_properties.is_empty());
+    assert!(unread
+        .iter()
+        .any(|m| m.contains("incomplete") && m.contains("never treated as zero")));
+}
+
+#[test]
+fn thermal_expansion_reads_interval_and_refuses_missing_env_or_component() {
+    let p = part(&[CUBE]);
+    let (ir, unread) = decode(&format!(
+        "{KELVIN_AND_INV_KELVIN}\
+         #950=PROPERTY_DEFINITION('material property','thermal expansion;source=lab;basis=nominal',#6);\n\
+         #951=PROPERTY_DEFINITION_REPRESENTATION(#950,#952);\n\
+         #952=REPRESENTATION('thermal expansion:principal',(#953,#954,#955),#{ctx});\n\
+         #953=MEASURE_REPRESENTATION_ITEM('thermal expansion 1',NUMERIC_MEASURE(10.E-6),#912);\n\
+         #954=MEASURE_REPRESENTATION_ITEM('thermal expansion 2',NUMERIC_MEASURE(20.E-6),#912);\n\
+         #955=MEASURE_REPRESENTATION_ITEM('thermal expansion 3',NUMERIC_MEASURE(30.E-6),#912);\n\
+         #956=MEASURE_REPRESENTATION_ITEM('min temperature',THERMODYNAMIC_TEMPERATURE_MEASURE(293.15),#910);\n\
+         #957=MEASURE_REPRESENTATION_ITEM('max temperature',THERMODYNAMIC_TEMPERATURE_MEASURE(353.15),#910);\n\
+         #958=REPRESENTATION('temperature interval',(#956,#957),#{ctx});\n\
+         #959=REPRESENTATION_RELATIONSHIP('applicability interval','source=lab;basis=nominal',#958,#952);\n",
+        ctx = p.context
+    ));
+    assert!(unread.is_empty(), "{unread:?}");
+    let [mat] = ir.model.physical_materials.as_slice() else {
+        panic!("one material: {:?}", ir.model.physical_materials);
+    };
+    let data = mat.data.as_deref().expect("material data");
+    let [prop] = data.properties.as_slice() else {
+        panic!("one property: {:?}", data.properties);
+    };
+    assert_eq!(prop.source.as_deref(), Some("lab"));
+    assert_eq!(
+        prop.conditions
+            .temperature_range
+            .map(|r| r.map(|v| v.map(cadmpeg_ir::scalar::PositiveReal::get))),
+        Some([Some(293.15), Some(353.15)])
+    );
+
+    // Missing environment relationship -> unresolved condition
+    let (ir_no_env, unread_no_env) = decode(&format!(
+        "{KELVIN_AND_INV_KELVIN}\
+         #950=PROPERTY_DEFINITION('material property','thermal expansion',#6);\n\
+         #951=PROPERTY_DEFINITION_REPRESENTATION(#950,#952);\n\
+         #952=REPRESENTATION('thermal expansion:principal',(#953,#954,#955),#{ctx});\n\
+         #953=MEASURE_REPRESENTATION_ITEM('thermal expansion 1',NUMERIC_MEASURE(10.E-6),#912);\n\
+         #954=MEASURE_REPRESENTATION_ITEM('thermal expansion 2',NUMERIC_MEASURE(20.E-6),#912);\n\
+         #955=MEASURE_REPRESENTATION_ITEM('thermal expansion 3',NUMERIC_MEASURE(30.E-6),#912);\n",
+        ctx = p.context
+    ));
+    assert!(ir_no_env.model.physical_materials.is_empty());
+    assert!(unread_no_env
+        .iter()
+        .any(|m| m.contains("unresolved condition")));
+
+    // Missing component -> incomplete tensor (never zero)
+    let (ir_inc, unread_inc) = decode(&format!(
+        "{KELVIN_AND_INV_KELVIN}\
+         #950=PROPERTY_DEFINITION('material property','thermal expansion',#6);\n\
+         #951=PROPERTY_DEFINITION_REPRESENTATION(#950,#952);\n\
+         #952=REPRESENTATION('thermal expansion:principal',(#953,#955),#{ctx});\n\
+         #953=MEASURE_REPRESENTATION_ITEM('thermal expansion 1',NUMERIC_MEASURE(10.E-6),#912);\n\
+         #955=MEASURE_REPRESENTATION_ITEM('thermal expansion 3',NUMERIC_MEASURE(30.E-6),#912);\n\
+         #956=MEASURE_REPRESENTATION_ITEM('min temperature',THERMODYNAMIC_TEMPERATURE_MEASURE(293.15),#910);\n\
+         #957=MEASURE_REPRESENTATION_ITEM('max temperature',THERMODYNAMIC_TEMPERATURE_MEASURE(353.15),#910);\n\
+         #958=REPRESENTATION('temperature interval',(#956,#957),#{ctx});\n\
+         #959=REPRESENTATION_RELATIONSHIP('applicability interval','',#958,#952);\n",
+        ctx = p.context
+    ));
+    assert!(ir_inc.model.physical_materials.is_empty());
+    assert!(unread_inc
+        .iter()
+        .any(|m| m.contains("incomplete") && m.contains("never treated as zero")));
+}

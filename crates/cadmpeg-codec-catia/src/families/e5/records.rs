@@ -780,21 +780,23 @@ pub(super) struct NurbsAxis {
     pub(super) multiplicities: Vec<u32>,
 }
 
-pub(super) fn read_nurbs_axis(view: &mut View<'_>) -> Option<NurbsAxis> {
-    let (degree, zero, word, knot_count, first_arc) = (|| {
-        Some((
-            view.u32_le()?,
-            view.u32_le()?,
-            view.u32_le()?,
-            usize::try_from(view.u32_le()?).ok()?,
-            view.i32_le()?,
-        ))
-    })()?;
+pub(crate) fn nurbs_axis_header(view: &mut View<'_>) -> Option<(u32, u32, usize, i32)> {
+    let (degree, zero, word, knot_count, first_arc) = (
+        view.u32_le()?,
+        view.u32_le()?,
+        view.u32_le()?,
+        usize::try_from(view.u32_le()?).ok()?,
+        view.i32_le()?,
+    );
     if degree == 0 || zero != 0 || word > 1 || knot_count == 0 {
         return None;
     }
-    let knot_count_u64 = u64_from_index(knot_count);
-    view.counted(knot_count_u64, 12)?;
+    view.counted(u64_from_index(knot_count), 12)?;
+    Some((degree, word, knot_count, first_arc))
+}
+
+pub(super) fn read_nurbs_axis(view: &mut View<'_>) -> Option<NurbsAxis> {
+    let (degree, word, knot_count, first_arc) = nurbs_axis_header(view)?;
 
     let knots = read_lane(view, knot_count, 8, |view| Some(finite_f64_le(view)?.get()))?;
     let multiplicities = read_lane(view, knot_count, 4, View::u32_le)?;
