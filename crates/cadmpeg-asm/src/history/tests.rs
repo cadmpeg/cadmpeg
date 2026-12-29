@@ -317,3 +317,24 @@ fn entity_version_walker_and_slot_versions_match_walk_and_handle_edge_slots() {
         assert!(!walker.finish());
     }
 }
+
+/// A string payload that holds the `delta_state` marker bytes is not a state.
+/// `frame_history_chain` keeps the real state (`asm.md` §3, history partition).
+#[test]
+fn a_string_token_holding_the_delta_state_marker_stays_framed() {
+    let width = RefWidth::Eight;
+    let mut bytes = Vec::new();
+    crate::test_support::carrier::put_name(&mut bytes, "face");
+    let marker = DELTA_STATE_MARKER;
+    bytes.push(0x07);
+    bytes.push(u8::try_from(marker.len()).unwrap());
+    bytes.extend_from_slice(marker);
+    bytes.push(0x11);
+    bytes.extend(delta_state(width, [10, 1, 0, -1, -1, 0, -1, -1], &[]));
+    let ChainFraming::Framed(chain) = frame_chain(&bytes, width).expect("no operation error")
+    else {
+        panic!("a string token holding the delta_state marker leaves the chain framed");
+    };
+    assert_eq!(chain.states.len(), 1);
+    assert_eq!(chain.states[0].header.state_id, 10);
+}

@@ -215,10 +215,40 @@ fn undecoded_scene_streams_are_named() {
     assert!(pending
         .iter()
         .any(|message| message.contains("`Shape Data`")));
+    assert!(pending
+        .iter()
+        .any(|message| message.contains("`HSF`") && message.contains("decoded in part")));
+    assert!(!pending.iter().any(|message| message.contains("`View`")));
+    assert!(!pending.iter().any(|message| message.contains("`MetaInfo`")));
     assert!(!pending
         .iter()
         .any(|message| message.contains("`Brep Data`")));
     assert!(!pending.iter().any(|message| message.contains("`HSF_LIB`")));
+
+    let attrs = &result.ir().source.as_ref().expect("source").attributes;
+    for key in [
+        "view_version",
+        "view_header_words",
+        "view_display_flags",
+        "view_parameters",
+        "view_trailer",
+        "metainfo_version",
+        "metainfo_word_1",
+        "metainfo_format",
+        "metainfo_flag",
+        "metainfo_word_4",
+        "hsf_version",
+        "hsf_bounds_min_m",
+        "hsf_bounds_max_m",
+    ] {
+        assert!(attrs.contains_key(key), "missing source attribute `{key}`");
+    }
+    assert_eq!(
+        attrs.get("metainfo_version").map(String::as_str),
+        Some("46")
+    );
+    assert_eq!(attrs.get("metainfo_format").map(String::as_str), Some("2"));
+    assert_eq!(attrs.get("hsf_version").map(String::as_str), Some("V21.00"));
 }
 
 #[test]
@@ -1634,6 +1664,118 @@ fn legacy_scene_decodes_smartpaint_item_seven_appearance() {
         model.appearances[0].schema.as_deref(),
         Some("IronCAD SmartPaint")
     );
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
+        .unwrap()
+        .is_ok());
+}
+
+#[test]
+fn legacy_scene_decodes_display_facet_mesh_item_ten() {
+    let sat = minimal_sat_plane();
+    let mut sd = vec![0u8; 32];
+    let facet_start = u64::try_from(sd.len()).unwrap();
+    let mut facet = Vec::new();
+    facet.extend_from_slice(&(-3_i32).to_le_bytes());
+    for word in [7_u32, 10, 0, 0, 1, 1, 1, 1, 1, 0, 0] {
+        facet.extend_from_slice(&word.to_le_bytes());
+    }
+    facet.extend_from_slice(&[
+        0x47, 0x8f, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x46,
+    ]);
+    for word in [1_u32, 0x0500, 3, 3, 1, 4, 3, 0] {
+        facet.extend_from_slice(&word.to_le_bytes());
+    }
+    for (p, n) in [
+        ([0.0_f32, 0.0, 0.0], [0.0_f32, 0.0, 1.0]),
+        ([0.01, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        ([0.0, 0.01, 0.0], [0.0, 0.0, 1.0]),
+    ] {
+        for c in p {
+            facet.extend_from_slice(&c.to_le_bytes());
+        }
+        for c in n {
+            facet.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    for word in [0xc003_u16, 0x8000, 0x8001, 0x8002] {
+        facet.extend_from_slice(&word.to_le_bytes());
+    }
+    facet.extend_from_slice(&[0_u8; 4]);
+    for triple in [[0_u16, 0, 0], [4, 4, 0]] {
+        for word in triple {
+            facet.extend_from_slice(&word.to_le_bytes());
+        }
+    }
+    facet.extend_from_slice(&0_u32.to_le_bytes());
+    sd.extend_from_slice(&facet);
+
+    let brep_start = u64::try_from(sd.len()).unwrap();
+    sd.extend_from_slice(&[0u8; 16]);
+    sd.extend_from_slice(&1_u32.to_le_bytes());
+    sd.extend_from_slice(&1_u32.to_le_bytes());
+    sd.extend_from_slice(&u32::try_from(sat.len()).unwrap().to_le_bytes());
+    sd.extend_from_slice(&sat);
+    let brep_end = u64::try_from(sd.len()).unwrap();
+
+    let place = legacy_placement_sd(0.0, 0.0, 0.0);
+    sd.extend_from_slice(&place);
+    let place_end = u64::try_from(sd.len()).unwrap();
+    sd.resize(sd.len().max(4096), 0);
+
+    let item = |kind: u16, off: u64| {
+        let mut b = Vec::with_capacity(24);
+        b.extend_from_slice(&kind.to_le_bytes());
+        b.extend_from_slice(&0x8003_u16.to_le_bytes());
+        b.extend_from_slice(&1_u32.to_le_bytes());
+        b.extend_from_slice(&0_u64.to_le_bytes());
+        b.extend_from_slice(&off.to_le_bytes());
+        b
+    };
+    let end = |off: u64| {
+        let mut b = vec![0u8; 16];
+        b.extend_from_slice(&off.to_le_bytes());
+        b
+    };
+    let mut sc = 0x88_u32.to_le_bytes().to_vec();
+    sc.resize(16, 0);
+    sc.extend_from_slice(&item(0x0a, facet_start));
+    sc.extend_from_slice(&item(0x0c, brep_start));
+    sc.extend_from_slice(&end(brep_end));
+    sc.extend_from_slice(&9_u32.to_le_bytes());
+    sc.push(5);
+    sc.extend_from_slice(b"Plate");
+    sc.extend_from_slice(&0_u32.to_le_bytes());
+    sc.extend_from_slice(&item(0x04, brep_end));
+    sc.extend_from_slice(&end(place_end));
+    sc.resize(sc.len().max(4096), 0);
+
+    let mut pa = legacy_access_one_part(0xfffd, 9);
+    pa.resize(pa.len().max(4096), 0);
+    let mut dd = legacy_doc_data(0x11, 0.1, "Millimeters", "mm");
+    dd.resize(dd.len().max(4096), 0);
+
+    let bytes = scene_cfb(&[
+        (crate::container::DOCUMENT_DATA, &dd),
+        (crate::container::PUBLIC_ACCESS, &pa),
+        (crate::container::SHAPE_CONTENTS, &sc),
+        (crate::container::SHAPE_DATA, &sd),
+    ]);
+    let result = IronCadCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let model = &result.ir().model;
+    assert_eq!(model.tessellations.len(), 1);
+    match model.tessellations[0].mesh() {
+        cadmpeg_ir::tessellation::TessellationMesh::ShadedList {
+            vertices,
+            triangles,
+        } => {
+            assert_eq!(vertices.len(), 3);
+            assert_eq!(triangles.as_slice(), &[[0, 1, 2]]);
+        }
+        other => panic!("expected ShadedList mesh, got {other:?}"),
+    }
     assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .unwrap()
         .is_ok());

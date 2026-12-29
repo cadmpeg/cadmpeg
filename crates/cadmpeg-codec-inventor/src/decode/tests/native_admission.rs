@@ -14,7 +14,10 @@ use crate::decode::{
     admit_assembly_placement, decode_container, project_preview_asset, Rejections,
 };
 
-use crate::assembly::{AssemblyInventory, AssemblyPlacement};
+use crate::assembly::{
+    AssemblyInventory, AssemblyPlacement, OCCURRENCE_GROUNDING_TYPE, OCCURRENCE_TYPE,
+    PLACEMENT_TYPE_CA,
+};
 use crate::compact_matrix::CompactMatrix;
 use crate::loss::InventorLossCode;
 use crate::native::ufrx::UfrxRecord;
@@ -22,13 +25,17 @@ use crate::native::AssemblyOccurrence;
 use crate::native::{AssemblyOccurrenceRecord, AssemblyPlacementRecordWire, StructuralIssueRecord};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
-use crate::test_support::test_fixtures::{fixture_with_ufrx, primary_envelope_fixture};
+use crate::test_support::test_fixtures::{
+    acis_sphere_kernel_stream, fixture_with_ufrx, primary_envelope_fixture,
+    primary_envelope_fixture_with_amdc_design_version, with_ufrx,
+};
 use crate::test_support::test_fixtures::{push_u16, push_u32, push_utf16};
 use crate::InventorCodec;
 
 #[test]
 fn assembly_occurrence_native_record_refuses_entity_limit_before_creation() {
     let inventory = AssemblyInventory {
+        every_occurrence_record_read: true,
         instances: Vec::new(),
         occurrences: vec![AssemblyOccurrence {
             segment_token: "segment".into(),
@@ -72,6 +79,7 @@ fn assembly_occurrence_native_record_refuses_entity_limit_before_creation() {
 fn assembly_placement_native_record_refuses_entity_limit_before_creation() {
     let suffix = [1_u8];
     let inventory = AssemblyInventory {
+        every_occurrence_record_read: true,
         instances: Vec::new(),
         occurrences: Vec::new(),
         placements: vec![AssemblyPlacement {
@@ -308,6 +316,135 @@ fn nonfinite_assembly_placement_transform_is_rejected_at_parse() {
     assert!(super::validation_findings(&decoded.ir)
         .iter()
         .any(|finding| finding.message.contains(&issues[0].detail)));
+}
+
+/// What the losses of an assembly say of its one listed occurrence, 7, that has
+/// no `AmDc` occurrence and whose reference sets state bit `0x2000`. The first
+/// record of its `AmDc` and of its `AmGraphics` segment is replaced, then
+/// `edit` changes the container.
+fn loss_of_an_unplaced_occurrence(
+    records: [Option<([u8; 16], &[u8])>; 2],
+    edit: impl FnOnce(&mut InventorContainer<'_>),
+) -> String {
+    let (mut ufrx, _) = crate::external_reference::tests::fixture_for_kind(15, true);
+    // The state of the reference, and the reference id of the occurrence.
+    for (from, to) in [
+        ("u16:1 u16:2 31*16", "u16:8192 u16:0"),
+        ("u32:1 u32:7 u32:42", "u32:7"),
+    ] {
+        let mut fields = [Vec::new(), Vec::new()];
+        push_fields(&mut fields[0], from);
+        push_fields(&mut fields[1], to);
+        let at = ufrx
+            .windows(fields[0].len())
+            .position(|window| window == fields[0])
+            .expect("the fields of the fixture");
+        ufrx[at..at + 4].copy_from_slice(&fields[1]);
+    }
+    let bytes = with_ufrx(
+        primary_envelope_fixture_with_amdc_design_version(
+            &acis_sphere_kernel_stream(21_800),
+            &[([0x11; 16], vec![0; 4])],
+            18,
+        ),
+        &ufrx,
+    );
+    let payloads = records.map(|record| record.map(|(type_id, bytes)| (type_id, bytes.to_vec())));
+    let arena = DecodeArena::new();
+    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+        .expect("container fixture");
+    let mut container = InventorContainer::open(&ctx, root).expect("container fixture");
+    let segments = &mut container.rse.segments;
+    let design = segments
+        .iter()
+        .position(|segment| segment.kind == SegmentKind::AmDc)
+        .expect("the AmDc segment");
+    let graphics = usize::from(design == 0);
+    segments[graphics].kind = SegmentKind::AmGraphics;
+    for (index, payload) in [design, graphics].into_iter().zip(&payloads) {
+        let Some((type_id, payload)) = payload else {
+            continue;
+        };
+        let SegmentBulkState::Framed(bulk) = &mut segments[index].bulk else {
+            panic!("framed fixture");
+        };
+        let RecordFrameState::Framed(table) = &mut bulk.records else {
+            panic!("record fixture");
+        };
+        table.records[0].type_id = *type_id;
+        table.records[0].payload = View::over_retained(payload);
+    }
+    edit(&mut container);
+    let decoded = decode_container(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        root,
+        &container,
+    )
+    .expect("assembly decode");
+    let given_up = decoded
+        .body
+        .losses
+        .iter()
+        .filter(|loss| {
+            loss.message
+                .contains("inventor:assembly:instance#7 given up")
+        })
+        .map(|loss| loss.message.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(given_up.len(), 1, "{given_up:?}");
+    given_up.concat()
+}
+
+#[test]
+fn an_occurrence_is_stated_as_not_placed_only_when_every_record_is_read() {
+    // A placement of occurrence 8 without a suffix, which its record refuses.
+    let mut refused = Vec::new();
+    push_fields(&mut refused, "00*15 u16:0 u16:0");
+    for row in 0..4 {
+        for column in 0..4 {
+            refused.extend_from_slice(&f64::from(u8::from(row == column)).to_le_bytes());
+        }
+    }
+    push_fields(&mut refused, "00*2 u32:8 u32:2147483649 u32:0 u32:0 u32:8");
+    let mut admitted = refused.clone();
+    admitted.push(0);
+
+    let not_placed = "no AmGraphics placement names the occurrence";
+    let missing = "AmDc occurrence is missing or ambiguous";
+    let read = |records| loss_of_an_unplaced_occurrence(records, |_| {});
+    for (design, graphics, expected) in [
+        (None, None, not_placed),
+        (Some((OCCURRENCE_GROUNDING_TYPE, &[][..])), None, not_placed),
+        (
+            None,
+            Some((PLACEMENT_TYPE_CA, admitted.as_slice())),
+            not_placed,
+        ),
+        (None, Some((PLACEMENT_TYPE_CA, refused.as_slice())), missing),
+        (None, Some((PLACEMENT_TYPE_CA, &[][..])), missing),
+        (Some((OCCURRENCE_TYPE, &[][..])), None, missing),
+    ] {
+        let message = read([design, graphics]);
+        assert!(message.contains(expected), "{message}");
+    }
+    for kind in [SegmentKind::AmDc, SegmentKind::AmGraphics] {
+        let unframed = loss_of_an_unplaced_occurrence([None, None], |container| {
+            for segment in &mut container.rse.segments {
+                if segment.kind == kind {
+                    segment.bulk = SegmentBulkState::Malformed("synthetic".into());
+                }
+            }
+        });
+        assert!(unframed.contains(missing), "{kind:?}: {unframed}");
+        let absent = loss_of_an_unplaced_occurrence([None, None], |container| {
+            container
+                .rse
+                .segments
+                .retain(|segment| segment.kind != kind);
+        });
+        assert!(absent.contains(missing), "{kind:?}: {absent}");
+    }
 }
 
 #[test]

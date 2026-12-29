@@ -1954,4 +1954,6 @@ fn dim_annot_non_uniform_circle_stays_unclaimed() {
     assert_eq!(tree.annotation_object_count(&claimed.objects), 1);
 }
 
+mod perimeter_curves;
 mod styles_and_strokes;
+mod views;

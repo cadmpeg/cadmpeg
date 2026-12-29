@@ -662,7 +662,25 @@ that gate.
   Hole placement, thicken inputs, and knit inputs use generated face references
   only when those identities and their producer dependencies are declared;
   ambiguous, rowless, or foreign-owned surfaces remain native selections.
-- Class-911 hole cap planes retain their stored surface-row order. The first
+- Keyed `FeatDefs` class-911 entries place current holes from their frame and
+  instructions 5104, 5528 and 5538. All instructions must match the declared
+  count; duplicate keys leave the array unread. Stored placement fills a missing
+  position or replaces a coaxial geometric placement and its assumed sense.
+  A conflicting axis retains the geometric placement and records
+  `feature.hole-placement-conflict`. When a generated directed bore has another
+  start, its entry face is left out and its depth is measured from the stored
+  start to the far end of the bore. An operand that is left out records
+  `feature.hole-start-operands-unread`.
+  Stored sense carries no direction assumption. Without an agreeing stored
+  placement, the compact-cylinder sense retains `feature.hole-direction-assumed`.
+  Holes without current visible geometry or an admitted model feature state
+  keep the existing behavior. Geometry carriers and converted bodies are unchanged.
+  Evidence: `corpus/nist-pmi/creo/nist_ctc_01_asme1_rd_cr10030.prt.5`, hole
+  keys 333, 406, 407, 408, 2078 and 2108. The first four start at their frame
+  origins along −z. The last two use profile length 45 and diameter 20 to
+  move from the wall origin to starts (−30, −125, −25) and (30, −125, −25)
+  along +y. These values come from a byte-level script, independently of the decoder.
+- Class-911 hole cap planes retain their stored surface-row order. Before keyed-placement reconciliation, the first
   complete outline-backed plane is the placement face, and the second defines
   the signed blind direction and depth.
 - Compact class-911 simple holes select the materialized cylinder in exact
@@ -787,6 +805,10 @@ that gate.
 - A positional `MdlRefInfo` ellipse with an unresolved flip prefix keeps its
   complete source section opaque and emits
   `creo/reference.conic-prefix-unresolved`.
+- Any other `MdlRefInfo` line, arc or conic row whose fields state no curve,
+  including a line with equal end points, keeps its source section opaque and
+  emits `creo/reference.row-unread`. A conic row that reads and gives no ellipse
+  emits `creo/reference.conic-without-curve`.
 - Type-zero and type-three coincidence incidences add point-coordinate
   equalities when their selected point or endpoint-bearing section entities are
   unique, including endpoints from unique ordinary line or arc rows in an

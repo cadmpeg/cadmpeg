@@ -41,9 +41,11 @@ use crate::container::{
 use crate::document_properties::{DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION};
 use crate::feature_objects::{FeatureObject, ObjectItems, RecordKey};
 use crate::history::{FeatureKernel, FeatureRecord, Held, PartShapes};
+use crate::hsf::HSF;
 use crate::image_data::IMAGE_DATA;
 use crate::legacy::{AccessNode, LegacyAccessTree, LegacyShapeContents, LegacyVersion};
 use crate::loss::IronCadLossCode;
+use crate::meta_info::META_INFO;
 use crate::parasolid::TransmitGeometry;
 use crate::placement::{PropertyValue, SceneRecord};
 use crate::pmi_draft::PMI_DRAFT_DB;
@@ -51,10 +53,11 @@ use crate::preview::PREVIEW;
 use crate::shape_contents::{self, SceneObject};
 use crate::shared_objects::SHARED_OBJECTS;
 use crate::tree::{Kernel, KernelRecord};
+use crate::view::VIEW;
 use crate::{
     acis, animation, appearance, container, dialect, document_properties, feature_objects, frame,
-    history, image_data, kernel, legacy, parasolid, placement, pmi_draft, preview, shared_objects,
-    tree, units, vba,
+    history, hsf, image_data, kernel, legacy, meta_info, parasolid, placement, pmi_draft, preview,
+    shared_objects, tree, units, vba, view,
 };
 use cadmpeg_ir::design::units::UnitSystem;
 use cadmpeg_ir::ids::MassPropertiesId;
@@ -84,6 +87,7 @@ struct LegacyPlacement {
     name: String,
     transform: Option<Transform>,
     smartpaint: Option<appearance::SmartPaint>,
+    facet_mesh: Option<appearance::FacetMesh>,
 }
 
 pub(crate) fn decode(
@@ -277,36 +281,37 @@ pub(crate) fn decode(
     }
     let result_bodies: Vec<Vec<BodyId>> =
         bodies.results.iter().map(|(_, ids)| ids.clone()).collect();
-    let legacy_paints: Option<Vec<Option<appearance::SmartPaint>>> =
-        scene.legacy_placements.as_ref().map(|placements| {
-            bodies
-                .results
-                .iter()
-                .map(|(ordinal, _)| placements.get(*ordinal).and_then(|p| p.smartpaint.clone()))
-                .collect()
-        });
+    let legacy_visuals = scene.legacy_placements.as_ref().map(|placements| {
+        let mut paints = Vec::with_capacity(bodies.results.len());
+        let mut facets = Vec::with_capacity(bodies.results.len());
+        for (ordinal, _) in &bodies.results {
+            let placement = placements.get(*ordinal);
+            paints.push(placement.and_then(|p| p.smartpaint.clone()));
+            facets.push(placement.and_then(|p| p.facet_mesh.clone()));
+        }
+        LegacyVisuals { paints, facets }
+    });
     let mut decoded = transfer(ctx, token, ir, bodies, scene, losses, digest)?;
-    optional_last(
-        ctx,
-        &snapshot,
-        &result_bodies,
-        legacy_paints.as_deref(),
-        &mut decoded,
-    )?;
+    optional_last(ctx, &snapshot, &result_bodies, legacy_visuals, &mut decoded)?;
     Ok(decoded)
+}
+
+struct LegacyVisuals {
+    paints: Vec<Option<appearance::SmartPaint>>,
+    facets: Vec<Option<appearance::FacetMesh>>,
 }
 
 fn optional_last(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
     result_bodies: &[Vec<BodyId>],
-    legacy_paints: Option<&[Option<appearance::SmartPaint>]>,
+    legacy_visuals: Option<LegacyVisuals>,
     decoded: &mut Decoded,
 ) -> Result<(), CodecError> {
     let ir = &mut decoded.ir;
     let mut spare = Spare::default();
-    if let Some(paints) = legacy_paints {
-        appearance::project_legacy(ctx, paints, result_bodies, ir);
+    if let Some(visuals) = legacy_visuals {
+        appearance::project_legacy(ctx, &visuals.paints, visuals.facets, result_bodies, ir);
     } else {
         appearance::project(ctx, snapshot, result_bodies, ir, &mut spare)?;
     }
@@ -315,6 +320,9 @@ fn optional_last(
     pmi_draft::project(ctx, snapshot, &mut spare)?;
     preview::project(ctx, snapshot, ir, &mut spare)?;
     image_data::project(ctx, snapshot, ir, &mut spare)?;
+    view::project(ctx, snapshot, ir, &mut spare)?;
+    meta_info::project(ctx, snapshot, ir, &mut spare)?;
+    hsf::project(ctx, snapshot, ir, &mut spare)?;
     document_properties::project(ctx, snapshot, ir, &mut spare)?;
     vba::project(ctx, snapshot, ir, &mut spare)?;
     let losses = &mut decoded.body.losses;
@@ -1016,6 +1024,7 @@ fn decode_legacy<'a>(
                     name: part.name.clone(),
                     transform: part.transform,
                     smartpaint: part.smartpaint.clone(),
+                    facet_mesh: part.facet_mesh.clone(),
                 })
                 .collect();
             let sats: Vec<Vec<View<'a>>> = resolved.into_iter().map(|part| part.sats).collect();
@@ -1685,6 +1694,9 @@ fn scene_streams(snapshot: &CompoundSnapshot<'_>, losses: &mut Vec<LossNote>) {
             PREVIEW,
             IMAGE_DATA,
             PMI_DRAFT_DB,
+            VIEW,
+            META_INFO,
+            HSF,
             SUMMARY_INFORMATION,
             DOCUMENT_SUMMARY_INFORMATION,
         ]

@@ -14,8 +14,8 @@ use cadmpeg_ir::scalar::{
 use serde::Serialize;
 
 use crate::chunks::{
-    checked_count_bytes, checksum_note, chunk_at, direct_checksum_note, warn_checksum,
-    warn_direct_checksum, ArchiveVersion, BoundedReader, FramingError,
+    checked_count_bytes, checksum_note, open_long_chunk, warn_checksum, ArchiveVersion,
+    BoundedReader, FramingError,
 };
 use crate::class_wrapper::{
     parse_class_wrapper_with_userdata, userdata_records, ClassUserdata, UserdataSource,
@@ -531,7 +531,7 @@ impl UnitBinding {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct SubDDisplayParameters {
     /// Anonymous chunk minor version.
-    version: i32,
+    pub(crate) version: i32,
     /// Adaptive display density.
     pub(crate) display_density: u32,
     /// Component location enum.
@@ -621,9 +621,88 @@ pub(crate) struct SettingSelection<T> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct EarthAnchor {
+    pub(crate) version: (i32, i32),
     pub(crate) latitude: f64,
     pub(crate) longitude: f64,
     pub(crate) elevation: f64,
+    pub(crate) model_point: [f64; 3],
+    pub(crate) model_north: [f64; 3],
+    pub(crate) model_east: [f64; 3],
+    pub(crate) legacy_elevation_reference: Option<i32>,
+    pub(crate) anchor_uuid: Option<Uuid>,
+    pub(crate) name: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) url: Option<String>,
+    pub(crate) url_tag: Option<String>,
+    pub(crate) earth_coordinate_system: Option<i32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct IoSettings {
+    pub(crate) version: (i32, i32),
+    pub(crate) save_texture_bitmaps: bool,
+    pub(crate) linked_idef_update_policy: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SettingsCurrentUuids {
+    pub(crate) layer: Option<Uuid>,
+    pub(crate) render_material: Option<Uuid>,
+    pub(crate) line_pattern: Option<Uuid>,
+    pub(crate) text_style: Option<Uuid>,
+    pub(crate) dimension_style: Option<Uuid>,
+    pub(crate) hatch_pattern: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SettingsAttributes {
+    pub(crate) source: SourceRange,
+    pub(crate) version: (u8, u8),
+    pub(crate) linetype_display_scale: FiniteReal,
+    pub(crate) current_plot_color: [u8; 4],
+    pub(crate) current_plot_color_source: i32,
+    pub(crate) current_linetype_index: i32,
+    pub(crate) current_linetype_source: i32,
+    pub(crate) page_units: Option<UnitsAndTolerances>,
+    pub(crate) active_view_uuid: Option<Uuid>,
+    pub(crate) model_basepoint: Option<[f64; 3]>,
+    pub(crate) earth_anchor: Option<EarthAnchor>,
+    pub(crate) save_texture_bitmaps: Option<bool>,
+    pub(crate) io_settings: Option<IoSettings>,
+    pub(crate) custom_render_mesh: Option<MeshParameters>,
+    pub(crate) current_uuids: Option<SettingsCurrentUuids>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct PluginDeveloper {
+    pub(crate) organization: String,
+    pub(crate) address: String,
+    pub(crate) country: String,
+    pub(crate) phone: String,
+    pub(crate) email: String,
+    pub(crate) website: String,
+    pub(crate) update_url: String,
+    pub(crate) fax: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct PluginSdk {
+    pub(crate) platform: i32,
+    pub(crate) version: i32,
+    pub(crate) service_release: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PluginReference {
+    pub(crate) source: SourceRange,
+    pub(crate) version: (i32, i32),
+    pub(crate) uuid: Uuid,
+    pub(crate) plugin_type: i32,
+    pub(crate) name: String,
+    pub(crate) plugin_version: String,
+    pub(crate) filename: String,
+    pub(crate) developer: Option<PluginDeveloper>,
+    pub(crate) sdk: Option<PluginSdk>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -639,6 +718,10 @@ pub(crate) struct DocumentSettings {
     pub(crate) page_units: Option<UnitSystem>,
     pub(crate) model_basepoint: Option<[f64; 3]>,
     pub(crate) earth_anchor: Option<EarthAnchor>,
+    pub(crate) render_mesh: Option<(SourceRange, MeshParameters)>,
+    pub(crate) analysis_mesh: Option<(SourceRange, MeshParameters)>,
+    pub(crate) attributes: Option<SettingsAttributes>,
+    pub(crate) plugins: Vec<PluginReference>,
     pub(crate) unsupported: Vec<SettingDescriptor>,
 }
 
@@ -943,20 +1026,14 @@ fn parse_layer_extensions(
     parent_id: Option<Uuid>,
     warnings: &mut Diagnostics,
 ) -> Result<Vec<LayerPerViewportSettings>, FramingError> {
-    let outer = chunk_at(
+    let (outer, mut outer_reader) = open_long_chunk(
         data,
         descriptor.payload_range.start,
         descriptor.payload_range.end,
         archive,
-        false,
+        ANONYMOUS,
+        "layer extensions payload is not a long anonymous chunk",
     )?;
-    if outer.short() || outer.typecode != ANONYMOUS {
-        return Err(FramingError::structural(
-            outer.header_start,
-            "layer extensions payload is not a long anonymous chunk",
-        ));
-    }
-    let mut outer_reader = BoundedReader::new(data, outer.body().start, outer.body().end)?;
     let major = outer_reader.i32()?;
     let minor = outer_reader.i32()?;
     if major != 1 || minor < 0 {
@@ -965,34 +1042,19 @@ fn parse_layer_extensions(
             "layer extensions version is unsupported",
         ));
     }
-    let count = outer_reader.i32()?;
-    let count = checked_count_bytes(
-        count,
-        1,
-        outer_reader.remaining(),
-        MAX_ARRAY_ITEMS,
-        outer_reader.position(),
-    )?;
+    let count = outer_reader.checked_count(1, MAX_ARRAY_ITEMS)?;
     let parent_is_nil = parent_id.is_none_or(Uuid::is_nil);
 
     let mut values = Vec::new();
     let mut entry_ranges = Vec::new();
 
     for _ in 0..count {
-        let entry = chunk_at(
-            data,
-            outer_reader.position(),
-            outer.body().end,
+        let entry = crate::chunks::anonymous_chunk(
+            &outer_reader,
             archive,
-            false,
+            "layer extensions entry is not a long anonymous chunk",
         )?;
-        if entry.short() || entry.typecode != ANONYMOUS {
-            return Err(FramingError::structural(
-                entry.header_start,
-                "layer extensions entry is not a long anonymous chunk",
-            ));
-        }
-        warn_checksum(data, &entry, "layer extensions entry", warnings)?;
+        warn_checksum(data, &entry, &[], "layer extensions entry", warnings)?;
         entry_ranges.push(entry.range());
         let mut entry_reader = BoundedReader::new(data, entry.body().start, entry.body().end)?;
         let entry_major = entry_reader.i32()?;
@@ -1090,10 +1152,10 @@ fn parse_layer_extensions(
                 persistent_visibility,
             });
         }
-        outer_reader.skip(entry.next_offset() - outer_reader.position())?;
+        outer_reader.advance_past(&entry)?;
     }
     outer_reader.skip_remaining()?;
-    warn_direct_checksum(data, &outer, &entry_ranges, "layer extensions", warnings)?;
+    warn_checksum(data, &outer, &entry_ranges, "layer extensions", warnings)?;
     values.sort_by(|a, b| {
         a.viewport_id
             .cmp(&b.viewport_id)
@@ -1226,15 +1288,24 @@ pub(crate) fn standard_scale(value: i32) -> Option<f64> {
     StandardUnit::from_value(value).map(StandardUnit::millimeters_per_unit)
 }
 
+fn read_record_body_checked<'a, T>(
+    data: &'a [u8],
+    record: &Record,
+    parse: impl FnOnce(&mut BoundedReader<'a>) -> Result<T, FramingError>,
+) -> Result<(T, bool), FramingError> {
+    let mut reader = BoundedReader::new(data, record.body().start, record.body().end)?;
+    let value = parse(&mut reader)?;
+    let has_trailing = reader.remaining() > 0;
+    reader.skip_remaining()?;
+    Ok((value, has_trailing))
+}
+
 fn read_record_body<'a, T>(
     data: &'a [u8],
     record: &Record,
     parse: impl FnOnce(&mut BoundedReader<'a>) -> Result<T, FramingError>,
 ) -> Result<T, FramingError> {
-    let mut reader = BoundedReader::new(data, record.body().start, record.body().end)?;
-    let value = parse(&mut reader)?;
-    reader.skip_remaining()?;
-    Ok(value)
+    read_record_body_checked(data, record, parse).map(|(value, _)| value)
 }
 
 fn parse_units(
@@ -1252,8 +1323,17 @@ fn parse_units_reader(
     ctx: &DecodeContext<'_>,
     reader: &mut BoundedReader<'_>,
     retain_custom_name: bool,
-    mut warnings: Option<&mut Diagnostics>,
+    warnings: Option<&mut Diagnostics>,
 ) -> Result<UnitsAndTolerances, FramingError> {
+    parse_units_reader_checked(ctx, reader, retain_custom_name, warnings).map(|(units, _)| units)
+}
+
+fn parse_units_reader_checked(
+    ctx: &DecodeContext<'_>,
+    reader: &mut BoundedReader<'_>,
+    retain_custom_name: bool,
+    mut warnings: Option<&mut Diagnostics>,
+) -> Result<(UnitsAndTolerances, bool), FramingError> {
     let version = reader.i32()?;
     let legacy = version == 1;
     if !legacy && !(100..200).contains(&version) {
@@ -1341,15 +1421,19 @@ fn parse_units_reader(
         }
         _ => None,
     };
+    let has_trailing = reader.remaining() > 0;
     reader.skip_remaining()?;
-    Ok(UnitsAndTolerances {
-        unit,
-        absolute_tolerance: absolute,
-        absolute_tolerance_millimeters,
-        angular_tolerance: angular,
-        relative_tolerance: relative,
-        distance_display,
-    })
+    Ok((
+        UnitsAndTolerances {
+            unit,
+            absolute_tolerance: absolute,
+            absolute_tolerance_millimeters,
+            angular_tolerance: angular,
+            relative_tolerance: relative,
+            distance_display,
+        },
+        has_trailing,
+    ))
 }
 
 fn anonymous_payload<'a>(
@@ -1359,17 +1443,16 @@ fn anonymous_payload<'a>(
     label: &str,
     warnings: &mut Diagnostics,
 ) -> Result<(BoundedReader<'a>, Range<usize>), FramingError> {
-    let start = reader.position();
-    let chunk = chunk_at(data, start, reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            start,
-            format!("{label} must be a long anonymous chunk"),
-        ));
-    }
-    warn_checksum(data, &chunk, label, warnings)?;
-    let payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    reader.skip(chunk.next_offset() - start)?;
+    let (chunk, payload) = crate::chunks::open_long_chunk(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        ANONYMOUS,
+        format!("{label} must be a long anonymous chunk"),
+    )?;
+    warn_checksum(data, &chunk, &[], label, warnings)?;
+    reader.advance_past(&chunk)?;
     Ok((payload, chunk.range()))
 }
 
@@ -1387,133 +1470,159 @@ fn anonymous_version(
     Ok(version)
 }
 
-#[derive(Clone, Copy)]
-enum SkipField {
-    Uuid,
-    I32,
-    Bool,
-    Utf16,
-}
-
-fn skip_fields(
-    payload: &mut BoundedReader<'_>,
-    minor: i32,
-    fields: &[(i32, SkipField, usize)],
-) -> Result<(), FramingError> {
-    for &(min_minor, kind, count) in fields {
-        if minor >= min_minor {
-            for _ in 0..count {
-                match kind {
-                    SkipField::Uuid => _ = uuid(payload)?,
-                    SkipField::I32 => _ = payload.i32()?,
-                    SkipField::Bool => _ = payload.bool()?,
-                    SkipField::Utf16 => _ = utf16_deferred(payload)?,
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-fn skip_versioned_anonymous<'a>(
-    data: &'a [u8],
-    reader: &mut BoundedReader<'a>,
-    archive: ArchiveVersion,
-    label: &str,
-    fields: &[(i32, SkipField, usize)],
-    warnings: &mut Diagnostics,
-) -> Result<(), FramingError> {
-    let (mut payload, _) = anonymous_payload(data, reader, archive, label, warnings)?;
-    let version = anonymous_version(&mut payload, label)?;
-    skip_fields(&mut payload, version.1, fields)?;
-    payload.skip_remaining()?;
-    Ok(())
+fn non_nil_uuid(id: Uuid) -> Option<Uuid> {
+    (!id.is_nil()).then_some(id)
 }
 
 fn parse_plugin_list(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     record: &Record,
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
-) -> Result<(), FramingError> {
-    let count = read_record_body(data, record, |reader| {
-        let version = packed(reader)?;
-        if version.0 != 1 {
-            return Err(FramingError::unsupported(
-                reader.position(),
-                "unsupported plugin-list version",
-            ));
-        }
-        let count_offset = reader.position();
-        let count = crate::chunks::checked_count_bytes(
-            reader.i32()?,
-            1,
-            reader.remaining(),
-            MAX_ARRAY_ITEMS,
-            count_offset,
-        )?;
-        for _ in 0..count {
-            skip_versioned_anonymous(
-                data,
-                reader,
-                archive,
-                "plugin reference",
-                &[
-                    (0, SkipField::Uuid, 1),
-                    (0, SkipField::I32, 1),
-                    (0, SkipField::Utf16, 3),
-                    (1, SkipField::Utf16, 8),
-                    (2, SkipField::I32, 3),
-                ],
-                warnings,
-            )?;
-        }
-        Ok(count)
-    })?;
-    if count > 0 {
+) -> Result<Vec<PluginReference>, FramingError> {
+    let ((plugins, mut untyped_suffix), outer_trailing) =
+        read_record_body_checked(data, record, |reader| {
+            let version = packed(reader)?;
+            if version.0 != 1 {
+                return Err(FramingError::unsupported(
+                    reader.position(),
+                    "unsupported plugin-list version",
+                ));
+            }
+            let mut untyped_suffix = version.1 > 0;
+            let count = reader.checked_count(1, MAX_ARRAY_ITEMS)?;
+            let mut plugins = Vec::with_capacity(count);
+            for _ in 0..count {
+                let (mut payload, range) =
+                    anonymous_payload(data, reader, archive, "plugin reference", warnings)?;
+                let ref_version = anonymous_version(&mut payload, "plugin reference")?;
+                let id = uuid(&mut payload)?;
+                let plugin_type = payload.i32()?;
+                let name = utf16_retained(ctx, &mut payload, "Rhino plugin name")?;
+                let plugin_version = utf16_retained(ctx, &mut payload, "Rhino plugin version")?;
+                let filename = utf16_retained(ctx, &mut payload, "Rhino plugin filename")?;
+                let developer = if ref_version.1 >= 1 {
+                    Some(PluginDeveloper {
+                        organization: utf16_retained(
+                            ctx,
+                            &mut payload,
+                            "Rhino plugin developer organization",
+                        )?,
+                        address: utf16_retained(
+                            ctx,
+                            &mut payload,
+                            "Rhino plugin developer address",
+                        )?,
+                        country: utf16_retained(
+                            ctx,
+                            &mut payload,
+                            "Rhino plugin developer country",
+                        )?,
+                        phone: utf16_retained(ctx, &mut payload, "Rhino plugin developer phone")?,
+                        email: utf16_retained(ctx, &mut payload, "Rhino plugin developer email")?,
+                        website: utf16_retained(
+                            ctx,
+                            &mut payload,
+                            "Rhino plugin developer website",
+                        )?,
+                        update_url: utf16_retained(
+                            ctx,
+                            &mut payload,
+                            "Rhino plugin developer update URL",
+                        )?,
+                        fax: utf16_retained(ctx, &mut payload, "Rhino plugin developer fax")?,
+                    })
+                } else {
+                    None
+                };
+                let sdk = if ref_version.1 >= 2 {
+                    Some(PluginSdk {
+                        platform: payload.i32()?,
+                        version: payload.i32()?,
+                        service_release: payload.i32()?,
+                    })
+                } else {
+                    None
+                };
+                if ref_version.1 > 2 || payload.remaining() > 0 {
+                    untyped_suffix = true;
+                }
+                payload.skip_remaining()?;
+                plugins.push(PluginReference {
+                    source: SourceRange { range },
+                    version: ref_version,
+                    uuid: id,
+                    plugin_type,
+                    name,
+                    plugin_version,
+                    filename,
+                    developer,
+                    sdk,
+                });
+            }
+            Ok((plugins, untyped_suffix))
+        })?;
+    untyped_suffix |= outer_trailing;
+    if untyped_suffix {
         warnings.push_coded(
             crate::loss::RhinoLossCode::SettingsRecordNotTyped,
             format_args!(
-                "settings plugin list record {PLUGIN_LIST:#x} with {count} entry/entries was not transferred"
+                "settings plugin list record {PLUGIN_LIST:#x} contains untyped fields beyond version 1.0/1.2"
             ),
         );
     }
-    Ok(())
+    Ok(plugins)
 }
 
 /// Parses and validates the earth-anchor chunk, applying the unset-zero reset
 /// from `opennurbs_3dm_settings.cpp:4535-4546`.
 fn parse_earth_anchor<'a>(
+    ctx: &DecodeContext<'_>,
     data: &'a [u8],
     reader: &mut BoundedReader<'a>,
     archive: ArchiveVersion,
     writer_version: Option<i64>,
     warnings: &mut Diagnostics,
-) -> Result<Option<EarthAnchor>, FramingError> {
+) -> Result<(Option<EarthAnchor>, bool), FramingError> {
     let (mut payload, _) = anonymous_payload(data, reader, archive, "earth anchor", warnings)?;
     let version = anonymous_version(&mut payload, "earth anchor")?;
     let latitude = payload.f64()?;
     let longitude = payload.f64()?;
     let elevation = payload.f64()?;
-    point(&mut payload)?;
-    vector(&mut payload)?;
-    vector(&mut payload)?;
-    skip_fields(
-        &mut payload,
-        version.1,
-        &[
-            (1, SkipField::I32, 1),
-            (1, SkipField::Uuid, 1),
-            (1, SkipField::Utf16, 4),
-            (2, SkipField::I32, 1),
-        ],
-    )?;
+    let model_point = point(&mut payload)?.0.get();
+    let model_north = vector(&mut payload)?.0.get();
+    let model_east = vector(&mut payload)?.0.get();
+    let minor1 = if version.1 >= 1 {
+        let legacy_elevation_reference = payload.i32()?;
+        let anchor_uuid = non_nil_uuid(uuid(&mut payload)?);
+        let name = utf16_deferred(&mut payload)?;
+        let description = utf16_deferred(&mut payload)?;
+        let url = utf16_deferred(&mut payload)?;
+        let url_tag = utf16_deferred(&mut payload)?;
+        Some((
+            legacy_elevation_reference,
+            anchor_uuid,
+            name,
+            description,
+            url,
+            url_tag,
+        ))
+    } else {
+        None
+    };
+    let earth_coordinate_system = if version.1 >= 2 {
+        Some(payload.i32()?)
+    } else {
+        None
+    };
+    let untyped_suffix = version.1 > 2 || payload.remaining() > 0;
     payload.skip_remaining()?;
     if !latitude.is_finite() || !longitude.is_finite() || !elevation.is_finite() {
         warnings.push(format_args!(
             "earth anchor coordinates are not finite; the anchor is left out"
         ));
-        return Ok(None);
+        return Ok((None, untyped_suffix));
     }
     let legacy_zero = version.1 < 2 && latitude == 0.0 && longitude == 0.0 && elevation == 0.0;
     if legacy_zero && writer_version.is_none() {
@@ -1523,20 +1632,45 @@ fn parse_earth_anchor<'a>(
                 "earth anchor (0, 0, 0) on minor < 2 treated as unset because archive has no writer-version stamp"
             ),
         );
-        return Ok(None);
+        return Ok((None, untyped_suffix));
     }
     if (legacy_zero && writer_version.is_some_and(|version| version <= 2_348_834_428))
         || crate::wire::is_unset(latitude)
         || crate::wire::is_unset(longitude)
         || crate::wire::is_unset(elevation)
     {
-        return Ok(None);
+        return Ok((None, untyped_suffix));
     }
-    Ok(Some(EarthAnchor {
-        latitude,
-        longitude,
-        elevation,
-    }))
+    let (legacy_elevation_reference, anchor_uuid, name, description, url, url_tag) = match minor1 {
+        Some((elevation_ref, id, name, description, url, url_tag)) => (
+            Some(elevation_ref),
+            id,
+            Some(name.admit(ctx, "Rhino earth anchor name")?),
+            Some(description.admit(ctx, "Rhino earth anchor description")?),
+            Some(url.admit(ctx, "Rhino earth anchor URL")?),
+            Some(url_tag.admit(ctx, "Rhino earth anchor URL tag")?),
+        ),
+        None => (None, None, None, None, None, None),
+    };
+    Ok((
+        Some(EarthAnchor {
+            version,
+            latitude,
+            longitude,
+            elevation,
+            model_point,
+            model_north,
+            model_east,
+            legacy_elevation_reference,
+            anchor_uuid,
+            name,
+            description,
+            url,
+            url_tag,
+            earth_coordinate_system,
+        }),
+        untyped_suffix,
+    ))
 }
 
 fn parse_io_settings<'a>(
@@ -1544,15 +1678,21 @@ fn parse_io_settings<'a>(
     reader: &mut BoundedReader<'a>,
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
-) -> Result<(), FramingError> {
-    skip_versioned_anonymous(
-        data,
-        reader,
-        archive,
-        "IO settings",
-        &[(0, SkipField::Bool, 1), (0, SkipField::I32, 1)],
-        warnings,
-    )
+) -> Result<(IoSettings, bool), FramingError> {
+    let (mut payload, _) = anonymous_payload(data, reader, archive, "IO settings", warnings)?;
+    let version = anonymous_version(&mut payload, "IO settings")?;
+    let save_texture_bitmaps = payload.bool()?;
+    let linked_idef_update_policy = payload.i32()?;
+    let untyped_suffix = version.1 > 0 || payload.remaining() > 0;
+    payload.skip_remaining()?;
+    Ok((
+        IoSettings {
+            version,
+            save_texture_bitmaps,
+            linked_idef_update_policy,
+        },
+        untyped_suffix,
+    ))
 }
 
 fn parse_subd_display_parameters<'a>(
@@ -1560,7 +1700,7 @@ fn parse_subd_display_parameters<'a>(
     reader: &mut BoundedReader<'a>,
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
-) -> Result<SubDDisplayParameters, FramingError> {
+) -> Result<(SubDDisplayParameters, bool), FramingError> {
     let (mut payload, _) =
         anonymous_payload(data, reader, archive, "SubD display parameters", warnings)?;
     let version = anonymous_version(&mut payload, "SubD display parameters")?.1;
@@ -1576,14 +1716,18 @@ fn parse_subd_display_parameters<'a>(
     } else {
         None
     };
+    let untyped_suffix = version > 3 || payload.remaining() > 0;
     payload.skip_remaining()?;
-    Ok(SubDDisplayParameters {
-        version,
-        display_density,
-        mesh_location,
-        display_density_is_absolute,
-        compute_curvature,
-    })
+    Ok((
+        SubDDisplayParameters {
+            version,
+            display_density,
+            mesh_location,
+            display_density_is_absolute,
+            compute_curvature,
+        },
+        untyped_suffix,
+    ))
 }
 
 pub(crate) fn parse_mesh_parameters<'a>(
@@ -1593,6 +1737,17 @@ pub(crate) fn parse_mesh_parameters<'a>(
     allow_future_minor: bool,
     warnings: &mut Diagnostics,
 ) -> Result<(MeshParameters, Option<Range<usize>>), FramingError> {
+    parse_mesh_parameters_checked(data, reader, archive, allow_future_minor, warnings)
+        .map(|(params, subd_range, _)| (params, subd_range))
+}
+
+fn parse_mesh_parameters_checked<'a>(
+    data: &'a [u8],
+    reader: &mut BoundedReader<'a>,
+    archive: ArchiveVersion,
+    allow_future_minor: bool,
+    warnings: &mut Diagnostics,
+) -> Result<(MeshParameters, Option<Range<usize>>, bool), FramingError> {
     let version = packed(reader)?;
     if version.0 != 1 || (!allow_future_minor && version.1 > 5) {
         return Err(FramingError::unsupported(
@@ -1640,12 +1795,13 @@ pub(crate) fn parse_mesh_parameters<'a>(
         None
     };
     let subd_start = reader.position();
-    let (subd, subd_range) = if version.1 >= 5 {
-        let value = parse_subd_display_parameters(data, reader, archive, warnings)?;
-        (Some(value), Some(subd_start..reader.position()))
+    let (subd, subd_range, subd_untyped_suffix) = if version.1 >= 5 {
+        let (value, untyped) = parse_subd_display_parameters(data, reader, archive, warnings)?;
+        (Some(value), Some(subd_start..reader.position()), untyped)
     } else {
-        (None, None)
+        (None, None, false)
     };
+    let untyped_suffix = version.1 > 5 || subd_untyped_suffix;
     Ok((
         MeshParameters {
             version,
@@ -1677,13 +1833,8 @@ pub(crate) fn parse_mesh_parameters<'a>(
             subd,
         },
         subd_range,
+        untyped_suffix,
     ))
-}
-
-struct ParsedSettingsAttributes {
-    page_units: Option<UnitSystem>,
-    model_basepoint: Option<[f64; 3]>,
-    earth_anchor: Option<EarthAnchor>,
 }
 
 fn parse_settings_attributes(
@@ -1693,67 +1844,117 @@ fn parse_settings_attributes(
     archive: ArchiveVersion,
     writer_version: Option<i64>,
     warnings: &mut Diagnostics,
-) -> Result<ParsedSettingsAttributes, FramingError> {
-    let parsed = read_record_body(data, record, |reader| {
-        let version = packed(reader)?;
-        if version.0 != 1 {
-            return Err(FramingError::unsupported(
-                reader.position(),
-                "unsupported settings-attributes version",
-            ));
-        }
-        let mut page_units = None;
-        let mut model_basepoint = None;
-        let mut earth_anchor = None;
-        read_finite(reader, "linetype display scale")?;
-        color(reader)?;
-        for _ in 0..3 {
-            reader.i32()?;
-        }
-        if version.1 >= 1 {
-            let (mut payload, _) = anonymous_payload(
-                data,
-                reader,
-                archive,
-                "settings-attributes page units",
-                warnings,
-            )?;
-            anonymous_version(&mut payload, "settings-attributes page-units wrapper")?;
-            page_units = Some(parse_units_reader(ctx, &mut payload, false, Some(warnings))?.unit);
-        }
-        if version.1 >= 2 {
-            uuid(reader)?;
-        }
-        if version.1 >= 3 {
-            model_basepoint = Some(point(reader)?.0.get());
-            earth_anchor = parse_earth_anchor(data, reader, archive, writer_version, warnings)?;
-        }
-        if version.1 >= 4 {
-            reader.bool()?;
-        }
-        if version.1 >= 5 {
-            parse_io_settings(data, reader, archive, warnings)?;
-        }
-        if version.1 >= 6 {
-            parse_mesh_parameters(data, reader, archive, false, warnings)?;
-        }
-        if version.1 >= 7 {
-            for _ in 0..6 {
-                uuid(reader)?;
+) -> Result<SettingsAttributes, FramingError> {
+    let ((parsed, mut untyped_suffix), outer_trailing) =
+        read_record_body_checked(data, record, |reader| {
+            let version = packed(reader)?;
+            if version.0 != 1 {
+                return Err(FramingError::unsupported(
+                    reader.position(),
+                    "unsupported settings-attributes version",
+                ));
             }
-        }
-        Ok(ParsedSettingsAttributes {
-            page_units,
-            model_basepoint,
-            earth_anchor,
-        })
-    })?;
-    warnings.push_coded(
-        crate::loss::RhinoLossCode::SettingsRecordNotTyped,
-        format_args!(
-            "settings attributes record {ATTRIBUTES:#x} fields beyond page units, base point, and earth anchor were not transferred"
-        ),
-    );
+            let mut untyped_suffix = version.1 > 7;
+            let linetype_display_scale = read_finite(reader, "linetype display scale")?;
+            let current_plot_color = color(reader)?;
+            let current_plot_color_source = reader.i32()?;
+            let current_linetype_index = reader.i32()?;
+            let current_linetype_source = reader.i32()?;
+            let page_units = if version.1 >= 1 {
+                let (mut payload, _) = anonymous_payload(
+                    data,
+                    reader,
+                    archive,
+                    "settings-attributes page units",
+                    warnings,
+                )?;
+                let wrapper_version =
+                    anonymous_version(&mut payload, "settings-attributes page-units wrapper")?;
+                let (units, suffix) =
+                    parse_units_reader_checked(ctx, &mut payload, true, Some(warnings))?;
+                untyped_suffix |= wrapper_version.1 > 0 || suffix;
+                Some(units)
+            } else {
+                None
+            };
+            let active_view_uuid = if version.1 >= 2 {
+                non_nil_uuid(uuid(reader)?)
+            } else {
+                None
+            };
+            let (model_basepoint, earth_anchor) = if version.1 >= 3 {
+                let basepoint = point(reader)?.0.get();
+                let (anchor, suffix) =
+                    parse_earth_anchor(ctx, data, reader, archive, writer_version, warnings)?;
+                untyped_suffix |= suffix;
+                (Some(basepoint), anchor)
+            } else {
+                (None, None)
+            };
+            let save_texture_bitmaps = if version.1 >= 4 {
+                Some(reader.bool()?)
+            } else {
+                None
+            };
+            let io_settings = if version.1 >= 5 {
+                let (io, suffix) = parse_io_settings(data, reader, archive, warnings)?;
+                untyped_suffix |= suffix;
+                Some(io)
+            } else {
+                None
+            };
+            let custom_render_mesh = if version.1 >= 6 {
+                let (mesh, _, suffix) =
+                    parse_mesh_parameters_checked(data, reader, archive, false, warnings)?;
+                untyped_suffix |= suffix;
+                Some(mesh)
+            } else {
+                None
+            };
+            let current_uuids = if version.1 >= 7 {
+                Some(SettingsCurrentUuids {
+                    layer: non_nil_uuid(uuid(reader)?),
+                    render_material: non_nil_uuid(uuid(reader)?),
+                    line_pattern: non_nil_uuid(uuid(reader)?),
+                    text_style: non_nil_uuid(uuid(reader)?),
+                    dimension_style: non_nil_uuid(uuid(reader)?),
+                    hatch_pattern: non_nil_uuid(uuid(reader)?),
+                })
+            } else {
+                None
+            };
+            Ok((
+                SettingsAttributes {
+                    source: SourceRange {
+                        range: record.range.clone(),
+                    },
+                    version,
+                    linetype_display_scale,
+                    current_plot_color,
+                    current_plot_color_source,
+                    current_linetype_index,
+                    current_linetype_source,
+                    page_units,
+                    active_view_uuid,
+                    model_basepoint,
+                    earth_anchor,
+                    save_texture_bitmaps,
+                    io_settings,
+                    custom_render_mesh,
+                    current_uuids,
+                },
+                untyped_suffix,
+            ))
+        })?;
+    untyped_suffix |= outer_trailing;
+    if untyped_suffix {
+        warnings.push_coded(
+            crate::loss::RhinoLossCode::SettingsRecordNotTyped,
+            format_args!(
+                "settings attributes record {ATTRIBUTES:#x} contains untyped fields beyond version 1.7"
+            ),
+        );
+    }
     Ok(parsed)
 }
 
@@ -1762,24 +1963,34 @@ fn parse_mesh_record(
     record: &Record,
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
-) -> Result<(), FramingError> {
-    read_record_body(data, record, |reader| {
-        parse_mesh_parameters(data, reader, archive, true, warnings)?;
-        Ok(())
-    })?;
-    let label = if record.typecode == RENDER_MESH {
-        "render mesh"
-    } else {
-        "analysis mesh"
-    };
-    warnings.push_coded(
-        crate::loss::RhinoLossCode::SettingsRecordNotTyped,
-        format_args!(
-            "settings {label} record {:#x} was not transferred",
-            record.typecode
-        ),
-    );
-    Ok(())
+) -> Result<(SourceRange, MeshParameters), FramingError> {
+    let ((parameters, mut untyped_suffix), outer_trailing) =
+        read_record_body_checked(data, record, |reader| {
+            let (parameters, _, untyped_suffix) =
+                parse_mesh_parameters_checked(data, reader, archive, true, warnings)?;
+            Ok((parameters, untyped_suffix))
+        })?;
+    untyped_suffix |= outer_trailing;
+    if untyped_suffix {
+        let label = if record.typecode == RENDER_MESH {
+            "render mesh"
+        } else {
+            "analysis mesh"
+        };
+        warnings.push_coded(
+            crate::loss::RhinoLossCode::SettingsRecordNotTyped,
+            format_args!(
+                "settings {label} record {:#x} contains untyped fields beyond version 1.5",
+                record.typecode
+            ),
+        );
+    }
+    Ok((
+        SourceRange {
+            range: record.range.clone(),
+        },
+        parameters,
+    ))
 }
 
 #[derive(Clone, Copy)]
@@ -1824,19 +2035,11 @@ pub(crate) struct RenderingChannel {
 }
 
 fn rendering_chunk(
-    data: &[u8],
     reader: &BoundedReader<'_>,
     archive: ArchiveVersion,
     label: &str,
 ) -> Result<crate::chunks::Chunk, FramingError> {
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            reader.position(),
-            format!("{label} must be anonymous"),
-        ));
-    }
-    Ok(chunk)
+    crate::chunks::anonymous_chunk(reader, archive, format!("{label} must be anonymous"))
 }
 
 fn rendering_count(reader: &mut BoundedReader<'_>) -> Result<usize, FramingError> {
@@ -1865,8 +2068,8 @@ pub(crate) fn read_rendering_channel(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<(Range<usize>, RenderingChannel), FramingError> {
-    let chunk = rendering_chunk(data, reader, archive, "rendering mapping channel")?;
-    rendering_checksum(checksum_note(data, &chunk)?, warnings);
+    let chunk = rendering_chunk(reader, archive, "rendering mapping channel")?;
+    rendering_checksum(checksum_note(data, &chunk, &[])?, warnings);
     let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
     if payload.i32()? != 1 {
         return Err(FramingError::unsupported(
@@ -1893,7 +2096,7 @@ pub(crate) fn read_rendering_channel(
         None
     };
     payload.skip_remaining()?;
-    reader.skip(chunk.next_offset() - reader.position())?;
+    reader.advance_past(&chunk)?;
     Ok((
         chunk.range(),
         RenderingChannel {
@@ -1912,7 +2115,7 @@ pub(crate) fn parse_rendering_attributes(
     warnings: &mut Diagnostics,
 ) -> Result<RenderingAttributes, FramingError> {
     let start = reader.position();
-    let chunk = rendering_chunk(data, reader, archive, "rendering attributes")?;
+    let chunk = rendering_chunk(reader, archive, "rendering attributes")?;
     let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
     let major = payload.i32()?;
     let minor = payload.i32()?;
@@ -1927,7 +2130,7 @@ pub(crate) fn parse_rendering_attributes(
     let mut non_finite = None;
     let mut children = Vec::new();
     for _ in 0..rendering_count(&mut payload)? {
-        let material = rendering_chunk(data, &payload, archive, "rendering material reference")?;
+        let material = rendering_chunk(&payload, archive, "rendering material reference")?;
         let mut material_payload =
             BoundedReader::new(data, material.body().start, material.body().end)?;
         let material_major = material_payload.i32()?;
@@ -1966,7 +2169,7 @@ pub(crate) fn parse_rendering_attributes(
         };
         material_payload.skip_remaining()?;
         rendering_checksum(
-            direct_checksum_note(data, &material, &obsolete_mappings)?,
+            checksum_note(data, &material, &obsolete_mappings)?,
             warnings,
         );
         values.materials.push(RenderingMaterial {
@@ -1975,11 +2178,11 @@ pub(crate) fn parse_rendering_attributes(
             back_face,
         });
         children.push(material.range());
-        payload.skip(material.next_offset() - payload.position())?;
+        payload.advance_past(&material)?;
     }
     if object {
         for _ in 0..rendering_count(&mut payload)? {
-            let mapping = rendering_chunk(data, &payload, archive, "rendering mapping reference")?;
+            let mapping = rendering_chunk(&payload, archive, "rendering mapping reference")?;
             let mut mapping_payload =
                 BoundedReader::new(data, mapping.body().start, mapping.body().end)?;
             let mapping_major = mapping_payload.i32()?;
@@ -2007,13 +2210,10 @@ pub(crate) fn parse_rendering_attributes(
                 channels.push(channel);
             }
             mapping_payload.skip_remaining()?;
-            rendering_checksum(
-                direct_checksum_note(data, &mapping, &channel_ranges)?,
-                warnings,
-            );
+            rendering_checksum(checksum_note(data, &mapping, &channel_ranges)?, warnings);
             values.mappings.push(RenderingMapping { plugin, channels });
             children.push(mapping.range());
-            payload.skip(mapping.next_offset() - payload.position())?;
+            payload.advance_past(&mapping)?;
         }
         if minor >= 2 {
             if !payload.bool()? {
@@ -2028,8 +2228,8 @@ pub(crate) fn parse_rendering_attributes(
         }
     }
     payload.skip_remaining()?;
-    rendering_checksum(direct_checksum_note(data, &chunk, &children)?, warnings);
-    reader.skip(chunk.next_offset() - reader.position())?;
+    rendering_checksum(checksum_note(data, &chunk, &children)?, warnings);
+    reader.advance_past(&chunk)?;
     Ok(RenderingAttributes {
         range: start..reader.position(),
         values: match non_finite {
@@ -2048,16 +2248,13 @@ fn begin_direct_object<'a>(
     archive: ArchiveVersion,
     label: &str,
 ) -> Result<(crate::chunks::Chunk, BoundedReader<'a>, (i32, i32)), FramingError> {
-    let chunk = crate::chunks::chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            reader.position(),
-            format!("{label} must be an object chunk"),
-        ));
-    }
-    let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let version = (payload.i32()?, payload.i32()?);
-    Ok((chunk, payload, version))
+    crate::chunks::open_versioned_anonymous(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        format!("{label} must be an object chunk"),
+    )
 }
 
 fn skip_model_attributes(
@@ -2066,20 +2263,21 @@ fn skip_model_attributes(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Range<usize>, FramingError> {
-    let chunk = crate::chunks::chunk_at(data, payload.position(), payload.end(), archive, false)?;
-    if chunk.typecode != MODEL_ATTRIBUTES || chunk.short() {
-        return Err(FramingError::structural(
-            payload.position(),
-            "missing model-component attributes chunk",
-        ));
-    }
-    if let Some(warning) = checksum_note(data, &chunk)? {
+    let chunk = crate::chunks::long_chunk_at(
+        data,
+        payload.position(),
+        payload.end(),
+        archive,
+        MODEL_ATTRIBUTES,
+        "missing model-component attributes chunk",
+    )?;
+    if let Some(warning) = checksum_note(data, &chunk, &[])? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{warning}"),
         );
     }
-    payload.skip(chunk.next_offset() - payload.position())?;
+    payload.advance_past(&chunk)?;
     Ok(chunk.range())
 }
 
@@ -2201,13 +2399,13 @@ pub(crate) fn parse_direct_linetype<'a>(
         read_linetype_style(&mut payload, version.1, |_| {})?;
     }
     payload.skip_remaining()?;
-    if let Some(warning) = direct_checksum_note(data, &chunk, &children)? {
+    if let Some(warning) = checksum_note(data, &chunk, &children)? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{warning}"),
         );
     }
-    reader.skip(chunk.next_offset() - reader.position())?;
+    reader.advance_past(&chunk)?;
     Ok(EmbeddedDescriptor {
         source: SourceRange {
             range: chunk.range(),
@@ -2309,13 +2507,13 @@ pub(crate) fn parse_direct_section_style<'a>(
         let _next_item = payload.u8()?;
     }
     payload.skip_remaining()?;
-    if let Some(warning) = direct_checksum_note(data, &chunk, &children)? {
+    if let Some(warning) = checksum_note(data, &chunk, &children)? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{warning}"),
         );
     }
-    reader.skip(chunk.next_offset() - reader.position())?;
+    reader.advance_past(&chunk)?;
     Ok(EmbeddedDescriptor {
         source: SourceRange {
             range: chunk.range(),
@@ -2826,15 +3024,23 @@ fn parse_setting(
     warnings: &mut Diagnostics,
 ) -> Result<(), FramingError> {
     match record.typecode {
-        PLUGIN_LIST => parse_plugin_list(data, record, archive, warnings),
+        PLUGIN_LIST => parse_plugin_list(ctx, data, record, archive, warnings).map(|plugins| {
+            settings.plugins.extend(plugins);
+        }),
         UNITS => parse_units(ctx, data, record, warnings).map(|value| settings.units = Some(value)),
-        RENDER_MESH | ANALYSIS_MESH => parse_mesh_record(data, record, archive, warnings),
+        RENDER_MESH => parse_mesh_record(data, record, archive, warnings).map(|value| {
+            settings.render_mesh = Some(value);
+        }),
+        ANALYSIS_MESH => parse_mesh_record(data, record, archive, warnings).map(|value| {
+            settings.analysis_mesh = Some(value);
+        }),
         ATTRIBUTES => {
             parse_settings_attributes(ctx, data, record, archive, writer_version, warnings).map(
                 |parsed| {
-                    settings.page_units = parsed.page_units;
+                    settings.page_units = parsed.page_units.as_ref().map(|u| u.unit.clone());
                     settings.model_basepoint = parsed.model_basepoint;
-                    settings.earth_anchor = parsed.earth_anchor;
+                    settings.earth_anchor.clone_from(&parsed.earth_anchor);
+                    settings.attributes = Some(parsed);
                 },
             )
         }
