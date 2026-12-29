@@ -479,9 +479,7 @@ impl Read<'_> {
         &self,
         record: &records::Feature,
     ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
-        self.held_list(record, |exact, lane, span| {
-            exact.entities_in(&lane.id, span)
-        })
+        self.held_list(record, ExactProfiles::entities_in)
     }
 
     pub(in crate::design_v11) fn walked_faces(
