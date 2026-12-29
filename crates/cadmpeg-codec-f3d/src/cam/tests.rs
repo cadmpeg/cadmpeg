@@ -328,3 +328,17 @@ fn cam_long_parent_chain_with_many_operations_completes_under_a_small_budget() {
     });
     assert!(started.elapsed() < std::time::Duration::from_secs(20));
 }
+
+#[test]
+fn conflicting_duplicate_tool_parameter_reports_loss() {
+    let (_target, losses) = parse_text(
+        r#"<document><tool id="1" type="flat end mill" unit="millimeters"><Parameters><Parameter name="tool_diameter" value="6" expression="6mm"/><Parameter name="tool_diameter" value="8" expression="8mm"/></Parameters></tool></document>"#,
+    );
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code != F3dLossCode::CamStructureAssumed.kind()
+                && loss.code != F3dLossCode::CamNativeOnly.kind()
+        }),
+        "expected a conflict loss for duplicate tool_diameter, got {losses:?}"
+    );
+}

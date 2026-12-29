@@ -569,3 +569,54 @@ fn complete_joint_descent(
         (descent.consumed == keys.len()).then(|| (descent.occurrence.clone(), descent.consumed))
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::omit_unbound_motion_links;
+    use cadmpeg_f3d_native::records::feature::scope_joint::{
+        Connector, JointForm, Operand, ScopeJoint,
+    };
+    use cadmpeg_ir::products::JointId;
+    use cadmpeg_ir::transform::Transform;
+    use std::collections::BTreeSet;
+
+    fn jid(name: &str) -> JointId {
+        JointId::mint(format!("f3d:model:joint#{name}")).unwrap()
+    }
+
+    fn coupling(name: &str, target: JointId) -> ScopeJoint {
+        let conn = Connector {
+            operand: Operand::root("r".into()),
+            frame: Transform::identity(),
+            member_root: None,
+            origin: None,
+        };
+        ScopeJoint {
+            id: jid(name),
+            scope: "s".into(),
+            form: JointForm::Gears {
+                joints: [jid("anchor"), target],
+                ratio: cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
+                reverse: false,
+            },
+            connectors: [conn.clone(), conn],
+            sense: None,
+            refused: false,
+        }
+    }
+
+    #[test]
+    fn omit_unbound_motion_links_propagates_to_earlier_coupling() {
+        let c = jid("c");
+        let b = coupling("b", c.clone());
+        let a = coupling("a", b.id.clone());
+        let mut joints = vec![a, b];
+        let mut omitted = BTreeSet::from([c]);
+        let mut losses = Vec::new();
+        omit_unbound_motion_links(&mut joints, &mut omitted, &mut losses);
+        assert!(
+            joints.is_empty(),
+            "earlier coupling a referencing omitted b must also be dropped: {joints:?}"
+        );
+    }
+}

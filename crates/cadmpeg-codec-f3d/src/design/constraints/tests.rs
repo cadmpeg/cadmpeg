@@ -1366,3 +1366,30 @@ fn a_spatial_fixed_point_that_a_relation_names_keeps_its_unprojected_loss() {
     );
     assert!(unprojected.message.contains(&points[0].id));
 }
+
+#[test]
+fn circular_pattern_resolves_when_seed_is_not_first_slot() {
+    let third = std::f64::consts::TAU / 3.0;
+    let center = circular_center();
+    let seed = orbit_circle("generated:test:circle#seed", 0.0);
+    let middle = orbit_circle("generated:test:circle#middle", third);
+    let last = orbit_circle("generated:test:circle#last", 2.0 * third);
+    // Stored member order puts a rotated copy first, not the angle-0 seed.
+    let members = [&center, &middle, &last, &seed];
+    let returned = [&middle, &last, &seed, &center];
+    let resolved = exact_circular_pattern(
+        &circular_relation(std::f64::consts::TAU),
+        "native",
+        &[],
+        &members,
+        &returned,
+        0.0,
+    );
+    assert!(
+        matches!(
+            resolved,
+            Some(SketchConstraintDefinition::CircularPattern { .. })
+        ),
+        "circular pattern with rotated copy first should still resolve"
+    );
+}

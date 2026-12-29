@@ -1419,3 +1419,84 @@ fn a_group_binds_no_linked_member_by_a_yielding_key() {
         );
     }
 }
+
+#[test]
+fn conflicting_rigid_group_proposals_report_loss() {
+    let (mut ir, scope_a) = linked_group(def_id("holder"), Transform::identity());
+    ir.model.occurrences[1].transform = Some(Transform::identity());
+    let scope_b = "f3d:Design1/BulkStream.dat:design-parameter-scope#101".to_owned();
+    let mut joints = group(
+        &scope_a,
+        &member("a", Transform::identity()),
+        &[member("b", translate(10.0, 0.0, 0.0))],
+    );
+    joints.extend(group(
+        &scope_b,
+        &member("a", Transform::identity()),
+        &[member("b", translate(20.0, 0.0, 0.0))],
+    ));
+    let mut losses = Vec::new();
+    let updated = state(&mut ir, &joints, &mut losses);
+    assert_eq!(updated, 0);
+    assert!(
+        !losses.is_empty(),
+        "contradictory proposals of two rigid groups must emit a loss"
+    );
+}
+
+#[test]
+fn majority_targets_counts_conflicting_poses_for_one_carrier() {
+    let (mut ir, _) = linked_group(def_id("holder"), Transform::identity());
+    ir.model.occurrences[2].transform = Some(Transform::identity());
+    let tree = super::InstanceTree::new(&ir);
+    let conn = member("a", Transform::identity());
+    let connectors = [&conn];
+    let resolved = [
+        super::ResolvedMember {
+            occ_idx: Some(2),
+            parent_world: Transform::identity(),
+            locator: Transform::identity(),
+            member_world: Transform::identity(),
+            frame: Transform::identity(),
+            anchor_explicit: true,
+        },
+        super::ResolvedMember {
+            occ_idx: Some(2),
+            parent_world: Transform::identity(),
+            locator: translate(5.0, 0.0, 0.0),
+            member_world: Transform::identity(),
+            frame: Transform::identity(),
+            anchor_explicit: false,
+        },
+        super::ResolvedMember {
+            occ_idx: Some(1),
+            parent_world: Transform::identity(),
+            locator: Transform::identity(),
+            member_world: Transform::identity(),
+            frame: Transform::identity(),
+            anchor_explicit: false,
+        },
+        super::ResolvedMember {
+            occ_idx: Some(0),
+            parent_world: Transform::identity(),
+            locator: Transform::identity(),
+            member_world: Transform::identity(),
+            frame: Transform::identity(),
+            anchor_explicit: false,
+        },
+    ];
+    let (targets, unposed) = super::majority_targets(
+        &ir,
+        &resolved,
+        &connectors,
+        &tree,
+        &BTreeMap::new(),
+        &BTreeSet::new(),
+        |_| false,
+    );
+    assert!(targets.is_empty());
+    assert!(
+        unposed > 0,
+        "conflicting poses for one carrier in a rigid group must increment unposed"
+    );
+}

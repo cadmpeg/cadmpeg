@@ -707,3 +707,32 @@ fn generic_tag_payload_retains_token_integer() {
         }
     }
 }
+
+#[test]
+fn malformed_generic_tag_group_records_framing_loss() {
+    let attribute = generic_tag_attribute(
+        AttributeTarget::Face(FaceId::mint("f3d:test:face#1").unwrap()),
+        (3, 3),
+        1,
+        vec![
+            AttributeValue::Integer(7),
+            AttributeValue::String("97".into()),
+            AttributeValue::Integer(1),
+            AttributeValue::Integer(1),
+            AttributeValue::Integer(-302),
+            AttributeValue::Integer(0),
+            // Trailing extra integer invalidates the group payload.
+            AttributeValue::Integer(99),
+        ],
+    );
+    let brep = Brep::from_asm(AsmBrep {
+        attributes: vec![attribute],
+        ..AsmBrep::default()
+    })
+    .unwrap();
+    assert!(brep.persistent_subentity_tags.is_empty());
+    assert!(
+        !brep.framing_losses.is_empty(),
+        "malformed generic_tag_attrib_def group should record a loss"
+    );
+}
