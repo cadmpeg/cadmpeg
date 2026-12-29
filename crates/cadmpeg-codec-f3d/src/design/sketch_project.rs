@@ -10,7 +10,7 @@ use crate::design::feature_project::sweep_loft::closed_spatial_sketch_profiles;
 use crate::design::geometry::closed_sketch_profiles;
 use crate::design::sketch_curves::SketchCurveIndex;
 use crate::design::sketches::{
-    Sketch, SketchEntity, SketchGeometry, SpatialSketch, SpatialSketchConstraint,
+    polygon_sides, Sketch, SketchEntity, SketchGeometry, SpatialSketch, SpatialSketchConstraint,
     SpatialSketchEntity, SpatialSketchGeometry,
 };
 use crate::design::solved_relation::{spatial_points_close, spatial_relation};
@@ -673,18 +673,17 @@ pub(crate) fn project_spatial_sketch_design(
         let Some(SketchCurveGeometry::Nurbs { geometry, .. }) = curve.geometry.as_ref() else {
             continue;
         };
-        let poles = geometry.poles();
-        if curve.owner_reference != Some(relation.owner_reference)
-            || poles.point_count() != members.len()
-        {
+        if curve.owner_reference != Some(relation.owner_reference) {
             continue;
         }
+        let poles = geometry.poles();
+        let Some(sides) = polygon_sides(members, poles.point_count(), poles.points().copied())
+        else {
+            continue;
+        };
         let mut segments = Vec::new();
         let mut complete = true;
-        for (member, (first, second)) in members[..members.len() - 1]
-            .iter()
-            .zip(poles.points().zip(poles.points().skip(1)))
-        {
+        for (member, [first, second]) in sides {
             let candidate = (|| {
                 let record = member.reference.record_index();
                 let member = curves_by_record.get(&(scope, record))?;
@@ -692,10 +691,10 @@ pub(crate) fn project_spatial_sketch_design(
                     return None;
                 }
                 match member.geometry.as_ref() {
-                    None => Some((record, [*first, *second])),
+                    None => Some((record, [first, second])),
                     Some(SketchCurveGeometry::Line { start, end, .. })
-                        if start.as_raw().distance(*first) <= search.linear_tolerance
-                            && end.as_raw().distance(*second) <= search.linear_tolerance =>
+                        if start.as_raw().distance(first) <= search.linear_tolerance
+                            && end.as_raw().distance(second) <= search.linear_tolerance =>
                     {
                         Some((record, [*start.as_raw(), *end.as_raw()]))
                     }

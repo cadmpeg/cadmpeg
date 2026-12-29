@@ -1,6 +1,6 @@
 //! Marker-to-sketch transform selection.
 
-use super::grid::{located, quantize, GridCoordinate, GridPoint};
+use super::grid::{located, native_cell, quantize, GridCoordinate, GridPoint};
 use crate::frame::Frame;
 use crate::sole::sole;
 
@@ -107,6 +107,11 @@ impl MarkerTransform {
     /// Where the transform places a cell of the stored coordinates, in millimetres.
     pub(super) fn place(self, cell: impl Into<GridPoint>) -> Option<Point2> {
         located(self.apply(cell)?)
+    }
+
+    /// Where the transform places a point stated in metres, in millimetres.
+    pub(super) fn place_native(self, position: [f64; 2]) -> Option<Point2> {
+        self.place(native_cell(position))
     }
 
     pub(super) fn profile_axis_for_native(self, native_axis: usize) -> Option<ProfileAxis> {

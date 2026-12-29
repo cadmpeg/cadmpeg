@@ -51,7 +51,7 @@ pub(super) fn values_frame(
     feature: &str,
     configuration: Option<&str>,
 ) -> Option<Placement> {
-    let (&feature, record) = records.features.get_key_value(feature)?;
+    let (&feature, _) = records.features.get_key_value(feature)?;
     let mut above = records.parents.get(&MemberKey::Feature(feature)).copied();
     let mut placement = None;
     for _ in 0..=records.containers.len() {
@@ -77,9 +77,11 @@ pub(super) fn values_frame(
     let Some(placement) = placement? else {
         return Some(None);
     };
-    let definition = match &record.component {
-        Some(component) => component.as_str(),
-        None => records.scope_of(MemberKey::Feature(feature))?,
+    let Some(definition) = records
+        .owner_definition(feature)
+        .map(cadmpeg_ir::ids::ProductDefinitionId::as_str)
+    else {
+        return Some(None);
     };
     if linked(records, definition) {
         return Some(None);
