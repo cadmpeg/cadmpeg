@@ -315,3 +315,34 @@ id = "svg"
 names = ["SvgCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls SvgCodec directly"
+
+
+[[crate]]
+id = "nwd"
+names = ["NwdCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls NwdCodec directly"
+
+
+
+[[crate]]
+id = "fbx"
+names = ["FbxCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls FbxCodec directly"
+
+
+
+[[crate]]
+id = "cocreate"
+names = ["CoCreateCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls CoCreateCodec directly"
+
+
+
+[[crate]]
+id = "brlcad"
+names = ["BrlcadCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls BrlcadCodec directly"

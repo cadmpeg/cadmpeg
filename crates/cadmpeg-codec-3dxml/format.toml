@@ -3,4 +3,4 @@ id = "3dxml"
 name = "3DXML"
 scopes = ["3dxml"]
 codec = "ThreeDxmlCodec"
-extensions = ["3dxml"]
+extensions = ["3dxml", "3dxc"]

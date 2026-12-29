@@ -392,7 +392,10 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/jt_codec", "minimal", &synthetic_jt_seed()?)?;
     write_seed("seeds/dwg_codec", "minimal", &synthetic_dwg_seed())?;
     write_seed("seeds/dwf_codec", "minimal", &synthetic_dwf_seed()?)?;
+    write_seed("seeds/fbx_codec", "minimal", SYNTHETIC_FBX_SEED)?;
     write_seed("seeds/vda_codec", "minimal", SYNTHETIC_VDA_SEED)?;
+
+    write_seed("seeds/nwd_codec", "minimal", &synthetic_nwd_seed()?)?;
     write_seed("seeds/ifc_codec", "minimal", &synthetic_ifc_seed())?;
     write_seed("seeds/idf_codec", "minimal", &synthetic_idf_seed())?;
 
@@ -405,6 +408,13 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
         "minimal",
         b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\" width=\"100mm\" height=\"50mm\" viewBox=\"0 0 100 50\"><g id=\"layer1\"><rect x=\"5\" y=\"5\" width=\"20\" height=\"10\" rx=\"2\"/><path d=\"M30 5 L50 5 A10 10 0 0 1 60 15 Z\"/></g></svg>\n",
     )?;
+    write_seed(
+        "seeds/cocreate_codec",
+        "minimal",
+        &synthetic_cocreate_seed(),
+    )?;
+
+    write_seed("seeds/brlcad_codec", "minimal", &synthetic_brlcad_seed())?;
     write_seed("seeds/onshape_codec", "minimal", &synthetic_onshape_seed()?)?;
     write_seed("seeds/xt_codec", "minimal", SYNTHETIC_XT_SEED)?;
     write_seed("seeds/xt_codec", "cube", &synthetic_xt_cube()?)?;
@@ -1001,6 +1011,39 @@ fn synthetic_dwf_seed() -> std::io::Result<Vec<u8>> {
     Ok(out)
 }
 
+const SYNTHETIC_FBX_SEED: &[u8] = concat!(
+    "; FBX 7.4.0 project file\n",
+    "FBXHeaderExtension: {\n",
+    "\tFBXHeaderVersion: 1003\n",
+    "\tFBXVersion: 7400\n",
+    "}\n",
+    "GlobalSettings: {\n",
+    "\tProperties70: {\n",
+    "\t\tP: \"UnitScaleFactor\", \"double\", \"Number\", \"\",1\n",
+    "\t}\n",
+    "}\n",
+    "Objects: {\n",
+    "\tGeometry: 100, \"Geometry::Tri\", \"Mesh\" {\n",
+    "\t\tVertices: *9 {\n",
+    "\t\t\ta: 0,0,0,1,0,0,0,1,0\n",
+    "\t\t}\n",
+    "\t\tPolygonVertexIndex: *3 {\n",
+    "\t\t\ta: 0,1,-3\n",
+    "\t\t}\n",
+    "\t}\n",
+    "\tModel: 200, \"Model::Tri\", \"Mesh\" {\n",
+    "\t\tProperties70: {\n",
+    "\t\t\tP: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\", 1, 2, 3\n",
+    "\t\t}\n",
+    "\t}\n",
+    "}\n",
+    "Connections: {\n",
+    "\tC: \"OO\",100,200\n",
+    "\tC: \"OO\",200,0\n",
+    "}\n",
+)
+.as_bytes();
+
 const SYNTHETIC_VDA_SEED: &[u8] = concat!(
     "H1      = HEADER / 2                                                    00000010\n",
     "VDA-FS 2.0 FUZZ SEED                                                    00000020\n",
@@ -1012,6 +1055,19 @@ const SYNTHETIC_VDA_SEED: &[u8] = concat!(
     "END                                                                     00000080\n",
 )
 .as_bytes();
+
+fn synthetic_nwd_seed() -> std::io::Result<Vec<u8>> {
+    let mut out =
+        b"#LcUStream-V1.1 binary double release C lichunk-007 navisworks:448 lizlib\n".to_vec();
+    out.extend_from_slice(b"LcOpPublish\0Title=Seed Model\0Author=Seed\0");
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(
+        &mut encoder,
+        b"LcOaPartition\0LcOaGeometry\0LcOpViewpoint\0LcClTest\0LcOaProperty\0",
+    )?;
+    out.extend_from_slice(&encoder.finish()?);
+    Ok(out)
+}
 
 fn push_skp_mfc_utf16(out: &mut Vec<u8>, text: &str) {
     let units: Vec<u16> = text.encode_utf16().collect();
@@ -2009,4 +2065,85 @@ fn synthetic_qif_seed() -> Vec<u8> {
 </QIFDocument>
 "#
     .to_vec()
+}
+
+fn synthetic_cocreate_seed() -> Vec<u8> {
+    concat!(
+        "SD-Package 3.0\n",
+        "product: Creo Elements/Direct Modeling 20.5\n",
+        "release: 20.5.0.0\n",
+        "units: mm\n",
+        "model_name: SeedPart\n",
+        "BEGIN contents\n",
+        "member body.sdpc type=part size=8\n",
+        "END contents\n",
+        "part P1 name=\"SeedPart\"\n",
+        "BREP solid_01\n",
+        "FEATURE blend_01\n",
+    )
+    .as_bytes()
+    .to_vec()
+}
+
+fn synthetic_brlcad_seed() -> Vec<u8> {
+    fn pack_v5_record(
+        major: u8,
+        minor: u8,
+        name: &str,
+        attrs: Option<&[u8]>,
+        body: Option<&[u8]>,
+    ) -> Vec<u8> {
+        let mut name_bytes = name.as_bytes().to_vec();
+        name_bytes.push(0);
+        let mut interior = Vec::new();
+        interior.push(u8::try_from(name_bytes.len()).expect("name len"));
+        interior.extend_from_slice(&name_bytes);
+        let aflags = if let Some(a) = attrs {
+            interior.push(u8::try_from(a.len()).expect("attr len"));
+            interior.extend_from_slice(a);
+            0x20
+        } else {
+            0x00
+        };
+        let bflags = if let Some(b) = body {
+            interior.push(u8::try_from(b.len()).expect("body len"));
+            interior.extend_from_slice(b);
+            0x20
+        } else {
+            0x00
+        };
+        let raw_len = 6 + 1 + interior.len() + 1;
+        let total = raw_len.div_ceil(8) * 8;
+        let chunks = u8::try_from(total / 8).expect("chunks");
+        let mut rec = Vec::with_capacity(total);
+        rec.extend_from_slice(&[0x76, 0x20, aflags, bflags, major, minor, chunks]);
+        rec.extend_from_slice(&interior);
+        while rec.len() + 1 < total {
+            rec.push(0);
+        }
+        rec.push(0x35);
+        rec
+    }
+
+    let mut out = Vec::new();
+    // 8-byte BRL-CAD v5 Header Object.
+    out.extend_from_slice(&[0x76, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x35]);
+    // _GLOBAL metadata record.
+    let global_avs = b"title\0Seed\0units\01.0\0\0";
+    out.extend_from_slice(&pack_v5_record(2, 0, "_GLOBAL", Some(global_avs), None));
+    // Single-triangle f32 ID_BOT mesh.
+    let mut bot = Vec::new();
+    bot.extend_from_slice(&3_u32.to_be_bytes());
+    bot.extend_from_slice(&1_u32.to_be_bytes());
+    bot.push(2); // CCW
+    bot.push(2); // Solid
+    bot.extend_from_slice(&0x0004_u16.to_be_bytes()); // RT_BOT_USE_FLOATS
+    for v in [0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        bot.extend_from_slice(&v.to_be_bytes());
+    }
+    for idx in [0_u32, 1, 2] {
+        bot.extend_from_slice(&idx.to_be_bytes());
+    }
+    out.extend_from_slice(&pack_v5_record(1, 30, "tri.bot", None, Some(&bot)));
+    out
 }

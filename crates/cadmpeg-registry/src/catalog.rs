@@ -543,6 +543,9 @@ mod tests {
         if cfg!(feature = "dwf") {
             expected.push("dwf");
         }
+        if cfg!(feature = "cocreate") {
+            expected.push("cocreate");
+        }
         expected.sort_unstable();
         assert_eq!(
             tie.candidates()
@@ -626,7 +629,7 @@ mod tests {
         use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 
         let catalog = InputCatalog::with_builtins();
-        registered_descriptor(&catalog, "3dxml", &["3dxml"]);
+        registered_descriptor(&catalog, "3dxml", &["3dxml", "3dxc"]);
         assert!(crate::Format::from_name("3dxml")
             .expect("registry loads")
             .is_none());
@@ -642,11 +645,46 @@ mod tests {
             ),
         ]);
         assert_detected_as(&catalog, &package, "3dxml");
+
+        let authored_package = archive(&[
+            RawEntry::stored(
+                "Manifest.xml",
+                b"<?xml version=\"1.0\"?><Manifest><Root>Asm.3dxml</Root><WithAuthoringData>true</WithAuthoringData></Manifest>",
+            ),
+            RawEntry::stored(
+                "Asm.3dxml",
+                b"<Model_3dxml xmlns=\"http://www.3ds.com/xsd/3DXML\"><ProductStructure root=\"1\"><VPMReference id=\"1\" name=\"Asm\"/></ProductStructure></Model_3dxml>",
+            ),
+            RawEntry::stored("Part.CATPart", b"V5_CFV2\x00part"),
+        ]);
+        assert_detected_as(&catalog, &authored_package, "3dxml");
+
+        let threedxc_package = archive(&[
+            RawEntry::stored(
+                "3dxc.xml",
+                b"<?xml version=\"1.0\"?><Package_3dxc xmlns=\"http://www.3ds.com/xsd/3DXC\"><ProductStructure root=\"1\"><VPMReference id=\"1\" name=\"Bracket\"/></ProductStructure></Package_3dxc>",
+            ),
+            RawEntry::stored("Bracket.CATPart", b"V5_CFV2\x00bracket"),
+        ]);
+        assert_detected_as(&catalog, &threedxc_package, "3dxml");
+
         assert_detected_as(
             &catalog,
             b"<?xml version=\"1.0\"?><Model_3dxml xmlns=\"http://www.3ds.com/xsd/3DXML\"/>",
             "3dxml",
         );
+
+        #[cfg(feature = "pvz")]
+        {
+            let pvz_package = archive(&[
+                RawEntry::stored(
+                    "model.pvs",
+                    br#"<PV_FILE type="PVS" version="0302"><section_structure/></PV_FILE>"#,
+                ),
+                RawEntry::stored("model.ol", b"OL\x00synthetic"),
+            ]);
+            assert_detected_as(&catalog, &pvz_package, "pvz");
+        }
     }
 
     #[cfg(feature = "dwf")]
@@ -726,6 +764,30 @@ mod tests {
             .expect("non-qif xml"),
             ResolvedSource::Unrecognized
         ));
+    }
+
+    #[cfg(feature = "fbx")]
+    #[test]
+    fn fbx_sources_resolve_and_disambiguate_against_other_codecs() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "fbx", &["fbx"]);
+        assert!(crate::Format::from_name("fbx")
+            .expect("registry loads")
+            .is_none());
+
+        let mut fbx_binary = b"Kaydara FBX Binary  \x00\x1a\x00".to_vec();
+        fbx_binary.extend_from_slice(&7400_u32.to_le_bytes());
+        fbx_binary.extend_from_slice(&[0_u8; 13]);
+        assert_detected_as(&catalog, &fbx_binary, "fbx");
+
+        let fbx_ascii = b"; FBX 7.4.0 project file\nFBXHeaderExtension: {\n\tFBXHeaderVersion: 1003\n\tFBXVersion: 7400\n}\nObjects: {\n}\n";
+        assert_detected_as(&catalog, fbx_ascii, "fbx");
+
+        #[cfg(feature = "usd")]
+        {
+            let usda = b"#usda 1.0\n(\n    metersPerUnit = 0.001\n)\ndef Xform \"World\" {}\n";
+            assert_detected_as(&catalog, usda, "usd");
+        }
     }
 
     #[cfg(feature = "vda")]
@@ -1002,6 +1064,103 @@ synthetic",
         ));
     }
 
+    #[cfg(feature = "xt")]
+    #[test]
+    fn parasolid_xmt_bin_and_xmt_txt_resolve_to_the_xt_codec() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "xt", &["x_b", "x_t", "xmt_bin", "xmt_txt"]);
+        assert_eq!(
+            crate::Format::from_name("xt").expect("embedded registry loads"),
+            Some(crate::Format::Xt)
+        );
+        assert_eq!(
+            crate::Format::from_extension("xmt_bin"),
+            Some(crate::Format::Xt)
+        );
+        assert_eq!(crate::Format::from_extension("xmt_txt"), None);
+        assert_eq!(
+            crate::Format::read_only_extension("xmt_txt"),
+            Some(crate::Format::Xt)
+        );
+
+        let banner = concat!(
+            "**ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz**************************\n",
+            "**PARASOLID !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~0123456789**************************\n",
+        );
+        let xmt_bin = format!(
+            "{banner}**PART1;\nFORMAT=binary;GUISE=transmit;FILE=part.xmt_bin;\n\
+             **PART2;\nSCH=SCH_999_13006;USFLD_SIZE=0;\n\
+             **END_OF_HEADER*****************************************************************\nPS"
+        );
+        let xmt_txt = format!(
+            "{banner}**PART1;\nFORMAT=text;GUISE=transmit;FILE=part.xmt_txt;\n\
+             **PART2;\nSCH=SCH_999_13006;USFLD_SIZE=0;\n\
+             **END_OF_HEADER*****************************************************************\nT"
+        );
+        assert_detected_as(&catalog, xmt_bin.as_bytes(), "xt");
+        assert_detected_as(&catalog, xmt_txt.as_bytes(), "xt");
+    }
+
+    #[cfg(feature = "cocreate")]
+    #[test]
+    fn cocreate_sources_resolve_and_disambiguate_against_creo_and_zip_codecs() {
+        use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "cocreate", &["pkg", "bdl", "sdpc", "sdac"]);
+        assert!(crate::Format::from_name("cocreate")
+            .expect("embedded registry loads")
+            .is_none());
+
+        assert_detected_as(
+            &catalog,
+            b"SD-Package 3.0\nproduct: Creo Elements/Direct Modeling 20.5\nunits: mm\n",
+            "cocreate",
+        );
+        assert_detected_as(
+            &catalog,
+            b"SD-PartContent 4.2\nproduct: PESD SolidDesigner\nunits: mm\n",
+            "cocreate",
+        );
+        assert_detected_as(
+            &catalog,
+            b"(SD-AssemblyContent 20.4)\n(:product \"Creo Elements/Direct Modeling\")\n",
+            "cocreate",
+        );
+
+        let bundle_zip = archive(&[
+            RawEntry::stored(
+                "contents",
+                b"contents\nproduct: Creo Elements/Direct Modeling 20.5\ntype: bundle\n",
+            ),
+            RawEntry::stored(
+                "part.sdpc",
+                b"SD-PartContent 4.2\nproduct: SolidDesigner\nunits: mm\n",
+            ),
+        ]);
+        assert_detected_as(&catalog, &bundle_zip, "cocreate");
+
+        #[cfg(feature = "creo")]
+        {
+            assert_detected_as(&catalog, b"#UGC:1 PART 100 200\n", "creo");
+        }
+
+        #[cfg(feature = "pvz")]
+        {
+            let pvz = archive(&[
+                RawEntry::stored("model.pvs", b"PV-PVS0304\0"),
+                RawEntry::stored("model.ol", b"DIV-OL09BL\0"),
+            ]);
+            assert_detected_as(&catalog, &pvz, "pvz");
+        }
+
+        assert!(matches!(
+            resolve(&catalog, b"contents\nchapter 1: generic plain text\n", None)
+                .expect("plain text must not match cocreate"),
+            ResolvedSource::Unrecognized
+        ));
+    }
+
     #[test]
     fn resolve_source_shares_forced_and_detected_paths() {
         let catalog = InputCatalog::with_builtins();
@@ -1043,5 +1202,82 @@ synthetic",
             .expect("step is registered");
         assert!(matches!(resolve(&catalog, b"", Some(forced)),
             Err(ResolveSourceError::Unregistered(id)) if id == cadmpeg_ir::format_id!("step")));
+    }
+
+    #[cfg(feature = "nwd")]
+    #[test]
+    fn nwd_sources_resolve_and_disambiguate_against_other_codecs() {
+        use cadmpeg_test_support::bytes::put_u32;
+        use cadmpeg_test_support::compound::{compound_fixture, directory_entry};
+
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "nwd", &["nwd", "nwc"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("nwd")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::is_known_name("navisworks").expect("registry loads"));
+        assert!(crate::Format::is_known_name("nwc").expect("registry loads"));
+
+        assert_detected_as(
+            &catalog,
+            b"#LcUStream-V1.1 binary double release C lichunk-007 navisworks:448 lizlib\nLcOpPublish\0Title=Model\0",
+            "nwd",
+        );
+        assert_detected_as(
+            &catalog,
+            b"#LcUStream-V1.1 binary double release C lichunk-007 nwc:448 lizlib\nLcNwc\0SourceFile=a.rvt\0",
+            "nwd",
+        );
+        assert_detected_as(&catalog, b"NavisWorks NWD V2024\nTitle=Labeled\0", "nwd");
+
+        // Navisworks-specific CFB resolves to `nwd`, while Revit CFB stays `rvt`.
+        let mut nwd_cfb = compound_fixture();
+        let dir = &mut nwd_cfb[512..1024];
+        directory_entry(dir, 1, "NwdDocument", 2, 0xffff_ffff, 1, 4096);
+        assert_detected_as(&catalog, &nwd_cfb, "nwd");
+
+        #[cfg(feature = "rvt")]
+        {
+            let mut rvt_cfb = compound_fixture();
+            let dir = &mut rvt_cfb[512..1024];
+            directory_entry(dir, 1, "BasicFileInfo", 2, 0xffff_ffff, 1, 4096);
+            put_u32(dir, 128 + 72, 2);
+            directory_entry(dir, 2, "RevitPreview4.0", 2, 0xffff_ffff, 0xffff_fffe, 0);
+            assert_detected_as(&catalog, &rvt_cfb, "rvt");
+        }
+
+        #[cfg(feature = "dwf")]
+        {
+            assert_detected_as(&catalog, b"(DWF V00.55)(Title 'Sheet')(EndOfDWF)", "dwf");
+        }
+    }
+
+    #[cfg(feature = "brlcad")]
+    #[test]
+    fn a_brlcad_source_resolves_to_the_read_only_brlcad_codec() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "brlcad", &["g"]);
+        assert!(crate::Format::from_name("brlcad")
+            .expect("registry loads")
+            .is_none());
+
+        // Minimal BRL-CAD v5 8-byte Header Object (`v......5`).
+        let v5_hdr: [u8; 8] = [0x76, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x35];
+        assert_detected_as(&catalog, &v5_hdr, "brlcad");
+
+        // Minimal BRL-CAD v4 128-byte ID_IDENT granule.
+        let mut v4_hdr = [0_u8; 128];
+        v4_hdr[0] = b'I';
+        v4_hdr[1] = 1; // mm
+        v4_hdr[2..4].copy_from_slice(b"v4");
+        v4_hdr[8..18].copy_from_slice(b"V4 Fixture");
+        assert_detected_as(&catalog, &v4_hdr, "brlcad");
+
+        // Unrelated bytes must not match brlcad.
+        assert!(matches!(
+            resolve(&catalog, b"not a brlcad database\n", None).expect("non-brlcad"),
+            ResolvedSource::Unrecognized
+        ));
     }
 }

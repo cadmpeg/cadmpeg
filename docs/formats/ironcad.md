@@ -1010,3 +1010,65 @@ stops the decode.
 `ironcad/container.noncanonical` carries strict floor Warning (CADIR §3.2)
 for other compound deviations. The stream give-up charges a broken chain.
 Other IronCAD diagnostics use their default severity without a strict floor.
+
+## 8. 2D drawing files (`.icd`)
+
+An IronCAD `.icd` 2D drawing uses Microsoft Compound File Binary (OLE2 CFBF),
+dispatched alongside `.ics` scenes under dialect `ironcad:icd` (DR-5860).
+
+### 8.1 Drawing container identity
+
+A compound file that does not match the `.ics` scene identity (§1.1) is
+classified as an IronCAD 2D drawing (`ironcad:icd`) when any of the following
+hold (entry names compare without regard to ASCII case):
+
+- The root directory contains an `ICDrawing` storage or stream (or any entry
+  under `ICDrawing/`).
+- The root directory contains `DrawingDocument` (or an entry under
+  `DrawingDocument/`) together with at least one drawing companion entry
+  (`Contents`, `Document Data`, `Preview`, `Shared Objects`, `Sheets`, `Views`,
+  `\x05SummaryInformation`, or `\x05DocumentSummaryInformation`).
+- The root storage CLSID is `0002c52c-0000-0000-c000-000000000046` together
+  with `Drawing Data`, `DrawingDocument`, or a drawing companion entry.
+- The root storage CLSID is `0002c52b-0000-0000-c000-000000000046` without the
+  `.ics` B-rep/shape identity, paired with `Drawing Data`, `DrawingDocument`,
+  or both `Contents` and `Document Data`.
+
+This identity is disjoint from SolidWorks, Autodesk Inventor, Alibre Design,
+Solid Edge, Revit, MicroStation DGN v8, legacy NX, and generic OLE2 Office
+documents.
+
+### 8.2 Extracted metadata and explicit losses
+
+At container depth, `.icd` inspection and decode report the compound directory
+entries, any container deviations (`ironcad/container.noncanonical`), and any
+damaged stream give-ups without reading drawing payloads.
+
+At full decode depth, the decoder:
+
+- Reads `\x05SummaryInformation` (`title`, `subject`, `author`, `keywords`,
+  `comments`, `template`, `last_author`, `revision_number`, `created_filetime`,
+  `last_saved_filetime`, `application`), `\x05DocumentSummaryInformation`
+  (`category`, `manager`, `company`), and user-defined IronCAD properties
+  (§1.4 plus `DrawingVersion`, `AppVersion` / `ApplicationVersion`,
+  `SheetCount`, and `ReferencedScene` / `LinkedScene` / `SceneFile`), accepting
+  both UTF-16LE (`VT_LPWSTR`) and section code-page (`VT_LPSTR`) strings.
+- Extracts a valid `Preview` bitmap (§1.3) as a `document preview` `image/bmp`
+  model asset, presentation layers from `Shared Objects` (§1.7) when present,
+  and document units from `Document Data` (§4) when present.
+- Inspects drawing directory structure (`Sheets/...`, `Views/...`) and bounded
+  drawing metadata streams (unframing §2 payloads where framed) to collect
+  declared sheet names, view names, and referenced `.ics` scene paths.
+- Emits structured CADIR source attributes (`document_kind = "drawing"`, sheet,
+  view, and referenced-scene metadata), `Drawing` records (`Sheet` with
+  `Unstated::Members` and `Set`) when sheets are declared, external
+  `ProductDefinition` entries for referenced `.ics` scenes, and a root
+  `ProductDefinition` carrying units, title, description, and file name.
+- Emits explicit typed losses for unmodeled 2D drawing content:
+  `ironcad/drawing.sheets-not-transferred`,
+  `ironcad/drawing.views-not-transferred`,
+  `ironcad/drawing.dimensions-not-transferred`,
+  `ironcad/drawing.annotations-not-transferred`,
+  `ironcad/drawing.referenced-scenes-external` (when `.ics` references exist),
+  and `ironcad/drawing.decode-pending` for unread or partially-scanned drawing
+  streams.

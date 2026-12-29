@@ -950,6 +950,26 @@ built: no .ipt or .iam file exists in the repository, so the profile's L1
 has no fixture"""
 
 [[support]]
+dialect = "inventor:idw"
+read = "detected"
+write = "none"
+reason = """
+content detection, CFB container inspection, RSe segment and drawing-record
+inventory, OLE summary/design-tracking metadata and referenced-model
+extraction, and explicit losses for unmodeled 2D drawing views, sheets, and
+annotations; no real .idw fixture is committed"""
+
+[[support]]
+dialect = "inventor:ipn"
+read = "detected"
+write = "none"
+reason = """
+content detection, CFB container inspection, RSe segment inventory, OLE
+summary/design-tracking metadata and referenced-model extraction, and explicit
+losses for unmodeled exploded-view tweaks, trails, and storyboard timelines; no
+real .ipn fixture is committed"""
+
+[[support]]
 dialect = "inventor:unknown"
 read = "unclassified-recovered"
 write = "none"
@@ -978,6 +998,16 @@ reason = """
 decoded and pinned by the golden snapshots over the committed `.AD_ASM`
 specimens and their part files; the format has no recorded evaluation, so the
 row stays at the snapshot-domain floor"""
+
+[[support]]
+dialect = "alibre:ad-drw"
+read = "detected"
+write = "none"
+reason = """
+decoded for container summary, document metadata, sheet and template records,
+and external model references with explicit losses for unmodeled 2D drawing
+sheets, views, dimensions, and annotations; no committed `.AD_DRW` corpus
+specimen exists yet, so the row stays at the snapshot-domain floor"""
 
 [[support]]
 dialect = "alibre:unknown"
@@ -1382,13 +1412,19 @@ write = "none"
 reason = "Content detection, compound stream listing, frame inflation, ACIS and Parasolid B-rep body decoding, units, and scene placement; legacy scenes without Brep Data or with unrecognized kernel record tags and feature history remain open."
 
 [[support]]
+dialect = "ironcad:icd"
+read = "detected"
+write = "none"
+reason = "Content detection, compound stream listing, OLE2 document and summary property extraction, preview bitmap extraction, referenced scene and sheet/view metadata inspection, and explicit pending losses for unmodeled 2D drawing sheets, views, dimensions, and annotations. No committed .icd corpus fixtures exist yet."
+
+[[support]]
 dialect = "ironcad:unknown"
 read = "refused"
 write = "none"
 refusal = "no-framing-grammar"
 reason = """
-`ironcad:unknown` means no IronCAD scene identity matched. Detection returns
-Confidence::No and the forced codec path returns WrongFormat"""
+`ironcad:unknown` means no IronCAD scene or drawing identity matched. Detection
+returns Confidence::No and the forced codec path returns WrongFormat"""
 
 [format.onshape]
 level = 4
@@ -1540,17 +1576,19 @@ dialect = "xt:transmit-binary"
 read = "detected"
 write = "emitted"
 reason = """
-the shared Parasolid driver decodes the stream after the preamble. The golden
-that pins the row is code-built. The writer synthesizes the preamble and one
-neutral-binary transmit stream from neutral IR (encode.rs)"""
+the shared Parasolid driver decodes the binary transmit stream (.x_b, .xmt_bin)
+after the preamble. The golden that pins the row is code-built. The writer
+synthesizes the preamble and one neutral-binary transmit stream from neutral IR
+(encode.rs)"""
 
 [[support]]
 dialect = "xt:transmit-text"
 read = "detected"
 write = "none"
 reason = """
-the text tokens are read into the neutral-binary stream they state, and the
-shared Parasolid driver decodes that stream as for `xt:transmit-binary`"""
+the text tokens (.x_t, .xmt_txt) are read into the neutral-binary stream they
+state, and the shared Parasolid driver decodes that stream as for
+`xt:transmit-binary`"""
 
 [[support]]
 dialect = "xt:unknown"
@@ -1614,19 +1652,31 @@ Detection returns Confidence::No and the forced codec path returns WrongFormat""
 
 [format.3dxml]
 level = 0
-scored = ["3dxml:archive", "3dxml:xml"]
+scored = ["3dxml:archive", "3dxml:authored", "3dxml:3dxc", "3dxml:xml"]
 
 [[support]]
 dialect = "3dxml:archive"
 read = "detected"
 write = "none"
-reason = "Content detection, ZIP container inspection, bounded `Manifest.xml` and root `<Model_3dxml>` header and product-structure inventory extraction, and explicit pending losses for representations, assembly structure, and materials."
+reason = "Content detection, ZIP container inspection, bounded `Manifest.xml` and root `<Model_3dxml>` header/product-structure extraction into CADIR, representation payload classification, and explicit pending/opaque losses."
+
+[[support]]
+dialect = "3dxml:authored"
+read = "detected"
+write = "none"
+reason = "Content detection, ZIP/flat inspection, authored v4.x/v5.x `Manifest.xml` and V6/3DEXPERIENCE product-structure extraction (`VPMReference`, `VPMInstance`, `VPMRepReference`, `VPMRepInstance`, `CAT3DRepReference`, `Product3D`, relative transforms), embedded `.3drep`/`.cgr`/`.CATPart`/`.CATShape`/binary authoring payload classification, and explicit typed losses for opaque authored B-rep, feature, and tessellation streams."
+
+[[support]]
+dialect = "3dxml:3dxc"
+read = "detected"
+write = "none"
+reason = "Content detection, `.3dxc` ZIP exchange package inspection, manifest/descriptor metadata and V6/3DEXPERIENCE product-structure extraction into CADIR, embedded representation payload classification (`.3drep`, `.cgr`, `.CATPart`, `.CATShape`, `.3dxml`, binary authoring streams), and explicit typed losses for opaque authored B-rep, feature, and tessellation streams."
 
 [[support]]
 dialect = "3dxml:xml"
 read = "detected"
 write = "none"
-reason = "Content detection, flat container inspection, bounded `<Model_3dxml>` header and product-structure inventory extraction, and explicit pending losses for representations, assembly structure, and materials."
+reason = "Content detection, flat container inspection, bounded `<Model_3dxml>` header and product-structure extraction into CADIR, and explicit pending losses for representations, assembly bindings, and materials."
 
 [[support]]
 dialect = "3dxml:unknown"
@@ -1634,9 +1684,10 @@ read = "refused"
 write = "none"
 refusal = "no-framing-grammar"
 reason = """
-`3dxml:unknown` means no 3DXML ZIP archive (`Manifest.xml`) or standalone
-`<Model_3dxml>` XML identity matched. Detection returns Confidence::No and the
-forced codec path returns WrongFormat"""
+`3dxml:unknown` means no 3DXML ZIP archive (`Manifest.xml`), 3DEXPERIENCE `.3dxc`
+exchange package, authored 3DXML package/document, or standalone `<Model_3dxml>`
+XML identity matched. Detection returns Confidence::No and the forced codec path
+returns WrongFormat"""
 
 # --------------------------------------------------------------------------
 # skp
@@ -2719,3 +2770,157 @@ dialect = "svg:unknown"
 read = "unclassified-recovered"
 write = "none"
 reason = "An `<svg>` document declaring an unrecognized `version` attribute recovers under `svg:unknown` using the `svg:2.0` grammar with an explicit `svg/version.unknown` loss."
+
+
+# --------------------------------------------------------------------------
+# nwd
+# --------------------------------------------------------------------------
+
+[format.nwd]
+level = 0
+scored = ["nwd:nwd", "nwd:nwc"]
+
+[[support]]
+dialect = "nwd:nwd"
+read = "detected"
+write = "none"
+reason = "Content detection, `#LcUStream` / labeled binary / CFB container inspection, bounded embedded zlib stream probing under WorkBudget, publish metadata and read-only protection/expiry flag extraction, and explicit pending losses for opaque scene graph, tessellated geometry, viewpoints, clash tests, and property tables."
+
+[[support]]
+dialect = "nwd:nwc"
+read = "detected"
+write = "none"
+reason = "Content detection, `#LcUStream` / labeled binary / CFB cache container inspection, bounded embedded zlib stream probing under WorkBudget, source-cache metadata extraction, and explicit pending losses for opaque scene graph, tessellated geometry, and property tables."
+
+[[support]]
+dialect = "nwd:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = """
+A truncated or noncanonical `#LcUStream` or `NavisWorks` prefix that fails
+canonical detection is recovered under `nwd:unknown` with explicit
+`nwd/container.noncanonical` and `nwd/header.unreadable` losses when opened
+with forced codec selection.
+"""
+
+
+
+# --------------------------------------------------------------------------
+# fbx
+# --------------------------------------------------------------------------
+
+[format.fbx]
+level = 0
+scored = ["fbx:binary-7100", "fbx:binary-7500", "fbx:ascii"]
+
+[[support]]
+dialect = "fbx:binary-7100"
+read = "detected"
+write = "none"
+reason = "Content detection, 32-bit binary node-tree inspection and decode (primitives, uncompressed and zlib-compressed arrays), UnitScaleFactor conversion to mm, polygon mesh triangulation, Model hierarchy/transform lowering, and explicit typed fbx/* losses for unlowered domains."
+
+[[support]]
+dialect = "fbx:binary-7500"
+read = "detected"
+write = "none"
+reason = "Content detection, 64-bit binary node-tree inspection and decode (primitives, uncompressed and zlib-compressed arrays), UnitScaleFactor conversion to mm, polygon mesh triangulation, Model hierarchy/transform lowering, and explicit typed fbx/* losses for unlowered domains."
+
+[[support]]
+dialect = "fbx:ascii"
+read = "detected"
+write = "none"
+reason = "Content detection, ASCII node-tree inspection and decode (v6/v7 FBXHeaderExtension, GlobalSettings, Objects, Connections), UnitScaleFactor conversion to mm, polygon mesh triangulation, Model hierarchy/transform lowering, and explicit typed fbx/* losses for unlowered domains."
+
+[[support]]
+dialect = "fbx:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`fbx:unknown` means neither the binary Kaydara FBX header nor the FBX ASCII
+node-tree grammar matched. Detection returns Confidence::No and the decoder
+refuses the input with WrongFormat.
+"""
+
+
+
+# --------------------------------------------------------------------------
+# cocreate
+# --------------------------------------------------------------------------
+
+[format.cocreate]
+level = 0
+scored = [
+  "cocreate:pkg",
+  "cocreate:bdl",
+  "cocreate:sdpc",
+  "cocreate:sdac",
+]
+
+[[support]]
+dialect = "cocreate:pkg"
+read = "detected"
+write = "none"
+reason = "Content detection across plain, GZIP, Unix compress LZW, and ZIP envelopes, header/version/directory/hierarchy metadata extraction under WorkBudget, container summary, and explicit typed cocreate/* pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cocreate:bdl"
+read = "detected"
+write = "none"
+reason = "Content detection across plain, GZIP, Unix compress LZW, and ZIP bundle envelopes, contents manifest and multi-member inspection/metadata extraction under WorkBudget, and explicit typed cocreate/* pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cocreate:sdpc"
+read = "detected"
+write = "none"
+reason = "Content detection across plain, GZIP, Unix compress LZW, and ZIP envelopes, SolidDesigner part-content header/member metadata extraction under WorkBudget, and explicit typed cocreate/* pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cocreate:sdac"
+read = "detected"
+write = "none"
+reason = "Content detection across plain, GZIP, Unix compress LZW, and ZIP envelopes, SolidDesigner assembly-content hierarchy/transform metadata extraction under WorkBudget, and explicit typed cocreate/* pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cocreate:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`cocreate:unknown` means no PTC Creo Elements/Direct (CoCreate / SolidDesigner)
+package, bundle, SDPC, or SDAC framing identity matched. Detection returns
+Confidence::No (or Confidence::Low for markerless ZIP prefixes and No on
+whole-input detection) and the decoder refuses the input with WrongFormat.
+"""
+
+
+
+# --------------------------------------------------------------------------
+# brlcad
+# --------------------------------------------------------------------------
+
+[format.brlcad]
+level = 0
+scored = [
+  "brlcad:v5",
+  "brlcad:v4",
+]
+
+[[support]]
+dialect = "brlcad:v5"
+read = "detected"
+write = "none"
+reason = "Content detection, bounded 8-byte-aligned object walking, _GLOBAL metadata/units extraction, v5 minor-type classification, ID_BOT mesh lowering (f64/f32, CW/CCW, optional surface normals), pure-union ID_COMBINATION hierarchy/matrix lowering, and typed losses for CSG primitives, non-union booleans, ID_BREP, and opaque attributes. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brlcad:v4"
+read = "detected"
+write = "none"
+reason = "Content detection, 128-byte ID_IDENT header metadata and unit extraction, bounded granule inventory scanning, and explicit pending losses for v4 body granules. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brlcad:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = "`brlcad:unknown` means neither a BRL-CAD v5 Header Object nor a BRL-CAD v4 ID_IDENT granule matched. Detection returns Confidence::No and the forced codec path returns WrongFormat."
