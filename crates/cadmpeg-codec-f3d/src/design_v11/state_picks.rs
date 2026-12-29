@@ -3682,7 +3682,8 @@ impl FeatureWalker<'_, '_> {
         }
     }
 
-    /// The face of the input state that a limit in another component selects.
+    /// The face of the input state that a limit or a profile member in another
+    /// component selects.
     fn component_face(
         &self,
         stored: &[&LiveState],
@@ -3743,7 +3744,11 @@ impl FeatureWalker<'_, '_> {
                 let key = (self.stream, self.scope_record_index, record);
                 self.slots.component_faces.get(&key)
             })
-            .filter(|(_, face)| pick.witness.as_ref() == Some(&face.witness));
+            .filter(|(_, face)| {
+                pick.witness
+                    .as_ref()
+                    .is_some_and(|held| *held == face.witness || *held == face.outward_witness())
+            });
         if pick.context.is_some() {
             return self.component_face(stored, limit?);
         }
