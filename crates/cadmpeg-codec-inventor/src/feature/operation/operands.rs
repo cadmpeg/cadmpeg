@@ -160,7 +160,7 @@ pub(crate) struct UnattachedPlate {
 pub(crate) struct Bend {
     pub(crate) plate: FeatureId,
     pub(crate) attachment: EdgeRead,
-    pub(crate) inside_radius: PositiveLength,
+    pub(crate) inside_radius: NonNegativeLength,
     pub(crate) relief: BendRelief,
     pub(crate) transition: NonNegativeLength,
 }
