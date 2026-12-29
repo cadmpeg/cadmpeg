@@ -2217,6 +2217,7 @@ struct ExactBoundary<'a> {
     endpoints: [Point3; 2],
     range: [f64; 2],
     tolerance: cadmpeg_ir::scalar::NonNegativeReal,
+    tolerant: bool,
 }
 
 fn exact_boundary_pair<'a>(
@@ -2232,6 +2233,7 @@ fn exact_boundary_pair<'a>(
         endpoints,
         range,
         tolerance: admitted_tolerance,
+        tolerant,
         ..
     } = *task;
     let tolerance = admitted_tolerance.get();
@@ -2243,6 +2245,7 @@ fn exact_boundary_pair<'a>(
         endpoints,
         range,
         admitted_tolerance,
+        tolerant,
         geometry_budget,
     )?;
     let c2 = exact_boundary_pcurve_with_index(
@@ -2252,6 +2255,7 @@ fn exact_boundary_pair<'a>(
         endpoints,
         range,
         admitted_tolerance,
+        tolerant,
         geometry_budget,
     )?;
     let candidates = [c1, c2];
@@ -2303,36 +2307,72 @@ fn exact_boundary_pair<'a>(
                 }
             }
         }
-        [Some(first), None] => transfer_intersection_pcurve(
-            model_index,
-            &PcurveTransfer {
-                curve: owner,
-                source_surface: first_surface,
-                source_pcurve: &first,
-                target_surface: second_surface,
-                parameter_range: range,
-                tolerance,
-            },
-            transfer_budget,
-            geometry_budget,
-            blend_parameter_grids,
-        )?
-        .map(|transferred| [first, transferred]),
-        [None, Some(second)] => transfer_intersection_pcurve(
-            model_index,
-            &PcurveTransfer {
-                curve: owner,
-                source_surface: second_surface,
-                source_pcurve: &second,
-                target_surface: first_surface,
-                parameter_range: range,
-                tolerance,
-            },
-            transfer_budget,
-            geometry_budget,
-            blend_parameter_grids,
-        )?
-        .map(|transferred| [transferred, second]),
+        [Some(first), None] => {
+            let Some(transferred) = transfer_intersection_pcurve(
+                model_index,
+                &PcurveTransfer {
+                    curve: owner,
+                    source_surface: first_surface,
+                    source_pcurve: &first,
+                    target_surface: second_surface,
+                    parameter_range: range,
+                    tolerance,
+                },
+                transfer_budget,
+                geometry_budget,
+                blend_parameter_grids,
+            )?
+            else {
+                return Ok(None);
+            };
+            if tolerant
+                && !coincident_pcurve_pair_with_index(
+                    model_index,
+                    [first_surface, second_surface],
+                    [&first, &transferred],
+                    range,
+                    admitted_tolerance,
+                    geometry_budget,
+                )?
+            {
+                None
+            } else {
+                Some([first, transferred])
+            }
+        }
+        [None, Some(second)] => {
+            let Some(transferred) = transfer_intersection_pcurve(
+                model_index,
+                &PcurveTransfer {
+                    curve: owner,
+                    source_surface: second_surface,
+                    source_pcurve: &second,
+                    target_surface: first_surface,
+                    parameter_range: range,
+                    tolerance,
+                },
+                transfer_budget,
+                geometry_budget,
+                blend_parameter_grids,
+            )?
+            else {
+                return Ok(None);
+            };
+            if tolerant
+                && !coincident_pcurve_pair_with_index(
+                    model_index,
+                    [first_surface, second_surface],
+                    [&transferred, &second],
+                    range,
+                    admitted_tolerance,
+                    geometry_budget,
+                )?
+            {
+                None
+            } else {
+                Some([transferred, second])
+            }
+        }
         [None, None] => None,
     };
     Ok(out)
@@ -2379,7 +2419,9 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
         let Some(edge) = ir.geometry.edges.get(*edge_index) else {
             continue;
         };
-        let (supports, endpoints, range, admitted_tolerance) = match procedural.definition() {
+        let (supports, endpoints, range, admitted_tolerance, tolerant) = match procedural
+            .definition()
+        {
             ProceduralCurveDefinition::Intersection { context, .. } => {
                 if !context.sides().iter().any(|side| side.pcurve.is_none()) {
                     continue;
@@ -2411,6 +2453,7 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
                     [start_point, end_point],
                     range,
                     tolerance,
+                    false,
                 )
             }
             ProceduralCurveDefinition::TolerantIntersection {
@@ -2443,6 +2486,7 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
                     (*endpoints).map(cadmpeg_ir::scalar::FinitePoint3::get),
                     range,
                     tolerance,
+                    true,
                 )
             }
             _ => continue,
@@ -2455,6 +2499,7 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
             endpoints,
             range,
             tolerance: admitted_tolerance,
+            tolerant,
         });
     }
     boundary_attempts(
@@ -2489,6 +2534,10 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
                     cadmpeg_ir::geometry::legacy_cache::FitTolerance::from(task.tolerance),
                     curve_is_cache_backed_with_index(&model_index, task.owner),
                     task.range,
+                    task.tolerant
+                        && model_index
+                            .curves(task.owner.as_str(), cadmpeg_ir::index::StandardIndex)
+                            .is_some_and(|curve| curve.geometry.solved().is_none()),
                 ));
             }
         },
@@ -2498,7 +2547,16 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
     drop(vertex_points);
     drop(owners);
     let mut bounded_tolerant_edges = Vec::new();
-    for (procedural_index, edge_index, pcurves, tolerance, cache_backed, range) in replacements {
+    for (
+        procedural_index,
+        edge_index,
+        pcurves,
+        tolerance,
+        cache_backed,
+        range,
+        unsolved_tolerant,
+    ) in replacements
+    {
         let Some(procedural) = ir.geometry.procedural_curves.get_mut(procedural_index) else {
             continue;
         };
@@ -2534,15 +2592,21 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
             raises.require(&procedural.id, tolerance);
         }
         if let Some(range) = tolerant_range {
-            bounded_tolerant_edges.push((edge_index, range));
+            bounded_tolerant_edges.push((edge_index, range, unsolved_tolerant));
         }
     }
-    for (edge_index, range) in bounded_tolerant_edges {
+    for (edge_index, range, unsolved_tolerant) in bounded_tolerant_edges {
         if let Some(edge) = ir.geometry.edges.get_mut(edge_index) {
             edge.set_param_range(Some(cadmpeg_ir::scalar::ParameterInterval::from(range)));
-            annotations
-                .derived(&edge.id, "param_range")
-                .map_err(cadmpeg_core::CodecError::from)?;
+            if unsolved_tolerant {
+                annotations
+                    .field_exactness(&edge.id, "param_range", cadmpeg_ir::Exactness::Inferred)
+                    .map_err(cadmpeg_core::CodecError::from)?;
+            } else {
+                annotations
+                    .derived(&edge.id, "param_range")
+                    .map_err(cadmpeg_core::CodecError::from)?;
+            }
         }
     }
     Ok(())
@@ -2602,6 +2666,7 @@ fn exact_boundary_pcurve_with_index(
     endpoints: [Point3; 2],
     range: [f64; 2],
     tolerance: cadmpeg_ir::scalar::NonNegativeReal,
+    allow_unsolved_nurbs_boundary: bool,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<PcurveGeometry>, cadmpeg_core::decode::ResourceLimit> {
     if !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1] {
@@ -2619,16 +2684,26 @@ fn exact_boundary_pcurve_with_index(
     let Some(curve_carrier) = index.curves(curve.as_str(), cadmpeg_ir::index::StandardIndex) else {
         return Ok(None);
     };
-    let Some(solved_curve) = curve_carrier.geometry.solved() else {
+    let curve_breaks = curve_carrier
+        .geometry
+        .solved()
+        .and_then(|solved_curve| exact_boundary_curve_breaks(solved_curve, range));
+    if curve_breaks.is_none()
+        && !(allow_unsolved_nurbs_boundary
+            && matches!(
+                carrier.geometry.solved(),
+                Some(SolvedSurfaceGeometry::Nurbs(_))
+            ))
+    {
         return Ok(None);
-    };
-    let Some(curve_breaks) = exact_boundary_curve_breaks(solved_curve, range) else {
-        return Ok(None);
-    };
+    }
     if matches!(
         carrier.geometry.solved(),
         Some(SolvedSurfaceGeometry::Plane(_))
     ) {
+        let Some(curve_breaks) = curve_breaks.as_deref() else {
+            return Ok(None);
+        };
         let [first, second] =
             endpoints.map(|endpoint| analytic_surface_parameters(&carrier.geometry, endpoint));
         let (Some(first), Some(second)) = (first, second) else {
@@ -2691,7 +2766,7 @@ fn exact_boundary_pcurve_with_index(
                 curve,
                 surface,
                 pcurve: &candidate,
-                curve_breaks: &curve_breaks,
+                curve_breaks,
                 range,
                 tolerance,
             },
@@ -2708,6 +2783,9 @@ fn exact_boundary_pcurve_with_index(
                 | SolvedSurfaceGeometry::Torus(_)
         )
     ) {
+        let Some(curve_breaks) = curve_breaks.as_deref() else {
+            return Ok(None);
+        };
         let [first, second] =
             endpoints.map(|endpoint| analytic_surface_parameters(&carrier.geometry, endpoint));
         let (Some(first), Some(second)) = (first, second) else {
@@ -2782,7 +2860,7 @@ fn exact_boundary_pcurve_with_index(
                 curve,
                 surface,
                 pcurve: &candidate,
-                curve_breaks: &curve_breaks,
+                curve_breaks,
                 range,
                 tolerance,
             },
@@ -2912,18 +2990,22 @@ fn exact_boundary_pcurve_with_index(
                         PcurveGeometry::Nurbs { nurbs }
                     }
                 };
-            if exact_boundary_pcurve_matches_carrier_with_index(
-                index,
-                &BoundaryCarrierFit {
-                    curve,
-                    surface,
-                    pcurve: &candidate,
-                    curve_breaks: &curve_breaks,
-                    range,
-                    tolerance,
-                },
-                geometry_budget,
-            )? {
+            let matches = match curve_breaks.as_deref() {
+                Some(curve_breaks) => exact_boundary_pcurve_matches_carrier_with_index(
+                    index,
+                    &BoundaryCarrierFit {
+                        curve,
+                        surface,
+                        pcurve: &candidate,
+                        curve_breaks,
+                        range,
+                        tolerance,
+                    },
+                    geometry_budget,
+                )?,
+                None => true,
+            };
+            if matches {
                 match_count += 1;
                 if match_count == 1 {
                     matched = Some(candidate);
@@ -5542,6 +5624,7 @@ pub fn exact_boundary_pcurve(
         endpoints,
         range,
         tolerance,
+        false,
         &geometry_budget,
     )
 }

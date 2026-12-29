@@ -18,13 +18,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use crate::precision::MM_PER_METRE as MILLIMETRES_PER_METRE;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::graph::{Descent, Refusal};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
-use cadmpeg_ir::scalar::Magnification;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::ExternalDocument;
 
@@ -34,7 +34,6 @@ use crate::records::{PrimaryRead, PrimaryRecords, NULL_XMT};
 use crate::xt::identity::{XtIdScope, XtIdentityKind, XtProfiles, XtScopeRole};
 
 const UNIT_SCALE: f64 = 1.0;
-const MILLIMETRES_PER_METRE: f64 = Magnification::MILLIMETERS_PER_METER.get();
 
 /// The node types this pass transfers.
 pub const TRANSFERRED_FAMILIES: [u16; 2] = [ASSEMBLY, INSTANCE];

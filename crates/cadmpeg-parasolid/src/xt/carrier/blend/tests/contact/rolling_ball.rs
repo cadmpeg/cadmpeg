@@ -1431,6 +1431,45 @@ fn a_grid_place_within_a_wide_tolerance_is_not_the_answer() {
 }
 
 #[test]
+fn curved_spline_spine_blend_converges_from_every_grid_start() {
+    use crate::xt::carrier::blend::{
+        blend_surface_parameter_grid_with_index_and_budget,
+        blend_surface_parameters_from_grid_for_fit_and_budget, BlendSectionDomain,
+    };
+    use crate::xt::carrier::geometry_work::{GeometryWorkBudget, MAX_ADAPTIVE_GEOMETRY_WORK};
+
+    crate::test_support::with_decode_context(|ctx| {
+        let (ir, surface) = ring_blend(false);
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
+        let grid = blend_surface_parameter_grid_with_index_and_budget(&index, &surface, 0, &budget)
+            .unwrap()
+            .unwrap();
+        assert_eq!(grid.len(), 9 * 5);
+        for &(parameters, target) in &grid {
+            let found = blend_surface_parameters_from_grid_for_fit_and_budget(
+                &index,
+                &surface,
+                target,
+                1.0e-7,
+                &grid,
+                BlendSectionDomain::Canonical,
+                &budget,
+            )
+            .unwrap()
+            .unwrap_or_else(|| panic!("grid start {parameters:?} must converge"));
+            let eval = blend_surface_point(ctx, &ir, &surface, found.u, found.v)
+                .unwrap()
+                .unwrap();
+            assert!(
+                Point3::distance(eval, target) <= 1.0e-7,
+                "start {parameters:?} -> {found:?} missed target"
+            );
+        }
+    });
+}
+
+#[test]
 fn a_search_from_the_same_starts_finds_the_known_feet_at_any_tolerance() {
     use crate::xt::carrier::blend::{
         blend_surface_parameter_grid_with_index_and_budget,

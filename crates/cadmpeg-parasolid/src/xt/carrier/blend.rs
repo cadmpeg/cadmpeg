@@ -3055,15 +3055,10 @@ pub(crate) fn blend_support_parameter_from_source_pcurve(
     else {
         return Ok(None);
     };
-    let mut matches = 0;
-    for candidate in supports {
-        if parameterization_equivalent_surfaces_with_index(index, candidate, support)? {
-            matches += 1;
-        }
-    }
-    if matches != 1 {
+    let Some(_ordinal) = super::support_uv::unique_blend_support_ordinal(index, supports, support)?
+    else {
         return Ok(None);
-    }
+    };
     let Some(source_uv) = cadmpeg_ir::eval::finite_or_refusal(
         cadmpeg_ir::eval::decode::pcurve_uv(geometry_budget.ctx, source_pcurve, curve_parameter),
     )?

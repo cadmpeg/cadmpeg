@@ -5654,12 +5654,17 @@ fn measure_departures(
                             &frozen,
                         );
                         let measured = statement.measure(index, &work).ok()?;
-                        Some((measured, work.consumed(), work.into_blend_frame_fork()?))
+                        Some((measured, work.into_blend_frame_fork()?))
                     })
             });
         let mut forks = forks.into_iter();
         for statement in &mut *batch {
-            let measured = budget.accept_fork(forks.next(), 0, |_| true);
+            let measured = budget
+                .admit_fork(forks.next(), 0, |(_, frames)| frames, |_| true)
+                .map(|(measured, frames)| {
+                    budget.absorb_blend_frame_fork(frames);
+                    measured
+                });
             match measured {
                 Some(measured) => {
                     (statement.ends, statement.departure) = measured;

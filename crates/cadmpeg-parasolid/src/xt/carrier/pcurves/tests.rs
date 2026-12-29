@@ -834,6 +834,7 @@ fn exact_boundary_pair_matches_serial_refusal_when_geometry_budget_exhausts() {
         endpoints: [Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
         range: [0.0, std::f64::consts::TAU],
         tolerance: NonNegativeReal::new(1.0e-5).unwrap(),
+        tolerant: false,
     };
     cadmpeg_core::decode::test_support::with_decode_context_over(
         &[],
@@ -854,6 +855,155 @@ fn exact_boundary_pair_matches_serial_refusal_when_geometry_budget_exhausts() {
             );
         },
     );
+}
+
+#[test]
+fn tolerant_intersection_without_solved_carrier_completes_from_nurbs_boundary() {
+    use crate::xt::carrier::geometry_work::GeometryWorkBudget;
+    use crate::xt::carrier::support_uv::CompletionLedger;
+    use cadmpeg_ir::geometry::intersection_curves::TolerantIntersectionConstruction;
+    use cadmpeg_ir::geometry::nurbs::NurbsSurface;
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::{
+        Curve, CurveGeometry, ProceduralCurve, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{EdgeId, PointId, ProceduralCurveId, VertexId};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::{FinitePoint3, NonNegativeReal, PositiveLength};
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
+    use cadmpeg_ir::AnnotationBuilder;
+
+    let mut ir = CadIr::empty();
+    let p0 = Point3::new(0.0, 0.0, 0.0);
+    let p1 = Point3::new(0.0, 10.0, 0.0);
+    let pt0 = PointId::mint("test:tolerant:point#0").unwrap();
+    let pt1 = PointId::mint("test:tolerant:point#1").unwrap();
+    let v0 = VertexId::mint("test:tolerant:vertex#0").unwrap();
+    let v1 = VertexId::mint("test:tolerant:vertex#1").unwrap();
+    ir.geometry.points.extend([
+        Point::new(pt0.clone(), FinitePoint3::new(p0).unwrap(), None),
+        Point::new(pt1.clone(), FinitePoint3::new(p1).unwrap(), None),
+    ]);
+    ir.geometry
+        .vertices
+        .extend([Vertex::new(v0.clone(), pt0), Vertex::new(v1.clone(), pt1)]);
+
+    let s0_id = SurfaceId::mint("test:tolerant:surface#0").unwrap();
+    let s1_id = SurfaceId::mint("test:tolerant:surface#1").unwrap();
+    let s0 = NurbsSurface::from_lanes(
+        (1, 1),
+        [vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]],
+        (2, 2),
+        vec![
+            p0,
+            p1,
+            Point3::new(10.0, 0.0, 0.0),
+            Point3::new(10.0, 10.0, 0.0),
+        ],
+        None,
+        (false, false),
+    )
+    .unwrap();
+    let s1 = NurbsSurface::from_lanes(
+        (1, 1),
+        [vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]],
+        (2, 2),
+        vec![
+            p0,
+            p1,
+            Point3::new(0.0, 0.0, 10.0),
+            Point3::new(0.0, 10.0, 10.0),
+        ],
+        None,
+        (false, false),
+    )
+    .unwrap();
+    ir.geometry.surfaces.extend([
+        Surface::new(
+            s0_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(s0)),
+        ),
+        Surface::new(
+            s1_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(s1)),
+        ),
+    ]);
+
+    let construction_id = ProceduralCurveId::mint("test:tolerant:construction#0").unwrap();
+    let curve_id = CurveId::mint("test:tolerant:curve#0").unwrap();
+    let tolerance = NonNegativeReal::new(1.0e-5).unwrap();
+    let construction = TolerantIntersectionConstruction::try_new(
+        [s0_id, s1_id],
+        [
+            FinitePoint3::new(p0).unwrap(),
+            FinitePoint3::new(p1).unwrap(),
+        ],
+        tolerance,
+    )
+    .unwrap();
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        construction_id.clone(),
+        ProceduralCurveDefinition::TolerantIntersection {
+            construction,
+            parameterization: None,
+        },
+        None,
+    ));
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Procedural {
+            construction: construction_id,
+            cache: None,
+        },
+    ));
+    let edge_id = EdgeId::mint("test:tolerant:edge#0").unwrap();
+    ir.geometry.edges.push(Edge {
+        ends: Some(EdgeEnds::new(v0, v1)),
+        tolerance: PositiveLength::new(1.0e-5),
+        ..Edge::new(
+            edge_id.clone(),
+            EdgeCarrier::new(Some(curve_id), None).unwrap(),
+        )
+    });
+
+    crate::test_support::with_decode_context(|ctx| {
+        let mut annotations = AnnotationBuilder::new();
+        let ledger = CompletionLedger::default();
+        let transfers = super::WorkBudget::new(1024);
+        let geometry = GeometryWorkBudget::from_context(ctx, 1 << 20);
+        super::complete_exact_boundary_intersection_pcurves_with_budget(
+            &mut ir,
+            &mut annotations,
+            (0, &ledger),
+            &transfers,
+            &geometry,
+        )
+        .unwrap();
+
+        let ProceduralCurveDefinition::TolerantIntersection {
+            parameterization: Some(parameterization),
+            ..
+        } = ir.geometry.procedural_curves[0].definition()
+        else {
+            panic!("expected tolerant intersection parameterization without a solved 3D carrier");
+        };
+        assert_eq!(parameterization.parameter_range(), [0.0, 1.0]);
+        assert_eq!(
+            ir.geometry.edges[0]
+                .param_range()
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
+            Some([0.0, 1.0])
+        );
+        assert_eq!(
+            annotations
+                .annotations()
+                .exactness()
+                .get(&cadmpeg_ir::AnnotationKey::from(&edge_id))
+                .and_then(|note| note.fields().get("param_range"))
+                .copied(),
+            Some(cadmpeg_ir::Exactness::Inferred)
+        );
+    });
 }
 
 #[test]
