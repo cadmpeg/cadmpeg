@@ -16,15 +16,17 @@ use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, PositiveLength};
-use cadmpeg_ir::topology::Sense;
 
 use super::body::ReadBody;
 use super::feature::ReadFeature;
 use super::operand::{Links, ReadSelection};
 use super::operation::ReadOperation;
+use super::stored_shape::{outward_plane, vertex_position as position};
 use super::v11::sketches::StoredSketch;
 use super::{ObjectRecord, PropertyRecord};
-use crate::native::property;
+use crate::native::{
+    property, COINCIDENT_MM as EPS_VERTEX_MM, PERPENDICULAR_TOLERANCE as EPS_PERPENDICULAR,
+};
 use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
 use self::flat::FlatState;
@@ -42,9 +44,6 @@ pub(super) const DIMENSIONS: [&str; 9] = [
     "minGap",
     "maxExtendDist",
 ];
-
-pub(super) const EPS_VERTEX_MM: f64 = 1.0e-6;
-pub(super) const EPS_PERPENDICULAR: f64 = 1.0e-9;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadBendWall {
@@ -642,13 +641,6 @@ fn agrees(
     true
 }
 
-/// The position of vertex `id`, in the coordinates of its body.
-fn position(records: &TopologyRecords<'_>, id: &str) -> Option<Point3> {
-    let vertex = records.vertices(id)?;
-    let point = records.points(vertex.point.as_str())?;
-    Some(point.position().get())
-}
-
 impl<'a> StoredShapes<'a> {
     pub(super) fn new(
         ir: &'a CadIr,
@@ -970,15 +962,8 @@ impl<'a> StoredShapes<'a> {
 
     fn outward_normal(&self, id: &str) -> Option<Vector3> {
         let face = self.records.faces(id)?;
-        let shown = self.surface(id)?;
-        let SolvedSurfaceGeometry::Plane(plane) = shown.as_ref() else {
-            return None;
-        };
-        let normal = *plane.frame().axis().as_raw();
-        Some(match face.sense {
-            Sense::Forward => normal,
-            Sense::Reversed => normal.scale(-1.0),
-        })
+        let surface = self.surface(id)?;
+        outward_plane(face, surface.as_ref()).map(|(_, normal)| Vector3::from(normal))
     }
 }
 

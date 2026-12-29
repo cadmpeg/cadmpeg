@@ -112,6 +112,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
     let native = |kind| FeatureOperation::Native {
         kind,
         marker: None,
+        geometry: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     };
@@ -690,6 +691,7 @@ fn reparent_pass_two_does_not_override_pass_one_ambiguity() {
     let native = |kind| FeatureOperation::Native {
         kind,
         marker: None,
+        geometry: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     };

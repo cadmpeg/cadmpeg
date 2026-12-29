@@ -248,6 +248,7 @@ pub(super) fn sketch_helpers<'a>(
         .collect();
     let helper_curves = helpers
         .iter()
+        .filter(|entity| entity.helper != Some(Helper::Deleted))
         .filter(|entity| {
             matches!(
                 entity.geometry.definition(),
