@@ -468,11 +468,7 @@ fn lower_each<'a>(
                 let kind = match operation {
                     FeatureOperation::Native { kind, .. } => kind.to_string(),
                     FeatureOperation::Unresolved { family, .. } => format!("unresolved {family:?}"),
-                    other => format!("{other:?}")
-                        .split(['(', '{', ' '])
-                        .next()
-                        .unwrap_or("operation")
-                        .to_owned(),
+                    other => other.variant_name(),
                 };
                 return Err(refuse(&format!("unsupported {kind}")));
             }

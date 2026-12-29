@@ -41,7 +41,7 @@ use crate::resolved_features::axes::{
     profile_axis, AxisSource, PlacedProfile, RevolutionInput, EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9,
 };
 use crate::resolved_features::component_paths::is_profile_feature_object;
-use crate::sole::same_ends;
+use crate::sole::{same_ends, sole};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 const EPS_REVOLVE_ANGLE_RAD: f64 = 1e-9;
@@ -498,7 +498,7 @@ impl<'a> Reader<'a> {
         let spans = |on: &OnAxis<'_>| line.segment.is_some_and(|segment| on.spans(segment));
         let mut spanning = lines.iter().filter(|&on| spans(on));
         let first_spanning = spanning.next();
-        let sole_spanning = first_spanning.filter(|_| spanning.next().is_none());
+        let sole_spanning = sole(first_spanning.iter().copied().chain(spanning));
         let chord = derived_chord.and_then(|chord| lines.iter().find(|on| on.spans(chord)));
         let picked = read.or(first_spanning).or(chord).or(lines.first());
         let pick = (

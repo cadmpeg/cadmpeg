@@ -4,7 +4,7 @@
 use super::extrude_roles::{assign_extrude_face_roles, assign_slotted_extrude_face_targets};
 use super::extrude_selections::parse_extrude_identity_member;
 use super::face_operand_frames::has_typed_edge_treatment_group;
-use super::face_sources::indexed_operand_headers;
+use super::face_sources::OperandHeaderIndex;
 use super::tail_marker::is_following_tail_marker;
 use crate::container::ContainerScan;
 use crate::design::decode::mesh::MESH_OPERATION_GROUP_TYPE_GUID;
@@ -79,10 +79,9 @@ pub(super) fn reference_group_parse(
 pub(crate) fn decode_construction_operand_groups(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
     types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
 ) -> Result<Vec<DesignConstructionOperandGroup>, CodecError> {
-    let headers = indexed_operand_headers(headers);
     let mut out = Vec::new();
     let mut record_offsets = HashMap::<&str, OnceCell<IndexedRecordOffsets>>::new();
     let mut split_metadata = HashMap::new();
@@ -535,86 +534,63 @@ pub(super) fn parse_construction_operand_group_in_stream(
             }
             tail += 4;
         }
-        let first_at = tail;
-        let Some((first_tail_target, _)) = take_record_reference(record_bytes, &mut tail) else {
+        let Some(close) =
+            super::tail_marker::selection_close(record_bytes, tail, header.record_index, Some(end))
+        else {
             continue;
         };
-        let ordinary = Some(first_tail_target) == header.record_index.checked_add(2);
-        for flag_bytes in [2usize, 3] {
-            let Some(flags) = record_bytes.get(tail..tail + flag_bytes) else {
-                continue;
-            };
-            if flags[flag_bytes - 2] > 1 || flags[flag_bytes - 1] > 1 {
-                continue;
-            }
-            let variant = flags[flag_bytes - 2] != 0;
-            let closing_flag = flags[flag_bytes - 1] != 0;
-            let mut after = tail + flag_bytes;
-            if take_record_reference(record_bytes, &mut after).map(|(index, _)| index)
-                != Some(nested_index)
-            {
-                continue;
-            }
-            if record_bytes.get(after) != Some(&0) {
-                continue;
-            }
-            after += 1;
-            if take_record_reference(record_bytes, &mut after).map(|(index, _)| index)
-                != Some(scope.record_index)
-            {
-                continue;
-            }
-            if after != end {
-                continue;
-            }
-            let Some((paired_class_tag, after_tag)) =
-                lp_ascii_filtered_view(bytes, end, 3..=3, u8::is_ascii_digit)
-            else {
-                continue;
-            };
-            if View::u32_le_at(bytes, after_tag) != Some(header.record_index) {
-                continue;
-            }
-            let compact = !ordinary
-                && compact_split_group
-                && repeats_ordinal
-                && flags == [0, 0]
-                && marked_record_reference(record_bytes, first_at) == Some(first_tail_target)
-                && split_metadata.is_some_and(|meta| {
-                    super::split_groups::registered_companion(
+        if close.owner != scope.record_index {
+            continue;
+        }
+        let flags = close.separator;
+        if flags[flags.len() - 2] > 1 || flags[flags.len() - 1] > 1 {
+            continue;
+        }
+        let variant = flags[flags.len() - 2] != 0;
+        let closing_flag = flags[flags.len() - 1] != 0;
+        let ordinary = Some(close.status) == header.record_index.checked_add(2);
+        let Some((paired_class_tag, after_tag)) =
+            lp_ascii_filtered_view(bytes, end, 3..=3, u8::is_ascii_digit)
+        else {
+            continue;
+        };
+        if View::u32_le_at(bytes, after_tag) != Some(header.record_index) {
+            continue;
+        }
+        let compact = !ordinary
+            && compact_split_group
+            && repeats_ordinal
+            && flags == [0, 0]
+            && marked_record_reference(record_bytes, close.status_at) == Some(close.status)
+            && split_metadata.is_some_and(|meta| {
+                super::split_groups::registered_companion(bytes, meta, header, close.status)
+            });
+        if !ordinary && !compact {
+            let separate_marker = repeats_ordinal
+                && close.status > nested_index
+                && offsets.is_some_and(|offsets| {
+                    is_following_tail_marker(
                         bytes,
-                        meta,
-                        header,
-                        first_tail_target,
+                        offsets.get_or_init(|| IndexedRecordOffsets::build(bytes)),
+                        close.status,
+                        after_tag + size_of::<u32>(),
                     )
                 });
-            if !ordinary && !compact {
-                let separate_marker = repeats_ordinal
-                    && first_tail_target > nested_index
-                    && offsets.is_some_and(|offsets| {
-                        is_following_tail_marker(
-                            bytes,
-                            offsets.get_or_init(|| IndexedRecordOffsets::build(bytes)),
-                            first_tail_target,
-                            after_tag + size_of::<u32>(),
-                        )
-                    });
-                if !separate_marker {
-                    continue;
-                }
+            if !separate_marker {
+                continue;
             }
-            if closed
-                .replace((
-                    variant,
-                    closing_flag,
-                    after,
-                    paired_class_tag.to_owned(),
-                    compact,
-                ))
-                .is_some()
-            {
-                return Unclosed;
-            }
+        }
+        if closed
+            .replace((
+                variant,
+                closing_flag,
+                close.paired_at,
+                paired_class_tag.to_owned(),
+                compact,
+            ))
+            .is_some()
+        {
+            return Unclosed;
         }
     }
     let Some((variant, closing_flag, paired_at, paired_class_tag, compact)) = closed else {
@@ -734,10 +710,9 @@ pub(super) fn construction_tracking_registry<'cache>(
 pub(crate) fn bind_construction_operand_trailing_records(
     scan: &ContainerScan,
     groups: &mut [DesignConstructionOperandGroup],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let headers = indexed_operand_headers(headers);
     let mut registries = HashMap::new();
     for group in groups {
         group
@@ -846,10 +821,9 @@ pub(super) fn parse_construction_operand_flag(
 pub(crate) fn bind_construction_operand_paths(
     scan: &ContainerScan,
     groups: &mut [DesignConstructionOperandGroup],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let headers = indexed_operand_headers(headers);
     for group in groups {
         group
             .frame
@@ -1070,9 +1044,8 @@ pub(super) fn take_record_reference(bytes: &[u8], at: &mut usize) -> Option<(u32
 pub(crate) fn decode_construction_operand_identities(
     scan: &ContainerScan,
     groups: &[DesignConstructionOperandGroup],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
 ) -> Result<(Vec<DesignConstructionOperandIdentity>, NamedRecords), CodecError> {
-    let headers = indexed_operand_headers(headers);
     let mut registries = HashMap::new();
     let mut untyped = NamedRecords::default();
     let mut out = Vec::new();

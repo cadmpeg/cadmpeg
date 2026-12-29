@@ -1040,20 +1040,7 @@ fn hex_digit(value: u32) -> char {
 
 /// A prim name: the identifier of spec §2.4 nearest to `name`, in ASCII.
 pub(super) fn identifier(name: &str) -> String {
-    let mut out: String = name
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || character == '_' {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if out.is_empty() || out.starts_with(|character: char| character.is_ascii_digit()) {
-        out.insert(0, '_');
-    }
-    out
+    cadmpeg_ir::codec::taken_names::legal_identifier(name, |_| false)
 }
 
 #[derive(Clone, Debug, Default)]
