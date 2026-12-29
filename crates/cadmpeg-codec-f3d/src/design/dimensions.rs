@@ -5,6 +5,7 @@ use crate::design::constraints::scalar_close;
 use crate::design::curve_offset::{
     curve_offset, line_or_arc_offset, offset_of_pairs, parallel_line_offset, CurveOffset, Round,
 };
+use crate::design::decode::dimension_frames::typed::is_outside_each_payload;
 use crate::design::geometry::{point_on_sketch_curve, sketch_entity_endpoints};
 use crate::design::parameters::{design_dimension_unit, design_length};
 use crate::design::sketches::{
@@ -230,6 +231,11 @@ pub(crate) fn project_dimension_constraints(
 pub(crate) struct TypedFrameConflicts {
     pub(crate) kept: Vec<String>,
     pub(crate) replaced: Vec<ReplacedMeasures>,
+    /// The frames whose measured value is not the value that the kept relation
+    /// of their parameter measures.
+    pub(crate) other_values: Vec<String>,
+    /// The frames that state the sector of an angle whose kept relation has none.
+    pub(crate) unused_sectors: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -267,6 +273,39 @@ impl std::fmt::Display for MeasuredMembers {
 }
 
 fn project_read_dimension_constraints(
+    inputs: &DimensionConstraintInputs<'_>,
+    presentation_frames: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame],
+    spatial: &HashSet<SketchId>,
+    linear_tolerance: f64,
+) -> (
+    Vec<crate::design::sketches::SketchConstraint>,
+    TypedFrameConflicts,
+) {
+    if !inputs.annotation_frames.iter().any(is_outside_each_payload) {
+        return project_with_payload_frames(inputs, presentation_frames, spatial, linear_tolerance);
+    }
+    let held = inputs
+        .annotation_frames
+        .iter()
+        .filter(|frame| !is_outside_each_payload(frame))
+        .cloned()
+        .collect::<Vec<_>>();
+    let settled = project_with_payload_frames(
+        &DimensionConstraintInputs {
+            annotation_frames: &held,
+            ..*inputs
+        },
+        presentation_frames,
+        spatial,
+        linear_tolerance,
+    );
+    let read = project_all_dimension_constraints(inputs, presentation_frames, linear_tolerance);
+    outside_frames::add_relations(inputs, settled, read, spatial, linear_tolerance)
+}
+
+/// The dimensions of a document whose typed frames all lie in the payloads of
+/// dimension companions.
+fn project_with_payload_frames(
     inputs: &DimensionConstraintInputs<'_>,
     presentation_frames: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame],
     spatial: &HashSet<SketchId>,
@@ -377,10 +416,32 @@ fn angle_statement(
     Some((parameter, [second, first], exchanged))
 }
 
-/// Whether two definitions are equal, or are one angle with its lines in either
-/// order.
+/// `definition` with the two members of its distance exchanged. `None` for
+/// another definition.
+fn exchanged_distance(
+    definition: &SketchConstraintDefinition,
+) -> Option<SketchConstraintDefinition> {
+    let mut exchanged = definition.clone();
+    match &mut exchanged {
+        SketchConstraintDefinition::Distance { entities, .. } if entities.len() == 2 => {
+            entities.reverse();
+        }
+        SketchConstraintDefinition::DistanceLoci { first, second, .. }
+        | SketchConstraintDefinition::HorizontalDistance { first, second, .. }
+        | SketchConstraintDefinition::VerticalDistance { first, second, .. } => {
+            std::mem::swap(first, second);
+        }
+        _ => return None,
+    }
+    Some(exchanged)
+}
+
+/// Whether two definitions are equal, or are one angle or one distance with its
+/// members in either order.
 fn same_statement(a: &SketchConstraintDefinition, b: &SketchConstraintDefinition) -> bool {
-    a == b || angle_statement(a).is_some_and(|angle| angle_statement(b) == Some(angle))
+    a == b
+        || angle_statement(a).is_some_and(|angle| angle_statement(b) == Some(angle))
+        || exchanged_distance(a).is_some_and(|exchanged| exchanged == *b)
 }
 
 /// The definitions of the angles of `constraints`.
@@ -446,7 +507,51 @@ fn withhold_opposed_sectors(constraints: &mut [crate::design::sketches::SketchCo
     }
 }
 
-/// The parameters whose value an angular frame of `inputs` that `selects`
+/// The angular frames of `inputs` that a selection accepts.
+struct AngleFrames<'a> {
+    /// The parameters of the frames in the payloads.
+    parameters: HashSet<ParameterId>,
+    /// The frames outside the payloads. Such a frame measures only an angle
+    /// that it states itself.
+    outside: HashSet<&'a str>,
+}
+
+impl<'a> AngleFrames<'a> {
+    fn of(
+        inputs: &DimensionConstraintInputs<'a>,
+        selects: impl Fn(&DesignDimensionAnnotationFrame) -> bool,
+    ) -> Self {
+        let outside = inputs
+            .annotation_frames
+            .iter()
+            .filter(|frame| is_outside_each_payload(frame))
+            .filter(|frame| frame.kind_mask() == Some(ANGLE_KIND) && selects(frame))
+            .map(|frame| frame.id.as_str())
+            .collect();
+        Self {
+            parameters: angle_frame_parameters(inputs, selects),
+            outside,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.parameters.is_empty() && self.outside.is_empty()
+    }
+
+    fn measure(
+        &self,
+        parameter: &ParameterId,
+        constraint: &crate::design::sketches::SketchConstraint,
+    ) -> bool {
+        self.parameters.contains(parameter)
+            || constraint
+                .native_ref
+                .as_deref()
+                .is_some_and(|frame| self.outside.contains(frame))
+    }
+}
+
+/// The parameters whose value an angular frame in a payload that `selects`
 /// accepts measures.
 fn angle_frame_parameters(
     inputs: &DimensionConstraintInputs<'_>,
@@ -455,6 +560,7 @@ fn angle_frame_parameters(
     let framed = inputs
         .annotation_frames
         .iter()
+        .filter(|frame| !is_outside_each_payload(frame))
         .filter(|frame| frame.kind_mask() == Some(ANGLE_KIND) && selects(frame))
         .filter_map(|frame| {
             Some((
@@ -493,15 +599,16 @@ pub(crate) fn angles_of_assumed_quadrant(
     inputs: &DimensionConstraintInputs<'_>,
     constraints: &[crate::design::sketches::SketchConstraint],
 ) -> BTreeSet<ParameterId> {
-    let measured = angle_frame_parameters(inputs, |frame| {
+    let measured = AngleFrames::of(inputs, |frame| {
         View::u32_le_at(frame.annotation_bytes(), angular_measurement::QUADRANT)
             == Some(ASSUMED_QUADRANT)
     });
     constraints
         .iter()
-        .filter_map(|constraint| angle_statement(&constraint.definition))
-        .filter(|(parameter, _, sweep)| sweep.is_some() && measured.contains(*parameter))
-        .map(|(parameter, ..)| parameter.clone())
+        .filter_map(|constraint| {
+            let (parameter, _, sweep) = angle_statement(&constraint.definition)?;
+            (sweep.is_some() && measured.measure(parameter, constraint)).then(|| parameter.clone())
+        })
         .collect()
 }
 
@@ -512,7 +619,7 @@ pub(crate) fn angles_without_sector(
     inputs: &DimensionConstraintInputs<'_>,
     constraints: &[crate::design::sketches::SketchConstraint],
 ) -> BTreeSet<ParameterId> {
-    let measured = angle_frame_parameters(inputs, |_| true);
+    let measured = AngleFrames::of(inputs, |_| true);
     if measured.is_empty() {
         return BTreeSet::new();
     }
@@ -530,7 +637,9 @@ pub(crate) fn angles_without_sector(
     constraints
         .iter()
         .filter_map(|constraint| match angle_statement(&constraint.definition) {
-            Some((parameter, lines, None)) if measured.contains(parameter) && !parallel(lines) => {
+            Some((parameter, lines, None))
+                if measured.measure(parameter, constraint) && !parallel(lines) =>
+            {
                 Some(parameter.clone())
             }
             _ => None,
@@ -583,6 +692,10 @@ fn radial_members(
         } => Some((parameter, entities.as_slice())),
         _ => None,
     }
+}
+
+fn repeats_size(definition: &SketchConstraintDefinition) -> bool {
+    radial_members(definition).is_some_and(|(_, circles)| circles.len() > 1)
 }
 
 /// The parameters with a repeated radius or diameter in `constraints` that the
@@ -911,6 +1024,8 @@ fn merge_typed_frame_constraints(
                 .into_iter()
                 .map(|(frame, measures)| ReplacedMeasures { frame, measures })
                 .collect(),
+            other_values: Vec::new(),
+            unused_sectors: Vec::new(),
         },
     )
 }
@@ -2225,26 +2340,33 @@ pub(crate) struct FrameReading {
     pub(crate) measured: Option<f64>,
 }
 
+/// The parameter record of each parameter owner.
+fn owned_parameters(owners: &[DesignParameterOwner]) -> HashMap<(&str, u32), u32> {
+    owners
+        .iter()
+        .filter_map(|owner| {
+            let scope = native_stream(owner.id())?;
+            Some((
+                (scope, owner.record_index()),
+                owner.parameter_record_index(),
+            ))
+        })
+        .collect()
+}
+
 pub(crate) fn frame_readings<'a>(
     presentation_frames: &'a [cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame],
     annotation_frames: &'a [DesignDimensionAnnotationFrame],
     owners: &[DesignParameterOwner],
     parameters: &HashMap<(&'a str, u32), &DesignParameter>,
 ) -> HashMap<(&'a str, u32), FrameReading> {
-    let mut owned = HashMap::new();
-    for owner in owners {
-        if let Some(scope) = native_stream(owner.id()) {
-            owned.insert(
-                (scope, owner.record_index()),
-                owner.parameter_record_index(),
-            );
-        }
-    }
+    let owned = owned_parameters(owners);
     let presentations = presentation_frames.iter().filter_map(|frame| {
         Some((
             native_stream(&frame.id)?,
             frame.governing_parameter_record_index,
             after_properties(&frame.presentation_bytes)?,
+            false,
         ))
     });
     let annotations = annotation_frames.iter().filter_map(|frame| {
@@ -2253,21 +2375,24 @@ pub(crate) fn frame_readings<'a>(
             scope,
             *owned.get(&(scope, frame.governing_owner_record_index))?,
             frame.annotation_bytes(),
+            is_outside_each_payload(frame),
         ))
     });
     let mut readings = HashMap::<_, FrameReading>::new();
-    for (scope, record_index, bytes) in presentations.chain(annotations) {
+    for (scope, record_index, bytes, needs_value) in presentations.chain(annotations) {
         let Some(parameter) = parameters.get(&(scope, record_index)) else {
             continue;
         };
         let Some(style) = text_style(bytes, parameter) else {
             continue;
         };
+        let measured = measured_value(bytes, parameter);
+        if needs_value && measured.is_none() {
+            continue;
+        }
         let reading = readings.entry((scope, record_index)).or_default();
         reading.driven |= style == DRIVEN_TEXT_STYLE;
-        reading.measured = reading
-            .measured
-            .or_else(|| measured_value(bytes, parameter));
+        reading.measured = reading.measured.or(measured);
     }
     readings
 }
@@ -6668,6 +6793,8 @@ pub(super) fn sketch_normal_sign(normal: &Vector3) -> Option<f64> {
         && (normal.z.abs() - 1.0).abs() <= EPS_DIMENSIONS_SKETCH_NORMAL_SIGN_E9)
         .then_some(normal.z.signum())
 }
+
+mod outside_frames;
 
 #[cfg(test)]
 mod tests;

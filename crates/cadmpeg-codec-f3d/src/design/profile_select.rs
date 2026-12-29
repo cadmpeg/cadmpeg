@@ -5871,6 +5871,7 @@ fn resolve_profile_curve_arrangement_regions(
     let mut assumed = false;
     let mut flags_read = false;
     let mut ring_assumptions = ProfileNotes::NONE;
+    let mut coincident_direction = ProfileNotes::NONE;
     let mut unions = Vec::new();
     let mut cursor = 0usize;
     for selection in stored_rings::member_selections(group, resolution.profile_curves) {
@@ -5984,11 +5985,17 @@ fn resolve_profile_curve_arrangement_regions(
                             (None, false)
                         };
                         if let Some(selected) = matched {
-                            if selected.identity_unique
-                                && ProfileNotes::PIECE_PARTITION.holds(selected.assumptions)
+                            let assumptions = if resolve_unions {
+                                selected.deciding(false)
+                            } else {
+                                selected.assumptions
+                            };
+                            if (resolve_unions || selected.identity_unique)
+                                && ProfileNotes::PIECE_PARTITION.holds(assumptions)
                             {
                                 if let [region] = selected.regions.as_slice() {
-                                    ring_assumptions |= selected.assumptions;
+                                    ring_assumptions |= assumptions;
+                                    coincident_direction |= selected.assumed(false);
                                     subset_further |= from_subset;
                                     if position > 0 {
                                         further_found.push(region.clone());
@@ -6147,7 +6154,9 @@ fn resolve_profile_curve_arrangement_regions(
         if flags_read {
             scoped.profile_work.note(ProfileNotes::LOOP_FLAGS);
         }
-        scoped.profile_work.note(ring_assumptions);
+        scoped
+            .profile_work
+            .note(ring_assumptions | coincident_direction);
     }
     Ok(profile)
 }
