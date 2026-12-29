@@ -1642,10 +1642,17 @@ impl BlendSurfaceFrameCache {
         key
     }
 
-    fn mark_warm(&mut self, surface: &Arc<str>) {
-        if !self.warm_surfaces.contains(surface.as_ref()) {
-            Arc::make_mut(&mut self.warm_surfaces).insert(Arc::clone(surface));
+    fn mark_warm_in(
+        warm_surfaces: &mut Arc<HashSet<Arc<str>, FastBuildHasher>>,
+        surface: &Arc<str>,
+    ) {
+        if !warm_surfaces.contains(surface.as_ref()) {
+            Arc::make_mut(warm_surfaces).insert(Arc::clone(surface));
         }
+    }
+
+    fn mark_warm(&mut self, surface: &Arc<str>) {
+        Self::mark_warm_in(&mut self.warm_surfaces, surface);
     }
 
     pub(super) fn admits(&self, fork: &Self) -> bool {
@@ -1661,21 +1668,19 @@ impl BlendSurfaceFrameCache {
     }
 
     pub(super) fn absorb(&mut self, fork: Self) {
-        let mut warm = Vec::new();
-        self.frames
-            .absorb(fork.frames, |(surface, ..)| warm.push(Arc::clone(surface)));
+        let warm = &mut self.warm_surfaces;
+        self.frames.absorb(fork.frames, |(surface, ..)| {
+            Self::mark_warm_in(warm, surface)
+        });
         self.boundary_points
             .absorb(fork.boundary_points, |(surface, ..)| {
-                warm.push(Arc::clone(surface));
+                Self::mark_warm_in(warm, surface);
             });
         self.section_starts.absorb(fork.section_starts, |surface| {
-            warm.push(Arc::clone(surface));
+            Self::mark_warm_in(warm, surface);
         });
         self.surface_fits.absorb(fork.surface_fits, |_| {});
         self.blend_feet.absorb(fork.blend_feet, |_| {});
-        for surface in &warm {
-            self.mark_warm(surface);
-        }
         if !fork.settled_section_starts.is_empty() {
             for surface in fork.settled_section_starts.keys() {
                 self.mark_warm(surface);
@@ -5030,6 +5035,14 @@ impl UnitPoly {
             self.heap.as_mut_slice()
         }
     }
+
+    fn into_vec(self) -> Vec<f64> {
+        if self.heap.is_empty() {
+            self.stack[..self.len].to_vec()
+        } else {
+            self.heap
+        }
+    }
 }
 
 fn polynomial_roots_in_unit_interval(coefficients: &[f64]) -> Option<Vec<f64>> {
@@ -5150,7 +5163,7 @@ fn polynomial_roots_in_unit_interval(coefficients: &[f64]) -> Option<Vec<f64>> {
         }
         roots.push(lower + (upper - lower) * 0.5)?;
     }
-    Some(roots.as_slice().to_vec())
+    Some(roots.into_vec())
 }
 
 fn polynomial_value(coefficients: &[f64], parameter: f64) -> f64 {
@@ -5975,13 +5988,13 @@ pub fn state_blend_supports_in_rail_order_with_solves(
         if proc_surfaces.is_empty() {
             break 'reordered BTreeMap::new();
         }
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        let (settled, surface_points) = rail_inputs::surface_corner_points(ir, &index, |surface| {
+        let (settled, surface_points) = rail_inputs::surface_corner_points(ir, |surface| {
             proc_surfaces.contains(surface.as_str())
         });
         if surface_points.is_empty() {
             break 'reordered BTreeMap::new();
         }
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         if cadmpeg_core::parallelism() > 1 {
             index.warm_procedural();
         }

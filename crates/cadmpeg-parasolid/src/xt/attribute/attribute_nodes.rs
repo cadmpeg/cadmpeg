@@ -166,10 +166,10 @@ fn coalesce<'p, T>(
     mut parse: impl FnMut(Node<'p>) -> Option<T>,
     same: impl Fn(&T, &T) -> bool,
 ) -> Coalesced<T> {
-    struct Group<T> {
-        parsed: Vec<T>,
-        offsets: Vec<usize>,
-        failed: bool,
+    enum Group<T> {
+        First(T),
+        Duplicate { value: T, extra_offsets: Vec<usize> },
+        Rejected,
     }
 
     let mut order = Vec::new();
@@ -177,23 +177,38 @@ fn coalesce<'p, T>(
     for node in primary.nodes().filter(|node| node.kind() == kind) {
         let index = node.index();
         let offset = node.range().start;
-        let group = groups.entry(index).or_insert_with(|| {
-            order.push(index);
-            Group {
-                parsed: Vec::new(),
-                offsets: Vec::new(),
-                failed: false,
+        match groups.entry(index) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                order.push(index);
+                let state = parse(node).map_or(Group::Rejected, Group::First);
+                entry.insert(state);
             }
-        });
-        group.offsets.push(offset);
-        if group.failed {
-            continue;
-        }
-        match parse(node) {
-            Some(value) => group.parsed.push(value),
-            None => {
-                group.failed = true;
-                group.parsed.clear();
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                if matches!(entry.get(), Group::Rejected) {
+                    continue;
+                }
+                let Some(next) = parse(node) else {
+                    entry.insert(Group::Rejected);
+                    continue;
+                };
+                let state = match std::mem::replace(entry.get_mut(), Group::Rejected) {
+                    Group::First(value) if same(&value, &next) => Group::Duplicate {
+                        value,
+                        extra_offsets: vec![offset],
+                    },
+                    Group::Duplicate {
+                        value,
+                        mut extra_offsets,
+                    } if same(&value, &next) => {
+                        extra_offsets.push(offset);
+                        Group::Duplicate {
+                            value,
+                            extra_offsets,
+                        }
+                    }
+                    _ => Group::Rejected,
+                };
+                *entry.get_mut() = state;
             }
         }
     }
@@ -203,23 +218,17 @@ fn coalesce<'p, T>(
         copy_offsets: Vec::new(),
     };
     for index in order {
-        let Some(group) = groups.remove(&index) else {
-            continue;
-        };
-        if group.failed {
-            continue;
+        match groups.remove(&index) {
+            Some(Group::First(value)) => coalesced.records.push(value),
+            Some(Group::Duplicate {
+                value,
+                extra_offsets,
+            }) => {
+                coalesced.copy_offsets.extend(extra_offsets);
+                coalesced.records.push(value);
+            }
+            Some(Group::Rejected) | None => {}
         }
-        let mut parsed = group.parsed.into_iter();
-        let Some(first) = parsed.next() else {
-            continue;
-        };
-        if parsed.any(|value| !same(&first, &value)) {
-            continue;
-        }
-        coalesced
-            .copy_offsets
-            .extend(group.offsets.into_iter().skip(1));
-        coalesced.records.push(first);
     }
     coalesced
 }

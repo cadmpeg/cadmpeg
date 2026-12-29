@@ -68,30 +68,32 @@ impl Store {
         } else {
             self.generation
         };
-        let mut state = (&mut self.surfaces, &mut self.bytes);
+        let mut evictable = self
+            .surfaces
+            .iter()
+            .filter(|(_, surface)| surface.running.is_empty() && surface.used < evict_before)
+            .map(|(key, surface)| (surface.used, Arc::clone(key)))
+            .collect::<Vec<_>>();
+        evictable.sort_unstable_by_key(|(used, _)| std::cmp::Reverse(*used));
+        let mut state = (&mut self.surfaces, &mut self.bytes, &mut evictable);
         evict_oldest_until(
             &mut state,
             self.generation,
             &mut self.exhausted,
             &[evict_before],
-            |(_, bytes)| **bytes > limit,
-            |(surfaces, _), bound| {
-                surfaces
-                    .values()
-                    .filter(|surface| surface.running.is_empty() && surface.used < bound)
-                    .map(|surface| surface.used)
-                    .min()
+            |(_, bytes, _)| **bytes > limit,
+            |(_, _, evictable), bound| {
+                evictable
+                    .last()
+                    .map(|(used, _)| *used)
+                    .filter(|&used| used < bound)
             },
-            |(surfaces, bytes), oldest| {
-                let mut removed = 0;
-                surfaces.retain(|_, surface| {
-                    let drop_it = surface.running.is_empty() && surface.used == oldest;
-                    if drop_it {
-                        removed += surface.bytes;
+            |(surfaces, bytes, evictable), oldest| {
+                while let Some((_, key)) = evictable.pop_if(|(used, _)| *used == oldest) {
+                    if let Some(surface) = surfaces.remove(&key) {
+                        **bytes -= surface.bytes;
                     }
-                    !drop_it
-                });
-                **bytes -= removed;
+                }
             },
         )
     }
