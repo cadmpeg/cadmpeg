@@ -1215,11 +1215,24 @@ fn decode_header_chunk(
         {
             let construction =
                 exact_fixed_fillet_parameters(bytes, records, &scope, parameters, parameter_owners);
-            let sets = fillet_set_list(bytes, records, &scope, parameters, parameter_owners)
+            let sets = fillet_set_list(
+                bytes,
+                records,
+                &scope,
+                parameters,
+                parameter_owners,
+                stream_types,
+            )
                 .map(|(sets, notes)| {
                     if notes.run_flag_clear {
                         losses.push(crate::loss::F3dLossCode::FeatureFilletRunFlagUnread.note(format!(
-                            "Fillet {} stores zero in the flag of its current flag run; the meaning of the flag is open (DR-390).",
+                            "Fillet {} stores zero in the flag of its flag run; the meaning of the flag is open (DR-390).",
+                            scope.id
+                        )));
+                    }
+                    if notes.earlier_form_assumed {
+                        losses.push(crate::loss::F3dLossCode::FeatureFilletSetVersionAssumed.note(format!(
+                            "Fillet {} stores a set or a flag run whose reading is assumed: a set in another form than the current one or of another type or type version than 10, a compact flag run, the current flag run in a scope of another type or type version than 3, a reference with an inline type, sets that state no order, or a set that names no tangency weight. In a list with a constant set, other than a short one, that names no tangency weight, the sizes and weights are read as without a set list, and no tangent chain or curvature continuity is stated (DR-390).",
                             scope.id
                         )));
                     }
@@ -1231,7 +1244,7 @@ fn decode_header_chunk(
                     }
                     sets
                 });
-            let full_rounds = full_round_list(bytes, records, &scope);
+            let full_rounds = full_round_list(bytes, records, &scope, stream_types);
             if full_rounds.is_some() {
                 losses.push(crate::loss::F3dLossCode::FeatureFilletFullRoundFieldsOpen.note(format!(
                     "Fillet {} is a full round; the native record keeps the identity references, the tail reference, the word, and the scalar of its selections, and its stored side faces are read as the automatic sides (DR-4212).",
