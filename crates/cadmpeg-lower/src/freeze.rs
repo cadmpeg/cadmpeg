@@ -164,6 +164,24 @@ impl<'a> Timeline<'a> {
             })
     }
 
+    /// The last boundary at or behind the feature at `first` that does not hold
+    /// the one at `refused`. A state past the limits of `limits` gives none.
+    #[must_use]
+    pub fn last_boundary_before(
+        &self,
+        first: usize,
+        refused: usize,
+        limits: &ResourceLimits,
+    ) -> Option<(Boundary, Stored<'a>)> {
+        (first..refused.min(self.steps.len()))
+            .rev()
+            .filter(|&at| self.steps[at].effect != Effect::RolledBack)
+            .find_map(|at| {
+                let stored = self.stored_after(at, limits).ok()?.into_iter().next()?;
+                Some((self.boundary(None, at + 1)?, stored))
+            })
+    }
+
     fn boundary(&self, refused: Option<usize>, end: usize) -> Option<Boundary> {
         let frozen = self.steps[..end]
             .iter()
