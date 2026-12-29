@@ -240,9 +240,7 @@ fn revision_reference_count_mismatch_is_rejected() -> TestResult {
     target.segment_id = [0x11; 16].into();
     let cache = cache_record()?;
     let view = view_record()?;
-    assert!(source
-        .resolve(crate::pmdc::PmDcReference::from_packed(1))
-        .is_err());
+    assert!(!source.revision_counts_valid());
     assert!(!record_links_are_valid(
         &cache,
         &[source, target],

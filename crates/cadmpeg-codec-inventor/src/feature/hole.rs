@@ -83,12 +83,7 @@ pub(super) fn centers(
 ) -> Option<Vec<FinitePoint3>> {
     let refs = source.properties.references();
     for slot in [26, 27] {
-        if source.slot_is_set(slot)
-            && !matches!(
-                slot_property(source, slot, index)?.kind,
-                PmDcFeaturePropertyKind::Boolean { value: false, .. }
-            )
-        {
+        if source.slot_is_set(slot) && index.slot_boolean(source, slot) != Some(false) {
             return None;
         }
     }

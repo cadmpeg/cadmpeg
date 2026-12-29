@@ -177,13 +177,29 @@ fn section_list_dispatch_keeps_order_and_bounds_the_count() {
             == [(3, true), (2, false)]));
         for length in 0..bytes.len() {
             parse(&bytes[..length], |ctx, source| {
-                assert!(parser.parse(ctx, source, version).is_err());
+                let err = parser
+                    .parse(ctx, source, version)
+                    .expect_err("truncated section list must fail");
+                assert!(
+                    matches!(
+                        err,
+                        cadmpeg_core::CodecError::Truncated { location, .. }
+                            if location.offset <= length
+                    ),
+                    "expected CodecError::Truncated for length {length}, got {err:?}"
+                );
             });
         }
         let mut trailing = bytes;
         trailing.push(0);
         parse(&trailing, |ctx, source| {
-            assert!(parser.parse(ctx, source, version).is_err());
+            let err = parser
+                .parse(ctx, source, version)
+                .expect_err("trailing byte must fail");
+            assert!(
+                matches!(err, cadmpeg_core::CodecError::Malformed(ref detail) if detail.contains("trailing bytes")),
+                "expected trailing-bytes CodecError::Malformed, got {err:?}"
+            );
         });
         parse(&list_bytes(version, &[]), |ctx, source| {
             assert!(
@@ -197,14 +213,26 @@ fn section_list_dispatch_keeps_order_and_bounds_the_count() {
         excessive.extend_from_slice(&value.to_le_bytes());
     }
     parse(&excessive, |ctx, source| {
-        assert!(parser.parse(ctx, source, 16).is_err());
+        let err = parser
+            .parse(ctx, source, 16)
+            .expect_err("excessive section list count must fail");
+        assert!(
+            matches!(err, cadmpeg_core::CodecError::Malformed(ref detail) if detail.contains("count exceeds remaining payload")),
+            "expected count-overflow CodecError::Malformed, got {err:?}"
+        );
     });
     let mut wrong_marker = stamped_content(2, 16, 0);
     for value in [0x3000_0007u32, 0] {
         wrong_marker.extend_from_slice(&value.to_le_bytes());
     }
     parse(&wrong_marker, |ctx, source| {
-        assert!(parser.parse(ctx, source, 16).is_err());
+        let err = parser
+            .parse(ctx, source, 16)
+            .expect_err("wrong section list marker must fail");
+        assert!(
+            matches!(err, cadmpeg_core::CodecError::Malformed(ref detail) if detail.contains("marker is")),
+            "expected wrong-marker CodecError::Malformed, got {err:?}"
+        );
     });
 }
 

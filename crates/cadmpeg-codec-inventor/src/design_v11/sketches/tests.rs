@@ -784,8 +784,10 @@ fn disagreeing_planar_endpoint_role_emits_loss() {
         .expect("joint");
     assert!(joint.roles.is_empty());
     assert!(
-        !losses.is_empty(),
-        "expected a loss for the disagreeing planar endpoint role"
+        losses
+            .iter()
+            .any(|loss| { loss.code == crate::loss::InventorLossCode::SketchMemberNative.kind() }),
+        "expected sketch.member-native loss for disagreeing planar endpoint role, got {losses:?}"
     );
 }
 

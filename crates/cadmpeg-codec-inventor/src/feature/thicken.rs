@@ -12,7 +12,7 @@ use cadmpeg_ir::scalar::{Length, PositiveLength};
 
 use super::operation::{operands::FaceRead, Operation};
 use super::{
-    parse_enumeration, parse_property, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
+    parse_property, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily,
     PropertyDispatch,
 };
@@ -30,13 +30,16 @@ pub(super) const CONTROL_14_TYPE: [u8; 16] = [
 ];
 
 pub(super) fn property_parser(type_id: [u8; 16]) -> Option<PropertyDispatch> {
-    let parser = match type_id {
-        SELECTION_TYPE => parse_selection,
-        CONTROL_13_TYPE => parse_control_13,
-        CONTROL_14_TYPE => parse_control_14,
-        _ => return None,
-    };
-    Some(PropertyDispatch::Full(parser))
+    match type_id {
+        SELECTION_TYPE => Some(PropertyDispatch::Full(parse_selection)),
+        CONTROL_13_TYPE => Some(PropertyDispatch::Enumeration(
+            PmDcFeatureEnumFamily::ThickenControl13,
+        )),
+        CONTROL_14_TYPE => Some(PropertyDispatch::Enumeration(
+            PmDcFeatureEnumFamily::ThickenControl14,
+        )),
+        _ => None,
+    }
 }
 
 fn parse_selection(
@@ -49,22 +52,6 @@ fn parse_selection(
         let parameter = cursor.reference("thicken selection parameter")?;
         Ok(PmDcFeaturePropertyKind::ThickenSelection { faces, parameter })
     })
-}
-
-fn parse_control_13(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_enumeration(source, version, PmDcFeatureEnumFamily::ThickenControl13)
-}
-
-fn parse_control_14(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_enumeration(source, version, PmDcFeatureEnumFamily::ThickenControl14)
 }
 
 pub(crate) fn property_kind_matches_class(type_id: &str, kind: &PmDcFeaturePropertyKind) -> bool {

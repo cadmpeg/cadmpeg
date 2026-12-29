@@ -120,9 +120,6 @@ impl Tables {
         }
         let revision = self.entry(1, &self.revisions, external.revision_word)?;
         let pair = self.entry(0, &self.pairs, u32::from(revision.segment_pair_index))?;
-        if !self.revision_counts_valid() {
-            return Err(LinkFailure::Invalid);
-        }
         Ok((pair, external))
     }
 
@@ -332,6 +329,11 @@ pub(super) fn link_validator<'a>(
     }));
     let view_type = crate::pmdc::type_id_string(super::records::VIEW);
     let alternate_view_type = crate::pmdc::type_id_string(super::records::ALTERNATE_VIEW);
+    let valid_revisions: std::collections::HashSet<&str> = tables
+        .iter()
+        .filter(|table| table.revision_counts_valid())
+        .map(|table| table.segment_token.as_str())
+        .collect();
     move |record| {
         if let super::records::Fields::Sheet {
             views,
@@ -364,6 +366,9 @@ pub(super) fn link_validator<'a>(
             return false;
         };
         if sources.next().is_some() {
+            return false;
+        }
+        if !valid_revisions.contains(source.segment_token.as_str()) {
             return false;
         }
         let Ok((pair, external)) = source.resolve(view) else {
