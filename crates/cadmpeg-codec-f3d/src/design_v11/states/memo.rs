@@ -732,6 +732,7 @@ pub(crate) struct EvaluationHeader {
 /// Deferred delta referencing [`WalkArena`] changes instead of cloning `Topology`.
 pub(crate) struct DeferredDelta {
     pub(crate) changes: Vec<ChangeRef>,
+    pub(crate) folded: bool,
     pub(crate) owners: BTreeMap<BodyId, Option<ProductDefinitionId>>,
     pub(crate) names: BTreeMap<EntityRef, Option<NameEntry>>,
     pub(crate) unknown_rewrites: FastMap<String, UnknownId>,
@@ -860,6 +861,7 @@ impl DeferredScopeProjection {
                 first: EvaluationHeader,
                 rest: Vec<EvaluationHeader>,
                 deltas: Vec<Arc<CompactChangeDelta>>,
+                folded: bool,
                 owners: BTreeMap<BodyId, Option<ProductDefinitionId>>,
                 names: BTreeMap<EntityRef, Option<NameEntry>>,
                 unknown_rewrites: FastMap<String, UnknownId>,
@@ -886,6 +888,7 @@ impl DeferredScopeProjection {
                         first: step.first,
                         rest: step.rest,
                         deltas,
+                        folded: step.delta.folded,
                         owners: step.delta.owners,
                         names: step.delta.names,
                         unknown_rewrites: step.delta.unknown_rewrites,
@@ -906,21 +909,33 @@ impl DeferredScopeProjection {
                         first,
                         rest,
                         deltas,
+                        folded,
                         owners,
                         names,
                         unknown_rewrites,
                     } => {
-                        let mut delta = StateDelta::default();
-                        for arc in deltas {
-                            match Arc::try_unwrap(arc) {
-                                Ok(owned) => owned.materialize_into(global_geometry, &mut delta),
-                                Err(shared) => {
-                                    shared
-                                        .as_ref()
-                                        .clone_into_delta(global_geometry, &mut delta);
+                        let materialize_one =
+                            |arc: Arc<CompactChangeDelta>, out: &mut StateDelta| {
+                                match Arc::try_unwrap(arc) {
+                                    Ok(owned) => owned.materialize_into(global_geometry, out),
+                                    Err(shared) => {
+                                        shared.as_ref().clone_into_delta(global_geometry, out);
+                                    }
                                 }
+                            };
+                        let mut delta = if folded {
+                            super::fold_deltas(deltas.into_iter().map(|arc| {
+                                let mut part = StateDelta::default();
+                                materialize_one(arc, &mut part);
+                                part
+                            }))
+                        } else {
+                            let mut delta = StateDelta::default();
+                            for arc in deltas {
+                                materialize_one(arc, &mut delta);
                             }
-                        }
+                            delta
+                        };
                         delta.owners = owners;
                         delta.names = names;
                         if !unknown_rewrites.is_empty() {

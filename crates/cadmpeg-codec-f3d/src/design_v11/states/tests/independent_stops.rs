@@ -211,9 +211,15 @@ fn independent_states_are_emitted_after_another_history_step_fails() {
     );
 }
 
-#[test]
-fn a_failed_history_does_not_shift_a_sibling_history_on_the_same_item() {
+fn run_two_history_sibling_failure(
+    touch_failed_history: bool,
+    deferred: bool,
+) -> (Vec<Stop>, Vec<Evaluation>) {
+    use super::super::memo::{
+        DeferredScopeProjection, MemoryLedger, StoredWalk, StoredWalkSteps, WalkArena,
+    };
     use super::super::steps::{Change, Target};
+    use super::super::FastSet;
     use std::sync::Arc;
 
     let design = design(&["a", "b", "c", "d"], "d", Vec::new());
@@ -277,14 +283,15 @@ fn a_failed_history_does_not_shift_a_sibling_history_on_the_same_item() {
             }
         })
         .collect::<Vec<_>>();
-    entries[2].moves = Moves::Holds;
-    entries[1].kind = bound(0, 2, Some(1));
+    // Item 0 (entry 1): wants [Some(2), Some(2)]; history 0 steps 3->2, history 1 fails.
+    // Item 1 (entry 0): wants [Some(1), Some(2)]; history 0 steps 2->1, history 1 is stopped.
+    if touch_failed_history {
+        entries[1].moves = Moves::Holds;
+    } else {
+        entries[1].kind = bound(0, 2, Some(1));
+    }
     entries[0].kind = bound(0, 1, None);
     let planned = vec![
-        Planned {
-            entry: 2,
-            targets: vec![Some(2), Some(2)],
-        },
         Planned {
             entry: 1,
             targets: vec![Some(2), Some(2)],
@@ -295,7 +302,6 @@ fn a_failed_history_does_not_shift_a_sibling_history_on_the_same_item() {
         },
     ];
     let wants = vec![
-        vec![Some(RankedWant::empty(2)), Some(RankedWant::empty(2))],
         vec![Some(RankedWant::empty(2)), Some(RankedWant::empty(2))],
         vec![Some(RankedWant::empty(1)), Some(RankedWant::empty(2))],
     ];
@@ -360,7 +366,6 @@ fn a_failed_history_does_not_shift_a_sibling_history_on_the_same_item() {
         )),
         Ok(make_walk(3, y(3.0), vec![Change::Failed("boom".into())])),
     ];
-    let mut out = Vec::new();
     let policy = DecodePolicy::default();
     let fidelity = no_fidelity();
     let tails = Tails::new();
@@ -368,6 +373,8 @@ fn a_failed_history_does_not_shift_a_sibling_history_on_the_same_item() {
         &crate::F3dCodec,
     ));
     let mut losses = Vec::new();
+    let mut stops_out = Vec::new();
+    let mut out = Vec::new();
     crate::test_support::with_decode_policy(&policy, |ctx| {
         let mut reader = Reader {
             pose_gap: &mut None,
@@ -390,21 +397,107 @@ fn a_failed_history_does_not_shift_a_sibling_history_on_the_same_item() {
             head_consumed: &mut BTreeMap::new(),
             inferred: &mut BTreeSet::new(),
         };
-        let mut backend = super::super::EagerEmit::new(&mut walks, &chain, &mut out);
         let mut marks = Marks::new();
         let mut carried = Vec::new();
-        let (stops, _) = reader
-            .emit_with(&chain, None, &mut marks, &mut carried, &mut backend)
-            .expect("emit_with");
-        assert_eq!(stops.len(), 1);
-        assert!(stops[0].reason.contains("boom"));
+        if deferred {
+            let ledger = MemoryLedger::new(u64::MAX);
+            let mut arena = WalkArena::new();
+            let walk_ids = walks
+                .into_iter()
+                .map(|walk| {
+                    let trace = ctx.record_trace(|| ()).1;
+                    arena
+                        .insert(StoredWalk {
+                            outcome: walk.map(StoredWalkSteps::from_walk),
+                            state_work_used: 0,
+                            rev_work_used: 0,
+                            trace,
+                            reservation: ledger.reserve_mandatory(0),
+                        })
+                        .expect("insert walk")
+                })
+                .collect::<Vec<_>>();
+            let mut items = Vec::new();
+            let mut stated_bodies = FastSet::default();
+            let mut backend = super::super::DeferredEmit::new(
+                &walk_ids,
+                &arena,
+                &chain,
+                &mut items,
+                &mut stated_bodies,
+            );
+            let (stops, _) = reader
+                .emit_with(&chain, None, &mut marks, &mut carried, &mut backend)
+                .expect("deferred emit_with");
+            stops_out = stops;
+            let projected = DeferredScopeProjection {
+                items,
+                stated_bodies,
+                carried,
+                projected_ends: 0,
+                losses: Vec::new(),
+                head_consumed: BTreeMap::new(),
+                pose_gap: None,
+                pairs: BTreeMap::new(),
+                unbound: BTreeMap::new(),
+                inferred: BTreeSet::new(),
+            };
+            let prepared = projected
+                .materialize(&mut arena, &design.ir.geometry)
+                .expect("materialize");
+            out = prepared.evaluations;
+        } else {
+            let mut backend = super::super::EagerEmit::new(&mut walks, &chain, &mut out);
+            let (stops, _) = reader
+                .emit_with(&chain, None, &mut marks, &mut carried, &mut backend)
+                .expect("eager emit_with");
+            stops_out = stops;
+        }
     });
-    assert_eq!(
-        out.iter().map(|e| e.of.clone()).collect::<Vec<_>>(),
-        [after("b"), after("a")]
-    );
-    assert_eq!(content(&out[0]).1.records.points, [point("p", 2.0)]);
-    assert_eq!(content(&out[1]).1.records.points, [point("p", 1.0)]);
+    (stops_out, out)
+}
+
+#[test]
+fn a_failed_history_does_not_shift_a_sibling_history_on_the_same_item() {
+    for deferred in [false, true] {
+        let (stops, out) = run_two_history_sibling_failure(true, deferred);
+        assert_eq!(stops.len(), 1, "deferred={deferred}");
+        assert!(stops[0].reason.contains("boom"), "deferred={deferred}");
+        assert_eq!(
+            out.iter().map(|e| e.of.clone()).collect::<Vec<_>>(),
+            [after("a")],
+            "deferred={deferred}"
+        );
+        assert_eq!(
+            content(&out[0]).1.records.points,
+            [point("p", 1.0)],
+            "deferred={deferred}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_history_on_an_unrelated_item_does_not_shift_a_sibling_history() {
+    for deferred in [false, true] {
+        let (stops, out) = run_two_history_sibling_failure(false, deferred);
+        assert_eq!(stops.len(), 1, "deferred={deferred}");
+        assert!(stops[0].reason.contains("boom"), "deferred={deferred}");
+        assert_eq!(
+            out.iter().map(|e| e.of.clone()).collect::<Vec<_>>(),
+            [after("b"), after("a")],
+            "deferred={deferred}"
+        );
+        assert_eq!(
+            content(&out[0]).1.records.points,
+            [point("p", 2.0)],
+            "deferred={deferred}"
+        );
+        assert_eq!(
+            content(&out[1]).1.records.points,
+            [point("p", 1.0)],
+            "deferred={deferred}"
+        );
+    }
 }
 
 #[test]

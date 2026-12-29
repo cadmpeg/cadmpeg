@@ -914,7 +914,7 @@ fn parallel_walks_retry_the_same_history_at_the_entity_limit() {
 }
 
 #[test]
-fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
+fn parallel_walks_keep_readable_histories_when_a_head_is_unreadable() {
     let bytes = crate::test_support::history_stream::DesignScale {
         states: 4,
         bodies: 4,
@@ -935,6 +935,174 @@ fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
     assert!(serial[2..].iter().all(Result::is_ok));
     for workers in [2, 4, 8] {
         assert_eq!(run(workers), serial);
+    }
+}
+
+#[test]
+fn parallel_walks_match_serial_when_carry_stop_shrinks_reach_mid_wave() {
+    let plain_bytes = crate::test_support::history_stream::DesignScale {
+        states: 4,
+        bodies: 4,
+        faces_per_body: 1,
+        updates_per_state: 1,
+    }
+    .history_smbh();
+    let mut unknown_bytes = plain_bytes.clone();
+    let mut replaced = 0_usize;
+    for i in 0..unknown_bytes.len().saturating_sub(5) {
+        if &unknown_bytes[i..i + 5] == b"plane" {
+            unknown_bytes[i..i + 5].copy_from_slice(b"xplan");
+            replaced += 1;
+        }
+    }
+    assert!(replaced > 0, "expected plane surfaces in history fixture");
+
+    let run_with_fidelity = |sources: &[&[u8]], fidelity: &SourceFidelity, workers: usize| {
+        let count = sources.len();
+        let design = design(&["a", "b"], "b", Vec::new());
+        let current = design
+            .ir
+            .resolved_current_state(&design.scope.definition, &design.scope.at)
+            .unwrap();
+        let histories = sources
+            .iter()
+            .map(|bytes| History {
+                blob: HistoryBlob {
+                    stream: "BREP.x",
+                    width: RefWidth::Eight,
+                    namespace: None,
+                    history_boundary: 0,
+                    source: BlobSource::Bytes(bytes),
+                },
+                name: "BREP.x",
+                space: "f3d:brep:".to_owned(),
+                states: BTreeMap::new(),
+            })
+            .collect::<Vec<_>>();
+        let held = vec![BTreeSet::new(); count];
+        let consumed = (0..count).map(|_| Consumed::default()).collect::<Vec<_>>();
+        let heads = vec![Some(5); count];
+        let wants = [
+            vec![Some(want(4, &[])); count],
+            vec![Some(want(3, &[])); count],
+        ];
+        let planned_wants = PlannedWants {
+            timelines: (0..count)
+                .map(|i| {
+                    ConsumedTimeline::try_new(u32::try_from(i).unwrap(), &BTreeMap::new()).unwrap()
+                })
+                .collect(),
+            rows: wants
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|want| want.as_ref().map(|w| RankedWant::empty(w.state)))
+                        .collect()
+                })
+                .collect(),
+        };
+        let current_view = ScopeCurrentView::from_resolved(&current);
+        let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
+        crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
+            let mut losses = Vec::new();
+            let reader = Reader {
+                pose_gap: &mut None,
+                workers,
+                projected_ends: 0,
+                ctx,
+                ir: &design.ir,
+                fidelity,
+                scope: &design.scope,
+                tails: &Tails::new(),
+                owned: &crate::design_v11::states::owned::Items::default(),
+                unread: &mut BTreeMap::new(),
+                pairs: &std::collections::HashMap::new(),
+                bindings: &[],
+                body_states: &BTreeSet::new(),
+                evidence: crate::design_v11::states::unchanged::Evidence::default(),
+                shared_ids: &shared_ids,
+                digests: crate::design_v11::states::DigestCache::default(),
+                losses: &mut losses,
+                head_consumed: &mut BTreeMap::new(),
+                inferred: &mut BTreeSet::new(),
+            };
+            reader
+                .reads(
+                    &histories,
+                    &held,
+                    &heads,
+                    &consumed,
+                    &planned_wants,
+                    &current_view,
+                )
+                .unwrap()
+        })
+    };
+
+    // Probe one walk of `unknown_bytes` to collect its emitted unknown record ids.
+    let probe = run_with_fidelity(&[&unknown_bytes], &no_fidelity(), 1);
+    let probe_walk = probe[0].as_ref().expect("probe walk succeeds");
+    let mut conflicts = Vec::new();
+    for change in &probe_walk.steps.changes {
+        if let crate::design_v11::states::steps::Change::Stepped(_, target) = change {
+            if let Some(source) = &target.source {
+                for unknown in &source.unknowns {
+                    conflicts.push(UnknownRecord::retained(
+                        unknown.id().clone(),
+                        0,
+                        vec![0xFF, 0xEE, 0xDD],
+                        Vec::new(),
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        !conflicts.is_empty(),
+        "expected unknown records from xplan surfaces"
+    );
+    let mut fidelity = no_fidelity();
+    crate::test_support::with_decode_context(|ctx| {
+        fidelity
+            .attach_native_unknown_records(&mut CadIr::empty(), "f3d", conflicts, ctx)
+            .expect("attach conflicting carriers");
+    });
+
+    let mut sources: Vec<&[u8]> = vec![&plain_bytes; 12];
+    sources[1] = &unknown_bytes;
+    let summarize = |workers| {
+        run_with_fidelity(&sources, &fidelity, workers)
+            .into_iter()
+            .map(|walk| {
+                walk.map(|w| {
+                    (
+                        w.read.head,
+                        w.steps.changes.len(),
+                        w.steps.stops_at,
+                        w.steps.stops_chain,
+                    )
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let serial = summarize(1);
+    assert_eq!(serial[0], Ok((5, 2, None, false)));
+    assert!(
+        matches!(serial[1], Ok((5, 1, Some(0), true))),
+        "history 1 must trigger CarryStop at item 0, got {:?}",
+        serial[1]
+    );
+    assert!(
+        serial[2..]
+            .iter()
+            .all(|entry| matches!(entry, Ok((5, 1, None, false)))),
+        "CarryStop must shrink Reach so histories 2..12 truncate at item 0, got {:?}",
+        &serial[2..]
+    );
+    for workers in [2, 4, 8] {
+        assert_eq!(summarize(workers), serial, "workers={workers}");
     }
 }
 
