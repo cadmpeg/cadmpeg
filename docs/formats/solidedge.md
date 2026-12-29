@@ -2738,7 +2738,26 @@ group stores its pattern driver identifier 68 bytes after the name end:
 When the driver is a `CLSID_JProfile` holding a single `CLSID_JPattern2d`, the
 decoder reads the layout as in §8.1, verifies that the layout instance count
 equals the product of the group counts, and resolves the `m` seed identifiers
-as in §8.2. When the driver is a `CLSID_JMPattern3dCurve`, or when the counts disagree, the group stays
+as in §8.2.
+
+When the driver is a `CLSID_JMPattern3dCurve` carrying the counted function
+name `JMPattern3dCurveAssocFunc`, the object stores a `u32` instance count `n`
+at offset 36, a first station at offset 50 (three `f64` point coordinates in
+metres and three `f64` unit tangent components), and `n - 1` subsequent
+58-byte stations starting at offset 98 (`u16` tag `0x0022`, `f64` cumulative
+arc length in metres, three `f64` point coordinates, and three `f64` unit
+tangent components). Relative to the end of `JMPattern3dCurveAssocFunc`
+including its zero byte, reference triples `(0x10, 0x80000000, id)` store the
+drive-curve `CLSID_JMTopologyProxy` at +116, the `Double Value Object` count
+at +228, and the `Double Value Object` arc-length pitch in metres at +256.
+When `n >= 2`, the group counts equal `[n, 1]`, the scalar count agrees with
+`n`, the pitch is finite and positive, every subsequent station matches
+`k * pitch` with a unit tangent, and the drive-curve proxy yields at least one
+readable edge (§7.6), the decoder emits `PatternLayout::Path` with
+`Spacing::Pitch` and `orientation` unstated, preserves skipped occurrences
+from the group table, assigns copy-indexed instance links to result groups, and
+charges `feature.pattern-curve-assumed` for the unconfirmed orientation mode,
+anchor point, and secondary curve slots. When any check fails, the group stays
 unresolved with `feature.pattern-unread`. See DR-4525.
 
 The group can store the fast-pattern seed list (§8.1) after its function name.
