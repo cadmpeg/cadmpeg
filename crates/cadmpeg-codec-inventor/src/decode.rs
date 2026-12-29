@@ -590,6 +590,8 @@ fn decode_container<'a>(
                 visibility_off: &design_view_visibility,
                 groundings: &assembly_groundings,
                 record_ordinals: Some(&record_ordinals),
+                every_record_read: assembly_inventory.every_occurrence_record_read
+                    && assembly_placements.len() == assembly_inventory.placements.len(),
             },
         )?
     };
