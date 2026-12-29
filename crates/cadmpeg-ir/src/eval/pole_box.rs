@@ -15,7 +15,7 @@ use std::cmp::Ordering;
 use std::ops::RangeInclusive;
 
 /// Relative rounding allowance of an evaluated point against its pole box.
-const EPS_HULL_ROUNDING: f64 = 1.0e-9;
+pub const EPS_HULL_ROUNDING: f64 = 1.0e-9;
 
 /// The axis-aligned box of a non-empty pole set.
 #[derive(Clone, Copy, Debug)]

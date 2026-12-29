@@ -141,10 +141,22 @@ pub(crate) fn transfer<'a>(
         .iter()
         .map(|object| object.id().as_str())
         .collect::<HashSet<_>>();
+    let section_plane_ids = objects
+        .iter()
+        .filter(|object| {
+            let owned = by_owner.get(object.id().as_str());
+            is_arch_section_plane(object, owned.map_or(&[][..], Vec::as_slice))
+        })
+        .map(|object| object.id().as_str())
+        .collect::<HashSet<_>>();
     let takers = properties
         .iter()
         .filter(|property| match property.name.as_str() {
             "Group" | "ElementList" | "LinkedObject" => false,
+            "Objects" => {
+                !(property.type_name == "App::PropertyLinkList"
+                    && section_plane_ids.contains(property.owner.as_str()))
+            }
             "Base" => !array_ids.contains(property.owner.as_str()),
             _ => true,
         })
@@ -267,6 +279,14 @@ pub(crate) fn is_draft_path_array(object: &ObjectRecord, properties: &[&Property
         "draftobjects.patharray",
         "PathArray",
     )
+}
+
+fn is_arch_section_plane(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
+    object.type_name == "App::FeaturePython"
+        && properties
+            .iter()
+            .filter(|property| property.name == "Proxy")
+            .any(|proxy| proxy.is_python_class("ArchSectionPlane", "_SectionPlane"))
 }
 
 pub(crate) fn is_draft_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
