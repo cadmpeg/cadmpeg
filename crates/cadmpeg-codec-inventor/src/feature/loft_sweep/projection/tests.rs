@@ -182,4 +182,25 @@ mod surface {
             InventorLossCode::FeatureSurfaceLoftOperationAssumed.kind()
         );
     }
+
+    #[test]
+    fn surface_loft_refusal_records_specific_reason() {
+        let (source, label, properties) = loft();
+        let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
+        let mut losses = Vec::new();
+        assert!(project(
+            &ctx,
+            &source,
+            &label,
+            &index,
+            FeatureFamily::SurfaceLoft,
+            |_| None,
+            &mut losses,
+        )
+        .is_none());
+        assert_eq!(losses.len(), 1, "{losses:?}");
+    }
 }

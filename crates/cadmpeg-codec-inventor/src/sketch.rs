@@ -2103,7 +2103,7 @@ pub(crate) fn project(
             unresolved_sketches += 1;
             continue;
         };
-        let Some(stored) = read::SketchAxes::new(axes.origin, axes.normal, axes.u_axis) else {
+        let Some(stored) = read::PlaneFrame::new(axes.origin, axes.normal, axes.u_axis) else {
             unresolved_sketches += 1;
             continue;
         };
@@ -4117,9 +4117,9 @@ pub(crate) fn project_placement(
     sketch: &PmDcSketch,
     transforms: &HashMap<(&str, u32), Option<&PmDcTransform>>,
     directions: &HashMap<(&str, u32), Option<&PmDcDirection>>,
-) -> Option<read::SketchAxes> {
+) -> Option<read::PlaneFrame> {
     let axes = placement_axes(sketch, transforms, directions)?;
-    read::SketchAxes::new(axes.origin, axes.normal, axes.u_axis)
+    read::PlaneFrame::new(axes.origin, axes.normal, axes.u_axis)
 }
 
 fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {

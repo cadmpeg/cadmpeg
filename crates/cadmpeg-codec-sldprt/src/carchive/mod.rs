@@ -32,6 +32,7 @@ pub(crate) mod reader;
 pub(crate) mod references;
 pub(crate) mod rules;
 pub(crate) mod start_blocks;
+pub(crate) mod surface_cuts;
 pub(crate) mod surface_words;
 
 use layered_map::LayeredMap;
