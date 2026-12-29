@@ -113,16 +113,17 @@ impl PeriodLifts {
         })
     }
 
-    /// Single non-periodic value `value`.
-    pub const fn fixed(value: f64) -> Self {
+    /// Single non-periodic value `value`, yielded only when inside `[low, high)`
+    /// (or `[low, high]` if `inclusive_high`).
+    pub const fn fixed(value: f64, [low, high]: [f64; 2], inclusive_high: bool) -> Self {
         Self {
             start: value,
             period: 0.0,
             step: 0.0,
             left: 1,
-            low: f64::NEG_INFINITY,
-            high: f64::INFINITY,
-            inclusive_high: true,
+            low,
+            high,
+            inclusive_high,
         }
     }
 }

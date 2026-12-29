@@ -856,7 +856,7 @@ pub fn find_periodic_lift(
             crate::math::period::PeriodLifts::in_span(value, span, period, MAX_PERIOD_LIFTS, true)
                 .ok()
         }
-        None => Some(crate::math::period::PeriodLifts::fixed(value)),
+        None => Some(crate::math::period::PeriodLifts::fixed(value, span, true)),
     };
     let u_lifts = axis_lifts(point.u, [low.u, high.u], periods[0])?;
     let v_lifts = axis_lifts(point.v, [low.v, high.v], periods[1])?;
@@ -1515,7 +1515,7 @@ mod tests {
         ));
         assert!(!super::encloses_periodic(
             &ribbon,
-            [0.2, 4.5],
+            [0.2, 3.0],
             [Some(TAU), None]
         ));
         let mut polygons = vec![ribbon, hole];

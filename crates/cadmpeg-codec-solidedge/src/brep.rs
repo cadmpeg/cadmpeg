@@ -2336,27 +2336,14 @@ fn trim_edges(
                 .tolerance
                 .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get);
             let fit = fit_tolerances.get(curve).copied().unwrap_or(0.0);
-            let linear = cadmpeg_ir::scalar::PositiveLength::new(document_linear);
             let [start_admitted, end_admitted] = [&ends.start, &ends.end].map(|id| {
-                let vertex_tol = index
+                index
                     .vertices(id.as_str(), StandardIndex)
                     .and_then(|vertex| vertex.tolerance)
-                    .map(cadmpeg_ir::scalar::PositiveLength::get);
-                linear.map_or_else(
-                    || {
-                        vertex_tol
-                            .unwrap_or(0.0)
-                            .max(stated)
-                            .max(fit)
-                            .max(document_linear)
-                    },
-                    |linear| {
-                        cadmpeg_ir::units::binding_allowance(
-                            linear,
-                            &[vertex_tol, Some(stated), Some(fit)],
-                        )
-                    },
-                )
+                    .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get)
+                    .max(stated)
+                    .max(fit)
+                    .max(document_linear)
             });
             let open_polyline = index
                 .curves(curve.as_str(), StandardIndex)

@@ -45,9 +45,11 @@ impl BBox {
 
     pub(super) fn transformed(self, transform: Transform) -> Self {
         Self(cadmpeg_ir::math::Aabb3::from_finite_points(
-            self.0
-                .corners()
-                .filter_map(|p| transform.apply_point(p).map(|p| p.get())),
+            self.0.corners().filter_map(|p| {
+                transform
+                    .apply_point(p)
+                    .map(cadmpeg_ir::scalar::FinitePoint3::get)
+            }),
         ))
     }
 

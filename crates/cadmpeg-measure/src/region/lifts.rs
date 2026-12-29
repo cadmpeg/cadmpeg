@@ -61,8 +61,8 @@ impl Lifts {
             .map_err(map_error)
     }
 
-    pub(super) const fn fixed(x0: f64, _: [f64; 2]) -> Self {
-        Self(PeriodLifts::fixed(x0))
+    pub(super) const fn fixed(x0: f64, span: [f64; 2]) -> Self {
+        Self(PeriodLifts::fixed(x0, span, false))
     }
 }
 

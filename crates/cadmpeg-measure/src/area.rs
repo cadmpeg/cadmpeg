@@ -693,7 +693,7 @@ pub(crate) fn loop_shape_with_bases(
             None => aabb = Some(Aabb::of_point(surface)),
         }
     }
-    let diagonal = aabb.map_or(0.0, |aabb| aabb.diagonal());
+    let diagonal = aabb.map_or(0.0, Aabb::diagonal);
     let base = points
         .iter()
         .map(|point| point[1])

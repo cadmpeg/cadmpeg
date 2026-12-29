@@ -212,8 +212,7 @@ pub(super) fn infer_edge_parameter_ranges(
         return Ok(());
     }
     let model_index = cadmpeg_ir::index::ModelIndex::build(ir);
-    let linear = model_index.ir().tolerances.linear;
-    let tolerance = linear.get();
+    let tolerance = model_index.ir().tolerances.linear.get();
     let mut inferred = Vec::new();
     for (edge_index, edge) in ir.geometry.edges.iter().enumerate() {
         if edge.param_range().is_some() {
@@ -257,15 +256,15 @@ pub(super) fn infer_edge_parameter_ranges(
             .and_then(|constructions| constructions.last())
             .and_then(|construction| construction.cache_fit_tolerance())
             .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
-        let allowance = cadmpeg_ir::units::binding_allowance(
-            linear,
-            &[
-                edge.tolerance.map(PositiveLength::get),
-                start_vertex.tolerance.map(PositiveLength::get),
-                end_vertex.tolerance.map(PositiveLength::get),
-                fit,
-            ],
-        );
+        let allowance = [
+            edge.tolerance.map(PositiveLength::get),
+            start_vertex.tolerance.map(PositiveLength::get),
+            end_vertex.tolerance.map(PositiveLength::get),
+            fit,
+        ]
+        .into_iter()
+        .flatten()
+        .fold(tolerance, f64::max);
         let (start, end) = (start.position().get(), end.position().get());
         let start_offset = conic_irreducible_offset(solved, start, allowance);
         let end_offset = conic_irreducible_offset(solved, end, allowance);
