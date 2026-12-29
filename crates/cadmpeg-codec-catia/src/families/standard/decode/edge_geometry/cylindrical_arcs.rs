@@ -2696,9 +2696,10 @@ mod tests {
         )
         .expect("assignment");
         assert!(!assignment.inferred, "single face box must settle the pair");
+        let mid = 0.5 * (assignment.ranges[1][0] + assignment.ranges[1][1]);
         assert!(
-            assignment.ranges[1][0] < 0.0,
-            "second arc must be negative, got {:?}",
+            mid.sin() < 0.0,
+            "second arc must pass through negative y, got {:?}",
             assignment.ranges[1]
         );
     }
