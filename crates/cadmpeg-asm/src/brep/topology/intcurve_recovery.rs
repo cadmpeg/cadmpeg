@@ -802,7 +802,9 @@ fn fit_from_pcurve(
         let off = farthest_support_distance(ctx, pt, supports)?;
         Ok(aside.zip(off).map(|(aside, off)| aside.max(off)))
     })?;
-    Ok(residuals.map(|errors| (curve, worst(&errors))))
+    Ok(residuals
+        .map(|errors| (curve, worst(&errors)))
+        .filter(|(_, residual)| *residual <= tol.max(EPS_MARCH_RESIDUAL_MAX)))
 }
 
 fn worst(residuals: &[f64]) -> f64 {
