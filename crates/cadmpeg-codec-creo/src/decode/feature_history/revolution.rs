@@ -67,14 +67,6 @@ fn directrix_parameter_range(
     Ok([*first, *last])
 }
 
-fn push_revolution_surface_loss(
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    message: impl std::fmt::Display,
-) {
-    let message = format!("{message}");
-    losses.push(crate::loss::CreoLossCode::FeatureSurfaceOperationIncomplete.note(message));
-}
-
 fn insert_generating_segment_id(ids: &mut BTreeSet<u32>, id: u32) {
     ids.insert(id);
 }
@@ -117,8 +109,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
         {
             continue;
         }
-        push_revolution_surface_loss(
-            losses,
+        crate::loss::CreoLossCode::FeatureSurfaceOperationIncomplete.push(losses,
             format_args!(
                 "Feature {feature_id} has no resolved section placement; its section remains native and its model-space profile is unresolved"
             ),
@@ -354,7 +345,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
             let refused = refusal.take_records();
             let Some(surface) = surface.filter(|_| refused.is_empty()) else {
                 for record in &refused {
-                    push_revolution_surface_loss(
+                    crate::loss::CreoLossCode::FeatureSurfaceOperationIncomplete.push(
                         losses,
                         format_args!(
                             "Feature {feature_id} states a revolved saved spline at offset {} \
