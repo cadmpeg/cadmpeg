@@ -838,19 +838,6 @@ fn graph_root_after(data: &[u8], run: &[EntityRecordCandidates]) -> Option<usize
     (data.get(end) == Some(&0xde)).then_some(end + 1)
 }
 
-pub(crate) fn paired_object_graph_roots(data: &[u8]) -> std::collections::HashMap<usize, usize> {
-    let mut roots = std::collections::HashMap::new();
-    for candidates in parse_candidate_runs(data) {
-        if unique_monotone_run(&candidates).is_none() {
-            continue;
-        }
-        if let Some(root) = graph_root_after(data, &candidates) {
-            roots.insert(root, candidates.len());
-        }
-    }
-    roots
-}
-
 fn parse_candidate_runs(data: &[u8]) -> Vec<Vec<EntityRecordCandidates>> {
     let roots = crate::wire::source_frame::blocks(data, 0x05, 0, |frame| {
         parse_candidate_variants(data, frame.start)
