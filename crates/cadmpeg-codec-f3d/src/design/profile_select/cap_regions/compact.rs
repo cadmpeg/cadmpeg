@@ -905,7 +905,7 @@ pub(in crate::design::profile_select) fn intersect_candidate(
         return Ok(None);
     };
     let within = |offset: f64| offset >= low - tolerance && offset <= high + tolerance;
-    if gaps.iter().any(|offset| within(*offset)) {
+    if gaps.iter().any(|&(offset, _)| within(offset)) {
         return Ok(None);
     }
     planes.retain(|plane| within(plane.offset));

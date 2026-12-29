@@ -642,7 +642,10 @@ pub(super) fn cap_profile_selection(
     let Some((planes, gaps)) = step.changed_planes_with_gaps(&before, sketch, tolerance) else {
         return Ok(None);
     };
-    if gaps.iter().any(|offset| (offset - far).abs() <= tolerance) {
+    if gaps
+        .iter()
+        .any(|&(offset, is_before)| is_before && (offset - far).abs() <= tolerance)
+    {
         return Ok(None);
     }
     if planes
@@ -1051,10 +1054,10 @@ fn changed_planes_with_gaps(
     (before, after): (&AsmHistoricalTopology, &AsmHistoricalTopology),
     faces: &cadmpeg_f3d_native::history_records::AsmHistoricalEntityDelta,
     tolerance: f64,
-) -> Option<(Vec<PlaneSides>, Vec<f64>)> {
+) -> Option<(Vec<PlaneSides>, Vec<(f64, bool)>)> {
     let frame = PlaneFrame::of_sketch(sketch);
     let mut planes: Vec<PlaneSides> = Vec::new();
-    let mut incomplete: Vec<f64> = Vec::new();
+    let mut incomplete: Vec<(f64, bool)> = Vec::new();
     let sides = [
         (before, faces.deleted.iter().chain(&faces.updated), true),
         (after, faces.inserted.iter().chain(&faces.updated), false),
@@ -1069,7 +1072,7 @@ fn changed_planes_with_gaps(
             };
             let offset = frame.height(point);
             let Some(cap) = face_cap(&frame, &index, *face, tolerance) else {
-                incomplete.push(offset);
+                incomplete.push((offset, is_before));
                 continue;
             };
             let index = match planes
@@ -1096,7 +1099,7 @@ fn changed_planes_with_gaps(
     planes.retain(|plane| {
         !incomplete
             .iter()
-            .any(|offset| (plane.offset - offset).abs() <= tolerance)
+            .any(|&(offset, _)| (plane.offset - offset).abs() <= tolerance)
     });
     Some((planes, incomplete))
 }
@@ -1458,7 +1461,7 @@ impl<'a> Step<'a> {
         before: &AsmHistoricalTopology,
         sketch: &crate::design::sketches::Sketch,
         tolerance: f64,
-    ) -> Option<(Vec<PlaneSides>, Vec<f64>)> {
+    ) -> Option<(Vec<PlaneSides>, Vec<(f64, bool)>)> {
         let faces = &self.transition.topology.faces;
         changed_planes_with_gaps(sketch, (before, &self.after), faces, tolerance)
     }
