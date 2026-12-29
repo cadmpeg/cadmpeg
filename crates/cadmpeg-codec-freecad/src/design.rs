@@ -3219,7 +3219,7 @@ fn constraint_kind(kind: i64) -> &'static str {
     }
 }
 
-const SKETCH_NORMAL_AXIAL_TOLERANCE: f64 = 1e-9;
+use crate::native::PERPENDICULAR_TOLERANCE as SKETCH_NORMAL_AXIAL_TOLERANCE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ConicSense {

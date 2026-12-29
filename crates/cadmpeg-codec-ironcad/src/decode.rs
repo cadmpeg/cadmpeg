@@ -41,9 +41,11 @@ use crate::container::{
 use crate::document_properties::{DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION};
 use crate::feature_objects::{FeatureObject, ObjectItems, RecordKey};
 use crate::history::{FeatureKernel, FeatureRecord, Held, PartShapes};
+use crate::hsf::HSF;
 use crate::image_data::IMAGE_DATA;
 use crate::legacy::{AccessNode, LegacyAccessTree, LegacyShapeContents, LegacyVersion};
 use crate::loss::IronCadLossCode;
+use crate::meta_info::META_INFO;
 use crate::parasolid::TransmitGeometry;
 use crate::placement::{PropertyValue, SceneRecord};
 use crate::pmi_draft::PMI_DRAFT_DB;
@@ -51,10 +53,11 @@ use crate::preview::PREVIEW;
 use crate::shape_contents::{self, SceneObject};
 use crate::shared_objects::SHARED_OBJECTS;
 use crate::tree::{Kernel, KernelRecord};
+use crate::view::VIEW;
 use crate::{
     acis, animation, appearance, container, dialect, document_properties, feature_objects, frame,
-    history, image_data, kernel, legacy, parasolid, placement, pmi_draft, preview, shared_objects,
-    tree, units, vba,
+    history, hsf, image_data, kernel, legacy, meta_info, parasolid, placement, pmi_draft, preview,
+    shared_objects, tree, units, vba, view,
 };
 use cadmpeg_ir::design::units::UnitSystem;
 use cadmpeg_ir::ids::MassPropertiesId;
@@ -317,6 +320,9 @@ fn optional_last(
     pmi_draft::project(ctx, snapshot, &mut spare)?;
     preview::project(ctx, snapshot, ir, &mut spare)?;
     image_data::project(ctx, snapshot, ir, &mut spare)?;
+    view::project(ctx, snapshot, ir, &mut spare)?;
+    meta_info::project(ctx, snapshot, ir, &mut spare)?;
+    hsf::project(ctx, snapshot, ir, &mut spare)?;
     document_properties::project(ctx, snapshot, ir, &mut spare)?;
     vba::project(ctx, snapshot, ir, &mut spare)?;
     let losses = &mut decoded.body.losses;
@@ -1688,6 +1694,9 @@ fn scene_streams(snapshot: &CompoundSnapshot<'_>, losses: &mut Vec<LossNote>) {
             PREVIEW,
             IMAGE_DATA,
             PMI_DRAFT_DB,
+            VIEW,
+            META_INFO,
+            HSF,
             SUMMARY_INFORMATION,
             DOCUMENT_SUMMARY_INFORMATION,
         ]
