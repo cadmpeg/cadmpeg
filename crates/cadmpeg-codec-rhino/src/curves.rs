@@ -1436,8 +1436,8 @@ mod tests {
     #[test]
     fn stale_cached_circle_points_do_not_refuse_circle() {
         let mut bytes = crate::test_support::test_dump::circle_payload();
-        // Shift cached zero-angle point X from 1.0 to 2.0 (version 1 + plane 120 + radius 8).
-        bytes[129..137].copy_from_slice(&2.0_f64.to_le_bytes());
+        // Shift cached zero-angle point X from 1.0 to 2.0 (version 1 + plane 128 + radius 8).
+        bytes[137..145].copy_from_slice(&2.0_f64.to_le_bytes());
         let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("arc reader");
         let curve = super::read_arc(&mut reader, MillimeterScale::IDENTITY, None, false)
             .expect("stale cached circle point must not refuse the arc");
@@ -1455,11 +1455,12 @@ mod tests {
     fn large_origin_circle_with_ulp_rounding_has_no_loss() {
         let mut bytes = crate::test_support::test_dump::circle_payload();
         let origin = 1.0e8_f64;
-        // Origin X at 1..9; cached points at 129 (zero), 153 (half_pi), 177 (at_pi).
+        // Origin X at 1..9; plane is 128 bytes (1..129), radius at 129..137;
+        // cached points start at 137 (zero), 161 (half_pi), 185 (at_pi).
         bytes[1..9].copy_from_slice(&origin.to_le_bytes());
-        bytes[129..137].copy_from_slice(&(origin + 1.0 + 2.0e-8).to_le_bytes());
-        bytes[153..161].copy_from_slice(&origin.to_le_bytes());
-        bytes[177..185].copy_from_slice(&(origin - 1.0).to_le_bytes());
+        bytes[137..145].copy_from_slice(&(origin + 1.0 + 2.0e-8).to_le_bytes());
+        bytes[161..169].copy_from_slice(&origin.to_le_bytes());
+        bytes[185..193].copy_from_slice(&(origin - 1.0).to_le_bytes());
         let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("arc reader");
         let curve = super::read_arc(&mut reader, MillimeterScale::IDENTITY, None, false)
             .expect("large-origin circle with ULP rounding must decode");
