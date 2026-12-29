@@ -1079,6 +1079,17 @@ fn parse_default_style(source: View<'_>, version: u8) -> Result<PmAppDefaultStyl
     })
 }
 
+/// Rendering-style texts are padded with trailing NUL UTF-16LE units.
+fn style_text(
+    cursor: &mut Cursor<'_>,
+    ctx: &DecodeContext<'_>,
+    field: &'static str,
+) -> Result<String, CodecError> {
+    let mut text = cursor.utf16(ctx, field)?;
+    text.truncate(text.trim_end_matches('\0').len());
+    Ok(text)
+}
+
 fn parse_rendering_style<'a>(
     ctx: &DecodeContext<'a>,
     source: View<'a>,
@@ -1103,25 +1114,25 @@ fn parse_rendering_style<'a>(
     let default_state = cursor.u32("rendering-style default state")?;
     let value = cursor.u32("rendering-style value")?;
     let name_reference = cursor.qualified_index("rendering-style name reference")?;
-    let name = cursor.utf16(ctx, "rendering-style name")?;
+    let name = style_text(&mut cursor, ctx, "rendering-style name")?;
     let comment = if version < 17 {
-        let value = cursor.utf16(ctx, "rendering-style comment")?;
+        let value = style_text(&mut cursor, ctx, "rendering-style comment")?;
         let _comment_state = cursor.u16("rendering-style comment state")?;
         value
     } else {
         String::new()
     };
-    let long_name = cursor.utf16(ctx, "rendering-style long name")?;
+    let long_name = style_text(&mut cursor, ctx, "rendering-style long name")?;
     cursor.skip(
         legacy_block_len(version),
         "rendering-style legacy name padding",
     )?;
     let extension = if version > 16 {
         let style_state = cursor.u16("rendering-style style state")?;
-        let style_label = cursor.utf16(ctx, "rendering-style text 0")?;
-        let asset_guid = cursor.utf16(ctx, "rendering-style text 1")?;
-        let material_id = cursor.utf16(ctx, "rendering-style text 2")?;
-        let asset_library_id = cursor.utf16(ctx, "rendering-style text 3")?;
+        let style_label = style_text(&mut cursor, ctx, "rendering-style text 0")?;
+        let asset_guid = style_text(&mut cursor, ctx, "rendering-style text 1")?;
+        let material_id = style_text(&mut cursor, ctx, "rendering-style text 2")?;
+        let asset_library_id = style_text(&mut cursor, ctx, "rendering-style text 3")?;
         let style_values = [
             cursor.u16("rendering-style style value 0")?,
             cursor.u16("rendering-style style value 1")?,
@@ -1659,6 +1670,23 @@ mod tests {
         let unique: std::collections::BTreeSet<_> = descriptions.into_iter().collect();
         assert_eq!(unique.len(), 5);
         assert!(unique.iter().all(|text| !text.is_empty()));
+    }
+
+    #[test]
+    fn rendering_style_text_strips_trailing_nul_padding() {
+        let bytes = rendering_style_fixture();
+        // Header prefix (v26): u32 + u16 + u8 + u16 + 2 pad + 2*u16 + 3*u32 = 27 bytes.
+        let name_offset = 27;
+        assert_eq!(&bytes[name_offset..name_offset + 4], &5_u32.to_le_bytes());
+        let mut patched = bytes[..name_offset].to_vec();
+        push_lp_utf16(&mut patched, "Steel\0\0");
+        patched.extend_from_slice(&bytes[name_offset + 4 + "Steel".len() * 2..]);
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&patched, &arena, &DecodePolicy::service())
+                .expect("decode context");
+        let style = parse_rendering_style(&ctx, root, 26).expect("padded rendering style");
+        assert_eq!(style.core.name, "Steel");
     }
 
     fn default_style_fixture() -> Vec<u8> {
