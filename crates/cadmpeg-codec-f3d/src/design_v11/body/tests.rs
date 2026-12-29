@@ -35,7 +35,7 @@ use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::Fraction;
 
 mod circular_controls;
-mod circular_spacing;
+pub(in crate::design_v11) mod circular_spacing;
 mod mirror_origin_plane;
 pub(in crate::design_v11) mod mirror_plane_placement;
 mod named_delete_face;
@@ -44,7 +44,7 @@ mod path_patterns;
 mod pattern_seed_scopes;
 mod pipe;
 mod shell;
-mod split_compact_selection;
+pub(in crate::design_v11) mod split_compact_selection;
 mod split_direction;
 mod split_sketch_tool;
 mod split_tool_resolution;

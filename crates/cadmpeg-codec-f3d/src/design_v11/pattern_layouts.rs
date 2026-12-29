@@ -18,7 +18,7 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, PathRef, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity, Witness};
+use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, PrincipalEntity, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Point3;
@@ -563,19 +563,18 @@ fn axis_input(
     source: &mut Source<'_>,
 ) -> ConstructionInput {
     let record = stored.selection_record_index;
-    let named = stored
-        .axis_entity
-        .as_ref()
-        .and_then(|entity| source.read.axis_entity(source.scope, entity));
+    let named = stored.axis_entity.as_ref().and_then(|entity| {
+        source
+            .read
+            .axis_entity(source.scope, entity, source.component)
+    });
     let (pick, own, by_identity) = match named {
-        Some((target, own)) => {
-            let origin_axis = principal_axis(&target);
+        Some(mut named) => {
+            let own = named.line.take();
+            let pick = named.pick(record);
+            let origin_axis = principal_axis(&pick);
             let by_identity = origin_axis.is_none();
-            (
-                read::named(target, record),
-                own.or(origin_axis),
-                by_identity,
-            )
+            (pick, own.or(origin_axis), by_identity)
         }
         None => {
             let pick = source.read.pick(source.scope, record);
@@ -629,8 +628,8 @@ fn axis_input(
     }
 }
 
-fn principal_axis(target: &PickTarget) -> Option<AxisValue> {
-    let PickTarget::Principal { entity, .. } = target else {
+fn principal_axis(pick: &Picked) -> Option<AxisValue> {
+    let (PickTarget::Principal { entity, .. }, None) = (&pick.target, &pick.context) else {
         return None;
     };
     let direction = match entity {

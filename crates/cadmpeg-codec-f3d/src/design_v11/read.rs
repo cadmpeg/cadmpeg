@@ -2231,8 +2231,14 @@ impl<'a> Read<'a> {
         &self,
         scope: &'a DesignParameterScope,
         entity: &cadmpeg_f3d_native::records::feature::patterns::DesignPatternAxisEntity,
-    ) -> Option<(PickTarget, Option<AxisValue>)> {
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<NamedAxis> {
         let identity = entity.identity.value;
+        let own = |target, line| NamedAxis {
+            target,
+            context: None,
+            line,
+        };
         if let Some(curve) = entity.curve {
             let target = self.owned_curve(
                 native_stream(&scope.id)?,
@@ -2241,14 +2247,23 @@ impl<'a> Read<'a> {
                 entity.curve_secondary.map(|secondary| secondary.value),
             )?;
             let line = self.curve_axis(&target);
-            return Some((target, line));
+            return Some(own(target, line));
         }
         if let Some(axis) = self.origin_axis(scope, identity) {
-            return Some((principal(OriginEntity::Axis(axis)), None));
+            return Some(own(principal(OriginEntity::Axis(axis)), None));
+        }
+        if let Some((entity @ OriginEntity::Axis(_), context)) =
+            self.origin_elsewhere(scope, identity, component)
+        {
+            return Some(NamedAxis {
+                target: principal(entity),
+                context: Some(context),
+                line: None,
+            });
         }
         let axis = self.work_axis_for_identity(scope, identity)?;
         let line = crate::design::datum::axis::solved_line(axis);
-        self.datum(axis).map(|pick| (pick.target, line))
+        self.datum(axis).map(|pick| own(pick.target, line))
     }
 
     /// The work plane that the persistent identity `primary_identity` names.
@@ -3611,6 +3626,24 @@ fn definition_component_uuid(id: &ProductDefinitionId) -> Option<String> {
     let (prefix, uuid) = trimmed.rsplit_once("model:component#")?;
     let valid_prefix = prefix.is_empty() || prefix.ends_with([':', '@', '/']);
     (valid_prefix && !uuid.is_empty() && !uuid.contains('/')).then(|| uuid.to_ascii_lowercase())
+}
+
+/// The entity that the axis or direction selection of a pattern names.
+pub(super) struct NamedAxis {
+    target: PickTarget,
+    /// Where another component than that of the pattern holds the entity.
+    context: Option<PickContext>,
+    /// The line of a sketch curve or a work axis, in the frame of the pattern.
+    pub(super) line: Option<AxisValue>,
+}
+
+impl NamedAxis {
+    pub(super) fn pick(self, record: u32) -> Picked {
+        Picked {
+            context: self.context,
+            ..named(self.target, record)
+        }
+    }
 }
 
 fn principal(entity: OriginEntity) -> PickTarget {
