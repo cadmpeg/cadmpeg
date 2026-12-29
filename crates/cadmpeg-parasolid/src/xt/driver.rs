@@ -1456,7 +1456,7 @@ fn emit_points_and_surfaces(
                 key,
                 position,
                 node.pos(),
-                label_for(projection, XtProjectionSite::Point, "POINT"),
+                Some(label_for(projection, XtProjectionSite::Point, "POINT")),
             )?;
             counts.points += 1;
             Ok(pid)

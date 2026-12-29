@@ -4313,7 +4313,7 @@ impl CarrierEmitter<'_> {
         &mut self,
         id: impl Into<cadmpeg_ir::annotations::AnnotationKey> + Copy,
         pos: usize,
-        (label, site, record_provenance): (Option<&str>, XtProjectionSite, bool),
+        (label, site, record_provenance): (Option<&'static str>, XtProjectionSite, bool),
     ) -> Result<(), CodecError> {
         if record_provenance {
             note_carrier(
@@ -4336,7 +4336,7 @@ impl CarrierEmitter<'_> {
         key: crate::xt::identity::CarrierKey,
         position: cadmpeg_ir::scalar::FinitePoint3,
         pos: usize,
-        label: Option<&str>,
+        label: Option<&'static str>,
     ) -> Result<cadmpeg_ir::ids::PointId, CodecError> {
         let vid: cadmpeg_ir::ids::VertexId = self.scope.id_from_display_kind(
             self.profiles.identity.kind(XtIdentityKind::VertexCarrier),
@@ -4364,7 +4364,7 @@ impl CarrierEmitter<'_> {
         ordinal: usize,
         xmt: Option<u32>,
         pos: usize,
-        annotation: (Option<&str>, XtProjectionSite, bool),
+        annotation: (Option<&'static str>, XtProjectionSite, bool),
         geometry: SurfaceGeometry,
     ) -> Result<SurfaceId, CodecError> {
         let id: SurfaceId = self.scope.id_from_display_kind(
@@ -4385,7 +4385,7 @@ impl CarrierEmitter<'_> {
         ordinal: usize,
         xmt: Option<u32>,
         pos: usize,
-        annotation: (Option<&str>, XtProjectionSite, bool),
+        annotation: (Option<&'static str>, XtProjectionSite, bool),
         geometry: cadmpeg_ir::geometry::CurveGeometry,
     ) -> Result<cadmpeg_ir::ids::CurveId, CodecError> {
         let id: cadmpeg_ir::ids::CurveId = crate::xt::transfer::mint_carrier_id(
