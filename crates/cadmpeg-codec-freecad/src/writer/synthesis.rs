@@ -566,6 +566,7 @@ pub(super) fn omitted_coverage() -> ArenaDispositions {
         drawings: ArenaDisposition::Omitted,
         tessellations: ArenaDisposition::Omitted,
         point_clouds: ArenaDisposition::Omitted,
+        saved_views: ArenaDisposition::Omitted,
         appearances: ArenaDisposition::Omitted,
         appearance_bindings: ArenaDisposition::Omitted,
         attributes: ArenaDisposition::Omitted,
