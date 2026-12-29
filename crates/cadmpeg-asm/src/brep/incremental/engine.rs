@@ -1341,7 +1341,7 @@ impl AsmIncrementalEngine {
         // -------------------------------------------------------------------
         // Wave Subphase 0 (Sequential ONCE across `0..M` — zero duplication!)
         // -------------------------------------------------------------------
-        let mut plans = self.plan_wave_subphase0(ctx, steps)?;
+        let mut plans = self.plan_wave_subphase0(ctx, steps, workers)?;
 
         // -------------------------------------------------------------------
         // Wave Subphase 1 (Parallel across `0..M`: Point, Vertex, Surface, RawPcurve)
@@ -1469,6 +1469,7 @@ impl AsmIncrementalEngine {
         &self,
         ctx: &DecodeContext<'_>,
         steps: &[WaveStepInput<'_>],
+        workers: usize,
     ) -> Result<Vec<PlannedStep0>, AsmStepError> {
         let mut plan_graph = self.state.graph.clone();
         let mut plan_admission = self.state.admission.clone();
@@ -1531,7 +1532,8 @@ impl AsmIncrementalEngine {
             let save_format_major = step_input.header.and_then(KernelHeader::save_format_major);
             let resabs = step_input.header.and_then(KernelHeader::linear_tolerance);
 
-            let mut delta = plan_graph.apply_subphase0(&step_input.changes, saved_entity_limit);
+            let mut delta =
+                plan_graph.apply_subphase0(&step_input.changes, saved_entity_limit, workers);
             let whole_reason = if let Some(forced) = step_input.force_whole_decode {
                 Some(forced)
             } else if step_input.subtype_defs_mutated {
@@ -3224,10 +3226,10 @@ impl AsmIncrementalEngine {
         let resabs = input.header.and_then(KernelHeader::linear_tolerance);
 
         // Subphase 0 (Sequential O(Δ)): Update LiveSlotGraph & reachability!
-        let mut delta = self
-            .state
-            .graph
-            .apply_subphase0(&input.changes, saved_entity_limit);
+        let mut delta =
+            self.state
+                .graph
+                .apply_subphase0(&input.changes, saved_entity_limit, workers);
 
         // Apply Subphase 0 incremental `Stats` deltas (`missing_face_surface_kinds`,
         // `dangling-reference` pcurves, and face-count changes on untouched unknown surfaces).
