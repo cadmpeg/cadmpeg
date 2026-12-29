@@ -527,6 +527,7 @@ pub(crate) struct IndexedSection<'a> {
     pub(crate) object_id_table_offset: usize,
     pub(crate) types: Arc<[TypeDefinition<'a>]>,
     pub(crate) fields: Arc<[FieldDefinition<'a>]>,
+    pub(crate) type_registry_complete: bool,
     pub(crate) store: IndexedStore<'a>,
 }
 
@@ -543,6 +544,7 @@ pub(crate) struct Section<'a> {
     byte_len: usize,
     pub(crate) types: Arc<[TypeDefinition<'a>]>,
     pub(crate) fields: Arc<[FieldDefinition<'a>]>,
+    pub(crate) type_registry_complete: bool,
     pub(crate) record_area: Option<RecordArea<'a>>,
     operation_headers: Arc<[OperationHeader]>,
     cached_operation_labels: Arc<[OperationLabel<'a>]>,
@@ -3352,6 +3354,7 @@ pub(crate) fn sections(bytes: &[u8]) -> Result<Vec<Section<'_>>, CodecError> {
             byte_len: end - offset,
             types: types.into(),
             fields: fields.into(),
+            type_registry_complete: field_owner_count.is_some(),
             record_area,
             operation_headers: operation_headers.into(),
             cached_operation_labels: cached_operation_labels.into(),
@@ -3559,6 +3562,7 @@ fn materialize_indexed_candidate(candidate: IndexedCandidate<'_>) -> IndexedSect
         object_id_table_offset,
         types: type_registry.definitions.into(),
         fields: fields.into(),
+        type_registry_complete: type_registry.field_owner_count.is_some(),
         store,
     }
 }

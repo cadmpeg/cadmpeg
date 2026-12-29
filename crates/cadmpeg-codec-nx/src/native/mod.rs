@@ -56,16 +56,19 @@ pub(crate) fn attach_annotations(
     attach::attach(ctx, token, ir, (model, scan), annotations, unknowns, losses)
 }
 
-pub(crate) fn attach_container_layer(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    scan: &Scan,
-    annotations: &mut AnnotationBuilder,
-    unknowns: &mut Vec<UnknownRecord>,
-    losses: &mut Vec<LossNote>,
-    typed_native: TypedNative,
-) -> Result<(), CodecError> {
-    attach::attach_container_layer(ctx, ir, scan, annotations, unknowns, losses, typed_native)
+pub(crate) use attach::attach_container_layer;
+
+pub(super) struct Utf16CodeUnits<'a>(pub(super) &'a str);
+
+impl serde::Serialize for Utf16CodeUnits<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut sequence = serializer.serialize_seq(Some(self.0.encode_utf16().count()))?;
+        for unit in self.0.encode_utf16() {
+            sequence.serialize_element(&unit)?;
+        }
+        sequence.end()
+    }
 }
 
 pub(crate) fn admit_construction_records(

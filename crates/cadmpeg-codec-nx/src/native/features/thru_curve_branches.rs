@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::branch_reference::{check_references, BranchReference};
+use super::branch_reference::{check_references, take_branch_items, BranchReference};
 use super::{
     format_feature_history_id, unique_offset_data_block_id, visit_feature_history_operation_records,
 };
@@ -112,14 +112,10 @@ impl TryFrom<GroupWire> for FeatureThruCurveConstructionBranchGroup {
             .try_reserve_exact(wire.branches.len())
             .map_err(|_| "branches: allocation failed")?;
         for branch in &mut wire.branches {
-            let mut members = Vec::new();
-            members
-                .try_reserve_exact(branch.members.len())
-                .map_err(|_| "members: allocation failed")?;
-            members.extend(branch.members.iter_mut().map(BranchReference::take_target));
+            let members = take_branch_items(&mut branch.members)?;
             branches.push(ThruCurveBranch {
                 mode: branch.mode,
-                members: ThruCurveBranchItems::from_parts(members, &branch.state_lane)?,
+                members: ThruCurveBranchItems::from_parts(members.into_vec(), &branch.state_lane)?,
                 terminal: branch.terminal.take_target(),
                 suffix: branch.suffix,
             });
