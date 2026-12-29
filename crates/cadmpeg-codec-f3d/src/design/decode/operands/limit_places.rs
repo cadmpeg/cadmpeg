@@ -369,7 +369,8 @@ impl<'a> Reader<'a> {
             let (_, _, context) = crate::design::decode::occurrence_path::parse_root_path(frame)?;
             return Some((context, Vec::new()));
         }
-        let (keys, context) = crate::design::decode::occurrence_path::parse_path_keys(frame)?;
+        let (keys, context) =
+            crate::design::decode::occurrence_path::parse_path_keys(frame, false)?;
         Some((context, keys))
     }
 

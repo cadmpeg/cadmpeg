@@ -647,7 +647,10 @@ fn a_null_and_local_point_direction_carrier_is_unread() {
     .unwrap();
     scope
         .try_edit(|draft| {
-            draft.reference_members = ReferenceRun::unlocated(vec![2]);
+            draft.reference_members = ReferenceRun::located(vec![Located {
+                value: 2,
+                offset: 14,
+            }]);
             draft.payload = DesignScopePayload::JointOrigin(Some(DesignJointOriginTransform {
                 joint_origin_transform: SketchPlacementMatrix::IDENTITY,
                 joint_origin_transform_offset: 0,

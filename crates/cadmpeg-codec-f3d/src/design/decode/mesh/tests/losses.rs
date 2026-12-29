@@ -192,7 +192,16 @@ fn a_broken_sibling_mesh_stream_reports_a_loss_without_dropping_siblings() {
             out.start_file(name, opts).unwrap();
             out.write_all(&content).unwrap();
         }
-        let broken_meta = design_metastream_with_records(&[], &[(100, 9999)]);
+        let broken_meta = design_metastream_with_records(
+            &[(
+                MESH_COLLECTION_TYPE_GUID,
+                MESH_COLLECTION_BASE_TYPE_GUID,
+                MESH_COLLECTION_TYPE_VERSION,
+                PARAMESH_MODULE,
+                &[100],
+            )],
+            &[(100, 0)],
+        );
         out.start_file(
             "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat",
             opts,

@@ -762,11 +762,13 @@ impl<'a> Cursor<'a> {
         &mut self,
         field: &'static str,
     ) -> Result<Option<u32>, MeshOperationFraming> {
-        let start = self.view.position();
+        let start = self.view.position() - self.view.start();
         let mut at = start;
         let reference =
             take_reference(self.view.window(), &mut at).ok_or(MeshOperationFraming(field))?;
-        self.view.seek(at).ok_or(MeshOperationFraming(field))?;
+        self.view
+            .seek(self.view.start() + at)
+            .ok_or(MeshOperationFraming(field))?;
         if at == start + 1 {
             return Ok(None);
         }

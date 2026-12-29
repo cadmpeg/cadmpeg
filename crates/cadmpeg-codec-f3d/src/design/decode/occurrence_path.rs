@@ -77,6 +77,7 @@ pub(super) fn parse_root_path(
 /// identity GUID pair, and trailing `u32 == 2` marker.
 pub(super) fn parse_path_keys(
     path: &[u8],
+    require_marker_two: bool,
 ) -> Option<(Vec<DesignOccurrenceKey>, DesignRelaxedGuidText)> {
     let count_at = zero_run_end(path, header::LEN, PATH_ZEROS)?;
     let count = usize::try_from(View::u32_le_at(path, count_at)?).ok()?;
@@ -92,5 +93,9 @@ pub(super) fn parse_path_keys(
     }
     let (_, after_first) = fixed_relaxed_guid_text(path, at)?;
     let (context, after_second) = fixed_relaxed_guid_text(path, after_first)?;
-    (View::u32_le_at(path, after_second)? == 2).then_some((keys, context))
+    match View::u32_le_at(path, after_second) {
+        Some(2) => Some((keys, context)),
+        None if !require_marker_two && after_second == path.len() => Some((keys, context)),
+        _ => None,
+    }
 }
