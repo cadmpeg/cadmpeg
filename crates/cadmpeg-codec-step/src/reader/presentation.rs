@@ -2697,27 +2697,30 @@ fn record_style_domain(
     }
     let has_surface = record.partials.iter().any(|partial| {
         let name = partial.name.as_str();
-        name != "WIRE_SHELL"
-            && (name.contains("FACE")
-                || (name.contains("SURFACE")
-                    && !name.ends_with("CURVE")
-                    && !name.contains("CURVE_ON_SURFACE")
-                    && name != "BOUNDARY_CURVE_OF_B_SPLINE_OR_RECTANGULAR_COMPOSITE_SURFACE")
-                || name.contains("SOLID")
-                || name.contains("SHELL")
-                || matches!(
-                    name,
-                    "PLANE"
-                        | "CYLINDER"
-                        | "CONE"
-                        | "SPHERE"
-                        | "TORUS"
-                        | "DEGENERATE_TORUS"
-                        | "BREP_WITH_VOIDS"
-                        | "ECCENTRIC_CONE"
-                        | "RIGHT_CIRCULAR_CONE"
-                        | "RIGHT_CIRCULAR_CYLINDER"
-                ))
+        !matches!(
+            name,
+            "WIRE_SHELL"
+                | "BOUNDARY_CURVE_OF_B_SPLINE_OR_RECTANGULAR_COMPOSITE_SURFACE"
+                | "COMPOSITE_CURVE_ON_SURFACE"
+                | "BOUNDED_SURFACE_CURVE"
+                | "SURFACE_CURVE"
+                | "SURFACE_STYLE_SEGMENTATION_CURVE"
+        ) && (name.contains("FACE")
+            || name.contains("SOLID")
+            || name.contains("SHELL")
+            || matches!(
+                name,
+                "PLANE"
+                    | "CYLINDER"
+                    | "CONE"
+                    | "SPHERE"
+                    | "TORUS"
+                    | "DEGENERATE_TORUS"
+                    | "BREP_WITH_VOIDS"
+                    | "ECCENTRIC_CONE"
+                    | "RIGHT_CIRCULAR_CONE"
+                    | "RIGHT_CIRCULAR_CYLINDER"
+            ))
     });
     if has_surface {
         return Ok(StyleDomain::Surface);
