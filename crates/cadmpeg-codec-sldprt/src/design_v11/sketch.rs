@@ -1458,13 +1458,20 @@ fn reading(
         let at = model_point(frame, [center.u, center.v]);
         let normal = [normal.x, normal.y, normal.z];
         let topology = cadmpeg_ir::index::records::TopologyRecords::new(geometry);
-        for face in &geometry.faces {
-            let Some(surface) = topology.surfaces(face.surface.as_str()) else {
+        for surface in &geometry.surfaces {
+            if !on_cylinder(surface, normal, at, radius) {
                 continue;
-            };
-            if on_cylinder(surface, normal, at, radius)
-                && face_meets_plane(geometry, &topology, &face.id, normal, at)?
-            {
+            }
+            let mut has_face = false;
+            let mut meets = false;
+            for face in geometry.faces.iter().filter(|f| f.surface == surface.id) {
+                has_face = true;
+                if face_meets_plane(geometry, &topology, &face.id, normal, at)? {
+                    meets = true;
+                    break;
+                }
+            }
+            if !has_face || meets {
                 return Ok(None);
             }
         }
@@ -2260,7 +2267,7 @@ mod tests {
             )
             .unwrap(),
         )
-        .with_geometry_ref(Some("sldprt:relation-instance#1".to_owned()));
+        .with_geometry_ref(Some(format!("{}1", super::RELATION_INSTANCE_ID_PREFIX)));
         let cylinder = CylinderSurface::try_new(
             Point3::new(0.0, 0.0, 50.0),
             Vector3::new(0.0, 0.0, 1.0),

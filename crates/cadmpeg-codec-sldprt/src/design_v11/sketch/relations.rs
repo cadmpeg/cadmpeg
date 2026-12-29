@@ -194,7 +194,7 @@ pub(super) fn binding(
         let agrees = context
             .entries
             .held(parameter)
-            .is_none_or(|(kind, _)| *kind == expected);
+            .is_none_or(|(kind, _)| *kind == expected || matches!(kind, ValueKind::Native(_)));
         return agrees.then(|| (parameter.clone(), quantity, None));
     }
     if let Some(kind) = minted.kinds.get(parameter) {

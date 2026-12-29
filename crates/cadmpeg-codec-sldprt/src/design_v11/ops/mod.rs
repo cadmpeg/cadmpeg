@@ -700,13 +700,13 @@ pub(super) fn adds_material(record: &records::Feature) -> bool {
 
 fn is_sheet_record(record: &records::Feature) -> bool {
     let class = record.input_class.as_deref().unwrap_or_default();
-    class.contains("RefSurface")
-        || matches!(
-            crate::classification::native_object_class(class),
-            crate::classification::NativeClassKind::SurfaceExtrusion
-                | crate::classification::NativeClassKind::SurfaceRevolution
-        )
-        || boundary_surface(record)
+    matches!(
+        crate::classification::native_object_class(class),
+        crate::classification::NativeClassKind::SurfaceExtrusion
+            | crate::classification::NativeClassKind::SurfaceRevolution
+            | crate::classification::NativeClassKind::SweepReferenceSurface
+            | crate::classification::NativeClassKind::SurfaceLoft
+    ) || boundary_surface(record)
         || matches_alnum_ascii(&record.kind, b"surfacesweep")
         || matches_alnum_ascii(&record.kind, b"surfaceloft")
 }
@@ -868,9 +868,13 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
                 }
             }
         }
+        let modeled_thread = record
+            .and_then(|record| record.input_class.as_deref())
+            .is_some_and(|class| class == "moSweepThread_c");
         body |= changes_body(feature, context.read)
-            && !record.is_some_and(is_sheet_record)
-            && makes_solid(&feature.definition.operation);
+            && (modeled_thread
+                || (!record.is_some_and(is_sheet_record)
+                    && makes_solid(&feature.definition.operation)));
     }
     join_no_solid(features, context, &mut out);
     out

@@ -1197,17 +1197,14 @@ mod tests {
             "OriginProfileFeature",
             Some("moOriginProfileFeature_c"),
         );
-        node.properties
-            .insert(cadmpeg_core::nonblank_literal!("id"), "5".to_owned());
+        node.source_id = Some(crate::records::FeatureSource::try_from("5").unwrap());
         let mut feature = crate::test_support::records::history_feature(
             "feat-5",
             "Boss-Extrude1",
             "Extrusion",
             Some("moExtrusion_c"),
         );
-        feature
-            .properties
-            .insert(cadmpeg_core::nonblank_literal!("id"), "5".to_owned());
+        feature.source_id = Some(crate::records::FeatureSource::try_from("5").unwrap());
         let histories = vec![crate::records::FeatureHistory {
             id: "parent".to_owned(),
             part_name: None,

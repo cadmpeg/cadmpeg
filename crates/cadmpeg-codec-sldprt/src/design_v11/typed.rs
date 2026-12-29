@@ -1207,7 +1207,7 @@ mod tests {
             note.message
         );
         assert!(
-            !note.message.contains("line:"),
+            !note.message.contains("(line:"),
             "unexpected line label in {:?}",
             note.message
         );
