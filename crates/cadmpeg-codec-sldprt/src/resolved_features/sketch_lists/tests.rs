@@ -350,8 +350,11 @@ fn a_curve_record_of_a_deleted_entity_is_a_helper() {
         payload[line + SELECTOR..line + SELECTOR + 2].copy_from_slice(&selector.to_le_bytes());
         helper_record(&payload, &SketchRecordLists::new(&payload), line, None)
     };
-    for selector in [1, 5, 9, 13, 69, 133, 261, 325] {
+    for selector in [1, 9] {
         assert_eq!(helper(selector), Some(Helper::Stated), "{selector}");
+    }
+    for selector in [5, 13, 69, 133, 261, 325] {
+        assert_eq!(helper(selector), Some(Helper::Deleted), "{selector}");
     }
     for selector in [4, 12, 65, 68, 132, 260] {
         assert_eq!(helper(selector), None, "{selector}");
