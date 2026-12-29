@@ -36,7 +36,7 @@ use crate::psb::{self, compact_int};
 use crate::scalar;
 use crate::vecmath::{cross, dot, local_system_lanes, normalize, sub};
 use row_prefix::positional_body_start;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const EPS_CYLINDER_GEOMETRY_RELATIVE: f64 = 1.0e-9;
 const EPS_CYLINDER_GEOMETRY_MIN: f64 = 1.0e-12;

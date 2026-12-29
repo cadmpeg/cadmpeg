@@ -50,7 +50,7 @@ use crate::decode::sketch_transfer::recipe::{
 };
 use crate::feature::schema::SchemaClass;
 use crate::uniqueness::exactly_one;
-use crate::vecmath::normalize;
+use crate::vecmath::{local_system_lanes, normalize};
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
