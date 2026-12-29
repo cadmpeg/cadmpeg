@@ -771,4 +771,8 @@ fn collect_unit_records(id: u64, exchange: &Exchange, typed: &mut HashSet<u64>) 
 mod materials;
 
 #[cfg(test)]
+mod ap242_rules;
+#[cfg(test)]
+mod ap242_rules_tests;
+#[cfg(test)]
 mod tests;

@@ -649,6 +649,7 @@ pub(crate) fn project_parameters(
         ) {
             Some(ParameterScope::Document) => None,
             Some(ParameterScope::FlatPattern(feature)) => Some(feature.clone()),
+            Some(ParameterScope::AnnotationLayout) => continue,
             None => {
                 unresolved_scopes += 1;
                 continue;
@@ -1732,6 +1733,19 @@ pub(crate) fn parse_base_unit(
 pub(crate) enum BaseUnitScale {
     TypeId(&'static str, f64),
     Magnitude,
+}
+
+pub(crate) fn is_parameter_support_type(type_id: [u8; 16]) -> bool {
+    matches!(
+        type_id,
+        UNIT_TYPE
+            | EXPRESSION_FUNCTION_TYPE
+            | EXPRESSION_VALUE_TYPE
+            | EXPRESSION_REFERENCE_TYPE
+            | UNDEFINED_BASE_UNIT_TYPE
+    ) || binary_operation(type_id).is_some()
+        || unary_operation(type_id).is_some()
+        || base_unit(type_id).is_some()
 }
 
 pub(crate) fn base_unit(type_id: [u8; 16]) -> Option<(PmDcUnitDimension, BaseUnitScale)> {
