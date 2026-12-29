@@ -315,7 +315,7 @@ fn cylinder_face(
     native: &str,
 ) -> FaceOperand {
     let point = Point3::new(point[0], point[1], point[2]);
-    let mut candidates = groups.iter().filter(|group| {
+    let candidates = groups.iter().filter(|group| {
         let axis = *group.axis.as_raw();
         let t = point.vector_from(Point3::new(0.0, 0.0, 0.0)).dot(axis);
         let axis_distance = point.vector_from(group.origin).cross(axis).norm();
@@ -324,8 +324,8 @@ fn cylinder_face(
             && t <= group.interval[1] + EPS_AXIS_DISTANCE_MM
             && group.radius <= diameter.get() / 2.0 + EPS_NOMINAL_RADIUS_MM
     });
-    match (candidates.next(), candidates.next()) {
-        (Some(group), None) if !group.ambiguous => FaceOperand::Resolved {
+    match crate::om::unique_candidate(candidates) {
+        Some(group) if !group.ambiguous => FaceOperand::Resolved {
             faces: group.faces.clone(),
             native: native.to_owned(),
         },

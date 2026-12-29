@@ -615,10 +615,17 @@ pub(crate) fn read_edit_program(
     }))
 }
 
-pub(crate) fn base_plan(version: BaseVersion, kind: u16) -> Result<Option<SchemaPlan>, CodecError> {
-    base::fields(version, kind)
-        .map(|fields| own_definition(kind, fields))
-        .transpose()
+pub(crate) fn base_plan(
+    version: BaseVersion,
+    assumed: Option<AssumedFieldLists>,
+    kind: u16,
+) -> Result<Option<SchemaPlan>, CodecError> {
+    match assumed {
+        Some(lists) => base::assumed_fields(lists, kind),
+        None => base::fields(version, kind),
+    }
+    .map(|fields| own_definition(kind, fields))
+    .transpose()
 }
 
 fn own_definition(kind: u16, fields: &[BorrowedField<'_>]) -> Result<SchemaPlan, CodecError> {

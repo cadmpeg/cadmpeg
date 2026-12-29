@@ -299,12 +299,11 @@ pub(crate) fn model_section_span<'a>(
     payload: &'a [u8],
     segments: &BTreeMap<u32, Segment>,
 ) -> Option<(usize, &'a [u8])> {
-    let mut models = segments
-        .values()
-        .filter(|segment| segment.kind == MODEL_SEGMENT);
-    let (Some(model), None) = (models.next(), models.next()) else {
-        return None;
-    };
+    let model = super::unique_candidate(
+        segments
+            .values()
+            .filter(|segment| segment.kind == MODEL_SEGMENT),
+    )?;
     let end = segments
         .values()
         .map(|segment| segment.offset)

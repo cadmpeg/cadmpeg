@@ -6,7 +6,10 @@ use std::io::Cursor;
 
 use cadmpeg_core::decode::{u64_from_index, InspectOptions};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeError, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions, DecodeResult};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::report::export::ExportReport;
 
 use crate::dialect::registry_ids::{XT_TRANSMIT_BINARY, XT_TRANSMIT_TEXT};
 use crate::loss::XtLossCode;
@@ -21,6 +24,20 @@ use cadmpeg_parasolid::test_support::transmit::{
 
 fn decode(bytes: &[u8]) -> Result<DecodeResult, DecodeFailure> {
     XtCodec.decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+}
+
+fn write(ir: &CadIr) -> Result<(Vec<u8>, ExportReport), EncodeError> {
+    let plan = XtCodec.plan(
+        EncodeInput::new(ir, None)
+            .with_target(TargetRequest::Explicit(XT_TRANSMIT_BINARY.as_str())),
+    )?;
+    let mut bytes = Vec::new();
+    let report = plan.write_to(&mut bytes).expect("the transmit file writes");
+    Ok((bytes, report))
+}
+
+fn read(bytes: &[u8]) -> DecodeResult {
+    decode(bytes).expect("the written transmit file decodes")
 }
 
 #[test]

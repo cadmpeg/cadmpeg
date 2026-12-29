@@ -1076,7 +1076,7 @@ parameter-space interior; endpoint inversion does not define that interior.
 A coedge pcurve taken from an intersection side carries the intersection
 parameter range as its pcurve range when that range differs from the pcurve's
 knot domain.
-The BODY `body_type` byte is the kind of the body: `1` solid, `2` wire, `3` sheet, and `6` general. A body whose BODY record states another value, or whose BODY record is not stored, is solid when every assembled EDGE has exactly two FIN uses in that body. A body with faces and any other edge-use count is a sheet body.
+The BODY `body_type` byte is the kind of the body: `1` solid, `2` wire, `3` sheet, and `6` general. A body whose BODY record states another value, or whose BODY record is not stored, is solid when each assembled EDGE has as many `+` FIN uses as `-` FIN uses in that body. A body with faces and any other balance of edge uses is a sheet body. A body without faces is a wire body.
 
 A SHELL, LOOP, FIN, or EDGE reference that stores node `0` names no node: it is the null reference. An EDGE whose FIN reference is null takes the first FIN, in physical order, that names the EDGE.
 

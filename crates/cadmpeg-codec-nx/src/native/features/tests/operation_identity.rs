@@ -636,12 +636,10 @@ fn body_segment_joins_resolve_many_writes_through_sole_plain_aliases() {
         })
         .collect::<Vec<_>>();
     let sole_plain = |write: &FeatureOperationBodyWrite| {
-        let mut matches = bindings.iter().filter(|binding| {
+        crate::om::unique_candidate(bindings.iter().filter(|binding| {
             binding.stream_kind == crate::parasolid::StreamKind::Plain
                 && binding.body_alias_object_index == u32::from(write.frame.body_identity())
-        });
-        let first = matches.next()?;
-        matches.next().is_none().then_some(first)
+        }))
     };
 
     let image_uses = image_segment_uses_for_test(&writes, &bindings);
@@ -785,10 +783,6 @@ fn pairwise_body_partition_uses(
 ) -> Vec<crate::native::features::FeatureOperationBodyPartitionUse> {
     use crate::parasolid::StreamKind;
 
-    fn sole<T>(mut matches: impl Iterator<Item = T>) -> Option<T> {
-        let first = matches.next()?;
-        matches.next().is_none().then_some(first)
-    }
     let partition_stream = |binding: &SegmentBodyBinding| {
         if binding.stream_kind != StreamKind::Plain {
             return None;
@@ -819,12 +813,11 @@ fn pairwise_body_partition_uses(
         }
         let mut terminal_role = None;
         for ordinal in run_start..partition_ordinal {
-            let mut matches = bindings.iter().filter(|candidate| {
+            let candidate = crate::om::unique_candidate(bindings.iter().filter(|candidate| {
                 candidate.stream_kind == StreamKind::Plain
                     && usize::try_from(candidate.stream_ordinal).ok() == Some(ordinal)
-            });
-            let candidate = matches.next()?;
-            if matches.next().is_some() || terminal_role == Some(16) {
+            }))?;
+            if terminal_role == Some(16) {
                 return None;
             }
             terminal_role = Some(candidate.stream_role);
@@ -834,14 +827,14 @@ fn pairwise_body_partition_uses(
     };
     let mut output = Vec::new();
     for image_use in image_uses {
-        let Some(write) = sole(
+        let Some(write) = crate::om::unique_candidate(
             writes
                 .iter()
                 .filter(|write| write.id == image_use.operation_body_write),
         ) else {
             continue;
         };
-        let Some(binding) = sole(
+        let Some(binding) = crate::om::unique_candidate(
             bindings
                 .iter()
                 .filter(|binding| binding.id == image_use.segment_body_binding),
