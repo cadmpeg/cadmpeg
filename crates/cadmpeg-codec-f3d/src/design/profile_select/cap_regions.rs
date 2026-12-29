@@ -37,6 +37,7 @@ pub(super) mod placed;
 pub(super) mod section_face;
 pub(super) mod spatial;
 pub(super) mod turned;
+mod unread_cut;
 
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileBoundaryUse;
@@ -1181,6 +1182,7 @@ pub(super) fn removed_regions(
     let sampled = sample_regions(&regions, tolerance, work);
     let mut selected = Vec::new();
     let mut unread = Vec::new();
+    let mut undecided = Vec::new();
     let mut used = HashSet::new();
     for (index, region) in sampled.iter().enumerate() {
         if !beyond_profile
@@ -1190,10 +1192,21 @@ pub(super) fn removed_regions(
                 .iter()
                 .all(|use_| curves.contains(&use_.entity))
         {
+            let change = region
+                .point
+                .map(|point| MaterialChange::over(&planes, point))
+                .unwrap_or_default();
+            if change.lost && !gaps.is_empty() {
+                return Ok(None);
+            }
+            if !change.kept {
+                undecided.push(index);
+            }
             continue;
         }
         let Some(point) = region.point else {
             unread.push(index);
+            undecided.push(index);
             continue;
         };
         let MaterialChange { lost, kept, gained } = MaterialChange::over(&planes, point);
@@ -1203,6 +1216,8 @@ pub(super) fn removed_regions(
         if lost {
             selected.push(index);
             used.extend(region.region.boundary.iter().map(|use_| &use_.entity));
+        } else if !kept {
+            undecided.push(index);
         }
     }
     if selected.is_empty()
@@ -1220,25 +1235,18 @@ pub(super) fn removed_regions(
     {
         return Ok(None);
     }
-    if !gaps.is_empty() {
-        let outline = selected
-            .iter()
-            .flat_map(|region| ring_uses(&sampled, *region))
-            .map(|(usage, _)| boundary_use_carrier(usage, entities, Some(work)))
-            .collect::<Option<Vec<_>>>();
-        let holds = outline
-            .zip(step.corners_gained_at(&gaps, &before, sketch, tolerance, work))
-            .is_some_and(|(outline, corners)| {
-                work.charge_walks(outline.len().checked_mul(corners.len()))
-                    && corners.into_iter().all(|corner| {
-                        outline
-                            .iter()
-                            .any(|piece| piece.distance(corner) <= tolerance)
-                    })
-            });
-        if !holds {
-            return Ok(None);
-        }
+    if !gaps.is_empty()
+        && !unread_cut::confirms(
+            (&step, &before),
+            &gaps,
+            sketch,
+            entities,
+            (&sampled, &selected, &undecided),
+            tolerance,
+            work,
+        )
+    {
+        return Ok(None);
     }
     let selection = chosen_regions(&sampled, &selected, tolerance, work);
     if selection.is_some() {
@@ -1471,76 +1479,7 @@ struct Step<'a> {
     transition: &'a AsmHistoricalTransition,
 }
 
-/// The corners of the `changed` faces on the planes `gaps`. `None` when a loop
-/// of such a face is not read.
-fn corners_at(
-    gaps: &[(f64, bool)],
-    frame: &PlaneFrame,
-    topology: &AsmHistoricalTopology,
-    changed: [&[i64]; 2],
-    tolerance: f64,
-) -> Option<Vec<Point3>> {
-    let index = HistoricalTopologyIndex::new(topology);
-    let mut corners = Vec::new();
-    for face in changed.into_iter().flatten() {
-        let ParallelPlane::At(point) = parallel_plane(&index, *face, frame.normal) else {
-            continue;
-        };
-        let offset = frame.height(point);
-        if gaps
-            .iter()
-            .any(|(gap, _)| (gap - offset).abs() <= tolerance)
-        {
-            let loops = oriented_loops(&index, *face)?;
-            corners.extend(loops.into_iter().flatten().map(|(_, from, _)| from));
-        }
-    }
-    Some(corners)
-}
-
 impl<'a> Step<'a> {
-    /// The corners in the Sketch plane that the step adds to the changed faces on
-    /// the planes `gaps`. `None` when they are not read or the
-    /// work budget is exhausted.
-    fn corners_gained_at(
-        &self,
-        gaps: &[(f64, bool)],
-        before: &AsmHistoricalTopology,
-        sketch: &crate::design::sketches::Sketch,
-        tolerance: f64,
-        work: &ProfileGeometryWork,
-    ) -> Option<Vec<Point2>> {
-        let frame = PlaneFrame::of_sketch(sketch);
-        let faces = &self.transition.topology.faces;
-        let old = corners_at(
-            gaps,
-            &frame,
-            before,
-            [&faces.deleted, &faces.updated],
-            tolerance,
-        )?;
-        let new = corners_at(
-            gaps,
-            &frame,
-            &self.after,
-            [&faces.inserted, &faces.updated],
-            tolerance,
-        )?;
-        if !work.charge_walks(old.len().checked_mul(new.len())) {
-            return None;
-        }
-        let is_new = |corner: &Point3| {
-            old.iter()
-                .all(|other| corner.vector_from(*other).norm() > tolerance)
-        };
-        Some(
-            new.into_iter()
-                .filter(is_new)
-                .map(|corner| frame.project(corner))
-                .collect(),
-        )
-    }
-
     fn of(histories: &'a [AsmHistory], (state_id, previous): (i64, i64)) -> Option<Self> {
         let (history, state) = unique_history_state(histories, state_id)?;
         let after = history.topology(state)?;

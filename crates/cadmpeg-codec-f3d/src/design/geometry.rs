@@ -1144,7 +1144,7 @@ impl ProfileGeometryWork {
             (
                 ProfileNotes::CUT_FACE_UNREAD,
                 F3dLossCode::FeatureProfileCutFaceUnread,
-                "profile selection(s) of a cut took regions from some of the planes it changed, while a changed face on another plane has an outline that is not read. The regions are assumed to be complete, as each corner that this face gains lies on their outline.",
+                "profile selection(s) of a cut took regions from some of the planes it changed, while a changed face on another plane has an outline that is not read. The regions are assumed to be complete, as the edges that this face gains and loses show no other removed area.",
             ),
             (
                 ProfileNotes::HALF_LINE_SPAN,

@@ -1314,6 +1314,7 @@ fn scan_bands_include_the_seam_and_the_edge_between_groups() {
 }
 
 mod arrangement;
+mod unread_cut;
 
 /// The halves of the unit square on both sides of a line at u = 0.5, which the
 /// second half traces over `range`, against it when `opposite`.
