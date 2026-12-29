@@ -36,7 +36,7 @@ use super::super::{feature_id, parameter_id, ParameterPlace};
 use super::operations::{dimension, linear_layout, Parameters};
 use super::{joints, Source};
 use crate::loss::FreecadLossCode;
-use crate::native::{ObjectRecord, PropertyRecord};
+use crate::native::ObjectRecord;
 use crate::product::array_layout::{CopyLayout, CopyPattern, CopyRun};
 
 const AXES: [&str; 3] = ["x", "y", "z"];
