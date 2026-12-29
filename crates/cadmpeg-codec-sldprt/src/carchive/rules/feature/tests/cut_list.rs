@@ -53,3 +53,27 @@ fn a_cut_list_item_property_probe_retains_no_property_text() {
     assert_eq!(cut_item_properties(&mut reader), Ok(CutItemLead::LastWord));
     assert_eq!(reader.p, component);
 }
+
+#[test]
+fn a_cut_list_refuses_a_65th_item() {
+    use crate::carchive::reader::Stop;
+    use crate::carchive::rules::feature::cutlist;
+    use crate::test_support::carchive::{
+        named_feature_object, read_with_classes, AFTER_NAMED_OBJECT,
+    };
+
+    let mut bytes = named_feature_object(false, true);
+    bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&[0; 12]); // folder_zeros
+    bytes.extend_from_slice(&[0x02, 0x80]); // suObList
+    bytes.extend_from_slice(&0_u32.to_le_bytes()); // empty list
+    for _ in 0..65 {
+        let item = cut_item_with_last_word_lead(10, 0);
+        bytes.extend_from_slice(&item[..item.len() - COMPONENT.len()]);
+        bytes.extend_from_slice(&[0x00, 0x00]); // null item ptr
+    }
+    let classes = HashMap::from([(1, "moNodeName_c".into()), (2, "suObList".into())]);
+    let result = read_with_classes(&bytes, classes, 3, Some(17_000), cutlist);
+    assert_eq!(result, Err(Stop::Bad("cut list item".into())));
+}

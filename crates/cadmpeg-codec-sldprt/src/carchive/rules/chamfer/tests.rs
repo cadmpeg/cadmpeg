@@ -41,3 +41,40 @@ fn a_surface_identity_tail_of_more_reps_than_the_stream_holds_is_not_read() {
     bytes.extend_from_slice(&[0, 0]);
     assert_eq!(read_tail(&bytes, HashMap::new()), (false, 0, Vec::new()));
 }
+
+#[test]
+fn a_chamfer_without_full_first_edge_lists_records_the_omission() {
+    use super::chamfer;
+    use crate::test_support::carchive::{named_feature_object, AFTER_NAMED_OBJECT};
+
+    let mut bytes = named_feature_object(false, true);
+    bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&[0; 58]);
+    bytes.extend_from_slice(&[0x02, 0x00]); // back-ref to moPMarkRecord_c
+    bytes.extend_from_slice(&[0x03, 0x80]); // suObList (empty selected)
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0x04, 0x80, 0x05, 0x80]); // moCompEdge_c + moUnitComponent_c
+    let mut component = [0_u8; 43];
+    component[0] = 2;
+    bytes.extend_from_slice(&component);
+    bytes.extend_from_slice(&[0; 3]);
+    bytes.extend_from_slice(&[0; 4]); // CHAMFER_END_ZEROS
+    bytes.extend_from_slice(&1_u32.to_le_bytes()); // word
+    bytes.extend_from_slice(&[6, 0, 0, 0, 0, 0]); // CHAMFER_END_HEAD
+    bytes.extend_from_slice(&[0; 34]); // end block zeros to stream end
+    let classes = HashMap::from([
+        (1, Arc::from("moNodeName_c")),
+        (2, Arc::from("moPMarkRecord_c")),
+        (3, Arc::from("suObList")),
+        (4, Arc::from("moCompEdge_c")),
+        (5, Arc::from("moUnitComponent_c")),
+    ]);
+    let (res, chamfers, assumptions) = read_with_classes(&bytes, classes, 6, Some(17_000), |r| {
+        r.objs.insert(2, Arc::from("moPMarkRecord_c"));
+        let res = chamfer(r);
+        (res, r.chamfers.clone(), r.layout_assumptions.clone())
+    });
+    assert!(res.is_ok(), "{res:?}");
+    assert!(!chamfers.is_empty() || !assumptions.is_empty());
+}
