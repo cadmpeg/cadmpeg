@@ -15,9 +15,9 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DerivationMode, DistanceAxis,
-    EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, RadialMeasure, Sketch,
-    SketchConstraint, SketchEntity, SketchLoop, SketchPatternDirection, SketchPatternLayout,
-    SketchPlane, SketchRelation, Spatial, SpatialCurve, TextAlign, TextLayout, TextVerticalBox,
+    EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, Sketch, SketchConstraint,
+    SketchEntity, SketchLoop, SketchPatternDirection, SketchPatternLayout, SketchPlane,
+    SketchRelation, Spatial, SpatialCurve, TextAlign, TextLayout, TextVerticalBox,
 };
 use cadmpeg_ir::design::regions::{ArrangedEntity, EntityRole};
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, PrincipalEntity, SketchRegion};
@@ -1740,7 +1740,7 @@ fn names_region_curve(
         .sketch_entities
         .get(boundary.entity.as_str())
         .is_some_and(|entity| {
-            &entity.sketch == sketch && ArrangedEntity::from(entity).role() == EntityRole::Curve
+            &entity.sketch == sketch && ArrangedEntity::from(*entity).role() == EntityRole::Curve
         })
 }
 
