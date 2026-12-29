@@ -447,6 +447,7 @@ pub(in crate::native) struct FeatureRecords {
     pub(super) feature_surface_construction_references: Vec<FeatureSurfaceConstructionReference>,
     pub(super) feature_studio_post_branch_references: Vec<FeatureSurfaceConstructionReference>,
     pub(super) feature_surface_construction_payloads: Vec<FeatureSurfaceConstructionPayload>,
+    pub(super) feature_surface_conflicting_labels: usize,
     pub(super) feature_surface_construction_scalar_pairs: Vec<FeaturePayloadScalarPair>,
     pub(super) feature_surface_construction_strings: Vec<FeatureSurfaceConstructionString>,
     pub(super) feature_surface_construction_branches: Vec<FeatureSurfaceConstructionBranch>,
@@ -624,6 +625,8 @@ pub(in crate::native) struct OmRecords {
     pub(super) data_block_control_forms: Vec<DataBlockControlForm>,
     pub(super) data_block_control_values: Vec<DataBlockControlValue>,
     pub(super) data_block_control_class_references: Vec<DataBlockControlClassReference>,
+    pub(super) data_block_control_unproved_class_references: usize,
+    pub(super) data_block_control_bounded_class_references: usize,
     pub(super) data_block_control_index_values: Vec<DataBlockControlIndexValue>,
     pub(super) data_block_control_references: Vec<DataBlockControlReference>,
     pub(super) data_block_control_handle_pairs: Vec<DataBlockControlHandlePair>,
@@ -1278,14 +1281,15 @@ impl NativeModel {
             feature_studio_post_branch_references(ctx, container)?;
         let feature_surface_construction_branches =
             feature_surface_construction_branches(ctx, container)?;
-        let feature_surface_construction_payloads = feature_surface_construction_payloads(
-            ctx,
-            container,
-            &feature_surface_construction_references,
-            &feature_operation_labels,
-            &feature_surface_construction_branches,
-            &feature_studio_post_branch_references,
-        )?;
+        let (feature_surface_construction_payloads, feature_surface_conflicting_labels) =
+            feature_surface_construction_payloads(
+                ctx,
+                container,
+                &feature_surface_construction_references,
+                &feature_operation_labels,
+                &feature_surface_construction_branches,
+                &feature_studio_post_branch_references,
+            )?;
         let feature_surface_construction_scalar_pairs = feature_surface_construction_scalar_pairs(
             container,
             &feature_surface_construction_payloads,
@@ -1427,6 +1431,8 @@ impl NativeModel {
             forms: data_block_control_forms,
             values: data_block_control_values,
             class_references: data_block_control_class_references,
+            unproved_class_references: data_block_control_unproved_class_references,
+            bounded_class_references: data_block_control_bounded_class_references,
             index_values: data_block_control_index_values,
             references: data_block_control_references,
         } = data_block_controls(ctx, container)?;
@@ -1716,6 +1722,7 @@ impl NativeModel {
                 feature_surface_construction_references,
                 feature_studio_post_branch_references,
                 feature_surface_construction_payloads,
+                feature_surface_conflicting_labels,
                 feature_surface_construction_scalar_pairs,
                 feature_surface_construction_strings,
                 feature_surface_construction_branches,
@@ -1794,6 +1801,8 @@ impl NativeModel {
                 data_block_control_forms,
                 data_block_control_values,
                 data_block_control_class_references,
+                data_block_control_unproved_class_references,
+                data_block_control_bounded_class_references,
                 data_block_control_index_values,
                 data_block_control_references,
                 data_block_control_handle_pairs,

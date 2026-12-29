@@ -511,4 +511,32 @@ fn duplicate_external_reference_directory_entries_have_distinct_ids() {
         .map(|record| record.id.as_str())
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(indexed_ids.len(), indexed.len());
+    let linked = indexed
+        .iter()
+        .filter_map(|record| record.handle_set_record.as_deref())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        linked, record_ids,
+        "every duplicate-named external reference record must link its own indexed record: {indexed:#?}"
+    );
+    for rec in &records {
+        let matching = indexed
+            .iter()
+            .filter(|idx| idx.handle_set_record.as_deref() == Some(rec.id.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            matching.len(),
+            1,
+            "expected one indexed record linked to {}",
+            rec.id
+        );
+        assert_eq!(matching[0].record_id, rec.record_id);
+        assert_eq!(
+            matching[0]
+                .id
+                .strip_prefix("nx:external-reference-indexed-record:"),
+            rec.id.strip_prefix("nx:external-reference-record:"),
+            "indexed record and decoded record must share the same disambiguated key"
+        );
+    }
 }

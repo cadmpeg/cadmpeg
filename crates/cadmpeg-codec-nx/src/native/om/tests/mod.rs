@@ -337,6 +337,68 @@ fn offset_store_class_identities_on_legacy_registry_report_loss() {
 }
 
 #[test]
+fn offset_store_class_identities_bounded_entry_keeps_prefix_and_spares_same_name_sibling() {
+    let mut store =
+        offset_only_indexed_om_section_with_control(&[0, 1, 0, 0, 0, 10, 0, 0, 0, 5, 0, 0]);
+    store.extend_from_slice(&size_framed_om_section());
+    let file = crate::test_support::test_prt::prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", store.clone()),
+        ("/Root/UG_PART/UG_PART", store),
+    ]);
+    let bounded = crate::container::scan_bytes(file.as_slice()).expect("bounded om container");
+    let mut sections = Vec::new();
+    let mut control_forms = Vec::new();
+    for (entry_index, entry) in bounded.entries.iter().enumerate() {
+        let Some((_, payload)) = entry.payload_in(file.as_slice()) else {
+            continue;
+        };
+        let budget =
+            cadmpeg_core::decode::WorkBudget::new(crate::om::MAX_INDEXED_SECTION_REGISTRY_WORK);
+        for section in crate::om::indexed_sections(payload, &budget) {
+            let form = section.as_offset_only().and_then(|(control, _, records)| {
+                crate::om::offset_store_control_form(
+                    control.bytes,
+                    records.first().map(|record| record.bytes),
+                )
+            });
+            sections.push((entry_index, section));
+            control_forms.push(form);
+        }
+    }
+    assert_eq!(sections.len(), 2);
+    let first_entry_index = sections[0].0;
+    let second_entry_index = sections[1].0;
+    assert_ne!(first_entry_index, second_entry_index);
+    assert_eq!(
+        bounded.entries[first_entry_index].name,
+        bounded.entries[second_entry_index].name
+    );
+    bounded
+        .indexed_section_layouts
+        .set(crate::container::IndexedSectionCache::Borrowed {
+            sections,
+            blocks: std::collections::BTreeMap::new(),
+            control_forms,
+            bounded_entries: vec![first_entry_index],
+        })
+        .expect("cache is empty");
+    let controls =
+        crate::test_support::with_decode_context(|ctx| super::data_block_controls(ctx, &bounded))
+            .expect("data block controls");
+    assert_eq!(controls.class_references.len(), 2);
+    for reference in &controls.class_references {
+        assert_eq!(
+            reference.class.as_ref().map(|class| class.name.as_str()),
+            Some("UGS::FEATURE_RECORD")
+        );
+    }
+    assert_eq!(
+        controls.bounded_class_references, 1,
+        "only the bounded entry index ({first_entry_index}) should be counted, not its same-name sibling ({second_entry_index})"
+    );
+}
+
+#[test]
 fn om_numeric_expression_retains_formula_without_literal_value() {
     let text = b"(Number [mm]) p9: p2 * 2 + p7_radius; ";
     let bytes = global_variable_expressions(&[text]);

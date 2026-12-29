@@ -2843,39 +2843,16 @@ pub(super) fn external_references(
     Ok(references)
 }
 
-fn external_reference_entry_keys<'a>(
-    entries: impl Iterator<Item = &'a crate::container::DirEntry>,
-) -> BTreeMap<(&'a str, u64), String> {
-    let mut counts = BTreeMap::<&'a str, Vec<u64>>::new();
-    for entry in entries {
-        let offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let offsets = counts.entry(entry.name.as_str()).or_default();
-        if !offsets.contains(&offset) {
-            offsets.push(offset);
-        }
-    }
-    let mut keys = BTreeMap::new();
-    for (name, offsets) in counts {
-        if offsets.len() <= 1 {
-            continue;
-        }
-        for (ordinal, offset) in offsets.into_iter().enumerate() {
-            keys.insert((name, offset), format!("{name}-{ordinal}"));
-        }
-    }
-    keys
-}
-
 pub(super) fn external_reference_records(
     container: &Container,
 ) -> Result<Vec<ExternalReferenceRecord>, cadmpeg_core::CodecError> {
     let parsed = container.external_reference_records();
-    let entry_keys = external_reference_entry_keys(parsed.iter().map(|(entry, _)| &**entry));
+    let entry_keys = container.external_reference_entry_keys();
     let mut output = Vec::new();
     for (entry, record) in parsed {
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
         let entry_key = entry_keys
-            .get(&(entry.name.as_str(), entry_offset))
+            .get(&entry.index())
             .map_or(entry.name.as_str(), String::as_str);
         let id = if record.entry_ordinal == 0 {
             format!(
@@ -2912,14 +2889,14 @@ pub(super) fn external_reference_indexed_records(
     container: &Container,
     decoded: &[ExternalReferenceRecord],
 ) -> Vec<ExternalReferenceIndexedRecord> {
-    let decoded_by_key = cadmpeg_core::decode::unique_index(
+    let decoded_by_id = cadmpeg_core::decode::unique_index(
         decoded
             .iter()
             .filter(|record| record.entry_ordinal == 0)
-            .map(|record| ((record.source_entry.as_str(), record.record_id), record)),
+            .map(|record| (record.id.as_str(), record)),
     );
     let parsed = container.external_reference_indexed_records();
-    let entry_keys = external_reference_entry_keys(parsed.iter().map(|(entry, _)| &**entry));
+    let entry_keys = container.external_reference_entry_keys();
     let mut output = Vec::new();
     for (entry, record) in parsed {
         let Some((entry_offset, _)) = entry.file_span() else {
@@ -2935,14 +2912,18 @@ pub(super) fn external_reference_indexed_records(
             continue;
         };
         let entry_key = entry_keys
-            .get(&(entry.name.as_str(), entry_offset))
+            .get(&entry.index())
             .map_or(entry.name.as_str(), String::as_str);
         let id = format!(
             "nx:external-reference-indexed-record:{entry_key}#{}",
             record.record_id
         );
-        let handle_set_record = decoded_by_key
-            .get(&(entry.name.as_str(), record.record_id))
+        let decoded_id = format!(
+            "nx:external-reference-record:{entry_key}#{}",
+            record.record_id
+        );
+        let handle_set_record = decoded_by_id
+            .get(decoded_id.as_str())
             .and_then(|record| *record)
             .map(|record| record.id.clone());
         output.push(ExternalReferenceIndexedRecord {
@@ -3759,7 +3740,7 @@ pub(super) fn data_blocks(
 struct ControlRowSpec {
     ordinal_overflow: &'static str,
     offset_overflow: &'static str,
-    charge_label: &'static str,
+    charge_label: Option<&'static str>,
 }
 
 fn collect_data_block_control_rows<Item, Out>(
@@ -3778,7 +3759,9 @@ fn collect_data_block_control_rows<Item, Out>(
             .checked_add(cadmpeg_core::decode::u64_from_index(base_offset))
             .and_then(|offset| offset.checked_add(u64::from(ordinal).checked_mul(4)?))
             .ok_or_else(|| CodecError::malformed(spec.offset_overflow))?;
-        ctx.charge_entities(1, spec.charge_label)?;
+        if let Some(label) = spec.charge_label {
+            ctx.charge_entities(1, label)?;
+        }
         out.push(build(data_block.to_owned(), ordinal, source_offset, item)?);
     }
     Ok(())
@@ -3788,6 +3771,8 @@ pub(super) struct DataBlockControls {
     pub(super) forms: Vec<DataBlockControlForm>,
     pub(super) values: Vec<DataBlockControlValue>,
     pub(super) class_references: Vec<DataBlockControlClassReference>,
+    pub(super) unproved_class_references: usize,
+    pub(super) bounded_class_references: usize,
     pub(super) index_values: Vec<DataBlockControlIndexValue>,
     pub(super) references: Vec<DataBlockControlReference>,
 }
@@ -3797,21 +3782,21 @@ pub(super) fn data_block_controls(
     container: &Container,
 ) -> Result<DataBlockControls, CodecError> {
     let indexed_sections = container.indexed_om_sections();
+    let control_forms = container.offset_store_control_forms();
     let framed_sections = container.om_sections()?;
-    let bounded_entries = container
-        .bounded_indexed_om_entries()
-        .into_iter()
-        .map(|entry| entry.name.as_str())
-        .collect::<BTreeSet<_>>();
+    let bounded_entries = container.bounded_indexed_om_entry_indices();
     let mut registries_by_entry =
         BTreeMap::<usize, BTreeMap<usize, &crate::om::TypeDefinition<'_>>>::new();
+    let mut complete_by_entry = BTreeMap::<usize, bool>::new();
     for (entry, section) in &framed_sections {
+        *complete_by_entry.entry(entry.index()).or_insert(true) &= section.type_registry_complete;
         let map = registries_by_entry.entry(entry.index()).or_default();
         for definition in section.types.iter() {
             map.entry(definition.offset).or_insert(definition);
         }
     }
     for (entry, section) in &indexed_sections {
+        *complete_by_entry.entry(entry.index()).or_insert(true) &= section.type_registry_complete;
         let map = registries_by_entry.entry(entry.index()).or_default();
         for definition in section.types.iter() {
             map.entry(definition.offset).or_insert(definition);
@@ -3826,6 +3811,8 @@ pub(super) fn data_block_controls(
         forms: Vec::new(),
         values: Vec::new(),
         class_references: Vec::new(),
+        unproved_class_references: 0,
+        bounded_class_references: 0,
         index_values: Vec::new(),
         references: Vec::new(),
     };
@@ -3859,10 +3846,7 @@ pub(super) fn data_block_controls(
                 source_offset,
             });
         }
-        let Some(form) = crate::om::offset_store_control_form(
-            control.bytes,
-            records.first().map(|record| record.bytes),
-        ) else {
+        let Some(form) = control_forms.get(section_ordinal).and_then(Option::as_ref) else {
             continue;
         };
         let source_offset = entry_offset
@@ -3886,11 +3870,11 @@ pub(super) fn data_block_controls(
                     ctx,
                     &data_block,
                     (entry_offset, control.offset),
-                    values,
+                    values.iter().copied(),
                     ControlRowSpec {
                         ordinal_overflow: "NX data block control value ordinal overflows u32",
                         offset_overflow: "NX data block control value source offset overflows",
-                        charge_label: "NX data block control value",
+                        charge_label: Some("NX data block control value"),
                     },
                     |block_reference, ordinal, source_offset, value| {
                         Ok(DataBlockControlValue {
@@ -3909,11 +3893,14 @@ pub(super) fn data_block_controls(
                     crate::om::offset_store_control_class_ordinals(ctx, control.bytes)?
                 {
                     let entry_index = entry.index();
-                    let registry = if bounded_entries.contains(entry.name.as_str()) {
-                        None
-                    } else {
-                        registries_by_entry.get(&entry_index)
-                    };
+                    let is_bounded = bounded_entries.contains(&entry_index);
+                    let is_complete = complete_by_entry
+                        .get(&entry_index)
+                        .copied()
+                        .unwrap_or(false);
+                    let registry = registries_by_entry.get(&entry_index);
+                    let mut unproved = 0usize;
+                    let mut bounded = 0usize;
                     collect_data_block_control_rows(
                         ctx,
                         &data_block,
@@ -3922,7 +3909,7 @@ pub(super) fn data_block_controls(
                         ControlRowSpec {
                             ordinal_overflow: "NX control class ordinal overflows u32",
                             offset_overflow: "NX control class source offset overflows",
-                            charge_label: "NX data block control class reference",
+                            charge_label: None,
                         },
                         |block_reference, ordinal_u32, source_offset, class_ordinal| {
                             let definition = registry.and_then(|defs| {
@@ -3930,6 +3917,12 @@ pub(super) fn data_block_controls(
                                     .ok()
                                     .and_then(|idx| defs.get(idx).copied())
                             });
+                            if is_bounded {
+                                bounded += 1;
+                            }
+                            if definition.is_some() && !is_complete {
+                                unproved += 1;
+                            }
                             let class = definition.map(|definition| DataBlockControlClassRef {
                                 definition: format!(
                                     "nx:om-entry-{entry_index}:class#{}",
@@ -3950,6 +3943,8 @@ pub(super) fn data_block_controls(
                         },
                         &mut out.class_references,
                     )?;
+                    out.unproved_class_references += unproved;
+                    out.bounded_class_references += bounded;
                 }
             }
             crate::om::OffsetStoreControlForm::ProductAnchored {
@@ -3969,7 +3964,7 @@ pub(super) fn data_block_controls(
                         id: format!("nx:om-data-block-control-forms:form#{section_ordinal}"),
                         data_block: data_block.clone(),
                         kind: DataBlockControlFormKind::ProductAnchored {
-                            leading: leading_value,
+                            leading: *leading_value,
                             value_count,
                             byte_len,
                         },
@@ -3986,11 +3981,11 @@ pub(super) fn data_block_controls(
                     ctx,
                     &data_block,
                     (entry_offset, base_offset),
-                    values,
+                    values.iter().copied(),
                     ControlRowSpec {
                         ordinal_overflow: "NX control index value ordinal overflows u32",
                         offset_overflow: "NX control index value source offset overflows",
-                        charge_label: "NX data block control index value",
+                        charge_label: Some("NX data block control index value"),
                     },
                     |block_reference, ordinal, source_offset, value| {
                         Ok(DataBlockControlIndexValue {

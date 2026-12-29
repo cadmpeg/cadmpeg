@@ -210,19 +210,24 @@ pub(in crate::native) fn feature_surface_construction_payloads(
     operation_labels: &[FeatureOperationLabel],
     branches: &[FeatureSurfaceConstructionBranch],
     post_branch_references: &[FeatureSurfaceConstructionReference],
-) -> Result<Vec<FeatureSurfaceConstructionPayload>, cadmpeg_core::CodecError> {
+) -> Result<(Vec<FeatureSurfaceConstructionPayload>, usize), cadmpeg_core::CodecError> {
     let blocks = offset_data_block_bytes(container)?;
-    let labels_by_id = unique_index(
-        operation_labels
-            .iter()
-            .map(|label| (label.id.as_str(), label.value.as_str())),
-    );
-    let mut envelopes_by_op = group_by_operation(references, |r| r.operation_label.as_str());
+    let mut labels_by_id = BTreeMap::<&str, &str>::new();
+    let mut conflicting_labels = std::collections::BTreeSet::<&str>::new();
+    for label in operation_labels {
+        let first = *labels_by_id
+            .entry(label.id.as_str())
+            .or_insert(label.value.as_str());
+        if first != label.value.as_str() {
+            conflicting_labels.insert(label.id.as_str());
+        }
+    }
+    let envelopes_by_op = group_by_operation(references, |r| r.operation_label.as_str());
     let mut branches_by_op = group_by_operation(branches, |b| b.operation_label.as_str());
     let mut post_by_op = group_by_operation(post_branch_references, |r| r.operation_label.as_str());
     let mut output = Vec::new();
-    'operation: for (operation_label, envelope_group) in std::mem::take(&mut envelopes_by_op) {
-        let Some(Some(kind)) = labels_by_id.get(operation_label) else {
+    'operation: for (operation_label, envelope_group) in envelopes_by_op {
+        let Some(kind) = labels_by_id.get(operation_label) else {
             continue;
         };
         if !matches!(*kind, "SKIN" | "Studio Surface") {
@@ -273,15 +278,18 @@ pub(in crate::native) fn feature_surface_construction_payloads(
         {
             continue;
         }
-        let mut spans = Vec::with_capacity(source_rows.len());
+        let mut prev_span: Option<(u64, u64)> = None;
         for &(block, _, _) in &source_rows {
             let Some((bytes, offset)) = blocks.get(block) else {
                 continue 'operation;
             };
-            spans.push((*offset, cadmpeg_core::decode::u64_from_index(bytes.len())));
-        }
-        if check_byte_adjacent(spans.into_iter()).is_err() {
-            continue;
+            let span = (*offset, cadmpeg_core::decode::u64_from_index(bytes.len()));
+            if let Some((prev_offset, prev_len)) = prev_span {
+                if prev_offset.checked_add(prev_len) != Some(span.0) {
+                    continue 'operation;
+                }
+            }
+            prev_span = Some(span);
         }
         let data_blocks: Vec<String> = source_rows
             .into_iter()
@@ -301,7 +309,7 @@ pub(in crate::native) fn feature_surface_construction_payloads(
             content,
         });
     }
-    Ok(output)
+    Ok((output, conflicting_labels.len()))
 }
 
 fn push_surface_reference<'a>(
@@ -476,6 +484,7 @@ mod tests {
             let run = |refs: &[_], branch: &[_], post: &[_]| {
                 feature_surface_construction_payloads(ctx, &container, refs, &labels, branch, post)
                     .unwrap()
+                    .0
             };
             let payloads = run(&references, &branches, &post);
             assert_eq!(payloads.len(), 1);
@@ -604,5 +613,45 @@ mod tests {
             "studio_surface",
         );
         allocation(crate::test_support::studio_surface::skin_prt(), 20, "skin");
+    }
+
+    #[test]
+    fn conflicting_duplicate_operation_labels_keep_first_and_report_count() {
+        let bytes = crate::test_support::studio_surface::prt();
+        crate::test_support::with_decode_context(|ctx| {
+            let container = crate::container::scan_bytes(bytes).unwrap();
+            let references =
+                super::super::construction_records::feature_surface_construction_references(
+                    &container,
+                )
+                .unwrap();
+            let mut labels = super::super::feature_operation_labels(&container).unwrap();
+            let branches = super::super::surface_branches::feature_surface_construction_branches(
+                ctx, &container,
+            )
+            .unwrap();
+            let post = super::super::construction_records::feature_studio_post_branch_references(
+                ctx, &container,
+            )
+            .unwrap();
+            let mut conflicting = labels[0].clone();
+            conflicting.value = "SKIN".to_owned();
+            labels.push(conflicting);
+            let (payloads, conflict_count) = feature_surface_construction_payloads(
+                ctx,
+                &container,
+                &references,
+                &labels,
+                &branches,
+                &post,
+            )
+            .unwrap();
+            assert_eq!(payloads.len(), 1);
+            assert_eq!(conflict_count, 1);
+            assert_eq!(
+                json::to_value(&payloads[0]).unwrap()["operation_kind"],
+                "studio_surface"
+            );
+        });
     }
 }

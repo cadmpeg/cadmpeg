@@ -151,17 +151,13 @@ fn attach_indexed_om_unknowns(
 ) -> Result<(), CodecError> {
     let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     let object_sections = scan.container.indexed_om_sections();
+    let control_forms = scan.container.offset_store_control_forms();
     for (section_index, (entry, section)) in object_sections.iter().enumerate() {
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let unclassified_control = section
-            .as_offset_only()
-            .is_some_and(|(control, _, records)| {
-                crate::om::offset_store_control_form(
-                    control.bytes,
-                    records.first().map(|record| record.bytes),
-                )
-                .is_none()
-            });
+        let unclassified_control = section.as_offset_only().is_some()
+            && control_forms
+                .get(section_index)
+                .is_some_and(Option::is_none);
         let retained = |id, offset, bytes: &[u8], is_control: bool| {
             let data = ctx.retained_copy(bytes, "retain NX indexed object-model record")?;
             let record = UnknownRecord::retained(id, offset, data, Vec::new());
@@ -452,6 +448,24 @@ fn attach_records(
     assembly_occurrences::attach(ctx, ir, model, losses)?;
     for section in &model.om.object_record_identity_bounded_sections {
         losses.push(section.loss());
+    }
+    if model.om.data_block_control_unproved_class_references > 0 {
+        losses.push(NxLossCode::OffsetStoreControlUntyped.note(format!(
+            "{} offset-store control class reference(s) rest on a class list that is not proved complete.",
+            model.om.data_block_control_unproved_class_references
+        )));
+    }
+    if model.om.data_block_control_bounded_class_references > 0 {
+        losses.push(NxLossCode::SourceScanBounded.note(format!(
+            "{} offset-store control class reference(s) belong to a container entry that reached the indexed section scan bound; positional class names may be incomplete.",
+            model.om.data_block_control_bounded_class_references
+        )));
+    }
+    if model.features.feature_surface_conflicting_labels > 0 {
+        losses.push(NxLossCode::FeatureConstructionIncomplete.note(format!(
+            "{} surface operation label id(s) carried conflicting values; the first label was kept.",
+            model.features.feature_surface_conflicting_labels
+        )));
     }
     if model.display_jt.arithmetic_lane_work_bounded {
         losses.push(NxLossCode::DisplayJtArithmeticLaneBounded.note(format!(
