@@ -806,6 +806,7 @@ fn torus_parameter_frame_reversed_separates_support_uv_validation_memo_key() {
         terminator_extended: [false, false],
         limit_absent: false,
         rows_after_chart: false,
+        base_scale_assumed: false,
     };
     let build_ir = |reversed: bool| {
         let mut ir = CadIr::empty();
@@ -1005,6 +1006,7 @@ fn store_intersection_support_uv_defers_publication_until_commit_fork() {
             terminator_extended: [false, false],
             limit_absent: false,
             rows_after_chart: false,
+            base_scale_assumed: false,
         };
         (composite, curve)
     };

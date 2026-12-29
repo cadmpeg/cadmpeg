@@ -40,6 +40,7 @@ fn square_chart() -> IntersectionCurve {
         terminator_extended: [false; 2],
         limit_absent: false,
         rows_after_chart: false,
+        base_scale_assumed: false,
     }
 }
 

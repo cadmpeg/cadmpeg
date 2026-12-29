@@ -63,7 +63,8 @@ pub fn normalize_pre11004(
     let mut fin_senses = BTreeMap::<u32, u8>::new();
     let mut assumed_fin_senses = 0_usize;
     geometry.resolve_fin_senses(primary, &mut fin_senses, &mut assumed_fin_senses);
-    let topology = RegionSynthesis::collect(primary)?;
+    let mut topology = RegionSynthesis::collect(primary)?;
+    let legacy_surfaces = LegacySurfaceSynthesis::collect(primary, &mut topology.next_xmt)?;
 
     let mut out = Vec::with_capacity(source.len());
     write_header(&mut out);
@@ -71,6 +72,12 @@ pub fn normalize_pre11004(
     for node in primary.nodes() {
         let kind = node.kind();
         let xmt = node.index();
+        if matches!(kind, LEGACY_PATCH_SURFACE | LEGACY_CP_SURFACE) {
+            if let Some(nurbs_xmt) = legacy_surfaces.nurbs_for.get(&xmt).copied() {
+                write_legacy_b_surface(&mut out, source, &node, xmt, nurbs_xmt)?;
+                continue;
+            }
+        }
         match kind {
             node_type::BODY
             | node_type::SHELL
@@ -116,6 +123,9 @@ pub fn normalize_pre11004(
     }
     for identifier in &topology.identifiers {
         write_synthetic_identifier(&mut out, identifier)?;
+    }
+    for surface in &legacy_surfaces.surfaces {
+        write_synthetic_nurbs_surface(&mut out, surface)?;
     }
 
     // Terminator: kind = 1, encoded index = 1 (logical 0).
@@ -271,7 +281,6 @@ struct SyntheticIdentifier {
 const SYSTEM_NAME_TYPE_ID: u32 = 8017;
 const CHARACTER_FIELD_CODE: u8 = 3;
 
-#[derive(Default)]
 struct RegionSynthesis {
     body_region: BTreeMap<u32, u32>,
     body_edge: BTreeMap<u32, u32>,
@@ -281,6 +290,23 @@ struct RegionSynthesis {
     face_shells: BTreeSet<u32>,
     regions: Vec<SyntheticRegion>,
     identifiers: Vec<SyntheticIdentifier>,
+    next_xmt: u32,
+}
+
+impl Default for RegionSynthesis {
+    fn default() -> Self {
+        Self {
+            body_region: BTreeMap::new(),
+            body_edge: BTreeMap::new(),
+            body_vertex: BTreeMap::new(),
+            shell_region: BTreeMap::new(),
+            attrib_identifier: BTreeMap::new(),
+            face_shells: BTreeSet::new(),
+            regions: Vec::new(),
+            identifiers: Vec::new(),
+            next_xmt: NULL_XMT,
+        }
+    }
 }
 
 impl RegionSynthesis {
@@ -356,6 +382,7 @@ impl RegionSynthesis {
             });
         }
 
+        out.next_xmt = next_xmt;
         if has_existing_regions {
             return Ok(out);
         }
@@ -415,8 +442,604 @@ impl RegionSynthesis {
                 });
             }
         }
+        out.next_xmt = next_xmt;
         Ok(out)
     }
+}
+
+/// Legacy pre-`B_SURFACE` (type 124) node kinds normalized into base 11004.
+const LEGACY_PATCH_SURFACE: u16 = 61;
+const LEGACY_BEZIER_PATCH: u16 = 64;
+const LEGACY_BSPLINE_SURF_DATA: u16 = 66;
+const LEGACY_CP_SURFACE: u16 = 69;
+const LEGACY_KNOT_VECTOR: u16 = 44;
+const LEGACY_BEZIER_GRID: u16 = 104;
+const LEGACY_SPLIT_PATCH: u16 = 105;
+
+/// Knot-type code for a general/piecewise knot vector in `NURBS_SURF` (126).
+const NURBS_KNOT_TYPE_GENERAL: u8 = 1;
+/// Seam agreement bound for merging a single-level split Bézier patch (105).
+const SPLIT_PATCH_SEAM_TOL: f64 = 1.0e-12;
+
+struct SyntheticNurbsSurface {
+    nurbs_xmt: u32,
+    vertices_xmt: u32,
+    u_mult_xmt: u32,
+    v_mult_xmt: u32,
+    u_knots_xmt: u32,
+    v_knots_xmt: u32,
+    u_periodic: bool,
+    v_periodic: bool,
+    u_degree: u16,
+    v_degree: u16,
+    n_u_vertices: u32,
+    n_v_vertices: u32,
+    rational: bool,
+    vertex_dim: u16,
+    /// Control points in `u`-major order (`iu * n_v + iv`), as `NURBS_SURF` (126) stores.
+    vertices: Vec<f64>,
+    u_mult: Vec<u16>,
+    v_mult: Vec<u16>,
+    u_knots: Vec<f64>,
+    v_knots: Vec<f64>,
+}
+
+#[derive(Default)]
+struct LegacySurfaceSynthesis {
+    nurbs_for: BTreeMap<u32, u32>,
+    surfaces: Vec<SyntheticNurbsSurface>,
+}
+
+struct LegacySurfaceData {
+    u_periodic: bool,
+    v_periodic: bool,
+    u_order: usize,
+    v_order: usize,
+    n_u: usize,
+    n_v: usize,
+    vertex_dim: usize,
+    /// Control points in `u`-major order (`iu * n_v + iv`).
+    vertices: Vec<f64>,
+    u_mult: Vec<u16>,
+    v_mult: Vec<u16>,
+    u_knots: Vec<f64>,
+    v_knots: Vec<f64>,
+}
+
+fn insert_unique_node<'a>(map: &mut BTreeMap<u32, Option<Node<'a>>>, node: Node<'a>) {
+    map.entry(node.index())
+        .and_modify(|slot| *slot = None)
+        .or_insert(Some(node));
+}
+
+fn unique_node<'a>(map: &BTreeMap<u32, Option<Node<'a>>>, xmt: u32) -> Option<Node<'a>> {
+    if xmt <= NULL_XMT {
+        return None;
+    }
+    map.get(&xmt).and_then(Option::as_ref).copied()
+}
+
+fn alloc_xmt(next_xmt: &mut u32) -> Result<u32, CodecError> {
+    *next_xmt = next_xmt
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("synthetic NURBS index overflow"))?;
+    Ok(*next_xmt)
+}
+
+impl LegacySurfaceSynthesis {
+    fn collect(primary: &PrimaryRecords<'_>, next_xmt: &mut u32) -> Result<Self, CodecError> {
+        let mut knots = BTreeMap::new();
+        let mut vertices = BTreeMap::new();
+        let mut bezier_patches = BTreeMap::new();
+        let mut bspline_data = BTreeMap::new();
+        let mut cp_surfaces = BTreeMap::new();
+        let mut bezier_grids = BTreeMap::new();
+        let mut split_patches = BTreeMap::new();
+        let mut targets = Vec::new();
+
+        for node in primary.nodes() {
+            match node.kind() {
+                LEGACY_KNOT_VECTOR => insert_unique_node(&mut knots, node),
+                node_type::BSPLINE_VERTICES => insert_unique_node(&mut vertices, node),
+                LEGACY_BEZIER_PATCH => insert_unique_node(&mut bezier_patches, node),
+                LEGACY_BSPLINE_SURF_DATA => insert_unique_node(&mut bspline_data, node),
+                LEGACY_CP_SURFACE => {
+                    insert_unique_node(&mut cp_surfaces, node);
+                    targets.push((LEGACY_CP_SURFACE, node));
+                }
+                LEGACY_PATCH_SURFACE => targets.push((LEGACY_PATCH_SURFACE, node)),
+                LEGACY_BEZIER_GRID => insert_unique_node(&mut bezier_grids, node),
+                LEGACY_SPLIT_PATCH => insert_unique_node(&mut split_patches, node),
+                _ => {}
+            }
+        }
+
+        let mut out = Self::default();
+        for (kind, node) in targets {
+            let data = match kind {
+                LEGACY_CP_SURFACE => extract_cp_surface(
+                    &node,
+                    &knots,
+                    &vertices,
+                    &bspline_data,
+                    &bezier_grids,
+                    &bezier_patches,
+                    &split_patches,
+                ),
+                LEGACY_PATCH_SURFACE => extract_patch_surface(
+                    &node,
+                    &cp_surfaces,
+                    &bezier_grids,
+                    &bezier_patches,
+                    &split_patches,
+                ),
+                _ => None,
+            };
+            let Some(data) = data else {
+                continue;
+            };
+            let Some(u_degree) = data
+                .u_order
+                .checked_sub(1)
+                .and_then(|d| u16::try_from(d).ok())
+            else {
+                continue;
+            };
+            let Some(v_degree) = data
+                .v_order
+                .checked_sub(1)
+                .and_then(|d| u16::try_from(d).ok())
+            else {
+                continue;
+            };
+            let (Ok(n_u_vertices), Ok(n_v_vertices), Ok(vertex_dim)) = (
+                u32::try_from(data.n_u),
+                u32::try_from(data.n_v),
+                u16::try_from(data.vertex_dim),
+            ) else {
+                continue;
+            };
+            let nurbs_xmt = alloc_xmt(next_xmt)?;
+            let vertices_xmt = alloc_xmt(next_xmt)?;
+            let u_mult_xmt = alloc_xmt(next_xmt)?;
+            let v_mult_xmt = alloc_xmt(next_xmt)?;
+            let u_knots_xmt = alloc_xmt(next_xmt)?;
+            let v_knots_xmt = alloc_xmt(next_xmt)?;
+            out.nurbs_for.insert(node.index(), nurbs_xmt);
+            out.surfaces.push(SyntheticNurbsSurface {
+                nurbs_xmt,
+                vertices_xmt,
+                u_mult_xmt,
+                v_mult_xmt,
+                u_knots_xmt,
+                v_knots_xmt,
+                u_periodic: data.u_periodic,
+                v_periodic: data.v_periodic,
+                u_degree,
+                v_degree,
+                n_u_vertices,
+                n_v_vertices,
+                rational: vertex_dim == 4,
+                vertex_dim,
+                vertices: data.vertices,
+                u_mult: data.u_mult,
+                v_mult: data.v_mult,
+                u_knots: data.u_knots,
+                v_knots: data.v_knots,
+            });
+        }
+        Ok(out)
+    }
+}
+
+fn valid_surface_shape(
+    u_order: usize,
+    v_order: usize,
+    n_u: usize,
+    n_v: usize,
+    vertex_dim: usize,
+) -> bool {
+    matches!(vertex_dim, 3 | 4) && u_order >= 2 && v_order >= 2 && n_u >= u_order && n_v >= v_order
+}
+
+/// Convert `v`-major control points (`iv * n_u + iu`) into the `u`-major order
+/// (`iu * n_v + iv`) expected by `NURBS_SURF` (126), validating finiteness and
+/// positive weights for homogeneous coordinates.
+fn transpose_v_major_to_u_major(
+    src: &[f64],
+    n_u: usize,
+    n_v: usize,
+    vertex_dim: usize,
+) -> Option<Vec<f64>> {
+    let expected = n_u.checked_mul(n_v)?.checked_mul(vertex_dim)?;
+    if src.len() != expected {
+        return None;
+    }
+    let mut dst = Vec::with_capacity(expected);
+    for iu in 0..n_u {
+        for iv in 0..n_v {
+            let start = (iv * n_u + iu) * vertex_dim;
+            let pole = src.get(start..start + vertex_dim)?;
+            if !pole.iter().all(|v| v.is_finite()) {
+                return None;
+            }
+            if vertex_dim == 4 && pole[3] <= 0.0 {
+                return None;
+            }
+            dst.extend_from_slice(pole);
+        }
+    }
+    Some(dst)
+}
+
+fn compress_knots(knots: &[f64], expected_len: usize) -> Option<(Vec<f64>, Vec<u16>)> {
+    if knots.len() != expected_len || knots.is_empty() {
+        return None;
+    }
+    let mut distinct = Vec::new();
+    let mut mult = Vec::new();
+    let mut prev: Option<f64> = None;
+    for &k in knots {
+        if !k.is_finite() {
+            return None;
+        }
+        if let Some(p) = prev {
+            if k < p {
+                return None;
+            }
+            if k == p {
+                let last: &mut u16 = mult.last_mut()?;
+                *last = last.checked_add(1)?;
+                continue;
+            }
+        }
+        distinct.push(k);
+        mult.push(1_u16);
+        prev = Some(k);
+    }
+    Some((distinct, mult))
+}
+
+fn extract_cp_surface(
+    node: &Node<'_>,
+    knots: &BTreeMap<u32, Option<Node<'_>>>,
+    vertices: &BTreeMap<u32, Option<Node<'_>>>,
+    bspline_data: &BTreeMap<u32, Option<Node<'_>>>,
+    bezier_grids: &BTreeMap<u32, Option<Node<'_>>>,
+    bezier_patches: &BTreeMap<u32, Option<Node<'_>>>,
+    split_patches: &BTreeMap<u32, Option<Node<'_>>>,
+) -> Option<LegacySurfaceData> {
+    if let Some(bs) = node
+        .pointer("bspline")
+        .and_then(|x| unique_node(bspline_data, x))
+    {
+        return extract_bspline_data(&bs, knots, vertices);
+    }
+    let grid = node
+        .pointer("bezier")
+        .and_then(|x| unique_node(bezier_grids, x))?;
+    let col_count = usize::try_from(grid.integer("col_count")?).ok()?;
+    let row_count = usize::try_from(grid.integer("row_count")?).ok()?;
+    if col_count != 1 || row_count != 1 {
+        return None;
+    }
+    extract_grid_patch(&grid, 0, 0, bezier_patches, split_patches)
+}
+
+fn extract_bspline_data(
+    node: &Node<'_>,
+    knots_map: &BTreeMap<u32, Option<Node<'_>>>,
+    vertices_map: &BTreeMap<u32, Option<Node<'_>>>,
+) -> Option<LegacySurfaceData> {
+    let n_u = usize::try_from(node.integer("col_count")?).ok()?;
+    let n_v = usize::try_from(node.integer("row_count")?).ok()?;
+    let u_order = usize::from(node.short("u_order")?);
+    let v_order = usize::from(node.short("v_order")?);
+    let vertex_dim = usize::from(node.short("vertex_dimension")?);
+    if !valid_surface_shape(u_order, v_order, n_u, n_v, vertex_dim) {
+        return None;
+    }
+    // In legacy type 66, `row_knots` runs along each row (across columns = u)
+    // and `col_knots` runs along each column (across rows = v).
+    let row_knots_node = unique_node(knots_map, node.pointer("row_knots")?)?;
+    let col_knots_node = unique_node(knots_map, node.pointer("col_knots")?)?;
+    let u_periodic = row_knots_node.logical("periodic")?;
+    let v_periodic = col_knots_node.logical("periodic")?;
+    let (u_knots, u_mult) =
+        compress_knots(&row_knots_node.reals("knots")?, n_u.checked_add(u_order)?)?;
+    let (v_knots, v_mult) =
+        compress_knots(&col_knots_node.reals("knots")?, n_v.checked_add(v_order)?)?;
+    let raw_vertices =
+        unique_node(vertices_map, node.pointer("bspline_vertices")?)?.reals("vertices")?;
+    let vertices = transpose_v_major_to_u_major(&raw_vertices, n_u, n_v, vertex_dim)?;
+    Some(LegacySurfaceData {
+        u_periodic,
+        v_periodic,
+        u_order,
+        v_order,
+        n_u,
+        n_v,
+        vertex_dim,
+        vertices,
+        u_mult,
+        v_mult,
+        u_knots,
+        v_knots,
+    })
+}
+
+fn extract_patch_surface(
+    node: &Node<'_>,
+    cp_surfaces: &BTreeMap<u32, Option<Node<'_>>>,
+    bezier_grids: &BTreeMap<u32, Option<Node<'_>>>,
+    bezier_patches: &BTreeMap<u32, Option<Node<'_>>>,
+    split_patches: &BTreeMap<u32, Option<Node<'_>>>,
+) -> Option<LegacySurfaceData> {
+    let col = usize::try_from(node.integer("col")?).ok()?;
+    let row = usize::try_from(node.integer("row")?).ok()?;
+    let cps = unique_node(cp_surfaces, node.pointer("cps")?)?;
+    let grid = unique_node(bezier_grids, cps.pointer("bezier")?)?;
+    extract_grid_patch(&grid, col, row, bezier_patches, split_patches)
+}
+
+fn extract_grid_patch(
+    grid: &Node<'_>,
+    col: usize,
+    row: usize,
+    bezier_patches: &BTreeMap<u32, Option<Node<'_>>>,
+    split_patches: &BTreeMap<u32, Option<Node<'_>>>,
+) -> Option<LegacySurfaceData> {
+    let col_count = usize::try_from(grid.integer("col_count")?).ok()?;
+    let row_count = usize::try_from(grid.integer("row_count")?).ok()?;
+    if col >= col_count || row >= row_count {
+        return None;
+    }
+    let u_order = usize::from(grid.short("u_order")?);
+    let v_order = usize::from(grid.short("v_order")?);
+    let vertex_dim = usize::from(grid.short("vertex_dimension")?);
+    if !valid_surface_shape(u_order, v_order, u_order, v_order, vertex_dim) {
+        return None;
+    }
+    let patches = grid.pointer_list("patch")?;
+    let expected = row_count.checked_mul(col_count)?;
+    if patches.len() != expected {
+        return None;
+    }
+    let patch_xmt = *patches.get(row.checked_mul(col_count)?.checked_add(col)?)?;
+    if let Some(patch) = unique_node(bezier_patches, patch_xmt) {
+        let raw = patch.reals("bezier_vertices")?;
+        let vertices = transpose_v_major_to_u_major(&raw, u_order, v_order, vertex_dim)?;
+        let u_ord_u16 = u16::try_from(u_order).ok()?;
+        let v_ord_u16 = u16::try_from(v_order).ok()?;
+        return Some(LegacySurfaceData {
+            u_periodic: false,
+            v_periodic: false,
+            u_order,
+            v_order,
+            n_u: u_order,
+            n_v: v_order,
+            vertex_dim,
+            vertices,
+            u_mult: vec![u_ord_u16, u_ord_u16],
+            v_mult: vec![v_ord_u16, v_ord_u16],
+            u_knots: vec![0.0, 1.0],
+            v_knots: vec![0.0, 1.0],
+        });
+    }
+    let split_node = unique_node(split_patches, patch_xmt)?;
+    extract_split_patch(&split_node, u_order, v_order, vertex_dim, bezier_patches)
+}
+
+fn poles_agree(a: &[f64], b: &[f64]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let d2: f64 = a
+        .iter()
+        .zip(b)
+        .map(|(x, y)| {
+            let d = x - y;
+            d * d
+        })
+        .sum();
+    d2.is_finite() && d2 <= SPLIT_PATCH_SEAM_TOL * SPLIT_PATCH_SEAM_TOL
+}
+
+fn extract_split_patch(
+    split_node: &Node<'_>,
+    u_order: usize,
+    v_order: usize,
+    vertex_dim: usize,
+    bezier_patches: &BTreeMap<u32, Option<Node<'_>>>,
+) -> Option<LegacySurfaceData> {
+    let split = split_node.real("split")?;
+    if !split.is_finite() || split <= 0.0 || split >= 1.0 {
+        return None;
+    }
+    let split_dir = split_node.char("split_dir")?;
+    let first = unique_node(bezier_patches, split_node.pointer("first")?)?;
+    let last = unique_node(bezier_patches, split_node.pointer("last")?)?;
+    let first_v = first.reals("bezier_vertices")?;
+    let last_v = last.reals("bezier_vertices")?;
+    let patch_len = u_order.checked_mul(v_order)?.checked_mul(vertex_dim)?;
+    if first_v.len() != patch_len || last_v.len() != patch_len {
+        return None;
+    }
+    let u_ord_u16 = u16::try_from(u_order).ok()?;
+    let v_ord_u16 = u16::try_from(v_order).ok()?;
+    match split_dir {
+        b'U' => {
+            let n_u = 2 * u_order - 1;
+            let mut merged_v_major = Vec::with_capacity(n_u * v_order * vertex_dim);
+            for iv in 0..v_order {
+                let row_off = iv * u_order * vertex_dim;
+                let f_seam = first_v
+                    .get(row_off + (u_order - 1) * vertex_dim..row_off + u_order * vertex_dim)?;
+                let l_seam = last_v.get(row_off..row_off + vertex_dim)?;
+                if !poles_agree(f_seam, l_seam) {
+                    return None;
+                }
+                merged_v_major
+                    .extend_from_slice(first_v.get(row_off..row_off + u_order * vertex_dim)?);
+                merged_v_major.extend_from_slice(
+                    last_v.get(row_off + vertex_dim..row_off + u_order * vertex_dim)?,
+                );
+            }
+            let vertices = transpose_v_major_to_u_major(&merged_v_major, n_u, v_order, vertex_dim)?;
+            Some(LegacySurfaceData {
+                u_periodic: false,
+                v_periodic: false,
+                u_order,
+                v_order,
+                n_u,
+                n_v: v_order,
+                vertex_dim,
+                vertices,
+                u_mult: vec![u_ord_u16, u_ord_u16 - 1, u_ord_u16],
+                v_mult: vec![v_ord_u16, v_ord_u16],
+                u_knots: vec![0.0, split, 1.0],
+                v_knots: vec![0.0, 1.0],
+            })
+        }
+        b'V' => {
+            let n_v = 2 * v_order - 1;
+            let row_width = u_order * vertex_dim;
+            let f_seam_start = (v_order - 1) * row_width;
+            for iu in 0..u_order {
+                let f_pole = first_v
+                    .get(f_seam_start + iu * vertex_dim..f_seam_start + (iu + 1) * vertex_dim)?;
+                let l_pole = last_v.get(iu * vertex_dim..(iu + 1) * vertex_dim)?;
+                if !poles_agree(f_pole, l_pole) {
+                    return None;
+                }
+            }
+            let mut merged_v_major = Vec::with_capacity(u_order * n_v * vertex_dim);
+            merged_v_major.extend_from_slice(&first_v);
+            merged_v_major.extend_from_slice(last_v.get(row_width..)?);
+            let vertices = transpose_v_major_to_u_major(&merged_v_major, u_order, n_v, vertex_dim)?;
+            Some(LegacySurfaceData {
+                u_periodic: false,
+                v_periodic: false,
+                u_order,
+                v_order,
+                n_u: u_order,
+                n_v,
+                vertex_dim,
+                vertices,
+                u_mult: vec![u_ord_u16, u_ord_u16],
+                v_mult: vec![v_ord_u16, v_ord_u16 - 1, v_ord_u16],
+                u_knots: vec![0.0, 1.0],
+                v_knots: vec![0.0, split, 1.0],
+            })
+        }
+        _ => None,
+    }
+}
+
+fn write_legacy_b_surface(
+    out: &mut Vec<u8>,
+    source: &[u8],
+    node: &Node<'_>,
+    xmt: u32,
+    nurbs_xmt: u32,
+) -> Result<(), CodecError> {
+    out.extend_from_slice(&node_type::B_SURFACE.to_be_bytes());
+    write_pointer(out, xmt)?;
+    for field_name in [
+        "node_id",
+        "attributes_features",
+        "owner",
+        "next",
+        "previous",
+        "geometric_owner",
+        "sense",
+    ] {
+        let range = node
+            .field_range(field_name)
+            .ok_or_else(|| CodecError::malformed("legacy surface missing common header field"))?;
+        let bytes = source.get(range).ok_or_else(|| {
+            CodecError::malformed("legacy surface header field range exceeds stream bounds")
+        })?;
+        out.extend_from_slice(bytes);
+    }
+    write_pointer(out, nurbs_xmt)?;
+    write_pointer(out, NULL_XMT)?; // data = null
+    Ok(())
+}
+
+fn write_synthetic_nurbs_surface(
+    out: &mut Vec<u8>,
+    s: &SyntheticNurbsSurface,
+) -> Result<(), CodecError> {
+    // BSPLINE_VERTICES (45)
+    out.extend_from_slice(&node_type::BSPLINE_VERTICES.to_be_bytes());
+    out.extend_from_slice(
+        &u32::try_from(s.vertices.len())
+            .map_err(|_| CodecError::malformed("synthetic vertex count overflow"))?
+            .to_be_bytes(),
+    );
+    write_pointer(out, s.vertices_xmt)?;
+    for &v in &s.vertices {
+        out.extend_from_slice(&v.to_be_bytes());
+    }
+    // KNOT_MULT (127) for u and v
+    for (xmt, mult) in [(s.u_mult_xmt, &s.u_mult), (s.v_mult_xmt, &s.v_mult)] {
+        out.extend_from_slice(&node_type::KNOT_MULT.to_be_bytes());
+        out.extend_from_slice(
+            &u32::try_from(mult.len())
+                .map_err(|_| CodecError::malformed("synthetic knot-mult count overflow"))?
+                .to_be_bytes(),
+        );
+        write_pointer(out, xmt)?;
+        for &m in mult {
+            out.extend_from_slice(&m.to_be_bytes());
+        }
+    }
+    // KNOT_SET (128) for u and v
+    for (xmt, knots) in [(s.u_knots_xmt, &s.u_knots), (s.v_knots_xmt, &s.v_knots)] {
+        out.extend_from_slice(&node_type::KNOT_SET.to_be_bytes());
+        out.extend_from_slice(
+            &u32::try_from(knots.len())
+                .map_err(|_| CodecError::malformed("synthetic knot count overflow"))?
+                .to_be_bytes(),
+        );
+        write_pointer(out, xmt)?;
+        for &k in knots {
+            out.extend_from_slice(&k.to_be_bytes());
+        }
+    }
+    // NURBS_SURF (126)
+    out.extend_from_slice(&node_type::NURBS_SURF.to_be_bytes());
+    write_pointer(out, s.nurbs_xmt)?;
+    out.push(u8::from(s.u_periodic));
+    out.push(u8::from(s.v_periodic));
+    out.extend_from_slice(&s.u_degree.to_be_bytes());
+    out.extend_from_slice(&s.v_degree.to_be_bytes());
+    out.extend_from_slice(&s.n_u_vertices.to_be_bytes());
+    out.extend_from_slice(&s.n_v_vertices.to_be_bytes());
+    out.push(NURBS_KNOT_TYPE_GENERAL);
+    out.push(NURBS_KNOT_TYPE_GENERAL);
+    out.extend_from_slice(
+        &u32::try_from(s.u_knots.len())
+            .map_err(|_| CodecError::malformed("synthetic u knot count overflow"))?
+            .to_be_bytes(),
+    );
+    out.extend_from_slice(
+        &u32::try_from(s.v_knots.len())
+            .map_err(|_| CodecError::malformed("synthetic v knot count overflow"))?
+            .to_be_bytes(),
+    );
+    out.push(u8::from(s.rational));
+    out.push(u8::from(s.u_periodic)); // u_closed
+    out.push(u8::from(s.v_periodic)); // v_closed
+    out.push(0); // surface_form
+    out.extend_from_slice(&s.vertex_dim.to_be_bytes());
+    write_pointer(out, s.vertices_xmt)?;
+    write_pointer(out, s.u_mult_xmt)?;
+    write_pointer(out, s.v_mult_xmt)?;
+    write_pointer(out, s.u_knots_xmt)?;
+    write_pointer(out, s.v_knots_xmt)?;
+    Ok(())
 }
 
 fn write_synthetic_identifier(
