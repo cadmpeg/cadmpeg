@@ -132,6 +132,7 @@ pub(crate) struct DesignObjects<'a> {
     pub(crate) products: &'a [crate::native::ProductNodeRecord],
     pub(crate) topology: &'a [cadmpeg_brep::topology_transfer::TopologyOccurrence],
     pub(crate) dropped: &'a crate::persistence::DroppedGeometry,
+    pub(crate) consumed_path_arrays: &'a HashSet<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -173,6 +174,7 @@ pub(crate) fn transfer(
         products,
         topology,
         dropped,
+        consumed_path_arrays,
     } = graph;
     let attachment_owners = extensions
         .iter()
@@ -218,7 +220,7 @@ pub(crate) fn transfer(
     }
     let mut feature_ids = HashMap::new();
     for object in objects.iter().filter(|object| {
-        is_feature_object(object, &properties_by_owner)
+        is_feature_object(object, &properties_by_owner, consumed_path_arrays)
             || parent_by_member.contains_key(object.id().as_str())
     }) {
         feature_ids.insert(object.id().as_str(), feature_id(object)?);
@@ -249,6 +251,7 @@ pub(crate) fn transfer(
     let (feature_ordinals, in_cycle) = feature_ordinals(
         objects,
         &properties_by_owner,
+        consumed_path_arrays,
         &names,
         &parent_by_member,
         &attachment_owners,
@@ -297,6 +300,7 @@ pub(crate) fn transfer(
         parent_map: &parent_map,
         entries: &entries,
         program_version,
+        consumed_path_arrays,
     };
     let mut features = Vec::new();
     let mut sketch_losses = SketchLosses::default();
@@ -480,6 +484,7 @@ pub(crate) fn transfer(
         objects,
         &properties_by_owner,
         &parent_by_member,
+        consumed_path_arrays,
         &names,
     )?;
     let read = FileParameters {
@@ -550,6 +555,7 @@ struct OperationSources<'a, 'b> {
     parent_map: &'a crate::product::ParentMap<'a>,
     entries: &'a HashMap<&'a str, &'a [u8]>,
     program_version: Option<&'a str>,
+    consumed_path_arrays: &'a HashSet<String>,
 }
 
 fn read_operation(
@@ -566,6 +572,7 @@ fn read_operation(
         parent_map,
         entries,
         program_version,
+        consumed_path_arrays,
     } = *sources;
     let (id, kind) = (object.id().as_str(), object.type_name.as_str());
     Ok(match kind {
@@ -684,6 +691,9 @@ fn read_operation(
         _ if draft::is_legacy_array(object, owned) => {
             pattern::read_legacy_draft_array(ctx, owned, pattern)?.map(Read::Pattern)
         }
+        _ if consumed_path_arrays.contains(object.id().as_str()) => {
+            pattern::read_consumed_path_array(ctx, owned, pattern)?.map(Read::Pattern)
+        }
         "PartDesign::FeaturePython" | "Part::FeaturePython" => {
             sheet_metal::read(ctx, owned, links)?
         }
@@ -702,6 +712,7 @@ fn body_membership_carrier_is_valid(properties: &[&PropertyRecord]) -> bool {
 fn feature_ordinals<'a>(
     objects: &'a [ObjectRecord],
     properties_by_owner: &HashMap<&'a str, Vec<&'a PropertyRecord>>,
+    consumed_path_arrays: &HashSet<String>,
     names: &Names<'a>,
     parent_by_member: &HashMap<&'a str, FeatureId>,
     attachment_owners: &HashSet<&str>,
@@ -709,7 +720,7 @@ fn feature_ordinals<'a>(
     let design_objects = objects
         .iter()
         .filter(|object| {
-            is_feature_object(object, properties_by_owner)
+            is_feature_object(object, properties_by_owner, consumed_path_arrays)
                 || parent_by_member.contains_key(object.id().as_str())
         })
         .collect::<Vec<_>>();
@@ -4475,8 +4486,10 @@ fn is_spreadsheet(kind: &str) -> bool {
 fn is_feature_object(
     object: &ObjectRecord,
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
+    consumed_path_arrays: &HashSet<String>,
 ) -> bool {
     is_design_object(&object.type_name)
+        || consumed_path_arrays.contains(object.id().as_str())
         || properties_by_owner
             .get(object.id().as_str())
             .is_some_and(|owned| draft::is_feature(object, owned))

@@ -334,6 +334,7 @@ pub(super) fn append<'a>(
     objects: &'a [ObjectRecord],
     properties_by_owner: &HashMap<&str, Vec<&'a PropertyRecord>>,
     body_members: &HashMap<&str, FeatureId>,
+    consumed_path_arrays: &HashSet<String>,
     names: &Names<'a>,
 ) -> Result<(), CodecError> {
     let owned = |object: &ObjectRecord| {
@@ -341,8 +342,10 @@ pub(super) fn append<'a>(
             .get(object.id().as_str())
             .map_or(&[][..], Vec::as_slice)
     };
-    let is_feature = |object: &ObjectRecord| is_feature_object(object, properties_by_owner);
-    let is_array_without_feature = |object: &ObjectRecord| {
+    let is_feature = |object: &ObjectRecord| {
+        is_feature_object(object, properties_by_owner, consumed_path_arrays)
+    };
+    let is_draft_array = |object: &ObjectRecord| {
         let owned = owned(object);
         crate::native::is_python_proxy(object, owned, &["Part::FeaturePython"], "Draft", "_Array")
             || crate::product::copies::is_draft_path_array(object, owned)
@@ -356,7 +359,7 @@ pub(super) fn append<'a>(
         }
     }
     let mut wanted = Wanted::default();
-    let is_target = |object: &ObjectRecord| is_feature(object) || is_array_without_feature(object);
+    let is_target = |object: &ObjectRecord| is_feature(object) || is_draft_array(object);
     wanted.collect(
         objects
             .iter()
@@ -372,7 +375,7 @@ pub(super) fn append<'a>(
         &mut existing,
         &mut existing_owned,
         owned,
-        is_array_without_feature,
+        is_draft_array,
         |object| is_feature(object) || body_members.contains_key(object.id().as_str()),
     )
 }
