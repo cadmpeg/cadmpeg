@@ -86,20 +86,21 @@ impl<'a> StreamPatch<'a> {
         }
     }
 
-    pub(crate) fn point(&mut self, xmt: u32, xyz_m: [f64; 3]) -> bool {
+    pub(crate) fn point(&mut self, xmt: u32, old: Point3, new: Point3) -> bool {
         self.graph
             .get(NodeKind::Point, xmt)
             .and_then(Node::point_coordinate_offset)
-            .is_some_and(|at| write_values(self.stream, at, &xyz_m))
+            .is_some_and(|at| patch_point_values(self.stream, at, old, new))
     }
 
     pub(crate) fn curve(&self, xmt: u32) -> Option<&CurveGeometry> {
         self.curves.get(&xmt).map(|(_, geometry)| geometry)
     }
 
-    pub(crate) fn curve_values(&mut self, xmt: u32, values: &[f64]) -> bool {
+    pub(crate) fn curve_values(&mut self, xmt: u32, old: &CurveGeometry, values: &[f64]) -> bool {
         self.curves
             .get(&xmt)
+            .filter(|(_, stored)| stored == old)
             .is_some_and(|&(end, _)| write_trailing_values(self.stream, end, values))
     }
 
@@ -165,7 +166,45 @@ pub(crate) fn patch_nurbs(
 mod tests {
     use cadmpeg_ir::math::Point3;
 
-    use super::patch_point_values;
+    use super::{patch_point_values, StreamPatch};
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+
+    #[test]
+    fn stream_patch_refuses_unexpected_old_point_and_curve_values() {
+        let mut nodes = XtNodes::new();
+        nodes.point(60, [0.0, 0.0, 0.0]);
+        nodes.circle(70, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 0.5);
+        let mut stream = crate::test_support::parasolid::parasolid_with_body(
+            "feature input sketch",
+            crate::test_support::parasolid::BODY_SCHEMA,
+            &nodes.stream_body(),
+        );
+        let before = stream.clone();
+        let mut patch = StreamPatch::new(&mut stream);
+        assert!(!patch.point(60, Point3::new(1.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)));
+        let stored_circle = patch.curve(70).unwrap().clone();
+        let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) = stored_circle.clone()
+        else {
+            panic!("expected circle");
+        };
+        let wrong_circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::new(
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
+                *circle.frame(),
+                circle.radius(),
+            ),
+        ));
+        assert!(!patch.curve_values(70, &wrong_circle, &[0.0; 10]));
+        assert_eq!(stream, before);
+        assert!(StreamPatch::new(&mut stream).point(
+            60,
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(250.0, 0.0, 0.0),
+        ));
+        assert_ne!(stream, before);
+    }
 
     #[test]
     fn a_stored_point_is_replaced_where_it_reads_as_the_old_one() {
