@@ -820,7 +820,14 @@ fn wrapper_classes_validate_good_and_report_damaged_on_sheet_route() {
             .flatten()
             .and_then(|i| records_bad.get(i))
     };
-    let prev_bad = |reference: AllocationReference| resolve_bad(reference);
+    let prev_bad = |reference: AllocationReference| {
+        crate::families::consolidated::allocation::prev_contiguous_record(
+            &records_bad,
+            7,
+            reference,
+            resolve_bad(reference),
+        )
+    };
     let lookup_bad = WrapperLookup {
         data: &bad_87,
         sources: &[],
@@ -880,4 +887,120 @@ fn wrapper_classes_validate_good_and_report_damaged_on_sheet_route() {
     frame(&mut bad_3b, 0x27, &plane);
     frame(&mut bad_3b, 0x3b, &b3b_bad);
     check("0x3b bad", &bad_3b, 2, true);
+}
+
+#[test]
+fn rolling_extended_and_prev_contiguous_checks_on_sheet_route() {
+    let extended_a32 = |extended_v_end: f64| {
+        let mut bytes = crate::test_support::test_a5a8::a5_freeform_curve_stream();
+        let tail = bytes.len() - 79;
+        for offset in [24, 49] {
+            bytes[tail + offset..tail + offset + 8].copy_from_slice(&4.0_f64.to_le_bytes());
+        }
+        bytes[tail + 57] = 1;
+        bytes.extend(extended_v_end.to_le_bytes());
+        bytes.extend([0, 0]);
+        let len = u32::try_from(bytes.len() - 8).expect("short jet");
+        bytes[3..7].copy_from_slice(&len.to_le_bytes());
+        bytes
+    };
+    let assumed = crate::loss::CatiaLossCode::GeometrySurfaceWrapperAssumed.kind();
+
+    // 0x37 0x87 targeting non-extended A:0x32 returns UnverifiedFirstRef (matches journal route).
+    let mut non_ext = crate::test_support::test_a5a8::a5_freeform_curve_stream();
+    for class in [0x2e, 0x27, 0x18, 0x18, 0x2e, 0x18] {
+        frame(&mut non_ext, class, &[0]);
+    }
+    let mut w87 = vec![0x87, 29, 25, 21, 17, 13, 9, 5, 0x11, 0x0d, 3, 5, 3];
+    w87.extend([0; 8]);
+    w87.extend([1, 5]);
+    frame(&mut non_ext, 0x37, &w87);
+    let recs_87 = consolidated_records(&non_ext);
+    let resolve_87 = |r: AllocationReference| {
+        (r.encoding == AllocationReferenceEncoding::BackwardDistance)
+            .then(|| 7_usize.checked_sub(usize::try_from(r.value).ok()?))
+            .flatten()
+            .and_then(|i| recs_87.get(i))
+    };
+    let prev_87 = |r: AllocationReference| {
+        crate::families::consolidated::allocation::prev_contiguous_record(
+            &recs_87,
+            7,
+            r,
+            resolve_87(r),
+        )
+    };
+    assert!(matches!(
+        parse_surface_wrapper(
+            0x37,
+            &w87,
+            &WrapperLookup {
+                data: &non_ext,
+                sources: &[],
+                resolve: &resolve_87,
+                prev_contiguous: &prev_87,
+            },
+        ),
+        Some(SurfaceWrapper::UnverifiedFirstRef { class: 0x37, .. })
+    ));
+
+    // 0x37 0x88 mapped rolling with extended_v_end != chart_v_end returns UnverifiedFirstRef.
+    let mut w88 = vec![0x88, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05];
+    w88.extend([0x11, 0x09, 3, 3]);
+    w88.extend([0; 8]);
+    w88.extend([1, 5]);
+    let mut mismatch = extended_a32(2.0);
+    frame(&mut mismatch, 0x37, &w88);
+    let recs_mm = consolidated_records(&mismatch);
+    let resolve_mm = |r: AllocationReference| {
+        (r.encoding == AllocationReferenceEncoding::BackwardDistance)
+            .then(|| 1_usize.checked_sub(usize::try_from(r.value).ok()?))
+            .flatten()
+            .and_then(|i| recs_mm.get(i))
+    };
+    let prev_mm = |r: AllocationReference| {
+        crate::families::consolidated::allocation::prev_contiguous_record(
+            &recs_mm,
+            1,
+            r,
+            resolve_mm(r),
+        )
+    };
+    assert!(matches!(
+        parse_surface_wrapper(
+            0x37,
+            &w88,
+            &WrapperLookup {
+                data: &mismatch,
+                sources: &[],
+                resolve: &resolve_mm,
+                prev_contiguous: &prev_mm,
+            },
+        ),
+        Some(SurfaceWrapper::UnverifiedFirstRef { class: 0x37, .. })
+    ));
+
+    // Sheet-route prev_contiguous must reject when resolve(support, BackwardDistance(1)) != support - 1.
+    let mut bytes = Vec::new();
+    frame(&mut bytes, 0x28, &cylinder_payload());
+    bytes.extend(extended_a32(4.0));
+    frame(&mut bytes, 0x37, &w88);
+    let recs = consolidated_records(&bytes);
+    let source = Source {
+        bytes: &bytes,
+        records: &recs,
+        resolve: |_index: usize, _reference: AllocationReference| Some(0),
+        physical: Some,
+        tensors: &BTreeMap::new(),
+        referenced_tensors: RefCell::default(),
+        rolling: RollingSupports::default(),
+    };
+    let ir = CadIr::empty();
+    let mut refusal = LaneRefusals::new();
+    let carrier = source.carrier(&ir, 2, &BTreeMap::new(), &mut refusal);
+    assert!(matches!(carrier, Some(Carrier::Cylinder(_))));
+    assert!(
+        refusal.take_notes().iter().any(|n| n.code == assumed),
+        "mismatched BackwardDistance(1) must fall back to UnverifiedFirstRef and report assumed"
+    );
 }

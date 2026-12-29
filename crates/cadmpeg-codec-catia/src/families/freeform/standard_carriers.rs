@@ -1022,6 +1022,22 @@ fn unverified_first_ref(class: u8, bytes: &[u8]) -> Option<SurfaceWrapper> {
     Some(SurfaceWrapper::UnverifiedFirstRef { target, class })
 }
 
+fn extended_a32(
+    lookup: &WrapperLookup<'_>,
+    record: &ConsolidatedRecord,
+    require_chart_end: bool,
+) -> Option<crate::families::a5a8::records::A5FreeformCurve> {
+    let jet = crate::families::a5a8::records::a5_rolling_curve_from_record_in_sources(
+        lookup.data,
+        lookup.sources,
+        record,
+        true,
+        None,
+    )?;
+    let extended = jet.extended_v_end?;
+    (!require_chart_end || extended == jet.chart_v_end).then_some(jet)
+}
+
 fn extended_rolling_bridge(bytes: &[u8], lookup: &WrapperLookup<'_>) -> Option<SurfaceWrapper> {
     if bytes.first() != Some(&0x87) {
         return None;
@@ -1029,9 +1045,7 @@ fn extended_rolling_bridge(bytes: &[u8], lookup: &WrapperLookup<'_>) -> Option<S
     let mut at = 1;
     let target = allocation_reference(bytes, &mut at)?;
     let carrier = (lookup.resolve)(target)?;
-    if (carrier.family(), carrier.class()) != (ConsolidatedFamily::A, 0x32) {
-        return None;
-    }
+    extended_a32(lookup, carrier, false)?;
     for classes in [
         &[0x2e, 0x38][..],
         &[0x27, 0x30],
@@ -1090,7 +1104,7 @@ fn mapped_rolling_bridge(bytes: &[u8], lookup: &WrapperLookup<'_>) -> Option<Sur
                     [0x11, 0x09, 3, 3, zero @ .., 1, 5] | [0x11, 0x09, 5, 5, zero @ .., 1, 5],
                 ) = bytes.get(at..)
                 {
-                    if zero == [0; 8] {
+                    if zero == [0; 8] && extended_a32(lookup, carrier, true).is_some() {
                         return Some(SurfaceWrapper::MappedRolling {
                             target,
                             referenced: false,
@@ -1128,7 +1142,7 @@ fn mapped_rolling_bridge(bytes: &[u8], lookup: &WrapperLookup<'_>) -> Option<Sur
         }
         if refs_ok {
             if let Some([0x11, 0x09, 3 | 5, 3 | 5, zero @ .., 1, 5]) = bytes.get(at..) {
-                if zero == [0; 8] {
+                if zero == [0; 8] && extended_a32(lookup, carrier, true).is_some() {
                     return Some(SurfaceWrapper::MappedRolling {
                         target,
                         referenced: true,
@@ -1186,7 +1200,7 @@ pub(in crate::families::freeform) fn parse_surface_wrapper(
             let lead_81 = bytes.first() == Some(&0x81);
             let mut at = usize::from(lead_81);
             let target = allocation_reference(bytes, &mut at)?;
-            if !lead_81 && at == bytes.len() && (lookup.resolve)(target).is_some() {
+            if !lead_81 && at == bytes.len() {
                 Some(SurfaceWrapper::Alias(target))
             } else {
                 Some(SurfaceWrapper::UnverifiedFirstRef { target, class })

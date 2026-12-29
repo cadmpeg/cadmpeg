@@ -187,15 +187,13 @@ where
             (Family::A, 0x34) => self.tensor(ir, record, carriers),
             (Family::B, 0x2e | 0x37 | 0x38 | 0x3b) => {
                 let resolve = |reference| self.records.get((self.resolve)(support, reference)?);
-                let prev_contiguous = |reference: AllocationReference| {
-                    if reference.encoding != AllocationReferenceEncoding::BackwardDistance
-                        || reference.value != 1
-                    {
-                        return None;
-                    }
-                    let prev = support.checked_sub(1)?;
-                    let pair = self.records.get(prev..=support)?;
-                    crate::wire::records::records_are_contiguous(pair).then_some(&pair[0])
+                let prev_contiguous = |reference| {
+                    crate::families::consolidated::allocation::prev_contiguous_record(
+                        self.records,
+                        support,
+                        reference,
+                        resolve(reference),
+                    )
                 };
                 let lookup = WrapperLookup {
                     data: self.bytes,
@@ -210,11 +208,11 @@ where
                     }
                     SurfaceWrapper::ExtendedRolling(reference) => {
                         let carrier = self.records.get((self.resolve)(support, reference)?)?;
-                        self.extended_rolling_carrier(carrier, refusal)
+                        self.rolling_carrier(carrier, refusal)
                     }
                     SurfaceWrapper::MappedRolling { target, referenced } => {
                         let carrier = self.records.get((self.resolve)(support, target)?)?;
-                        let built = self.mapped_rolling_carrier(carrier, refusal)?;
+                        let built = self.rolling_carrier(carrier, refusal)?;
                         if referenced {
                             refusal.push_referenced_rolling_construction(record.byte_offset());
                         }
@@ -681,20 +679,7 @@ where
         Some(moved)
     }
 
-    fn mapped_rolling_carrier(
-        &self,
-        record: &ConsolidatedRecord,
-        refusal: &mut LaneRefusals,
-    ) -> Option<Carrier<'_>> {
-        let jet = a5_owned_rolling_curve(self.bytes, record, A5RollingCurveMode::Extended)?;
-        (jet.extended_v_end == Some(jet.chart_v_end)).then_some(())?;
-        if jet.tail_flag_inferred {
-            refusal.push_rolling_tail_flag_inferred(jet.pos);
-        }
-        Carrier::extended_rolling_ball(&jet)
-    }
-
-    fn extended_rolling_carrier(
+    fn rolling_carrier(
         &self,
         record: &ConsolidatedRecord,
         refusal: &mut LaneRefusals,

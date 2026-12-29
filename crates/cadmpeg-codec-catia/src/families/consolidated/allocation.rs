@@ -211,24 +211,38 @@ impl<'a> AllocationJournal<'a> {
         origin: usize,
         reference: AllocationReference,
     ) -> Option<&'a ConsolidatedRecord> {
-        if reference.encoding != AllocationReferenceEncoding::BackwardDistance
-            || reference.value != 1
-        {
-            return None;
-        }
-        let resolved = self.resolve_reference(origin, reference)?;
-        let prev = origin.checked_sub(1)?;
-        let pair = self.records.get(prev..=origin)?;
-        (pair[0].source_index() == resolved.source_index()
-            && pair[0].source_range().start == resolved.source_range().start
-            && records_are_contiguous(pair))
-        .then_some(&pair[0])
+        prev_contiguous_record(
+            self.records,
+            origin,
+            reference,
+            self.resolve_reference(origin, reference),
+        )
     }
 
     fn record_in_scope(&self, origin: usize, target: usize) -> Option<&'a ConsolidatedRecord> {
         (self.locations.get(origin)?.scope == self.locations.get(target)?.scope)
             .then(|| self.records.get(target))?
     }
+}
+
+/// Returns `records[origin - 1]` when `reference` is backward distance 1,
+/// resolves to that exact record, and the pair is physically contiguous.
+pub(in crate::families) fn prev_contiguous_record<'a>(
+    records: &'a [ConsolidatedRecord],
+    origin: usize,
+    reference: AllocationReference,
+    resolved: Option<&'a ConsolidatedRecord>,
+) -> Option<&'a ConsolidatedRecord> {
+    if reference.encoding != AllocationReferenceEncoding::BackwardDistance || reference.value != 1 {
+        return None;
+    }
+    let resolved = resolved?;
+    let prev = origin.checked_sub(1)?;
+    let pair = records.get(prev..=origin)?;
+    (pair[0].source_index() == resolved.source_index()
+        && pair[0].source_range().start == resolved.source_range().start
+        && records_are_contiguous(pair))
+    .then_some(&pair[0])
 }
 
 fn claim<K>(slot: Entry<'_, K, AddressTarget>, index: usize) -> [Option<usize>; 2] {

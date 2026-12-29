@@ -654,8 +654,18 @@ fn wrapper_classes_validate_good_and_report_damaged_on_journal_route() {
         true,
     );
 
-    // 0x37 0x87 extended rolling good / damaged (nonzero byte in zero lane).
-    let mut b37_87_frames = vec![crate::test_support::test_a5a8::a5_freeform_curve_stream()];
+    // 0x37 0x87 extended rolling good (extended A:0x32) / damaged (nonzero byte in zero lane).
+    let mut a32_ext = crate::test_support::test_a5a8::a5_freeform_curve_stream();
+    let tail = a32_ext.len() - 79;
+    for offset in [24, 49] {
+        a32_ext[tail + offset..tail + offset + 8].copy_from_slice(&4.0_f64.to_le_bytes());
+    }
+    a32_ext[tail + 57] = 1;
+    a32_ext.extend(2.0_f64.to_le_bytes());
+    a32_ext.extend([0, 0]);
+    let ext_len = u32::try_from(a32_ext.len() - 8).expect("short jet");
+    a32_ext[3..7].copy_from_slice(&ext_len.to_le_bytes());
+    let mut b37_87_frames = vec![a32_ext];
     for class in [0x2e, 0x27, 0x18, 0x18, 0x2e, 0x18] {
         b37_87_frames.push(b2_frame(class, 5, &[0]));
     }
@@ -743,4 +753,89 @@ fn wrapper_classes_validate_good_and_report_damaged_on_journal_route() {
         2,
         true,
     );
+}
+
+fn extended_a32(extended_v_end: f64) -> Vec<u8> {
+    let mut bytes = crate::test_support::test_a5a8::a5_freeform_curve_stream();
+    let tail = bytes.len() - 79;
+    for offset in [24, 49] {
+        bytes[tail + offset..tail + offset + 8].copy_from_slice(&4.0_f64.to_le_bytes());
+    }
+    bytes[tail + 57] = 1;
+    bytes.extend(extended_v_end.to_le_bytes());
+    bytes.extend([0, 0]);
+    let len = u32::try_from(bytes.len() - 8).expect("short jet");
+    bytes[3..7].copy_from_slice(&len.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn rolling_extended_and_prev_contiguous_checks_on_journal_route() {
+    use crate::families::consolidated::allocation::prev_contiguous_record;
+    use crate::wire::bytes::AllocationReferenceEncoding;
+
+    let assumed = crate::loss::CatiaLossCode::GeometrySurfaceWrapperAssumed.kind();
+    let check_assumed = |label: &str, frames: Vec<Vec<u8>>, wrapper_idx: usize, expect: bool| {
+        let bytes = frames.concat();
+        let records = crate::wire::records::consolidated_records(&bytes);
+        let journal = AllocationJournal::with_sources(&bytes, &[], &records);
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let unwrapped = unwrap_surface_alias_record(
+            &bytes,
+            &[],
+            &journal,
+            wrapper_idx,
+            &records[wrapper_idx],
+            0,
+            Some(&mut refusal),
+        );
+        assert!(unwrapped.is_some(), "{label}: dropped target");
+        let saw = refusal.take_notes().iter().any(|n| n.code == assumed);
+        assert_eq!(saw, expect, "{label}: assumed={saw}");
+    };
+
+    // 0x37 0x87 with non-extended A:0x32 falls back to UnverifiedFirstRef.
+    let mut non_ext_frames = vec![crate::test_support::test_a5a8::a5_freeform_curve_stream()];
+    for class in [0x2e, 0x27, 0x18, 0x18, 0x2e, 0x18] {
+        non_ext_frames.push(b2_frame(class, 5, &[0]));
+    }
+    let mut w87 = vec![0x87, 29, 25, 21, 17, 13, 9, 5, 0x11, 0x0d, 3, 5, 3];
+    w87.extend([0; 8]);
+    w87.extend([1, 5]);
+    non_ext_frames.push(b2_frame(0x37, 5, &w87));
+    check_assumed("0x37 0x87 non-extended A:32", non_ext_frames, 7, true);
+
+    // 0x37 0x88 mapped rolling: matching extended_v_end == chart_v_end (4.0) vs mismatch (2.0).
+    let mut w88 = vec![0x88, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05];
+    w88.extend([0x11, 0x09, 3, 3]);
+    w88.extend([0; 8]);
+    w88.extend([1, 5]);
+    check_assumed(
+        "0x37 0x88 mapped matching v_end",
+        vec![extended_a32(4.0), b2_frame(0x37, 5, &w88)],
+        1,
+        false,
+    );
+    check_assumed(
+        "0x37 0x88 mapped mismatched v_end",
+        vec![extended_a32(2.0), b2_frame(0x37, 5, &w88)],
+        1,
+        true,
+    );
+
+    // prev_contiguous_record checks resolved record identity matches records[origin - 1].
+    let pair_bytes = [
+        b2_frame(0x28, 5, &[0]),
+        extended_a32(4.0),
+        b2_frame(0x37, 5, &w88),
+    ]
+    .concat();
+    let recs = crate::wire::records::consolidated_records(&pair_bytes);
+    let back1 = AllocationReference {
+        value: 1,
+        encoding: AllocationReferenceEncoding::BackwardDistance,
+    };
+    assert!(prev_contiguous_record(&recs, 2, back1, Some(&recs[1])).is_some());
+    assert!(prev_contiguous_record(&recs, 2, back1, Some(&recs[0])).is_none());
+    assert!(prev_contiguous_record(&recs, 2, back1, None).is_none());
 }
