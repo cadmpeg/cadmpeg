@@ -1997,16 +1997,44 @@ fn descriptors_differ(
     if rest.iter().any(|desc| desc.logical_length() != first_len) {
         return Ok(true);
     }
-    ctx.retain_bytes(first_len, "catia_outer_stream_compare")?;
-    let Some(first_bytes) = descriptor_bytes(data, first, inner).map(|(bytes, _)| bytes) else {
-        return Ok(true);
+    let extent_key = |desc: &Descriptor| -> Vec<(u32, u32)> {
+        desc.extents
+            .iter()
+            .map(|extent| (extent.phys_off, extent.phys_len))
+            .collect()
     };
+    let mut seen = std::collections::BTreeSet::new();
+    seen.insert(extent_key(first));
+    let mut first_bytes: Option<Cow<'_, [u8]>> = None;
     for desc in rest {
-        ctx.retain_bytes(desc.logical_length(), "catia_outer_stream_compare")?;
-        let Some(bytes) = descriptor_bytes(data, desc, inner).map(|(bytes, _)| bytes) else {
+        if !seen.insert(extent_key(desc)) {
+            continue;
+        }
+        let base = match first_bytes.as_ref() {
+            Some(bytes) => bytes,
+            None => {
+                let Some(extents) = first.logical_extents(inner, data.len()) else {
+                    return Ok(true);
+                };
+                if extents.contiguous_range().is_none() {
+                    ctx.retain_bytes(first_len, "catia_outer_stream_compare")?;
+                }
+                let Some(bytes) = extents.read_all(data).filter(|b| !b.is_empty()) else {
+                    return Ok(true);
+                };
+                first_bytes.insert(bytes)
+            }
+        };
+        let Some(extents) = desc.logical_extents(inner, data.len()) else {
             return Ok(true);
         };
-        if bytes.as_ref() != first_bytes.as_ref() {
+        if extents.contiguous_range().is_none() {
+            ctx.retain_bytes(desc.logical_length(), "catia_outer_stream_compare")?;
+        }
+        let Some(bytes) = extents.read_all(data).filter(|b| !b.is_empty()) else {
+            return Ok(true);
+        };
+        if bytes.as_ref() != base.as_ref() {
             return Ok(true);
         }
     }

@@ -811,21 +811,21 @@ fn a_fill_boundary_with_an_unknown_continuity_keeps_point_contact_support_tensio
     );
     let op = operation(result.ir(), USER);
     for index in 0..3 {
-        let condition = &op["bounds"]["value"]["outer"][index]["condition"];
+        let condition = &op["bounds"]["outer"][index]["condition"];
         assert_eq!(condition["kind"], "free", "{index}: {op}");
         assert!(!condition["value"]["support"].is_null(), "{index}: {op}");
     }
     assert_eq!(
-        op["native_options"]["catia:BoundaryContinuity"]["value"]["items"]
+        op["native_options"]["catia:BoundaryContinuity"]["value"]
             .as_array()
             .expect("both unknown continuities")
             .iter()
-            .map(|item| item["value"].as_i64().unwrap())
+            .map(|item| item["value"]["value"].as_i64().unwrap())
             .collect::<Vec<_>>(),
         vec![3, 4],
         "{op}"
     );
-    let tensions = op["native_options"]["catia:TensionValues"]["value"]["items"]
+    let tensions = op["native_options"]["catia:TensionValues"]["value"]
         .as_array()
         .expect("tension values preserved when continuity falls back to free");
     assert_eq!(tensions.len(), 3, "{op}");
@@ -864,16 +864,16 @@ fn a_blend_limit_with_an_unknown_continuity_keeps_point_contact_support_tension_
         assert!(!condition["value"]["support"].is_null(), "{index}: {op}");
     }
     assert_eq!(
-        op["native_options"]["catia:Continuity"]["value"]["items"]
+        op["native_options"]["catia:Continuity"]["value"]
             .as_array()
             .expect("both unknown continuities")
             .iter()
-            .map(|item| item["value"].as_i64().unwrap())
+            .map(|item| item["value"]["value"].as_i64().unwrap())
             .collect::<Vec<_>>(),
         vec![3, 4],
         "{op}"
     );
-    let tensions = op["native_options"]["catia:TensionValues"]["value"]["items"]
+    let tensions = op["native_options"]["catia:TensionValues"]["value"]
         .as_array()
         .expect("tension values preserved when continuity falls back to free");
     assert_eq!(tensions.len(), 2, "{op}");

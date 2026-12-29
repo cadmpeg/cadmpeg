@@ -218,12 +218,11 @@ fn ambiguous_implicit_pcurve_binding_reports_loss() {
         crate::families::b5::graph::parse(ctx, &bytes, &mut refusal)
     })
     .expect("parse b5 graph");
-    assert!(graph.is_some());
+    assert!(graph.is_none());
     assert!(
-        refusal
-            .take_notes()
-            .iter()
-            .any(|note| note.code == crate::loss::CatiaLossCode::TopologyB5GraphAmbiguous.kind()),
+        refusal.take_notes().iter().any(|note| note.code
+            == crate::loss::CatiaLossCode::TopologyB5GraphAmbiguous.kind()
+            && note.count == Some(1)),
         "expected TopologyB5GraphAmbiguous for conflicting implicit pcurve surface binding"
     );
 }
