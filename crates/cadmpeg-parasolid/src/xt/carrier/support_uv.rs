@@ -5313,6 +5313,22 @@ pub(super) fn restate_departures(
     statements: &[(PcurveId, DepartureStatement)],
     (reordered, rails): (&[SurfaceId], &super::blend::RailLanes),
 ) -> Result<usize, ResourceLimit> {
+    restate_departures_within(
+        ctx,
+        ir,
+        statements,
+        (reordered, rails),
+        COMPLETED_PCURVE_STATEMENT_WORK,
+    )
+}
+
+pub(super) fn restate_departures_within(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut CadIr,
+    statements: &[(PcurveId, DepartureStatement)],
+    (reordered, rails): (&[SurfaceId], &super::blend::RailLanes),
+    statement_work: usize,
+) -> Result<usize, ResourceLimit> {
     struct Restated<'a> {
         position: usize,
         statement: &'a DepartureStatement,
@@ -5368,12 +5384,13 @@ pub(super) fn restate_departures(
             } else {
                 Schedule::default()
             };
-            measure_departures(
+            measure_departures_within(
                 &index,
                 &budget,
                 &mut matched,
                 schedule,
                 Some(std::time::Instant::now()),
+                statement_work,
             )?;
             Ok::<_, ResourceLimit>(
                 matched
@@ -5606,9 +5623,9 @@ impl MatchedPcurve<'_> {
         &mut self,
         index: &cadmpeg_ir::index::ModelIndex<'_>,
         parent: &GeometryWorkBudget<'_>,
+        statement_work: usize,
     ) -> Result<(), ResourceLimit> {
-        (self.ends, self.departure) =
-            self.measure(index, &parent.phase(COMPLETED_PCURVE_STATEMENT_WORK))?;
+        (self.ends, self.departure) = self.measure(index, &parent.phase(statement_work))?;
         Ok(())
     }
 }
@@ -5622,9 +5639,27 @@ fn measure_departures(
     schedule: Schedule,
     started: Option<std::time::Instant>,
 ) -> Result<(), ResourceLimit> {
+    measure_departures_within(
+        index,
+        budget,
+        statements,
+        schedule,
+        started,
+        COMPLETED_PCURVE_STATEMENT_WORK,
+    )
+}
+
+fn measure_departures_within(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    budget: &GeometryWorkBudget<'_>,
+    statements: &mut [MatchedPcurve<'_>],
+    schedule: Schedule,
+    started: Option<std::time::Instant>,
+    statement_work: usize,
+) -> Result<(), ResourceLimit> {
     let mut done = 0;
     while done < statements.len() && started.is_none_or(|t| t.elapsed() < schedule.serial_span) {
-        statements[done].finish(index, budget)?;
+        statements[done].finish(index, budget, statement_work)?;
         done += 1;
     }
     let rest = &mut statements[done..];
@@ -5637,7 +5672,7 @@ fn measure_departures(
     };
     if rest.len() < min_parallel || schedule.workers <= 1 {
         for statement in rest {
-            statement.finish(index, budget)?;
+            statement.finish(index, budget, statement_work)?;
         }
         return Ok(());
     }
@@ -5648,11 +5683,7 @@ fn measure_departures(
                 budget
                     .ctx
                     .fork_each(schedule.workers, batch, |ctx, statement| {
-                        let work = GeometryWorkBudget::forked(
-                            ctx,
-                            COMPLETED_PCURVE_STATEMENT_WORK,
-                            &frozen,
-                        );
+                        let work = GeometryWorkBudget::forked(ctx, statement_work, &frozen);
                         let measured = statement.measure(index, &work).ok()?;
                         Some((measured, work.into_blend_frame_fork()?))
                     })
@@ -5670,7 +5701,7 @@ fn measure_departures(
                     (statement.ends, statement.departure) = measured;
                 }
                 None => {
-                    statement.finish(index, budget)?;
+                    statement.finish(index, budget, statement_work)?;
                 }
             }
         }

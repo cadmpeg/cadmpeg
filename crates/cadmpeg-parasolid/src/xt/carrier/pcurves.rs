@@ -2465,22 +2465,29 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
                 let endpoints = intersection.endpoints();
                 let tolerance = intersection.tolerance();
 
-                let range = if edge.start() == edge.end()
-                    && model_index
-                        .curves(owner.as_str(), cadmpeg_ir::index::StandardIndex)
-                        .is_some_and(|curve| {
-                            matches!(
-                                curve.geometry.solved(),
-                                Some(
-                                    SolvedCurveGeometry::Circle(_)
-                                        | SolvedCurveGeometry::Ellipse(_)
-                                )
-                            )
-                        }) {
-                    [0.0, std::f64::consts::TAU]
-                } else {
-                    [0.0, 1.0]
-                };
+                let range = edge
+                    .param_range()
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
+                    .and_then(ordered_parameter_range)
+                    .unwrap_or_else(|| {
+                        if edge.start() == edge.end()
+                            && model_index
+                                .curves(owner.as_str(), cadmpeg_ir::index::StandardIndex)
+                                .is_some_and(|curve| {
+                                    matches!(
+                                        curve.geometry.solved(),
+                                        Some(
+                                            SolvedCurveGeometry::Circle(_)
+                                                | SolvedCurveGeometry::Ellipse(_)
+                                        )
+                                    )
+                                })
+                        {
+                            [0.0, std::f64::consts::TAU]
+                        } else {
+                            [0.0, 1.0]
+                        }
+                    });
                 (
                     supports.each_ref(),
                     (*endpoints).map(cadmpeg_ir::scalar::FinitePoint3::get),
@@ -2596,7 +2603,12 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
         }
     }
     for (edge_index, range, unsolved_tolerant) in bounded_tolerant_edges {
-        if let Some(edge) = ir.geometry.edges.get_mut(edge_index) {
+        if let Some(edge) = ir
+            .geometry
+            .edges
+            .get_mut(edge_index)
+            .filter(|edge| edge.param_range().is_none())
+        {
             edge.set_param_range(Some(cadmpeg_ir::scalar::ParameterInterval::from(range)));
             if unsolved_tolerant {
                 annotations
@@ -3003,7 +3015,47 @@ fn exact_boundary_pcurve_with_index(
                     },
                     geometry_budget,
                 )?,
-                None => true,
+                None => {
+                    let mut ok = true;
+                    for (endpoint, parameter) in endpoints.into_iter().zip(range) {
+                        if !geometry_budget.charge() {
+                            ok = false;
+                            break;
+                        }
+                        let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+                            geometry_budget.ctx,
+                            &candidate,
+                            parameter,
+                        ))?
+                        else {
+                            ok = false;
+                            break;
+                        };
+                        let Some(point) = finite_or_refusal(
+                            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(
+                                geometry_budget.ctx,
+                            )
+                            .within_work_slice(
+                                geometry_budget,
+                                |admission| {
+                                    cadmpeg_ir::eval::decode::nurbs_surface_point(
+                                        admission, nurbs, uv.u, uv.v,
+                                    )
+                                },
+                            ),
+                        )?
+                        else {
+                            ok = false;
+                            break;
+                        };
+                        let error = Point3::distance(point.get(), endpoint);
+                        if !error.is_finite() || error > tolerance {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    ok
+                }
             };
             if matches {
                 match_count += 1;

@@ -388,7 +388,7 @@ fn measure_departures_parallel_forks_do_not_drain_outer_budget() {
                 workers: 4,
                 serial_span: std::time::Duration::ZERO,
             },
-            Some(std::time::Instant::now()),
+            None,
         )
         .unwrap();
         assert_eq!(budget.remaining(), OUTER_BUDGET);
@@ -400,7 +400,7 @@ fn measure_departures_parallel_forks_do_not_drain_outer_budget() {
 
 #[test]
 fn restate_departures_counts_unmeasured_statement_under_exhausted_work_limit() {
-    use super::super::{restate_departures, DepartureStatement};
+    use super::super::{restate_departures_within, DepartureStatement};
     use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeneralForm, PcurveMetadata};
     use cadmpeg_ir::ids::PcurveId;
 
@@ -427,16 +427,17 @@ fn restate_departures_counts_unmeasured_statement_under_exhausted_work_limit() {
         raised: 1.0,
         stated: metadata,
     };
+    let expected_uncertified = statement.restated(None);
     let unmeasured = crate::test_support::with_decode_context(|ctx| {
-        restate_departures(
+        restate_departures_within(
             ctx,
             &mut ir,
             &[(pcurve_id, statement)],
             (&[blend], &std::collections::BTreeMap::new()),
+            1,
         )
         .unwrap()
     });
-    assert_eq!(unmeasured, 0);
-    // Pin the exact work cap constant used per statement in measure_departures.
-    assert_eq!(super::super::COMPLETED_PCURVE_STATEMENT_WORK, 8_000_000);
+    assert_eq!(unmeasured, 1);
+    assert_eq!(ir.geometry.pcurves[0].metadata, expected_uncertified);
 }

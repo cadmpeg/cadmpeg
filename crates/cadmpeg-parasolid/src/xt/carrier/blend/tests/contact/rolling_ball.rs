@@ -1466,6 +1466,26 @@ fn curved_spline_spine_blend_converges_from_every_grid_start() {
                 "start {parameters:?} -> {found:?} missed target"
             );
         }
+        let u_mid = f64::midpoint(grid[0].0.u, grid[grid.len() - 1].0.u) * 0.37;
+        let v_mid = 0.625;
+        let off_grid = blend_surface_point(ctx, &ir, &surface, u_mid, v_mid)
+            .unwrap()
+            .unwrap();
+        let found = blend_surface_parameters_from_grid_for_fit_and_budget(
+            &index,
+            &surface,
+            off_grid,
+            1.0e-7,
+            &grid,
+            BlendSectionDomain::Canonical,
+            &budget,
+        )
+        .unwrap()
+        .expect("off-grid midpoint target must converge");
+        let eval = blend_surface_point(ctx, &ir, &surface, found.u, found.v)
+            .unwrap()
+            .unwrap();
+        assert!(Point3::distance(eval, off_grid) <= 1.0e-7);
     });
 }
 
