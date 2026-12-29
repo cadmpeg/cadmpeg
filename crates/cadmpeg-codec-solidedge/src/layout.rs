@@ -1756,6 +1756,18 @@ pub(crate) mod multi_profile_slots {
     pub(crate) const PROFILE_SIDE: usize = 156;
 }
 
+/// Byte offsets for the `cutout_target_slot` record.
+///
+/// Spec §6.1. Record length 472 B.
+///
+/// ```text
+/// Offsets are relative to the end of the function name.
+/// ```
+pub(crate) mod cutout_target_slot {
+    /// Offset of `target` (`u32`, little-endian). Spec §6.1.
+    pub(crate) const TARGET: usize = 468;
+}
+
 /// Byte offsets for the `reference_plane_construction` record.
 ///
 /// Spec §8.2. Record length 526 B.
@@ -2993,6 +3005,38 @@ pub(crate) mod topology_proxy {
     pub(crate) const BODY_KEY: usize = 21;
     /// Offset of `face_name_count` (`u32`, little-endian). Spec §7.6.
     pub(crate) const FACE_NAME_COUNT: usize = 30;
+}
+
+/// Byte offsets for the `topology_proxy_bodies` record.
+///
+/// Spec §7.6. Record length 29 B.
+///
+/// ```text
+/// The entries of the bodies follow the record.
+/// ```
+pub(crate) mod topology_proxy_bodies {
+    /// Record length in bytes. Spec §7.6.
+    pub(crate) const LEN: usize = 29;
+    /// Offset of `marker` (`u8`). Spec §7.6.
+    pub(crate) const MARKER: usize = 16;
+    /// Stated value of `marker` (`u8`). Spec §7.6.
+    pub(crate) const MARKER_VALUE: u8 = 200;
+    /// Offset of `entity_kind` (`u8`). Spec §7.6.
+    pub(crate) const ENTITY_KIND: usize = 17;
+    /// Offset of `count` (`u32`, little-endian). Spec §7.6.
+    pub(crate) const COUNT: usize = 25;
+}
+
+/// Byte offsets for the `topology_proxy_body` record.
+///
+/// Spec §7.6. Record length 17 B.
+pub(crate) mod topology_proxy_body {
+    /// Record length in bytes. Spec §7.6.
+    pub(crate) const LEN: usize = 17;
+    /// Offset of `entity_kind` (`u8`). Spec §7.6.
+    pub(crate) const ENTITY_KIND: usize = 0;
+    /// Offset of `body_key` (`u32`, little-endian). Spec §7.6.
+    pub(crate) const BODY_KEY: usize = 4;
 }
 
 /// Byte offsets for the `spline_face` record.
