@@ -1534,6 +1534,7 @@ impl WireProjectionOutcome {
 #[derive(Default)]
 pub(crate) struct Projection {
     pub(crate) placement_rejections: BTreeMap<u32, super::structure::PlacementRejection>,
+    pub(crate) root_occurrences: Vec<cadmpeg_ir::ids::OccurrenceId>,
     pub(crate) decoded: BTreeSet<u32>,
     pub(crate) consumed: BTreeSet<u32>,
     pub(crate) losses: Vec<LossNote>,
@@ -3133,7 +3134,11 @@ pub(crate) fn project_geometry(
     super::csg::project(ir, directory, parameters, global, ctx)?
         .merge_into(&mut decoded, &mut losses);
 
-    let (structure_projection, placement_rejections) = super::structure::project(
+    let super::structure::StructureProjection {
+        outcome: structure_projection,
+        placement_rejections,
+        root_occurrences,
+    } = super::structure::project(
         ir,
         super::structure::ProjectInputs {
             directory,
@@ -3209,6 +3214,7 @@ pub(crate) fn project_geometry(
 
     Ok(Projection {
         placement_rejections,
+        root_occurrences,
         decoded,
         consumed,
         losses,

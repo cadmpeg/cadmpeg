@@ -11,8 +11,8 @@ use std::fmt;
 
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey,
-    LoopId, PcurveId, PmiId, PointId, ProceduralCurveId, ProceduralSurfaceId, RegionId, ShellId,
-    SurfaceId, VertexId,
+    LoopId, OccurrenceId, PcurveId, PmiId, PointId, ProceduralCurveId, ProceduralSurfaceId,
+    ProductDefinitionId, RegionId, ShellId, SurfaceId, VertexId,
 };
 
 pub(crate) fn directory_lookup_key<'a>(
@@ -367,6 +367,13 @@ minter!(
     "loop"
 );
 minter!(
+    /// The occurrence named by this key.
+    occurrence,
+    OccurrenceId,
+    "model",
+    "occurrence"
+);
+minter!(
     /// The pcurve named by this key.
     pcurve,
     PcurveId,
@@ -393,6 +400,13 @@ minter!(
     ProceduralSurfaceId,
     "model",
     "procedural-surface"
+);
+minter!(
+    /// The product definition named by this key.
+    product_definition,
+    ProductDefinitionId,
+    "model",
+    "product-definition"
 );
 minter!(
     /// The region named by this key.

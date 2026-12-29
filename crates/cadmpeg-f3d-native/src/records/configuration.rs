@@ -221,19 +221,6 @@ impl TryFrom<DesignConfigurationWire> for DesignConfiguration {
     }
 }
 
-#[cfg(test)]
-impl From<DesignConfiguration> for DesignConfigurationWire {
-    fn from(value: DesignConfiguration) -> Self {
-        Self {
-            id: value.id(),
-            kind: value.kind(),
-            payload: Value::Object(value.payload),
-            entry_name: value.entry_name,
-            active_row: value.active_row,
-        }
-    }
-}
-
 pub fn encode_configuration_payload(
     entry_name: &str,
     payload: &Map<String, Value>,
