@@ -4360,8 +4360,9 @@ fn arrangement_departure(
 /// angles are equal form a group, as do neighbours that [`bends_back`] names,
 /// and groups order by increasing signed curvature. Two departures need no
 /// order. The order is not certain when a departure along a polyline chord
-/// meets more than one other edge, or when two departures of a group cannot be
-/// told apart. Those order by their indices.
+/// meets more than one other edge, when two departures of a group cannot be
+/// told apart, or when curvature exchanges two departures of a group that are
+/// not neighbours by this rule. Those order by their indices.
 fn order_departures(order: &mut [usize], departures: &[Departure], tolerance: f64) -> bool {
     let key = |index: usize| {
         let departure = departures[index];
@@ -4403,22 +4404,31 @@ fn order_departures(order: &mut [usize], departures: &[Departure], tolerance: f6
         right.0 - left.0 <= ARRANGEMENT_TANGENT_TOLERANCE
             || (right.1 - left.1).abs() <= ARRANGEMENT_TANGENT_TOLERANCE
     };
+    let members = order
+        .iter()
+        .copied()
+        .zip(keys)
+        .collect::<Vec<(usize, (f64, f64))>>();
+    let one_group = |left: (usize, (f64, f64)), right: (usize, (f64, f64))| {
+        let turn = right.1 .1 - left.1 .1;
+        tied(left.1, right.1)
+            || bends_back(departures[left.0], departures[right.0], turn, tolerance)
+    };
     let mut start = 0;
     while start < count {
         let mut end = start + 1;
-        while end < count
-            && (tied(keys[end - 1], keys[end])
-                || bends_back(
-                    departures[order[end - 1]],
-                    departures[order[end]],
-                    keys[end].1 - keys[end - 1].1,
-                    tolerance,
-                ))
-        {
+        while end < count && one_group(members[end - 1], members[end]) {
             end += 1;
         }
         if end - start > 1 {
+            let group = &members[start..end];
             certain &= order_by_curvature(&mut order[start..end], departures);
+            certain &= group.iter().enumerate().all(|(position, left)| {
+                group[position + 1..].iter().all(|right| {
+                    let place = |member: usize| order.iter().position(|index| *index == member);
+                    place(left.0) < place(right.0) || one_group(*left, *right)
+                })
+            });
         }
         start = end;
     }
@@ -4426,8 +4436,8 @@ fn order_departures(order: &mut [usize], departures: &[Departure], tolerance: f6
 }
 
 /// Whether `right`, which departs `turn` counterclockwise of `left`, comes back
-/// across it before the two are half of `tolerance` apart. Two edges with one
-/// end enclose a face there and keep the order of their tangents.
+/// across it before the two are `tolerance` apart. Two edges with one end
+/// enclose a face there and keep the order of their tangents.
 fn bends_back(left: Departure, right: Departure, turn: f64, tolerance: f64) -> bool {
     let (Some(Bend::Curvature(left_curvature)), Some(Bend::Curvature(right_curvature))) =
         (left.bend, right.bend)
@@ -4435,7 +4445,7 @@ fn bends_back(left: Departure, right: Departure, turn: f64, tolerance: f64) -> b
         return false;
     };
     turn > 0.0
-        && turn * turn <= (left_curvature - right_curvature) * tolerance
+        && turn * turn <= 2.0 * (left_curvature - right_curvature) * tolerance
         && point_distance(left.end, right.end) > tolerance
 }
 
