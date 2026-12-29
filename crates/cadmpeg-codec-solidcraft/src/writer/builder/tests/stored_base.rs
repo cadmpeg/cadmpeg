@@ -442,6 +442,33 @@ fn a_stored_feature_without_a_prior_state_fails_closed() {
     assert!(message.contains("pre-modification"), "{message}");
 }
 
+fn no_export(_: &CadIr) -> Result<Vec<u8>, CodecError> {
+    panic!("the writer exports a body of a timeline that it refuses");
+}
+
+#[test]
+fn no_stored_body_is_exported_for_a_timeline_that_is_refused() {
+    let mut ir = design::cube();
+    let body = ir.geometry.bodies[0].id.clone();
+    design::push_feature(&mut ir, "Base", stored(vec![body]));
+    remember_after(&mut ir, "Base");
+    design::push_feature(&mut ir, "Empty", stored(Vec::new()));
+    ir.design.scopes[0].current.clear();
+    let message = refusal(document(&ir, Encoding::Json, Some(no_export)));
+    assert!(message.contains("no bodies"), "{message}");
+}
+
+#[test]
+fn a_stored_feature_without_a_state_is_refused_before_a_later_feature() {
+    let mut ir = design::cube();
+    let body = ir.geometry.bodies[0].id.clone();
+    design::push_feature(&mut ir, "Base", stored(vec![body]));
+    design::push_feature(&mut ir, "Empty", stored(Vec::new()));
+    ir.design.scopes[0].current.clear();
+    let message = refusal(document(&ir, Encoding::Json, Some(no_export)));
+    assert!(message.contains("pre-modification"), "{message}");
+}
+
 #[test]
 fn two_stored_features_use_distinct_step_blobs() {
     let mut ir = design::cube();

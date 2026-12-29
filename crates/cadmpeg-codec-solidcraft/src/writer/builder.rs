@@ -63,6 +63,7 @@ use crate::package::CONTAINER_FORMAT;
 const ROUNDING: f64 = 1.0e-9;
 const DEFAULT_NAME: &str = "Design";
 const IMPORT_NAME: &str = "Import1";
+static NO_OPTIONS: NativeOptions = NativeOptions::new();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Encoding {
@@ -814,6 +815,61 @@ impl FeatureWrite<'_, '_> {
         self.independent.as_ref()?.get(&item.feature.id)
     }
 
+    /// The import that stands for the feature at `index`: the bodies that a
+    /// stored feature held, or an independent result without a record.
+    fn stored_request<'r>(
+        &'r self,
+        ir: &'r CadIr,
+        scope: Option<&'r ProductDefinitionId>,
+        configuration: Option<&'r cadmpeg_ir::design::ids::ConfigurationId>,
+        features: &'r [LoweredFeature],
+        index: usize,
+    ) -> Option<super::stored::StoredRequest<'r>> {
+        let item = &features[index];
+        let independent = self.independent_result(item);
+        let (bodies, tessellations, native_options, name) = match &item.feature.definition.operation
+        {
+            FeatureOperation::Stored {
+                bodies,
+                tessellations,
+                native_options,
+                ..
+            } => (
+                bodies.as_deref().unwrap_or(&[]),
+                tessellations.as_slice(),
+                native_options,
+                item.feature.name.as_deref().unwrap_or("Import"),
+            ),
+            _ => {
+                let result = independent?;
+                (
+                    std::slice::from_ref(result.body),
+                    &[][..],
+                    &NO_OPTIONS,
+                    result.import.as_deref()?,
+                )
+            }
+        };
+        Some(super::stored::StoredRequest {
+            ir,
+            scope: match independent {
+                Some(_) => item.feature.component.as_ref(),
+                None => scope,
+            },
+            configuration,
+            feature_id: &item.feature.id,
+            name,
+            suppressed: item.suppressed,
+            id: item.id,
+            bodies,
+            tessellations,
+            native_options,
+            has_later_features: index + 1 < features.len(),
+            encoding: self.encoding,
+            step_exporter: self.exporter,
+        })
+    }
+
     fn freezes_independent(&self, item: &LoweredFeature) -> bool {
         !self.omitted.contains(&item.feature.id)
             && self
@@ -922,12 +978,22 @@ fn serialize_features(
         .map(|id| (id.as_str(), id))
         .collect();
     let sketches = super::sketch::SketchSource::new(ir);
-    let total_features = lowered.features.len();
+    let component_of = |item: &LoweredFeature| {
+        let id = item.feature.component.as_ref();
+        id.and_then(|id| assembly.components.get(id))
+            .copied()
+            .filter(|&id| id != 0)
+    };
+    let (features, scope) = (&lowered.features, lowered.scope.as_ref());
+    let configuration = lowered.configuration.as_ref();
+    let stored_request =
+        |index: usize| write.stored_request(ir, scope, configuration, features, index);
+    let mut exports = Vec::new();
     let mut blobs = Vec::new();
     let mut stored_imports = 0usize;
     let mut sources = Vec::new();
     let mut body_counts = Vec::<BodyCount>::new();
-    let records = lowered
+    let mut records = lowered
         .features
         .iter()
         .enumerate()
@@ -1075,45 +1141,15 @@ fn serialize_features(
                 }));
             }
             let independent = write.independent_result(item);
-            let empty_options = BTreeMap::new();
-            let stored = match &item.feature.definition.operation {
-                FeatureOperation::Stored { bodies, tessellations, native_options, .. } => Some((
-                    bodies.as_deref().unwrap_or(&[]),
-                    tessellations.as_slice(),
-                    native_options,
-                    item.feature.name.as_deref().unwrap_or("Import"),
-                )),
-                _ => independent.and_then(|result| Some((
-                    std::slice::from_ref(result.body),
-                    &[][..],
-                    &empty_options,
-                    result.import.as_deref()?,
-                ))),
-            };
-            if let Some((bodies, tessellations, native_options, name)) = stored {
+            if let Some(request) = stored_request(index) {
                 if lowered.lineage.body_counter.is_uncounted() {
                     return Err(refuse(
                         "SolidCraft body counter is unavailable after a feature that allocates bodies",
                     ));
                 }
-                let imported = super::stored::import(write.ctx, &mut write.states.borrow_mut(), &super::stored::StoredRequest {
-                    ir,
-                    scope: if independent.is_some() { item.feature.component.as_ref() } else { lowered.scope.as_ref() },
-                    configuration: lowered.configuration.as_ref(),
-                    feature_id: &item.feature.id,
-                    name,
-                    suppressed: item.suppressed,
-                    id: item.id,
-                    bodies,
-                    tessellations,
-                    native_options,
-                    has_later_features: index + 1 < total_features,
-                    body_counter: &lowered.lineage.body_counter,
-                    encoding: write.encoding,
-                    step_exporter: write.exporter,
-                })?;
+                let names = super::stored::body_names(&request, &lowered.lineage.body_counter)?;
                 if !item.suppressed {
-                    for (body, name) in imported.bodies.iter().zip(&imported.names) {
+                    for (body, name) in request.bodies.iter().zip(&names) {
                         lowered
                             .lineage
                             .body_ids
@@ -1122,8 +1158,8 @@ fn serialize_features(
                     lowered
                         .lineage
                         .active_bodies
-                        .extend(imported.names.iter().cloned());
-                    if let [name] = imported.names.as_slice() {
+                        .extend(names.iter().cloned());
+                    if let [name] = names.as_slice() {
                         lowered
                             .lineage
                             .feature_bodies
@@ -1131,17 +1167,15 @@ fn serialize_features(
                     }
                     lowered.lineage.body_counter.step_maker(
                         Some(item.feature.id.clone()),
-                        imported.names.iter().cloned(),
+                        names.iter().cloned(),
                         true,
                     );
-                }
-                if let Some(blob) = imported.blob {
-                    blobs.push(blob);
                 }
                 if !item.suppressed && !item.rolled_back && !write.freezes_independent(item) {
                     stored_imports += 1;
                 }
-                return Ok(imported.record);
+                exports.push((sources.len(), index, names));
+                return Ok(Value::Null);
             }
             if let FeatureOperation::Split(split) = &item.feature.definition.operation {
                 let non_root_component = item
@@ -1392,7 +1426,7 @@ fn serialize_features(
             Ok(record)
             })();
             Some(result.map(|mut record| {
-                if let Some(&component) = item.feature.component.as_ref().and_then(|id| assembly.components.get(id)).filter(|&&id| id != 0) {
+                if let Some(component) = component_of(item) {
                     record["component"] = json!(component);
                     if !item.suppressed {
                         for id in before + 1..=lowered.lineage.body_counter.last() {
@@ -1411,6 +1445,20 @@ fn serialize_features(
             }))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    // No body is exported before every other record can be written.
+    for (place, index, names) in exports {
+        write.failed_at.set(index);
+        let Some(request) = stored_request(index) else {
+            continue;
+        };
+        let states = &mut write.states.borrow_mut();
+        let (mut record, blob) = super::stored::export(write.ctx, states, &request, &names)?;
+        if let Some(component) = component_of(&lowered.features[index]) {
+            record["component"] = json!(component);
+        }
+        records[place] = record;
+        blobs.extend(blob);
+    }
     let live = lowered.features.iter().skip(write.start);
     let treated = live.filter(|item| write.makes_result(item) && item.feature.treats_its_result());
     lowered
@@ -1670,33 +1718,31 @@ fn component_imports(
         let counter = crate::body_counter::BodyCounter::from_count(
             cadmpeg_core::decode::u64_from_index(imports.bodies.len()),
         );
-        let mut import = super::stored::import(
-            write.ctx,
-            &mut final_state.evaluation_resolver(),
-            &super::stored::StoredRequest {
-                ir: &final_state,
-                scope: Some(&product.id),
-                configuration: None,
-                feature_id: &import_id,
-                name: &format!("Import{id}"),
-                suppressed: false,
-                id,
-                bodies: &product.bodies,
-                tessellations: &[],
-                native_options: &BTreeMap::new(),
-                has_later_features: false,
-                body_counter: &counter,
-                encoding: write.encoding,
-                step_exporter: write.exporter,
-            },
-        )?;
-        import.record["component"] = json!(component);
-        let bodies = import.bodies.into_iter().zip(import.names);
+        let request = super::stored::StoredRequest {
+            ir: &final_state,
+            scope: Some(&product.id),
+            configuration: None,
+            feature_id: &import_id,
+            name: &format!("Import{id}"),
+            suppressed: false,
+            id,
+            bodies: &product.bodies,
+            tessellations: &[],
+            native_options: &NO_OPTIONS,
+            has_later_features: false,
+            encoding: write.encoding,
+            step_exporter: write.exporter,
+        };
+        let names = super::stored::body_names(&request, &counter)?;
+        let states = &mut final_state.evaluation_resolver();
+        let (mut record, blob) = super::stored::export(write.ctx, states, &request, &names)?;
+        record["component"] = json!(component);
+        let bodies = product.bodies.iter().cloned().zip(names);
         imports
             .bodies
             .extend(bodies.map(|(body, name)| (body, name, component)));
-        imports.records.push(import.record);
-        imports.blobs.extend(import.blob);
+        imports.records.push(record);
+        imports.blobs.extend(blob);
     }
     Ok(imports)
 }
