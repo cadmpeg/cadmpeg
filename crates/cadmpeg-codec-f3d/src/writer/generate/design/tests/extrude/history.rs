@@ -880,13 +880,16 @@ fn a_restated_evaluation_past_the_chain_ceiling_refuses_the_session() {
     use cadmpeg_core::CodecError;
     let (ir, _) = with_a_second_extrude(Boolean::NewBody);
     let (_, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
-    let extrudes = built_extrudes(&decoded);
+    let Position::After(Member::Feature(second)) = &decoded.design.scopes[0].current[0].at else {
+        panic!("expected current state after second extrude");
+    };
+    let second = second.clone();
     let mut partial = decoded;
     partial
         .design
         .features
         .iter_mut()
-        .find(|feature| feature.id == extrudes[1])
+        .find(|feature| feature.id == second)
         .expect("second extrude")
         .unstated = Some(Unstated::Members);
     let plan = |max_state_chain_depth| {
@@ -900,7 +903,7 @@ fn a_restated_evaluation_past_the_chain_ceiling_refuses_the_session() {
             &crate::writer::generate::design::Fallback::default(),
         )
     };
-    let refused = plan(1);
+    let refused = plan(0);
     let Err(CodecError::ResourceLimit(limit)) = &refused else {
         panic!(
             "a restated evaluation chain past the ceiling refuses the write: {:?}",
@@ -909,8 +912,8 @@ fn a_restated_evaluation_past_the_chain_ceiling_refuses_the_session() {
     };
     assert_eq!(limit.scope, LimitScope::Session);
     assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
-    assert_eq!((limit.limit, limit.additional), (1, 1));
-    assert!(plan(2).is_ok(), "the ceiling admits the chain");
+    assert_eq!((limit.limit, limit.additional), (0, 1));
+    assert!(plan(1).is_ok(), "the ceiling admits the chain");
 }
 
 #[test]

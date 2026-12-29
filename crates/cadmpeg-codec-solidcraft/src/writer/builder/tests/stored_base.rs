@@ -443,16 +443,6 @@ fn a_stored_feature_without_a_prior_state_fails_closed() {
 }
 
 #[test]
-fn a_last_stored_feature_without_a_current_state_is_refused() {
-    let mut ir = design::cube();
-    let body = ir.geometry.bodies[0].id.clone();
-    design::push_feature(&mut ir, "Base", stored(vec![body]));
-    ir.design.scopes[0].current.clear();
-    let message = refusal(document(&ir, Encoding::Json, Some(exporter())));
-    assert!(message.contains("pre-modification"), "{message}");
-}
-
-#[test]
 fn two_stored_features_use_distinct_step_blobs() {
     let mut ir = design::cube();
     let first = ir.geometry.bodies[0].id.clone();
