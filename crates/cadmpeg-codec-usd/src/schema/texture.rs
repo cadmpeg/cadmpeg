@@ -156,6 +156,9 @@ impl Texture {
         };
         let (scale, bias) = (&self.scale[read.clone()], &self.bias[read]);
         let is = |values: &[f64], stated: f64| values.iter().all(|value| *value == stated);
+        if self.normal_scale_unread || (kind != SlotKind::Normal && self.normal_scale.is_some()) {
+            out.push("inputs:scale".to_owned());
+        }
         if kind == SlotKind::Normal && is(scale, 2.0) && is(bias, -1.0) {
             return out;
         }
@@ -163,9 +166,6 @@ impl Texture {
             if !is(values, neutral) {
                 out.push(input.to_owned());
             }
-        }
-        if self.normal_scale_unread || (kind != SlotKind::Normal && self.normal_scale.is_some()) {
-            out.push("inputs:scale".to_owned());
         }
         out
     }
@@ -252,22 +252,14 @@ pub(crate) fn connected(
         let id = shader_id(node, issues)?;
         if id.starts_with("ND_normalmap") {
             if let Some((value, _)) = value(stage, node, "inputs:scale", issues) {
-                match value.numbers().as_deref() {
-                    Some([s]) if s.is_finite() => {
-                        let combined = normal_scale.unwrap_or(1.0) * s;
-                        if combined.is_finite() {
-                            normal_scale = (combined != 1.0).then_some(combined);
-                        } else {
-                            normal_scale_unread = true;
-                        }
-                    }
-                    Some([x, y]) if x.is_finite() && x == y => {
-                        let combined = normal_scale.unwrap_or(1.0) * x;
-                        if combined.is_finite() {
-                            normal_scale = (combined != 1.0).then_some(combined);
-                        } else {
-                            normal_scale_unread = true;
-                        }
+                let scale = match value.numbers().as_deref() {
+                    Some([s]) if s.is_finite() => Some(*s),
+                    Some([x, y]) if x.is_finite() && x == y => Some(*x),
+                    _ => None,
+                };
+                match scale.map(|s| normal_scale.unwrap_or(1.0) * s) {
+                    Some(combined) if combined.is_finite() => {
+                        normal_scale = (combined != 1.0).then_some(combined);
                     }
                     _ => normal_scale_unread = true,
                 }

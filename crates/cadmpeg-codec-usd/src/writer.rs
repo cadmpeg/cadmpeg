@@ -2035,6 +2035,8 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                         self.unwritten.approximations.extend(ids.iter().cloned());
                     } else if self.physics.approximation(&body.id).is_none() {
                         attach_approximation(&mut placement, approximation.clone());
+                    } else {
+                        self.unwritten.approximations.extend(ids.iter().cloned());
                     }
                 }
                 self.geometry_prim(prim, &name, body, &placement);
@@ -3129,16 +3131,20 @@ impl<'ir> Writer<'ir, '_> {
                 losses.push(code.note(format!("{} {what}: {}", ids.len(), ids.join(", "))));
             }
         }
-        if !self.unwritten.approximations.is_empty() {
-            let ids: Vec<_> = self
-                .unwritten
-                .approximations
-                .iter()
+        let approximations: BTreeSet<_> = self
+            .unwritten
+            .approximations
+            .iter()
+            .chain(&self.physics.dropped_approximations)
+            .collect();
+        if !approximations.is_empty() {
+            let ids: Vec<_> = approximations
+                .into_iter()
                 .map(cadmpeg_ir::ids::ColliderId::as_str)
                 .collect();
             losses.push(UsdLossCode::ExportPhysicsNotWritten.note(format!(
                 "{} colliders have an approximation that was not written: their target prim is \
-                 not a single mesh: {}",
+                 not a single mesh or already has an approximation: {}",
                 ids.len(),
                 ids.join(", ")
             )));

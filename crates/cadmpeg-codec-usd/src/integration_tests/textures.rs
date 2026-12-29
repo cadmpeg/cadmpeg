@@ -729,3 +729,74 @@ def Scope "Looks"
         decoded.report().losses
     );
 }
+
+#[test]
+fn unread_normalmap_scale_is_reported_on_usd_uv_texture_normal_map() {
+    for scale_line in [
+        "float2 inputs:scale = (0.5, 1.0)",
+        "float inputs:scale = nan",
+    ] {
+        let layer = format!(
+            r#"#usda 1.0
+def Mesh "Quad" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{{
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 1, 2, 3]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+    texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+        interpolation = "faceVarying"
+    )
+    uniform token subdivisionScheme = "none"
+    rel material:binding = </Looks/Wood>
+}}
+def Scope "Looks"
+{{
+    def Material "Wood"
+    {{
+        token outputs:surface.connect = </Looks/Wood/Surface.outputs:surface>
+        def Shader "Surface"
+        {{
+            uniform token info:id = "UsdPreviewSurface"
+            normal3f inputs:normal.connect = </Looks/Wood/NormalMap.outputs:out>
+            token outputs:surface
+        }}
+        def Shader "NormalMap"
+        {{
+            uniform token info:id = "ND_normalmap_vector2"
+            {scale_line}
+            vector3f inputs:in.connect = </Looks/Wood/Normal.outputs:rgb>
+            vector3f outputs:out
+        }}
+        def Shader "Normal"
+        {{
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./wood.png@
+            float4 inputs:scale = (2, 2, 2, 1)
+            float4 inputs:bias = (-1, -1, -1, 0)
+            float2 inputs:st.connect = </Looks/Wood/Reader.outputs:result>
+            float3 outputs:rgb
+        }}
+        def Shader "Reader"
+        {{
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }}
+    }}
+}}
+"#
+        );
+        let decoded = decode_with(&layer, &files());
+        let reported = decoded.report().losses.iter().any(|loss| {
+            loss.code == UsdLossCode::TextureValueApproximated.kind()
+                && loss.message.contains("inputs:scale")
+        });
+        assert!(
+            reported,
+            "{scale_line}: expected TextureValueApproximated naming inputs:scale, got {:?}",
+            decoded.report().losses
+        );
+    }
+}

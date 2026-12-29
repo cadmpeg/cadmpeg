@@ -85,6 +85,8 @@ pub(super) struct Plan {
     approximations: BTreeMap<BodyId, PrimPhysics>,
     /// Approximations targeting an occurrence or a definition placed on it.
     occurrence_approximations: BTreeMap<OccurrenceId, (PrimPhysics, Vec<ColliderId>)>,
+    /// Second, conflicting collider approximations dropped for the same target.
+    pub(super) dropped_approximations: BTreeSet<ColliderId>,
     materials: BTreeMap<PhysicalMaterialId, String>,
     primitives: BTreeMap<ColliderId, Primitive>,
     occurrence_primitives: BTreeMap<OccurrenceId, Vec<ColliderId>>,
@@ -359,6 +361,7 @@ impl Plan {
         let mut approximations: BTreeMap<BodyId, PrimPhysics> = BTreeMap::new();
         let mut occurrence_approximations: BTreeMap<OccurrenceId, (PrimPhysics, Vec<ColliderId>)> =
             BTreeMap::new();
+        let mut dropped_approximations: BTreeSet<ColliderId> = BTreeSet::new();
         for collider in &model.colliders {
             let approximation = match &collider.shape {
                 ColliderShape::Exact => None,
@@ -424,13 +427,24 @@ impl Plan {
                         .or_default();
                     if entry.0 .0.is_empty() {
                         entry.0 = stated.clone();
+                        entry.1.push(collider.id.clone());
+                    } else if entry.0 == stated {
+                        entry.1.push(collider.id.clone());
+                    } else {
+                        dropped_approximations.insert(collider.id.clone());
                     }
-                    entry.1.push(collider.id.clone());
                 };
                 match &collider.target.entity {
-                    PhysicsTarget::Body { body } => {
-                        approximations.entry(body.clone()).or_insert(stated);
-                    }
+                    PhysicsTarget::Body { body } => match approximations.entry(body.clone()) {
+                        std::collections::btree_map::Entry::Vacant(entry) => {
+                            entry.insert(stated);
+                        }
+                        std::collections::btree_map::Entry::Occupied(entry) => {
+                            if entry.get() != &stated {
+                                dropped_approximations.insert(collider.id.clone());
+                            }
+                        }
+                    },
                     PhysicsTarget::Occurrence { occurrence } => record(occurrence),
                     PhysicsTarget::Definition { definition } => match by_definition.get(definition)
                     {
@@ -519,6 +533,7 @@ impl Plan {
             colliders,
             approximations,
             occurrence_approximations,
+            dropped_approximations,
             materials,
             primitives,
             occurrence_primitives,
