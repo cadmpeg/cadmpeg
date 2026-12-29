@@ -775,7 +775,7 @@ fn is_neutral_face_reference(
             .planes
             .datum_boundary_planes
             .iter()
-            .any(|plane| plane.row.id == face_id)
+            .any(|plane| plane.row.id == face_id && !plane.admitted)
         || scan
             .surfaces
             .nonvisible_rows

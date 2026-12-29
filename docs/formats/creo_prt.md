@@ -7114,7 +7114,10 @@ leaves the stored frame unread. Every decoded complete `local_sys` of
 an owned datum-plane feature definition must state the same plane; disagreement leaves the
 construction carrier unread with the same code. The disagreement note names the stored
 local frame and stored outline. Hidden and active-datum planes supply reference
-carriers. Their section namespace does not grant them solid-face ownership.
+carriers. Their section namespace does not grant them solid-face ownership. An
+`ActDatums` boundary plane that belongs to the material surface chain is not a
+construction plane: its closed loop bounds a face of the body, such as the end
+cap of a partial revolution.
 
 CADIR assumption: when a positional hidden row has no admitted complete stored row,
 two complete outline corners with exactly one held coordinate define an
