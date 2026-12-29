@@ -361,7 +361,11 @@ fn bind_shared(
 }
 
 fn assumed_notes(losses: &[LossNote]) -> usize {
-    let code = F3dLossCode::DesignSketchDerivationSourceAssumed.kind();
+    notes(losses, F3dLossCode::DesignSketchDerivationSourceAssumed)
+}
+
+fn notes(losses: &[LossNote], code: F3dLossCode) -> usize {
+    let code = code.kind();
     losses.iter().filter(|loss| loss.code == code).count()
 }
 
@@ -557,5 +561,48 @@ fn an_assumed_source_in_another_occurrence_needs_a_place() {
         let case = format!("{source:?} {occurrences:?} {placed}");
         assert_eq!(found.resolved.is_some(), bound, "{case}");
         assert_eq!(assumed_notes(&found.losses), usize::from(bound), "{case}");
+    }
+}
+
+/// DR-4369: a source that is compared in an assumed component reports this
+/// assumption, also where its pick states no context.
+#[test]
+fn a_source_of_an_assumed_component_reports_the_component() {
+    for (assumed, live) in [(true, true), (true, false), (false, true)] {
+        let live_faces = live.then_some(LIVE);
+        let found = bind(live_faces.as_slice(), &[], None, (200, 1), |derivation| {
+            derivation.assumed_source = Some(SketchDerivationAssumedSource {
+                source: candidate("live.smbh", 448),
+                occurrence_records: Vec::new(),
+                of_first_operand: false,
+            });
+            derivation.source_places = Some(SketchDerivationPlaces {
+                own: place(&["1"]),
+                source: place(&["1"]),
+                assumed,
+            });
+        });
+        assert_eq!(found.resolved.is_some(), live);
+        let code = F3dLossCode::DesignSketchDerivationComponentAssumed;
+        let expected = usize::from(assumed && live);
+        assert_eq!(notes(&found.losses, code), expected, "{assumed} {live}");
+    }
+}
+
+/// cadir-v11.md §5.8: the context of a pick names the component that holds the
+/// entity, and a named entity binds with it.
+#[test]
+fn a_source_that_the_recipe_names_binds_with_the_context_of_its_pick() {
+    let context = Some(PickContext::Occurrence(placed_at("7")));
+    for context in [None, context] {
+        let place_of = (context, false);
+        let found = bind_in_context(&[LIVE], (&[], None), (201, 1), place_of, |derivation| {
+            derivation.resolved_source = Some(candidate("live.smbh", 448));
+        });
+        assert_eq!(
+            found.resolved,
+            Some(vec![EntityRef::Face(FaceId::mint(LIVE).unwrap())])
+        );
+        assert_eq!(assumed_notes(&found.losses), 0);
     }
 }

@@ -12,6 +12,7 @@ use cadmpeg_core::CodecError;
 
 use super::construction_groups::take_record_reference;
 use crate::container::ContainerScan;
+use crate::design::decode::body_reference_tails::TYPE_GUID as BODY_SELECTION_TYPE;
 use crate::design::decode::meta::{metadata_for_bulk_stream, unique_typed_frame_where};
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::design::decode::text::{fixed_relaxed_guid_text, occurrence_key_text};
@@ -21,7 +22,9 @@ use crate::layout::{
     assembly_operand_path_locator as locator, assembly_operand_path_wrapper as path_wrapper,
     assembly_root_operand_path as root_path,
     assembly_typed_rigid_group_identity_locator as typed_locator,
-    assembly_wide_operand_path_locator as wide_locator, recipe_selection_v2_prefix as selection_v2,
+    assembly_wide_operand_path_locator as wide_locator,
+    body_reference_persistent_pair as persistent_pair,
+    body_reference_tail_prefix as body_selection, recipe_selection_v2_prefix as selection_v2,
     recipe_selection_v3_prefix as selection_v3,
 };
 use crate::metastream::IndexedRecordOffsets;
@@ -270,7 +273,10 @@ impl<'a> Reader<'a> {
     /// Whether each member of `group` is a recipe selection in the component of
     /// `place`.
     fn selects_in(&self, group: &DesignConstructionOperandGroup, place: &LimitPlace) -> bool {
-        self.names(group, place) == Some(true)
+        group.members().iter().all(|member| {
+            self.recipe_context(member.value)
+                .is_some_and(|context| same(&context, &place.context))
+        })
     }
 
     /// Whether the context of each member of `group` names the component of
@@ -283,7 +289,10 @@ impl<'a> Reader<'a> {
         let contexts = group
             .members()
             .iter()
-            .map(|member| self.member_context(member.value))
+            .map(|member| {
+                self.recipe_context(member.value)
+                    .or_else(|| self.body_context(member.value))
+            })
             .collect::<Option<Vec<_>>>()?;
         Some(contexts.iter().all(|context| same(context, &place.context)))
     }
@@ -379,23 +388,39 @@ impl<'a> Reader<'a> {
         Some((context, keys))
     }
 
-    fn member_context(&self, index: u32) -> Option<DesignRelaxedGuidText> {
+    /// The context of the whole-body selection at `index`.
+    fn body_context(&self, index: u32) -> Option<DesignRelaxedGuidText> {
+        let (start, end, _) = self.frame(index, BODY_SELECTION_TYPE, |version| version == 1)?;
+        let bytes = self.bytes.get(..end)?;
+        let count_at = start + body_selection::REFERENCE_COUNT;
+        let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
+        let pairs = count.checked_mul(persistent_pair::LEN)?;
+        selection_context(bytes, (count_at + size_of::<u32>()).checked_add(pairs)?)
+    }
+
+    /// The context of the recipe selection at `index`.
+    fn recipe_context(&self, index: u32) -> Option<DesignRelaxedGuidText> {
         let (start, end, version) =
             self.frame(index, SELECTION_TYPE, |version| matches!(version, 2 | 3))?;
         let bytes = self.bytes.get(..end)?;
-        let mut at = start
-            + if version == 2 {
-                selection_v2::NESTED_REFERENCE
-            } else {
-                selection_v3::NESTED_REFERENCE
-            };
-        take_record_reference(bytes, &mut at)?;
-        if View::u32_le_at(bytes, at)? != 1 {
-            return None;
-        }
-        let (_, context_at) = guid(bytes, at + 4)?;
-        Some(guid(bytes, context_at)?.0)
+        let nested = if version == 2 {
+            selection_v2::NESTED_REFERENCE
+        } else {
+            selection_v3::NESTED_REFERENCE
+        };
+        selection_context(bytes, start + nested)
     }
+}
+
+/// The second GUID after the nested reference at `at` of a selection with one
+/// context.
+fn selection_context(bytes: &[u8], mut at: usize) -> Option<DesignRelaxedGuidText> {
+    take_record_reference(bytes, &mut at)?;
+    if View::u32_le_at(bytes, at)? != 1 {
+        return None;
+    }
+    let (_, context_at) = guid(bytes, at + 4)?;
+    Some(guid(bytes, context_at)?.0)
 }
 
 fn guid(bytes: &[u8], at: usize) -> Option<(DesignRelaxedGuidText, usize)> {

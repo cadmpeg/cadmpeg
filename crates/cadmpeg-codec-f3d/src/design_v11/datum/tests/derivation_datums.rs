@@ -7,6 +7,7 @@ use crate::design_v11::body::tests::mirror_plane_placement::{
     owner, placed_at, whole, with_part, PART_UUID, ROOT_UUID, ROOT_XZ,
 };
 use crate::design_v11::body::tests::{scope_at, work_plane, SCOPE};
+use crate::design_v11::read::SoleTypes;
 use crate::test_support::origin_types::origin_point_row;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::ids::ContainerId;
@@ -44,7 +45,12 @@ fn entity(document: &Document, record: u32) -> Entity {
         .find(|scope| scope.record_index == SCOPE)
         .expect("the sketch");
     document.with_read(|read, _, _| {
-        read.datum_entity((&holder, sketch), record, document.component.as_ref())
+        read.datum_entity(
+            (&holder, sketch),
+            record,
+            document.component.as_ref(),
+            &mut SoleTypes::default(),
+        )
     })
 }
 

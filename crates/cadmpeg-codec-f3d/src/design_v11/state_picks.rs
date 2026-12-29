@@ -881,6 +881,7 @@ fn resolve_sketch_derivation_picks(
     let mut assumed_sources = BTreeSet::new();
     let mut every_name_sources = BTreeSet::new();
     let mut first_operand_sources = BTreeSet::new();
+    let mut component_sources = BTreeSet::new();
     let mut resolve_source = |feature_id: &FeatureId,
                               stream: &str,
                               scope_record_index: u32,
@@ -976,6 +977,10 @@ fn resolve_sketch_derivation_picks(
                     first_operand_sources.insert(assumed.derivation);
                 } else {
                     assumed_sources.insert(assumed.derivation);
+                }
+                // The projection notes the component of a pick with a context.
+                if assumed.component_assumed && pick.context.is_none() {
+                    component_sources.insert(assumed.derivation);
                 }
                 marks.push(Mark {
                     owner: owner.clone(),
@@ -1145,13 +1150,13 @@ fn resolve_sketch_derivation_picks(
     losses.extend(assumed_source_losses(
         F3dLossCode::DesignSketchDerivationSourceAssumed,
         &assumed_sources,
-        "that the record admits and whose compared points and directions agree with the solved results",
+        "that the record admits and whose compared points and directions agree with the solved results; each edge of a face is assumed to give one result at most",
         "their solved results",
     ));
     losses.extend(assumed_source_losses(
         F3dLossCode::DesignSketchDerivationOperandAssumed,
         &first_operand_sources,
-        "of the first operand of its recipe whose boundary agrees with the solved results; the solved results do not rule out a face that another operand names",
+        "of the first operand of its recipe whose boundary agrees with the solved results, where each edge is assumed to give one result at most; the solved results do not rule out a face that another operand names",
         "the first operands of their recipes",
     ));
     losses.extend(assumed_source_losses(
@@ -1159,6 +1164,9 @@ fn resolve_sketch_derivation_picks(
         &every_name_sources,
         "of those that its recipe binds whose bound faces carry every persistent name of the recipe (DR-4065L)",
         "the persistent names of their recipes",
+    ));
+    losses.extend(super::sketch::source_picks::component_losses(
+        &component_sources,
     ));
 }
 
@@ -1373,6 +1381,8 @@ struct AssumedDerivationSlot<'a> {
     in_component: bool,
     /// Whether another occurrence than that of the Sketch holds the source.
     elsewhere: bool,
+    /// Whether the component that the second locator names is an assumption.
+    component_assumed: bool,
     of_first_operand: bool,
 }
 
@@ -1460,6 +1470,10 @@ impl<'a> DerivationSources<'a> {
                         occurrences: &source.occurrence_records,
                         of_first_operand: source.of_first_operand,
                         in_component: derivation.source_places.is_some(),
+                        component_assumed: derivation
+                            .source_places
+                            .as_ref()
+                            .is_some_and(|places| places.assumed),
                         elsewhere: derivation
                             .source_places
                             .as_ref()

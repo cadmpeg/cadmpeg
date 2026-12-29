@@ -31,7 +31,9 @@ use super::reference_edge::primary_reference_common_edge;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
 use super::vertex_recipes::common_recipe_vertex;
 use crate::container::ContainerScan;
-use crate::design::decode::body_reference_tails::{decode_stream_selection_nodes, SelectionNodes};
+use crate::design::decode::body_reference_tails::{
+    decode_stream_selection_nodes, SelectionNodes, TYPE_GUID as BODY_SELECTION_GUID,
+};
 use crate::design::decode::meta::{
     metadata_for_bulk_stream, scan_unambiguous_design_primary_frames, unique_typed_frame_where,
 };
@@ -84,8 +86,6 @@ use solved_results::{EdgeTraces, ResultPick, SolvedResults};
 const RECIPE_SELECTION_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
 
 const DIRECT_SELECTION_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
-
-const BODY_SELECTION_GUID: &str = "9716F783-676D-42E0-93F9-EBF273E7C035";
 
 /// Auxiliary occurrence-path locator record type attached to `2CA5A1CD` groups.
 const LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
@@ -243,12 +243,15 @@ impl SourceComponent {
             return None;
         }
         let from_sketch = places.own.place.placement_in(&places.target.place)?;
+        let nested = [&places.own, &places.target]
+            .iter()
+            .any(|held| held.place.keys.len() > 1);
         Some(Self {
             history_index,
             places: SketchDerivationPlaces {
                 own: places.own.place,
                 source: places.target.place,
-                assumed,
+                assumed: assumed || nested,
             },
             from_sketch,
             in_place: false,

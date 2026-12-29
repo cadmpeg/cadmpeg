@@ -523,12 +523,12 @@ fn append_locator(
 }
 
 /// The locator at `record` of an occurrence in place, whose operation table
-/// names the occurrence record `occurrence`.
+/// names the occurrence records `occurrences`.
 fn append_compact_locator(
     records: &mut crate::test_support::record_archive::RecordArchive,
     record: u32,
     (path, context): (&[&str], &str),
-    occurrence: u32,
+    occurrences: &[u32],
 ) {
     use crate::test_support::push_reference_u64;
     let mut locator = vec![0; 10];
@@ -541,8 +541,10 @@ fn append_compact_locator(
     append_path(records, record, (path, context));
 
     let mut table = vec![0; 18];
-    table.extend_from_slice(&1_u32.to_le_bytes());
-    push_reference_u64(&mut table, u64::from(occurrence));
+    table.extend_from_slice(&u32::try_from(occurrences.len()).unwrap().to_le_bytes());
+    for occurrence in occurrences {
+        push_reference_u64(&mut table, u64::from(*occurrence));
+    }
     push_reference_u64(&mut table, 3);
     records.append_unpaired(
         (crate::xref::operation_pose::TYPE_GUID, 1),
@@ -703,6 +705,18 @@ fn a_locator_with_a_path_of_two_occurrences_keeps_the_whole_path() {
     assert_eq!(assumed.source.brep_source.as_deref(), Some("copy.smbh"));
     let places = solved.source_places.as_ref().expect("the two places");
     assert_eq!(keys(places), [vec![OWN_KEY], vec![OWN_KEY, SOURCE_KEY]]);
+    assert!(places.assumed);
+
+    let in_place = derived_at((&open, &[SOURCE]), 0.0, 0.0, |records| {
+        let own = (&[OWN_KEY][..], SKETCH_COMPONENT);
+        append_compact_locator(records, OWN_LOCATOR, own, &[1601]);
+        let nested = (&[OWN_KEY, SOURCE_KEY][..], SOURCE);
+        append_compact_locator(records, SOURCE_LOCATOR, nested, &[1601, 1602]);
+    });
+    let assumed = in_place.assumed_source.expect("the edge");
+    assert_eq!(assumed.source.brep_source.as_deref(), Some("copy.smbh"));
+    assert!(assumed.occurrence_records.is_empty());
+    assert!(in_place.source_places.expect("the two places").assumed);
 }
 
 /// DR-4369: where each occurrence is in place, a history without an entity for
@@ -713,8 +727,8 @@ fn locators_in_place_compare_the_other_histories_after_that_of_the_component() {
     let source = |beside: f64| {
         let solved = derived_at((&open, &[SOURCE]), 0.0, beside, |records| {
             let own = (&[OWN_KEY][..], SKETCH_COMPONENT);
-            append_compact_locator(records, OWN_LOCATOR, own, 1601);
-            append_compact_locator(records, SOURCE_LOCATOR, (&[SOURCE_KEY], SOURCE), 1602);
+            append_compact_locator(records, OWN_LOCATOR, own, &[1601]);
+            append_compact_locator(records, SOURCE_LOCATOR, (&[SOURCE_KEY], SOURCE), &[1602]);
         });
         let assumed = solved.assumed_source.expect("the edge");
         assert_eq!(assumed.occurrence_records, [1601, 1602]);

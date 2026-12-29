@@ -15,6 +15,7 @@ use crate::design_v11::body::tests::mirror_plane_placement::{placed_at, with_par
 use crate::design_v11::body::tests::{scope_at, work_plane, Document, SCOPE, STREAM};
 use crate::design_v11::exactness::{Mark, MarkOwner};
 use crate::design_v11::extrude::tests::profile_place::place;
+use crate::design_v11::Projected;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::derived_base::FAMILY;
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
@@ -81,9 +82,9 @@ fn derivation() -> SketchDerivation {
     }
 }
 
-/// The design, the losses and the marks, where the timeline has the records `items` and the
+/// The design, the losses and the projection, where the timeline has the records `items` and the
 /// root component holds one occurrence `1` of a part.
-fn design(items: &[u32], derivations: &[SketchDerivation]) -> (CadIr, Vec<LossNote>, Vec<Mark>) {
+fn design(items: &[u32], derivations: &[SketchDerivation]) -> (CadIr, Vec<LossNote>, Projected) {
     let scopes = [
         scope_at(DesignFeatureKind::native(FAMILY), DERIVE),
         work_plane(PLANE),
@@ -105,7 +106,7 @@ fn design(items: &[u32], derivations: &[SketchDerivation]) -> (CadIr, Vec<LossNo
     ir.model.product_definitions = vec![file, part.clone()];
     ir.model.occurrences.clone_from(&product.occurrences);
     let mut losses = Vec::new();
-    let mut marks = Vec::new();
+    let mut projected = Projected::default();
     crate::test_support::with_decode_context(|ctx| {
         let native = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
         cadmpeg_f3d_native::native::set_parameter_scopes_arena(ctx, native, &scopes).unwrap();
@@ -125,7 +126,7 @@ fn design(items: &[u32], derivations: &[SketchDerivation]) -> (CadIr, Vec<LossNo
         native
             .set_arena(ctx, "sketch_derivations", derivations)
             .unwrap();
-        marks = crate::design_v11::project(
+        projected = crate::design_v11::project(
             ctx,
             cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &mut ir,
@@ -134,10 +135,9 @@ fn design(items: &[u32], derivations: &[SketchDerivation]) -> (CadIr, Vec<LossNo
             crate::design_v11::Reads::default(),
             &mut losses,
         )
-        .unwrap()
-        .marks;
+        .unwrap();
     });
-    (ir, losses, marks)
+    (ir, losses, projected)
 }
 
 /// The source of the projected curve and the losses.
@@ -219,8 +219,8 @@ fn a_work_plane_source_is_stated_without_a_native_loss_only_before_the_sketch() 
 #[test]
 fn a_work_plane_source_is_marked_as_inferred() {
     let inferred = |items: &[u32]| {
-        let (.., marks) = design(items, &[derivation()]);
-        exactness_of(&marks, "target")
+        let (.., projected) = design(items, &[derivation()]);
+        exactness_of(&projected.marks, "target")
     };
     assert_eq!(inferred(&[PLANE, SCOPE]), [Exactness::Inferred]);
     assert_eq!(inferred(&[SCOPE, PLANE]), []);
@@ -258,7 +258,7 @@ fn a_source_in_the_component_of_the_second_locator_states_its_occurrence_and_a_l
         (&[], false, placed),
         (&["1"], true, None),
     ] {
-        let (ir, losses, marks) = design(
+        let (ir, losses, projected) = design(
             &[PLANE, SCOPE],
             &[SketchDerivation {
                 datum_source: None,
@@ -285,7 +285,9 @@ fn a_source_in_the_component_of_the_second_locator_states_its_occurrence_and_a_l
         } else {
             Vec::new()
         };
-        assert_eq!(exactness_of(&marks, "context"), inferred);
+        assert_eq!(exactness_of(&projected.marks, "context"), inferred);
+        let placed = projected.placed_sources.contains(&derivation().id);
+        assert_eq!(placed, context.is_some());
         assert_eq!(
             count(&losses, F3dLossCode::DesignSketchDerivationComponentAssumed),
             usize::from(assumed && context.is_some())

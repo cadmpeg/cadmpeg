@@ -269,6 +269,10 @@ pub(super) enum ProfileFrame {
     Unknown,
 }
 
+/// The type row of each entity that one row registers, by entry name of the
+/// stream.
+pub(super) type SoleTypes<'a> = FastMap<String, FastMap<u64, &'a SegmentTypeData>>;
+
 pub(super) struct Read<'a> {
     pub(super) index: &'a Index<'a>,
     pub(super) features: &'a BTreeSet<FeatureId>,
@@ -1959,6 +1963,7 @@ impl<'a> Read<'a> {
         (holder, scope): (&FeatureId, &'a DesignParameterScope),
         identity: u32,
         component: Option<&ProductDefinitionId>,
+        types: &mut SoleTypes<'a>,
     ) -> Option<(PickTarget, Option<PickContext>)> {
         let record = u64::from(identity);
         let datum = [
@@ -2001,7 +2006,14 @@ impl<'a> Read<'a> {
         };
         let stream =
             native_stream(&scope.id).and_then(cadmpeg_f3d_native::ids::stream_entry_name)?;
-        let row = self.sole_type(&stream, identity)?;
+        let row = types
+            .entry(stream)
+            .or_insert_with_key(|stream| {
+                let types = self.index.design_types;
+                let rows = crate::design::decode::meta::bulk_stream_types(types, stream);
+                crate::metastream::sole_types(rows.map(|row| &**row))
+            })
+            .get(&record)?;
         (row.version == 0 && row.is_type(ORIGIN_POINT_TYPE_GUID)).then_some((
             PickTarget::Principal {
                 entity: PrincipalEntity::Origin,

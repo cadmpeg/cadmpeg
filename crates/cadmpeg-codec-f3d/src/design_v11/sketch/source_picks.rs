@@ -16,7 +16,7 @@ use cadmpeg_ir::Exactness;
 
 use super::Sketches;
 use crate::design_v11::exactness::{Mark, MarkOwner};
-use crate::design_v11::read::Read;
+use crate::design_v11::read::{Read, SoleTypes};
 use crate::design_v11::state_picks::{derivation_losses, DERIVATION_PICKS};
 use crate::loss::F3dLossCode;
 use crate::xref::operation_pose::agree;
@@ -63,14 +63,20 @@ impl StatedSources<'_> {
             "names a construction or origin entity of the Design stream; this entity is assumed to be the source of the solved results",
             "the construction and origin entities that their selection records name",
         );
-        losses.extend(derivation_losses(
-            F3dLossCode::DesignSketchDerivationComponentAssumed,
-            &self.components,
-            "has two locators and no member context that is read; its source is assumed to be in the component of the second locator",
-            "the components of the second locators of their selection records",
-        ));
+        losses.extend(component_losses(&self.components));
         losses
     }
+}
+
+/// The losses of the derivations whose source is assumed to be in the component
+/// of their second locator.
+pub(in crate::design_v11) fn component_losses(derivations: &BTreeSet<&str>) -> Vec<LossNote> {
+    derivation_losses(
+        F3dLossCode::DesignSketchDerivationComponentAssumed,
+        derivations,
+        "has two locators, and no member context is read or a locator names several occurrences; its source is assumed to be in the component of the second locator",
+        "the components of the second locators of their selection records",
+    )
 }
 
 /// The derivations of each Sketch feature, in stored order.
@@ -113,6 +119,7 @@ impl<'a> SourcePicks<'a> {
         read: &Read<'_>,
         components: &HashMap<&FeatureId, &ProductDefinitionId>,
     ) -> Self {
+        let mut types = SoleTypes::default();
         let held = read.features.iter().filter_map(|sketch| {
             let derivations = sources.0.get(sketch)?;
             Some(derivations.iter().map(move |held| (sketch, *held)))
@@ -152,8 +159,12 @@ impl<'a> SourcePicks<'a> {
                 return Some(((stream, i64::from(record)), pick));
             }
             let source = derivation.datum_source?;
-            let (target, context) =
-                read.datum_entity((sketch, scope), source.entity_record_index, component)?;
+            let (target, context) = read.datum_entity(
+                (sketch, scope),
+                source.entity_record_index,
+                component,
+                &mut types,
+            )?;
             let pick = SourcePick {
                 derivation: &derivation.id,
                 datum: Some(target),
