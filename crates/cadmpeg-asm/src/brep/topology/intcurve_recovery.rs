@@ -305,14 +305,15 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
 
     for &(surf, pcurve, from_intcurve) in &pcurve_sources {
         if let SurfaceGeometry::Solved(solved) = surf {
-            if let Some(mut curve) = analytic_surface_isoline_along(solved, pcurve) {
-                if (from_intcurve && record_reversed)
-                    || (!from_intcurve && primary.sense == Sense::Reversed)
-                {
-                    curve.reverse_parameterization();
-                }
-                if verify_candidate(ctx, &curve, uses, &[], [primary.tolerance; 2])? {
-                    return Ok(Some(RecoveredCurve::exact((curve, WayRound::Stated))));
+            if let Some(base_curve) = analytic_surface_isoline_along(solved, pcurve) {
+                for negate in pcurve_negations(from_intcurve, record_reversed, primary.sense) {
+                    let mut curve = base_curve.clone();
+                    if negate {
+                        curve.reverse_parameterization();
+                    }
+                    if verify_candidate(ctx, &curve, uses, &[], [primary.tolerance; 2])? {
+                        return Ok(Some(RecoveredCurve::exact((curve, WayRound::Stated))));
+                    }
                 }
             }
         }
@@ -336,27 +337,23 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
 
     let first_pair = pairs.first_pair();
     for &(surf, pcurve, from_intcurve) in &pcurve_sources {
-        if let Some((curve, residual)) = fit_from_pcurve(
-            ctx,
-            surf,
-            pcurve,
-            (from_intcurve && record_reversed)
-                || (!from_intcurve && primary.sense == Sense::Reversed),
-            first_pair,
-            span,
-        )? {
-            if verify_candidate(
-                ctx,
-                &curve,
-                uses,
-                first_pair.as_ref().map_or(&[][..], |p| &p[..]),
-                [primary.tolerance, primary.tolerance.max(residual)],
-            )? {
-                return Ok(Some(RecoveredCurve {
-                    curve,
-                    max_residual: Some(residual),
-                    way: WayRound::Stated,
-                }));
+        for negate in pcurve_negations(from_intcurve, record_reversed, primary.sense) {
+            if let Some((curve, residual)) =
+                fit_from_pcurve(ctx, surf, pcurve, negate, first_pair, span)?
+            {
+                if verify_candidate(
+                    ctx,
+                    &curve,
+                    uses,
+                    first_pair.as_ref().map_or(&[][..], |p| &p[..]),
+                    [primary.tolerance, primary.tolerance.max(residual)],
+                )? {
+                    return Ok(Some(RecoveredCurve {
+                        curve,
+                        max_residual: Some(residual),
+                        way: WayRound::Stated,
+                    }));
+                }
             }
         }
     }
@@ -401,6 +398,20 @@ fn forward_domain_and_endpoints(
     }
 }
 
+fn pcurve_negations(
+    from_intcurve: bool,
+    record_reversed: bool,
+    edge_sense: Sense,
+) -> impl Iterator<Item = bool> {
+    let primary = if from_intcurve {
+        record_reversed
+    } else {
+        edge_sense == Sense::Reversed
+    };
+    let alt = (!from_intcurve && record_reversed != primary).then_some(record_reversed);
+    std::iter::once(primary).chain(alt)
+}
+
 fn midpoint_hint(
     ctx: &DecodeContext<'_>,
     pcurve_sources: &[(&SurfaceGeometry, &PcurveNurbs, bool)],
@@ -410,23 +421,20 @@ fn midpoint_hint(
 ) -> Result<Option<Point3>, CodecError> {
     let [lo, hi] = span.domain;
     for &(surface, pcurve, from_intcurve) in pcurve_sources {
-        let negate = if from_intcurve {
-            record_reversed
-        } else {
-            edge_sense == Sense::Reversed
-        };
-        let Some(lifted) = LiftedPcurve::over(surface, pcurve, negate, span.domain) else {
-            continue;
-        };
-        let (Some(q0), Some(q1), Some(qm)) = (
-            lifted.at(ctx, lo)?,
-            lifted.at(ctx, hi)?,
-            lifted.at(ctx, lo.midpoint(hi))?,
-        ) else {
-            continue;
-        };
-        if q0.distance(span.p_lo) <= span.tol && q1.distance(span.p_hi) <= span.tol {
-            return Ok(Some(qm));
+        for negate in pcurve_negations(from_intcurve, record_reversed, edge_sense) {
+            let Some(lifted) = LiftedPcurve::over(surface, pcurve, negate, span.domain) else {
+                continue;
+            };
+            let (Some(q0), Some(q1), Some(qm)) = (
+                lifted.at(ctx, lo)?,
+                lifted.at(ctx, hi)?,
+                lifted.at(ctx, lo.midpoint(hi))?,
+            ) else {
+                continue;
+            };
+            if q0.distance(span.p_lo) <= span.tol && q1.distance(span.p_hi) <= span.tol {
+                return Ok(Some(qm));
+            }
         }
     }
     Ok(None)
@@ -1222,8 +1230,8 @@ fn point_surface_distance(
 mod tests {
     use super::{
         build_cubic_hermite_nurbs, farthest_support_distance, fit_from_pcurve, intersection_near,
-        march_surface_intersection, plane_plane_intersection, plane_sphere_intersection, CurveSpan,
-        WayRound,
+        march_surface_intersection, plane_plane_intersection, plane_sphere_intersection,
+        recover_cacheless_intcurve, CurveSpan, EdgeUseContext, Sense, WayRound,
     };
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
     use cadmpeg_ir::geometry::analytic::{
@@ -1627,10 +1635,8 @@ mod tests {
 
     #[test]
     fn a_pcurve_fit_with_a_large_residual_is_kept_but_does_not_widen_endpoint_checks() {
-        use super::{recover_cacheless_intcurve, EdgeUseContext};
         use cadmpeg_ir::math::Point2;
         use cadmpeg_ir::scalar::FinitePoint2;
-        use cadmpeg_ir::topology::Sense;
 
         let cyl_solved = SolvedSurfaceGeometry::Cylinder(
             CylinderSurface::try_new(
@@ -1754,5 +1760,59 @@ mod tests {
             on_peak.0,
             on_peak.1
         );
+    }
+
+    #[test]
+    fn a_coedge_pcurve_recovers_a_reversed_intcurve_on_a_forward_edge() {
+        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        ));
+        // Coedge pcurve parameterized in the un-reversed curve domain [10, 20]:
+        // t = 10 -> (10, 0), t = 20 -> (20, 0).
+        let pcurve = PcurveNurbs::new(
+            1,
+            vec![10.0, 10.0, 20.0, 20.0],
+            PcurveNurbsPoles::Polynomial {
+                points: vec![
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(10.0, 0.0))
+                        .unwrap(),
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(20.0, 0.0))
+                        .unwrap(),
+                ],
+            },
+            false,
+        )
+        .unwrap();
+        // Forward edge using a reversed intcurve spans t in [-20, -10] from (20, 0, 0) to (10, 0, 0).
+        let uses = [EdgeUseContext {
+            start: Some(Point3::new(20.0, 0.0, 0.0)),
+            end: Some(Point3::new(10.0, 0.0, 0.0)),
+            raw_range: Some([-20.0, -10.0]),
+            sense: Sense::Forward,
+            tolerance: 1.0e-3,
+            adjacent_surfaces: vec![0],
+            coedge_pcurves: vec![(0, pcurve)],
+        }];
+        let recovered = with_context(|ctx| {
+            recover_cacheless_intcurve(ctx, true, None, |id| (id == 0).then_some(&plane), &uses)
+                .unwrap()
+                .expect("reversed intcurve should recover from un-reversed coedge pcurve")
+        });
+        let solved = SolvedCurveGeometry::Nurbs(recovered.curve);
+        with_context(|ctx| {
+            let p_start = cadmpeg_ir::eval::decode::curve_point(ctx, &solved, -20.0)
+                .unwrap()
+                .get();
+            let p_end = cadmpeg_ir::eval::decode::curve_point(ctx, &solved, -10.0)
+                .unwrap()
+                .get();
+            assert!(p_start.distance(Point3::new(20.0, 0.0, 0.0)) < 1.0e-6);
+            assert!(p_end.distance(Point3::new(10.0, 0.0, 0.0)) < 1.0e-6);
+        });
     }
 }

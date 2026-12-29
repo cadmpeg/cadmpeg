@@ -2063,6 +2063,11 @@ fn decode_container<'a>(
                 losses.extend(InventorLossCode::AssemblyOccurrencePatternCountAssumed.counted(document.pattern_counts_without_table, |states| format!(
                         "{states} UFRxDoc model state(s) store an occurrence-pattern count that is not zero, but with a pattern table the stream does not read, gives fewer occurrences or external references, or has only patterns that name no occurrence; it is read without one."
                     )));
+                if document.lod_table_form_assumed {
+                    losses.push(InventorLossCode::AssemblyLodTableFormAssumed.note(
+                        "The model-state count of the UFRxDoc stream does not settle the form of its level-of-detail table; a form that fits is assumed.",
+                    ));
+                }
                 let name_blocks = document
                     .occurrences
                     .iter()
@@ -3498,6 +3503,11 @@ fn project_ufrx_state(
                 external_references: references,
                 embedded_references: embedded,
                 occurrences,
+                unread_occurrence_count: document.occurrence_stop.as_ref().and_then(|stop| {
+                    std::num::NonZeroU64::new(cadmpeg_core::decode::u64_from_index(
+                        stop.count - stop.index,
+                    ))
+                }),
                 tail_len: cadmpeg_core::decode::u64_from_index(
                     document.unparsed_tail.window().len(),
                 ),

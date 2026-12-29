@@ -3778,6 +3778,7 @@ impl CurvePoles<'_> {
         }
     }
 
+    #[inline]
     fn point_at(self, index: usize) -> Option<FinitePoint3> {
         match self {
             Self::Slice { points, .. } => points.get(index).copied(),
@@ -6484,11 +6485,11 @@ fn sweep_tail_interval_contains(interval: [Option<FiniteReal>; 2], parameter: Fi
         && interval[1].is_none_or(|upper| parameter <= upper)
 }
 
-fn unit_vector_with_derivative(
+fn unit_vector_derivative_with(
     vector: FiniteVector3,
+    cubed_length: [crate::scalar::NonZeroReal; 4],
     derivative: Result<FiniteVector3, EvaluationFailure<()>>,
-) -> Option<(Vector3, Result<Vector3, EvaluationFailure<()>>)> {
-    let (unit, cubed_length) = vector.unit_with_cubed_length()?;
+) -> Option<Result<Vector3, EvaluationFailure<()>>> {
     let vector = vector.get();
     let components = [vector.x, vector.y, vector.z];
     let denominator = crate::scalar::sum::ScaledValue::product_of_nonzero(cubed_length)?;
@@ -6523,6 +6524,15 @@ fn unit_vector_with_derivative(
         };
         Ok(Vector3::new(component(0)?, component(1)?, component(2)?))
     });
+    Some(unit_derivative)
+}
+
+fn unit_vector_with_derivative(
+    vector: FiniteVector3,
+    derivative: Result<FiniteVector3, EvaluationFailure<()>>,
+) -> Option<(Vector3, Result<Vector3, EvaluationFailure<()>>)> {
+    let (unit, cubed_length) = vector.unit_with_cubed_length()?;
+    let unit_derivative = unit_vector_derivative_with(vector, cubed_length, derivative)?;
     Some((unit, unit_derivative))
 }
 
@@ -8218,16 +8228,15 @@ fn offset_pcurve_evaluation(
         basis_point.u - distance * unit.v,
         basis_point.v + distance * unit.u,
     );
-    let tangent = basis.acceleration.map(|acceleration| {
-        let tangential_acceleration = unit.u * acceleration.u + unit.v * acceleration.v;
-        let unit_derivative = Point2::new(
-            (acceleration.u - tangential_acceleration * unit.u) / speed,
-            (acceleration.v - tangential_acceleration * unit.v) / speed,
-        );
-        Point2::new(
-            tangent.u - distance * unit_derivative.v,
-            tangent.v + distance * unit_derivative.u,
-        )
+    let tangent = basis.acceleration.and_then(|acceleration| {
+        let lifted_tangent = FiniteVector3::new(Vector3::new(tangent.u, tangent.v, 0.0))?;
+        let lifted_accel = admit_derivative(Vector3::new(acceleration.u, acceleration.v, 0.0));
+        let (_, unit_derivative) = unit_vector_with_derivative(lifted_tangent, lifted_accel)?;
+        let unit_derivative = unit_derivative.ok()?;
+        Some(Point2::new(
+            tangent.u - distance * unit_derivative.y,
+            tangent.v + distance * unit_derivative.x,
+        ))
     });
     let tangent = match tangent {
         Some(tangent) => admit_parameter_point(tangent),
@@ -8704,10 +8713,11 @@ fn pcurve_uv_unsettled(
             if fast_nurbs::enabled() {
                 let charged = scratch.admission.counted_work().is_some();
                 if point_only {
-                    if let Some(([u, v], work)) =
-                        fast_nurbs::pcurve_point_fast(nurbs, parameter.get(), charged)
+                    if let Some(fast) =
+                        fast_nurbs::pcurve_lanes::<0, 1>(nurbs, parameter.get(), charged)
                     {
-                        if pay_at_once(scratch, work).is_some() {
+                        if pay_at_once(scratch, fast.work).is_some() {
+                            let [u, v] = fast.point;
                             return Some(PcurveEvaluation::from(PcurveDifferential {
                                 point: FinitePoint2::from_coordinates(u, v),
                                 tangent: Err(EvaluationFailure::NoValue),
@@ -8716,7 +8726,7 @@ fn pcurve_uv_unsettled(
                         }
                     }
                 } else if let Some(fast) =
-                    fast_nurbs::pcurve_differential_fast(nurbs, parameter.get(), charged)
+                    fast_nurbs::pcurve_lanes::<2, 3>(nurbs, parameter.get(), charged)
                 {
                     if let (Some([du, dv]), Some(())) =
                         (fast.tangent, pay_at_once(scratch, fast.work))
