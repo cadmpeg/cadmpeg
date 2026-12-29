@@ -165,6 +165,66 @@ fn a_base_delta_reaches_each_state_above_it_in_any_arena_order() {
     assert_eq!(with_owner_entry(&ir), expected);
 }
 
+#[test]
+fn geometry_extent_matches_extent_index_across_radial_next() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::queries::design::DesignRecords;
+    use cadmpeg_ir::queries::states::state::RefGraph;
+    use cadmpeg_ir::queries::states::Resolver;
+    use cadmpeg_ir::queries::ExtentIndex;
+
+    let mut ir = document();
+    let b1 = body(&ir);
+    let b2_body = {
+        let mut b = ir.geometry.bodies[0].clone();
+        b.id = id("body", "b2");
+        b
+    };
+    let b2 = b2_body.id.clone();
+    let mut r2 = ir.geometry.regions[0].clone();
+    r2.id = id("region", "r2");
+    r2.body = b2.clone();
+    let mut s2 = ir.geometry.shells[0].clone();
+    s2.id = id("shell", "s2");
+    s2.region = r2.id.clone();
+    let mut f2 = ir.geometry.faces[0].clone();
+    f2.id = id("face", "f2");
+    f2.shell = s2.id.clone();
+    let mut l2 = ir.geometry.loops[0].clone();
+    l2.id = id("loop", "l2");
+    l2.face = f2.id.clone();
+    let mut c2 = ir.geometry.coedges[0].clone();
+    c2.id = id("coedge", "c2");
+    c2.owner_loop = l2.id.clone();
+    c2.radial_next = ir.geometry.coedges[0].id.clone();
+    ir.geometry.coedges[0].radial_next = c2.id.clone();
+    ir.geometry.bodies.push(b2_body);
+    ir.geometry.regions.push(r2);
+    ir.geometry.shells.push(s2);
+    ir.geometry.faces.push(f2);
+    ir.geometry.loops.push(l2);
+    ir.geometry.coedges.push(c2);
+    ir.model.product_definitions[0].bodies.push(b2.clone());
+
+    let extent_index = ExtentIndex::new(&ir.geometry).unwrap();
+    let expected: BTreeSet<&str> = extent_index.ids([&b1]).unwrap().into_iter().collect();
+    assert!(!expected.contains(b2.as_str()));
+
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+    let graph = RefGraph::new(&ctx, std::iter::once(&ir.geometry), None).unwrap();
+    let design = DesignRecords::new(&ir);
+    let resolver = Resolver::new(&design, &graph);
+    let actual: BTreeSet<&str> = resolver
+        .geometry_extent([&b1], false)
+        .unwrap()
+        .slots
+        .into_iter()
+        .filter_map(|slot| graph.record_name(graph.own(slot)))
+        .collect();
+    assert_eq!(actual, expected);
+}
+
 mod cost;
 mod siblings;
 mod unproduced;
