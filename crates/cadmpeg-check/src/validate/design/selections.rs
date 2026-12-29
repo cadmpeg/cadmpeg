@@ -645,7 +645,7 @@ pub(in crate::validate) fn check_process_picks<'a>(
                     continue;
                 }
                 for id in matcher.picked(pick.pick).unwrap_or_default() {
-                    if of_workpiece(topology, &bodies, id) == Some(false) {
+                    if of_workpiece(&topology, &bodies, id) == Some(false) {
                         super::error(
                             findings,
                             pick.record,

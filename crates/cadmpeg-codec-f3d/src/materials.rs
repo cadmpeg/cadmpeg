@@ -64,6 +64,7 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 pub(crate) mod appearance_index;
 pub(crate) mod face_choice;
 mod face_entries;
+pub(crate) mod identifiers;
 pub(crate) mod occurrences;
 
 use appearance_index::{AppearanceIndex, BodySelections, Selection};
@@ -677,7 +678,15 @@ pub(crate) struct DecodedMaterials {
     pub(crate) mass_properties: Vec<MassProperties>,
     pub(crate) body_presentation_names: BTreeMap<(String, u64), Option<String>>,
     pub(crate) occurrence_appearances: occurrences::OccurrenceAppearances,
+    /// The appearances of material assignments that no asset gives a look.
+    pub(crate) placeholders: BTreeSet<AppearanceId>,
     pub(crate) losses: Vec<LossNote>,
+}
+
+impl DecodedMaterials {
+    pub(crate) fn decoded_appearances(&self) -> usize {
+        self.appearances.len() - self.placeholders.len()
+    }
 }
 
 struct ScannedDesignBulkStream {
@@ -1234,7 +1243,14 @@ pub(crate) fn bind_with_body_bindings(
     }
     let mut record_binding = |over: &BodyAppearance| {
         let selection = index.token(&appearances, &over.visual_guid);
-        if selection == Selection::Absent
+        let is_undecoded = match selection {
+            Selection::Absent => true,
+            Selection::Several => false,
+            Selection::One(appearance) | Selection::Assumed(appearance) => {
+                placeholders.contains(&appearance.id)
+            }
+        };
+        if is_undecoded
             && !selections
                 .assigned
                 .contains(&(over.body.clone(), over.visual_guid.to_ascii_lowercase()))
@@ -1262,9 +1278,13 @@ pub(crate) fn bind_with_body_bindings(
             )
         }))
     };
-    let assigned = bindings
+    let assigned_looks = bindings
         .iter()
-        .map(|binding| binding.target.entity.clone())
+        .map(|binding| (binding.target.entity.clone(), binding.appearance.clone()))
+        .collect::<BTreeSet<_>>();
+    let assigned = assigned_looks
+        .iter()
+        .map(|(entity, _)| entity)
         .collect::<BTreeSet<_>>();
     for material in &material_appearances {
         if !assigned.contains(&AppearanceTarget::Body(material.body.clone())) {
@@ -1275,7 +1295,13 @@ pub(crate) fn bind_with_body_bindings(
     for over in &body_overrides {
         overrides.extend(record_binding(over)?);
     }
-    bind_body_overrides(&mut bindings, &mut BTreeSet::new(), &mut losses, overrides);
+    let undecoded_overrides = bind_body_overrides(
+        &mut bindings,
+        &mut BTreeSet::new(),
+        &mut losses,
+        overrides,
+        &placeholders,
+    );
     let mut versions = NamedRecords::default();
     let mut owners = NamedRecords::default();
     let mut assumed_tokens = NamedRecords::default();
@@ -1296,8 +1322,14 @@ pub(crate) fn bind_with_body_bindings(
                 }
             }
             if !placeholders.contains(&binding.appearance) {
-                shown_bodies.insert(body);
-            } else if undecoded.contains(&binding.appearance) && snapshot_bodies.contains(body) {
+                if !undecoded_overrides.contains(&binding.target.entity) {
+                    shown_bodies.insert(body);
+                }
+            } else if undecoded.contains(&binding.appearance)
+                && snapshot_bodies.contains(body)
+                && assigned_looks
+                    .contains(&(binding.target.entity.clone(), binding.appearance.clone()))
+            {
                 unread_assignments.push(body.as_str());
             }
         }
@@ -1328,7 +1360,7 @@ pub(crate) fn bind_with_body_bindings(
     if !selections.absent.is_empty() {
         losses.push(F3dLossCode::BodyAppearanceUnread.note_records(
             &selections.absent.iter().map(BodyId::as_str).collect(),
-            "body or bodies do not take an appearance that a record names, because no decoded appearance has its visual token; each keeps the appearance that another record gives it, or states none.",
+            "body or bodies do not take an appearance that a record names, because no decoded appearance has its visual token; each keeps the appearance that another record gives it, or states no look.",
         ));
     }
     if !versions.is_empty() {
@@ -1378,6 +1410,7 @@ pub(crate) fn bind_with_body_bindings(
         mass_properties,
         body_presentation_names,
         occurrence_appearances,
+        placeholders,
         losses,
     })
 }
@@ -2750,12 +2783,16 @@ fn generic_connection_delta(record: &[u8], value_block: usize) -> Option<usize> 
     }
 }
 
+/// Binds the first override of each body in place of the appearance that it has,
+/// unless that one is decoded and the override is one of `placeholders`. Returns
+/// the bodies of these overrides.
 fn bind_body_overrides(
     bindings: &mut Vec<AppearanceBinding>,
     overridden: &mut BTreeSet<AppearanceTarget>,
     losses: &mut Vec<LossNote>,
     overrides: impl IntoIterator<Item = AppearanceBinding>,
-) {
+    placeholders: &BTreeSet<AppearanceId>,
+) -> BTreeSet<AppearanceTarget> {
     let mut bound = BTreeMap::<AppearanceTarget, Vec<AppearanceId>>::new();
     for existing in bindings.iter() {
         bound
@@ -2764,6 +2801,7 @@ fn bind_body_overrides(
             .push(existing.appearance.clone());
     }
     let mut replaced = BTreeSet::new();
+    let mut undecoded = BTreeSet::new();
     let mut added = Vec::new();
     for binding in overrides {
         let entity = &binding.target.entity;
@@ -2773,9 +2811,18 @@ fn bind_body_overrides(
         }
         if !overridden.insert(entity.clone()) {
             losses.push(F3dLossCode::BodyOverrideSuperseded.note(format!(
-                "A body-override appearance {} was not bound because an earlier body-override appearance already binds the body; the first override is assumed to bind.",
+                "A body-override appearance {} was not bound because the body has an earlier body-override appearance; the first override is assumed to count.",
                 binding.appearance
             )));
+            continue;
+        }
+        let is_decoded = |appearance: &AppearanceId| !placeholders.contains(appearance);
+        if !is_decoded(&binding.appearance) && current.iter().any(is_decoded) {
+            undecoded.insert(entity.clone());
+            bound
+                .entry(entity.clone())
+                .or_default()
+                .push(binding.appearance);
             continue;
         }
         if !current.is_empty() {
@@ -2790,6 +2837,7 @@ fn bind_body_overrides(
     }
     bindings.retain(|existing| !replaced.contains(&existing.target.entity));
     bindings.append(&mut added);
+    undecoded
 }
 
 #[cfg(test)]

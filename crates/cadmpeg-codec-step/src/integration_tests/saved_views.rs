@@ -6,6 +6,9 @@ use cadmpeg_ir::CadIr;
 
 use super::nist_pmi_conformance::decode_specimen;
 use crate::loss::StepLossCode;
+use crate::test_support::assert_valid;
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::StepSchema;
 
 /// Each specimen, the number of cameras in it, and whether its validation
 /// properties state another number of views.
@@ -55,4 +58,25 @@ fn the_views_of_a_specimen_have_the_names_of_its_cameras() {
         .collect::<Vec<_>>();
     names.sort_unstable();
     assert_eq!(names, ["MBD_A", "MBD_B", "MBD_C"]);
+}
+
+#[test]
+fn the_views_of_a_specimen_read_back() {
+    const TOLERANCE: f64 = 1.0e-9;
+    let source = decode_specimen("nist_ctc_02_asme1_ap242-e2.stp").ir();
+    let (text, _) = written_step(source, StepSchema::Ap242Edition2);
+    let back = decode_source(text);
+    assert_valid(back.ir());
+    let back = views(back.ir());
+    let source = views(source);
+    assert_eq!(back.len(), source.len());
+    for (name, stated) in source {
+        let found = back.iter().find(|(other, _)| *other == name);
+        let (_, read) = found.unwrap_or_else(|| panic!("{name:?}"));
+        let axes = stated.axes().into_iter().zip(read.axes());
+        for (stated, read) in axes.flat_map(|(stated, read)| stated.into_iter().zip(read)) {
+            assert!((stated - read).norm() < TOLERANCE, "{name:?}");
+        }
+        assert!(read.axes().is_some(), "{name:?}");
+    }
 }

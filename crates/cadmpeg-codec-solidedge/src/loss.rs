@@ -142,6 +142,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeaturePatternUnread,
     FeaturePatternOccurrencesUnread,
     FeaturePatternSeedsAssumed,
+    FeaturePatternCurveAssumed,
     FeatureConstructionOffsetAssumed,
     FeatureConstructionOffsetUnread,
     FeatureConstructionExtrudeAssumed,
@@ -719,6 +720,10 @@ impl SolidEdgeLossCode {
                 "feature.pattern-seeds-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::FeaturePatternCurveAssumed => (
+                "feature.pattern-curve-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::FeaturePatternUnread => ("feature.pattern-unread", LossTaxonomy::RecordNotTyped),
             Self::AssemblyOccurrenceOrderAssumed => (
                 "assembly.occurrence-order-assumed",
@@ -1182,6 +1187,7 @@ mod tests {
             SolidEdgeLossCode::FeatureCurveByTableAssumed,
             SolidEdgeLossCode::SheetMetalTabAssumed,
             SolidEdgeLossCode::SheetMetalInsertBendAssumed,
+            SolidEdgeLossCode::FeaturePatternCurveAssumed,
         ] {
             assert_eq!(code.note("").code.strict_floor(), None, "{code:?}");
         }
@@ -1209,6 +1215,10 @@ mod tests {
             (
                 SolidEdgeLossCode::FeatureCurveByTableAssumed,
                 "feature.curve-by-table-assumed",
+            ),
+            (
+                SolidEdgeLossCode::FeaturePatternCurveAssumed,
+                "feature.pattern-curve-assumed",
             ),
             (
                 SolidEdgeLossCode::SheetMetalTabAssumed,

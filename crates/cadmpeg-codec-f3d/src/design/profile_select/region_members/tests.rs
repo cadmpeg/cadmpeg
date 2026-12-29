@@ -608,3 +608,5 @@ fn a_clockwise_exterior_loop_around_two_faces_leaves_the_selection_unread() {
         assert_eq!(exteriors.map(|exteriors| exteriors.len()), selected);
     }
 }
+
+mod coincident_rings;
