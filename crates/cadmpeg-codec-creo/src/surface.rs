@@ -5555,13 +5555,53 @@ fn inline_close(first: f64, second: f64) -> bool {
     (first - second).abs() <= EPS_INLINE_WITNESS * inline_scale(first, second)
 }
 
+/// Counts unresolved surface contour chains across a file and emits one
+/// counted [`CreoLossCode::SurfaceContourChainUnresolved`] note.
+#[derive(Default)]
+pub(crate) struct UnresolvedContourChains {
+    count: u64,
+    first_message: Option<String>,
+}
+
+impl UnresolvedContourChains {
+    fn record(
+        &mut self,
+        row: &SurfaceRow,
+        stopped_at: usize,
+        kept_count: usize,
+        reason: &'static str,
+    ) -> Result<(), CodecError> {
+        self.count = self
+            .count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("unresolved contour chain count overflow"))?;
+        if self.first_message.is_none() {
+            self.first_message = Some(format!(
+                "Surface {} at byte {} contour chain stopped at byte {stopped_at} (kept {kept_count}): {reason}",
+                row.id, row.offset
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(self, losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>) {
+        if let Some(message) = self.first_message {
+            losses.push(
+                crate::loss::CreoLossCode::SurfaceContourChainUnresolved
+                    .note(message)
+                    .with_count(self.count),
+            );
+        }
+    }
+}
+
 pub(crate) fn parameter_records_for_rows_cached(
     ctx: &DecodeContext<'_>,
     cache: &scalar::ScalarCache,
     payload: &[u8],
     rows: &[SurfaceRow],
     prototypes: &[SurfacePrototypeRecord],
-    mut contours: Option<&mut Vec<SurfaceContourRecord>>,
+    mut contours: Option<(&mut Vec<SurfaceContourRecord>, &mut UnresolvedContourChains)>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<SurfaceParameterRecord>, CodecError> {
     let bounds = complete_surface_array_bounds_for_rows(payload, rows);
@@ -5711,7 +5751,7 @@ pub(crate) fn parameter_records_for_rows_cached(
                 boundary = SurfaceBodyBoundary::NamedRecord;
             }
         }
-        if let Some(contour_records) = contours.as_deref_mut() {
+        if let Some((contour_records, unresolved_contours)) = &mut contours {
             let frame_end = frame_containing(&frames, row.offset, |span| span)
                 .map_or(payload.len(), |frame| frame.end);
             let contour_row_end = rows
@@ -5768,14 +5808,21 @@ pub(crate) fn parameter_records_for_rows_cached(
                         .and_then(|close| body_start.checked_add(close)?.checked_add(1))
                 } else if let Some(local_start) = row_envelope_close.and_then(|c| c.checked_add(1))
                 {
-                    let complete_close = (row.kind == SurfaceKind::Plane)
+                    let complete_plane = (row.kind == SurfaceKind::Plane)
                         .then(|| plane_rows::read_row(payload, row, *body_start, contour_row_end))
                         .flatten()
-                        .filter(|plane| plane.compound_closed)
-                        .and_then(|plane| body_start.checked_add(plane.frame_close));
-                    complete_close
-                        .or_else(|| first_compound_close(payload, local_start, contour_row_end))
-                        .and_then(|close| close.checked_add(1))
+                        .filter(|plane| plane.compound_closed);
+                    if complete_plane
+                        .as_ref()
+                        .is_some_and(|plane| plane.null_contour)
+                    {
+                        None
+                    } else {
+                        complete_plane
+                            .and_then(|plane| body_start.checked_add(plane.frame_close))
+                            .or_else(|| first_compound_close(payload, local_start, contour_row_end))
+                            .and_then(|close| close.checked_add(1))
+                    }
                 } else {
                     None
                 };
@@ -5797,14 +5844,7 @@ pub(crate) fn parameter_records_for_rows_cached(
                         } => {
                             let kept_count = kept.len();
                             contour_records.extend(kept);
-                            losses.push(
-                                crate::loss::CreoLossCode::SurfaceContourChainUnresolved.note(
-                                    format!(
-                                        "Surface {} at byte {} contour chain stopped at byte {stopped_at} (kept {kept_count}): {reason}",
-                                        row.id, row.offset
-                                    ),
-                                ),
-                            );
+                            unresolved_contours.record(row, stopped_at, kept_count, reason)?;
                         }
                     }
                 }
@@ -5957,7 +5997,7 @@ pub(crate) fn parameter_records_for_rows_cached(
         }
         records.push(record);
     }
-    if let Some(contour_records) = contours {
+    if let Some((contour_records, _)) = contours {
         contour_records
             .as_mut_slice()
             .sort_by_key(|left| left.offset);
@@ -5975,6 +6015,18 @@ enum ContourChainParse {
     },
 }
 
+fn is_absent_id_tail(payload: &[u8], cursor: usize, end: usize) -> bool {
+    let Some((id, after_id)) = compact_int(payload, cursor) else {
+        return false;
+    };
+    id != 0
+        && after_id == cursor + 2
+        && matches!(
+            payload.get(after_id..end),
+            Some([0xe1, 0xe3] | [0xe1, 0xf4, _])
+        )
+}
+
 fn parse_surface_contour_chain(
     payload: &[u8],
     start: usize,
@@ -5984,6 +6036,10 @@ fn parse_surface_contour_chain(
 ) -> Result<ContourChainParse, CodecError> {
     let mut cursor = start;
     let mut chain = Vec::new();
+    // Include 3-byte packed compact-int leads (0xc0..=0xdf) alongside 2-byte
+    // canonical leads (0x80..=0xbf) so unread packed contour headers report
+    // SurfaceContourChainUnresolved rather than appearing absent.
+    let has_header_lead = |offset: usize| matches!(payload.get(offset), Some(0x80..=0xdf));
     let damaged = |kept: Vec<SurfaceContourRecord>, stopped_at: usize, reason: &'static str| {
         ContourChainParse::Damaged {
             kept,
@@ -6001,7 +6057,7 @@ fn parse_surface_contour_chain(
             });
         }
         if cursor.checked_add(2).is_none_or(|next| next > end) {
-            return Ok(if chain.is_empty() {
+            return Ok(if chain.is_empty() && !has_header_lead(cursor) {
                 ContourChainParse::Absent
             } else {
                 damaged(chain, cursor, "truncated curve header reference")
@@ -6010,7 +6066,7 @@ fn parse_surface_contour_chain(
         let Some((curve_header_id, after_head)) =
             compact_int(payload, cursor).filter(|&(id, after)| after == cursor + 2 && id != 0)
         else {
-            return Ok(if chain.is_empty() {
+            return Ok(if chain.is_empty() && !has_header_lead(cursor) {
                 ContourChainParse::Absent
             } else {
                 damaged(chain, cursor, "invalid curve header reference")
@@ -6020,11 +6076,13 @@ fn parse_surface_contour_chain(
             return Ok(damaged(chain, after_head, "missing contour role byte"));
         };
         if !matches!(trv, 0x00..=0x03 | 0xf6) {
-            return Ok(if chain.is_empty() {
-                ContourChainParse::Absent
-            } else {
-                damaged(chain, after_head, "invalid contour role byte")
-            });
+            return Ok(
+                if chain.is_empty() && is_absent_id_tail(payload, cursor, end) {
+                    ContourChainParse::Absent
+                } else {
+                    damaged(chain, after_head, "invalid contour role byte")
+                },
+            );
         }
         let envelope_offset = after_head + 1;
         let mut parameter_envelope = [None; 4];
