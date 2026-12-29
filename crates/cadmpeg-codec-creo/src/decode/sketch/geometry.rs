@@ -6,15 +6,14 @@ use crate::vecmath::points_agree_within;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::decode::section::{SectionGeometry, SectionUse};
+use crate::decode::section::{distinct_section_endpoints, SectionGeometry, SectionUse};
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::ccw_range;
-use cadmpeg_ir::scalar::FinitePoint2;
-use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FinitePoint2, FiniteVector, Length, PositiveLength};
 
 use super::super::sketch_ids::sketch_entity_id;
 use super::radii::trim_segment_id;
@@ -41,31 +40,16 @@ pub(in crate::decode) fn section_line_geometry(
     let crate::feature::definitions::FeatureSegmentKind::Line([start, end]) = segment.kind else {
         return None;
     };
-    let start = points.get(&start)?;
-    let end = points.get(&end)?;
-    let scale = start
-        .iter()
-        .chain(end)
-        .map(|value| value.abs())
-        .fold(1.0, f64::max);
-    (((end[0] - start[0]) / scale).hypot((end[1] - start[1]) / scale) > EPS_POINT_NONZERO)
-        .then_some(())?;
-    SectionGeometry::line(
-        cadmpeg_ir::math::Point2::new(start[0], start[1]),
-        cadmpeg_ir::math::Point2::new(end[0], end[1]),
-    )
-    .ok()
+    let (start, end) = (*points.get(&start)?, *points.get(&end)?);
+    SectionGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1])).ok()
 }
 
-pub(in crate::decode) fn section_point_geometry(
+pub(in crate::decode) fn section_point_id_geometry(
     points: &BTreeMap<u32, [f64; 2]>,
-    segment: &crate::feature::definitions::FeatureSegment,
+    point: u32,
 ) -> Option<SectionGeometry> {
-    let crate::feature::definitions::FeatureSegmentKind::Point(point) = segment.kind else {
-        return None;
-    };
     let position = points.get(&point)?;
-    SectionGeometry::point(cadmpeg_ir::math::Point2::new(position[0], position[1])).ok()
+    SectionGeometry::point(Point2::new(position[0], position[1])).ok()
 }
 
 pub(in crate::decode) fn section_arc_geometry(
@@ -95,14 +79,6 @@ pub(in crate::decode) fn section_circle_geometry(
     SectionGeometry::circle(Point2::new(center[0], center[1]), Length::new(radius)?).ok()
 }
 
-pub(in crate::decode) fn section_point_row_geometry(
-    points: &BTreeMap<u32, [f64; 2]>,
-    segment: &crate::feature::definitions::FeaturePointSegment,
-) -> Option<SectionGeometry> {
-    let point = points.get(&segment.point_id)?;
-    SectionGeometry::point(Point2::new(point[0], point[1])).ok()
-}
-
 pub(in crate::decode) fn section_centered_line_geometry(
     points: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeatureCenteredLineSegment,
@@ -130,20 +106,21 @@ pub(in crate::decode) fn section_reference_line_geometry(
     let [Some(start_id), Some(end_id)] = segment.point_ids else {
         return None;
     };
-    let start = points.get(&start_id)?;
-    let end = points.get(&end_id)?;
-    let scale = start
-        .iter()
-        .chain(end)
-        .map(|value| value.abs())
-        .fold(1.0, f64::max);
-    let direction = [end[0] - start[0], end[1] - start[1]];
-    (direction[0].hypot(direction[1]) > EPS_POINT_NONZERO * scale).then_some(())?;
-    SectionGeometry::reference_line(
-        Point2::new(start[0], start[1]),
-        Point2::new(direction[0], direction[1]),
-    )
-    .ok()
+    let (start, end) = (*points.get(&start_id)?, *points.get(&end_id)?);
+    let (start, end) =
+        distinct_section_endpoints(Point2::new(start[0], start[1]), Point2::new(end[0], end[1]))?;
+    SectionGeometry::reference_line(start, Point2::new(end.u - start.u, end.v - start.v)).ok()
+}
+
+pub(in crate::decode) fn section_axis_aligned_reference_line(
+    axis: SectionAxis,
+    value: f64,
+) -> Option<SectionGeometry> {
+    let (origin, direction) = match axis {
+        SectionAxis::U => (Point2::new(value, 0.0), Point2::new(0.0, 1.0)),
+        SectionAxis::V => (Point2::new(0.0, value), Point2::new(1.0, 0.0)),
+    };
+    SectionGeometry::reference_line(origin, direction).ok()
 }
 
 pub(in crate::decode) fn resolved_section_reference_line_geometry(
@@ -167,15 +144,7 @@ pub(in crate::decode) fn resolved_section_reference_line_geometry(
         };
         let scale = first.abs().max(second.abs()).max(1.0);
         ((first - second).abs() <= EPS_PARAMETER_AGREEMENT * scale)
-            .then(|| {
-                if fixed_coordinate == SectionAxis::U {
-                    SectionGeometry::reference_line(Point2::new(first, 0.0), Point2::new(0.0, 1.0))
-                        .ok()
-                } else {
-                    SectionGeometry::reference_line(Point2::new(0.0, first), Point2::new(1.0, 0.0))
-                        .ok()
-                }
-            })
+            .then(|| section_axis_aligned_reference_line(fixed_coordinate, first))
             .flatten()
     })()
 }
@@ -186,7 +155,12 @@ pub(in crate::decode) fn section_segment_geometry(
 ) -> Option<SectionGeometry> {
     section_line_geometry(points, segment)
         .or_else(|| section_arc_geometry(points, segment))
-        .or_else(|| section_point_geometry(points, segment))
+        .or_else(|| {
+            let crate::feature::definitions::FeatureSegmentKind::Point(point) = segment.kind else {
+                return None;
+            };
+            section_point_id_geometry(points, point)
+        })
 }
 
 pub(in crate::decode) fn saved_section_line_geometry(
@@ -324,15 +298,61 @@ impl SectionArcCarrier {
             && (distance - radius).abs() <= EPS_RADIUS_AGREEMENT * radius.max(distance)
     }
 
+    /// The carrier whose ends lie on the circle. A stored radius is the circle;
+    /// without one, the first end supplies it. `None` where an end is off the circle.
+    pub(in crate::decode) fn from_endpoints(
+        center: [f64; 2],
+        first: [f64; 2],
+        second: [f64; 2],
+        stored_radius: Option<f64>,
+    ) -> Option<Self> {
+        let first_radius = (first[0] - center[0]).hypot(first[1] - center[1]);
+        let radius = stored_radius.unwrap_or(first_radius);
+        if !(radius.is_finite() && radius > EPS_POINT_NONZERO) {
+            return None;
+        }
+        if stored_radius.is_some() {
+            let second_radius = (second[0] - center[0]).hypot(second[1] - center[1]);
+            if !first_radius.is_finite()
+                || !second_radius.is_finite()
+                || (first_radius - second_radius).abs()
+                    > EPS_RADIUS_AGREEMENT * first_radius.max(second_radius)
+            {
+                return None;
+            }
+        }
+        let carrier = Self::new(center, radius)?;
+        (carrier.holds(first) && carrier.holds(second)).then_some(carrier)
+    }
+
+    fn arc_angles(self, first: [f64; 2], second: [f64; 2]) -> Option<[Angle; 2]> {
+        ccw_range(
+            self.center.get(),
+            Point2::new(second[0], second[1]),
+            Point2::new(first[0], first[1]),
+        )
+    }
+
+    /// The point halfway along the counterclockwise arc from `second` to `first`.
+    pub(in crate::decode) fn midpoint(
+        self,
+        first: [f64; 2],
+        second: [f64; 2],
+    ) -> Option<FiniteVector<2>> {
+        let [start, end] = self.arc_angles(first, second)?;
+        let angle = f64::midpoint(start.get(), end.get());
+        let (center, radius) = self.raw();
+        FiniteVector::new([
+            center[0] + radius * angle.cos(),
+            center[1] + radius * angle.sin(),
+        ])
+    }
+
     /// The arc with the ends `first` and `second`, which runs counterclockwise
     /// from the second to the first. `None` where an end is off the circle.
     pub(super) fn arc(self, first: [f64; 2], second: [f64; 2]) -> Option<SectionGeometry> {
         (self.holds(first) && self.holds(second)).then_some(())?;
-        let [start_angle, end_angle] = ccw_range(
-            self.center.get(),
-            Point2::new(second[0], second[1]),
-            Point2::new(first[0], first[1]),
-        )?;
+        let [start_angle, end_angle] = self.arc_angles(first, second)?;
         Some(SectionGeometry::Arc {
             center: self.center,
             radius: self.radius,
@@ -393,21 +413,12 @@ fn saved_arc_carrier(
         }
         [None, None] => return None,
     };
-    let first_radius = (first_u - center_u).hypot(first_v - center_v);
-    let second_radius = (second_u - center_u).hypot(second_v - center_v);
-    let radial_scale = first_radius.max(second_radius);
-    if !first_radius.is_finite()
-        || !second_radius.is_finite()
-        || first_radius <= EPS_POINT_NONZERO
-        || (first_radius - second_radius).abs() > EPS_RADIUS_AGREEMENT * radial_scale
-        || arc.radius.is_some_and(|stored| {
-            (stored - first_radius).abs() > EPS_RADIUS_AGREEMENT * stored.max(first_radius)
-        })
-    {
-        return None;
-    }
-    let radius = arc.radius.unwrap_or(first_radius);
-    SectionArcCarrier::new([center_u, center_v], radius)
+    SectionArcCarrier::from_endpoints(
+        [center_u, center_v],
+        [first_u, first_v],
+        [second_u, second_v],
+        arc.radius,
+    )
 }
 
 fn saved_arc_geometry(

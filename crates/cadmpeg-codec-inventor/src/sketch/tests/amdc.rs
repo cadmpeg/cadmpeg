@@ -63,3 +63,51 @@ fn a_face_placed_sketchs_projection_link_stays_native_with_the_sketch() {
     assert_eq!(projected.unresolved_projection_sources, 0);
     assert_eq!(projected.assembly_face_sketches, 1);
 }
+
+#[test]
+fn face_placed_partial_sketch_drops_unresolved_and_open_entity_counts() {
+    let (mut inventory, sketch) = closed_square_inventory();
+    // Make one entity point to an unresolved construction flag so the sketch
+    // stays partial (open graph) with unresolved_construction == 1.
+    let line = inventory
+        .entities
+        .iter()
+        .position(|entity| matches!(entity.kind, PmDcSketchEntityKind::Line { .. }))
+        .expect("square side");
+    inventory.entities[line].edit(|payload| payload.entity_flags = 0x20);
+    // Also add an unprojected reference on the sketch so it becomes partial.
+    let mut s = inventory.sketches[0].clone();
+    s.edit(|payload| {
+        let (marker, meta, mut refs) = payload.entities.clone().into_parts();
+        refs.push(crate::pmdc::PmDcReference::from_packed(999));
+        payload.entities =
+            crate::pmdc::PmDcReferenceList::new(marker, meta, refs).expect("entity list");
+    });
+    inventory.sketches[0] = s;
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+        .expect("projection context");
+    let mut projected = project(&ctx, &inventory, &[]).expect("sketch projection");
+    assert_eq!(projected.unresolved_sketches, 1);
+    assert!(!projected.reads.open_entities.is_empty());
+    let face = face_placement(&sketch.header, 1, 11);
+    exclude_face_placed(&mut projected, &inventory, &[face]).expect("face exclusion");
+    assert_eq!(projected.assembly_face_sketches, 1);
+    assert_eq!(projected.unresolved_sketches, 0);
+    assert_eq!(projected.unresolved_construction, 0);
+    assert!(projected.reads.open_entities.is_empty());
+
+    let (mut closed, closed_sketch) = closed_square_inventory();
+    let line = closed
+        .entities
+        .iter()
+        .position(|entity| matches!(entity.kind, PmDcSketchEntityKind::Line { .. }))
+        .expect("square side");
+    closed.entities[line].edit(|payload| payload.entity_flags = 0x20);
+    let mut projected = project(&ctx, &closed, &[]).expect("closed sketch projection");
+    assert_eq!(projected.unresolved_construction, 1);
+    let face = face_placement(&closed_sketch.header, 1, 11);
+    exclude_face_placed(&mut projected, &closed, &[face]).expect("face exclusion");
+    assert_eq!(projected.assembly_face_sketches, 1);
+    assert_eq!(projected.unresolved_construction, 0);
+}

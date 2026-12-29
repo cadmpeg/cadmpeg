@@ -40,7 +40,10 @@ fn work_point_plane_follows_the_placed_profile_and_reversed_travel() {
                 };
                 let plane = &target.plane;
                 let native = &target.native;
-                assert_eq!(plane.origin.get(), Point3::new(40.0, 50.0, z * 10.0));
+                assert_eq!(
+                    plane.origin.get(),
+                    Point3::new(40.0, 50.0, z * crate::units::MM_PER_CM)
+                );
                 assert_eq!(
                     *plane.normal.as_raw(),
                     Vector3::new(0.0, 0.0, if reverse { -1.0 } else { 1.0 })
