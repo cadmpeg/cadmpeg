@@ -1,0 +1,39 @@
+name: Slice check
+on:
+  push:
+    branches: ['check/**']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  CADMPEG_THREADS: 1
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/pinned-rust
+        with:
+          components: rustfmt, clippy
+      - id: profiles
+        uses: ./.github/actions/cargo-profile-key
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: stable
+          prefix-key: v0-rust-${{ steps.profiles.outputs.hash }}
+          save-if: false
+      - uses: ./.github/actions/cargo-job-count
+      - name: commands
+        shell: bash
+        run: |
+          set +e
+          rc=0
+          echo '@@ 0 cargo test --config term.quiet=false -p cadmpeg-parasolid --lib -- a_bare_stream_with_zero_user_fields_strips_them_and_refuses_nonzero_words'; cargo test --config term.quiet=false -p cadmpeg-parasolid --lib -- a_bare_stream_with_zero_user_fields_strips_them_and_refuses_nonzero_words || rc=1
+          echo '@@ 1 cargo test --config term.quiet=false -p cadmpeg-codec-ironcad --lib -- a_cut_native_transmit_keeps_earlier_nodes_and_reports_stop'; cargo test --config term.quiet=false -p cadmpeg-codec-ironcad --lib -- a_cut_native_transmit_keeps_earlier_nodes_and_reports_stop || rc=1
+          echo '@@ 2 cargo test --config term.quiet=false -p cadmpeg-codec-sat --lib -- binary_missing_terminator_keeps_records_and_reports_terminator_missing'; cargo test --config term.quiet=false -p cadmpeg-codec-sat --lib -- binary_missing_terminator_keeps_records_and_reports_terminator_missing || rc=1
+          exit $rc
