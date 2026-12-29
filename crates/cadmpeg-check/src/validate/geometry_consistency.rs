@@ -382,14 +382,7 @@ fn carrier_is_open(
             bound([at_start, at_end]),
         ));
     }
-    Ok(matches!(
-        geometry.solved(),
-        Some(
-            SolvedCurveGeometry::Line(_)
-                | SolvedCurveGeometry::Parabola(_)
-                | SolvedCurveGeometry::Hyperbola(_)
-        )
-    ))
+    Ok(geometry.solved().is_some_and(SolvedCurveGeometry::is_open))
 }
 
 pub(super) fn vertexless_edge_on_open_carrier(

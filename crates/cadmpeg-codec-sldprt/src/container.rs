@@ -2204,7 +2204,7 @@ pub(crate) fn active_configuration_position(
     if attribute("sldprt_active_partition_unresolved").map(String::as_str) == Some("true") {
         return None;
     }
-    (configurations.len() == 1).then_some(0)
+    sole(0..configurations.len())
 }
 
 pub(crate) fn order_partition_streams(streams: &mut [ActiveParasolidSite<'_>]) {

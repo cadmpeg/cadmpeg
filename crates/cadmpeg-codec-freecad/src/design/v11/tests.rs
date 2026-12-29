@@ -26,6 +26,7 @@ const EPS_COORDINATE: f64 = 1.0e-9;
 mod joints;
 mod native_values;
 mod operations;
+mod ownership;
 mod stated;
 
 const DESIGN_HISTORY: &[u8] = include_bytes!(concat!(

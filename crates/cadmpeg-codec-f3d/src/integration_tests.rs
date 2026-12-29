@@ -158,6 +158,7 @@ mod sheet_seams;
 mod sidecarless_routes;
 mod sketch_derivation_sources;
 mod sketch_regions;
+mod spline_groups;
 mod split_face_secondary_proof;
 mod state_picks;
 mod superseded_poses;

@@ -226,6 +226,7 @@ impl<'a> ExtrudeFastIndex<'a> {
 pub(crate) mod absent_curves;
 pub(crate) mod cap_regions;
 mod compact_members;
+mod crossing_loops;
 pub(crate) mod face_profile_sets;
 mod group_union;
 mod in_plane_regions;
@@ -575,7 +576,7 @@ fn changed_material_profile(
     let names = ring_names::RingNames::of_extrude(scope, sketch, selection, scoped);
     let shown =
         cap_regions::material::changed_regions(sketch, scoped, states, travel, names.as_ref())?;
-    if let Some(shown) = shown {
+    if let Some(mut shown) = shown {
         let operand = scope
             .extrude_profile()
             .filter(|operand| operand.planar_region_selection().is_some());
@@ -595,14 +596,20 @@ fn changed_material_profile(
         let contradicts_rings = match checked {
             Checked::Agrees => false,
             Checked::Assumed(assumed) if assumed == shown.profile => false,
+            Checked::Rejoined(assumed) if assumed == shown.profile => {
+                shown.rejoined = true;
+                false
+            }
             Checked::Refused
                 if travel.operation == DesignExtrudeOperation::NewBody && shown.ruled_out == 0 =>
             {
                 true
             }
-            Checked::Assumed(_) | Checked::Stored(_) | Checked::Refused | Checked::Unread => {
-                return Ok(None)
-            }
+            Checked::Assumed(_)
+            | Checked::Rejoined(_)
+            | Checked::Stored(_)
+            | Checked::Refused
+            | Checked::Unread => return Ok(None),
         };
         return Ok(Some(ChangedMaterial {
             shown,
@@ -1813,7 +1820,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                 *profile = ProfileRef::Planar(stored);
                                 break 'feature_edit;
                             }
-                            Checked::Refused => {
+                            Checked::Refused | Checked::Rejoined(_) => {
                                 transition_refused = use_merged;
                                 if let (true, ProfileRef::Planar(shown)) = (use_merged, merged) {
                                     refused_regions = Some(shown);
@@ -2206,10 +2213,14 @@ fn bind_one_extrude_profile_selection_indexed(
                 .map(|(changed, assumptions)| {
                     let rings = if changed.contradicts_rings {
                         "the stored rings contradict them or cannot be compared with them, and a new body shows its whole profile"
+                    } else if changed.shown.rejoined {
+                        "the outline runs along curves that no stored ring names only between curves of one ring that no longer meet"
                     } else {
                         "no stored ring contradicts them"
                     };
-                    let ChangedRegions { profile, ruled_out } = changed.shown;
+                    let ChangedRegions {
+                        profile, ruled_out, ..
+                    } = changed.shown;
                     (ProfileRef::Planar(profile), ruled_out, assumptions, rings)
                 });
             if let Some((selected, ruled_out, assumptions, rings)) =
@@ -2313,6 +2324,25 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
+        if let ProfileRef::Planar(whole) = &*profile {
+            let histories =
+                histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+            let (selected, assumptions) = resolution.profile_work.reading(|| match planar_source {
+                Some(sketch) => {
+                    crossing_loops::trimmed(whole, sketch, resolution.scoped(histories))
+                }
+                None => Ok(None),
+            });
+            let selected = selected?.map(ProfileRef::Planar);
+            if let Some(selected) = selected.filter(|selected| !unstated(selected)) {
+                resolution.profile_work.assume(assumptions);
+                *profile = selected;
+                *inferred = true;
+                losses.push(crate::loss::F3dLossCode::FeatureProfileChangedCurveAssumed.note(
+                    format!("Feature {feature_id} selects a whole Sketch loop whose curves run past their crossings; the profile is the only area that every curve of the loop bounds, and the parts of the curves beyond the crossings are assumed to bound nothing (DR-4294).")
+                ));
+            }
+        }
         if let Some(whole) = divide_loop_regions(profile, sketches, &resolution, fast) {
             let own = own_ring_profile(
                 scope,
@@ -6150,7 +6180,12 @@ fn resolve_profile_curve_arrangement_regions(
                 continue;
             }
             if let Some(union) = first_end.and_then(|first_end| {
-                group_union::remove_union_first_region(&mut regions, group_start, first_end)
+                group_union::remove_union_first_region(
+                    &mut regions,
+                    group_start,
+                    first_end,
+                    resolution.sketch_entities,
+                )
             }) {
                 unions.push(union);
             } else if subset_further {

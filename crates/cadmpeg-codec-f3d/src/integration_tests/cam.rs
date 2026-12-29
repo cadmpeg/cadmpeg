@@ -289,12 +289,12 @@ fn cam_process_uses_setup_order_tool_references_and_canonical_rates() {
     );
     let technology = &projected.operations[0]["technology"];
     let parameter = |name: &str| {
-        projected
-            .parameters
-            .iter()
-            .find(|parameter| parameter["name"] == name)
-            .map(|parameter| cadmpeg_core::serde_erase::json::to_value(parameter).unwrap())
-            .unwrap()
+        cadmpeg_core::serde_erase::json::to_value(cadmpeg_test_support::wire::slice_row(
+            &projected.parameters,
+            "name",
+            name,
+        ))
+        .unwrap()
     };
     let feed = parameter("tool_feedCutting");
     assert_eq!(feed["value"]["value"], 10.0);
@@ -334,11 +334,11 @@ fn cam_f3z_keeps_source_operation_order() {
             .unwrap()
             .iter()
             .map(|step| {
-                projected
-                    .operations
-                    .iter()
-                    .find(|operation| operation["id"] == step["value"])
-                    .unwrap()["name"]
+                cadmpeg_test_support::wire::slice_row(
+                    &projected.operations,
+                    "id",
+                    step["value"].as_str().unwrap(),
+                )["name"]
                     .as_str()
                     .unwrap()
             })
