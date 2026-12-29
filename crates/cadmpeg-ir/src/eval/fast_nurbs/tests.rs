@@ -1573,3 +1573,28 @@ fn pcurve_point_and_differential_fast_matches_exact_within_1e12() {
     }
     assert!(checked > 300, "checked={checked}");
 }
+
+#[test]
+fn rational_curve_second_derivative_fast_refuses_cancelled_d2() {
+    let degree = 2_usize;
+    let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let poles = [
+        FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        FinitePoint3::new(Point3::new(1.0e6, 0.0, 0.0)).unwrap(),
+        FinitePoint3::new(Point3::new(2.0e6, 0.0, 0.0)).unwrap(),
+    ];
+    let weights = [1.0, 1.0, 1.0];
+    let got = super::curve_second_derivative_fast::<true>(
+        degree,
+        &knots,
+        poles.len(),
+        |i| poles.get(i).copied(),
+        |i| weights.get(i).copied(),
+        0.5,
+        true,
+    );
+    assert!(
+        got.is_none(),
+        "cancelled rational second derivative must be refused by fast path, got {got:?}"
+    );
+}
