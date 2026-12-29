@@ -13193,7 +13193,7 @@ Unstated regions:
 
 Spec §1.4 · layout: byte offsets · size: 2 B
 
-Offsets are relative to the byte after the complete three-property attribute block. The identity selector is 1.
+Offsets are relative to the byte after the complete attribute block, empty or with properties. The identity selector is 1.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/xref.rs`

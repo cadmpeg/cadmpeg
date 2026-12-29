@@ -1606,3 +1606,31 @@ fn chunk0_non_summary_heads_and_batch_materialization_match_single_record() {
         }
     }
 }
+
+#[test]
+fn acis_binary_history_archive_reads_header_version_and_boundary() {
+    let width = RefWidth::Four;
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"ACIS BinaryFile");
+    bytes.extend_from_slice(&700_u32.to_le_bytes());
+    bytes.resize(crate::layout::acisheader_binaryfile4::LEN, 0);
+    bytes[crate::layout::acisheader_binaryfile4::FLAGS] |= 1;
+    for _ in 0..3 {
+        bytes.extend_from_slice(&[0x07, 0]);
+    }
+    for _ in 0..3 {
+        put_double(&mut bytes, 1.0);
+    }
+    put_plain(&mut bytes, width, "asmheader", &[]);
+    put_plain(&mut bytes, width, "point", &[(REF, -1)]);
+    put_name(&mut bytes, "Begin-of-ACIS-History-Data");
+    bytes.push(0x11);
+    put_state(&mut bytes, width, (2, -1, -1, 0), &[(2, 1)]);
+    put_plain(&mut bytes, width, "point", &[(REF, -1)]);
+    put_name(&mut bytes, KernelFamily::Acis.end_record());
+    bytes.push(0x11);
+    let archive = build_archive(&bytes, width, 77);
+    assert_eq!(archive.save_format_version(), Some(700));
+    assert_eq!(archive.state_count(), 1);
+    assert_eq!(archive.active_count(), 2);
+}

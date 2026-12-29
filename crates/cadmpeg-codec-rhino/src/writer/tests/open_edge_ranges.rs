@@ -335,3 +335,58 @@ fn a_left_out_face_keeps_the_ranges_of_a_written_face() {
         "{losses:?}"
     );
 }
+
+#[test]
+fn off_curve_loss_text_includes_mm_unit() {
+    let (_, ir) = unranged_first_edge(Point3::new(-3.0, 0.05, 0.0));
+    let (_, losses) = written(&ir);
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.contains("record.invalid") && loss.contains(" mm")),
+        "expected ' mm' unit in off-curve loss text, got {losses:?}"
+    );
+}
+
+#[test]
+fn range_losses_does_not_parse_dot_on_prefix_from_edge_id() {
+    let mut ir = super::right_triangle_sheet();
+    let written_edge_id = cadmpeg_ir::ids::EdgeId::mint("test:model:edge#a.on-x").expect("id");
+    let old_edge_id = ir.geometry.edges[0].id.clone();
+    ir.geometry.edges[0].id = written_edge_id.clone();
+    for coedge in &mut ir.geometry.coedges {
+        if coedge.edge == old_edge_id {
+            coedge.edge = written_edge_id.clone();
+        }
+    }
+    let make_scope = || crate::writer::BrepScope {
+        identity: "test:body#b".to_owned(),
+        ir: ir.clone(),
+        held: std::collections::BTreeSet::new(),
+        points: std::collections::BTreeSet::new(),
+        surfaces: std::collections::BTreeSet::new(),
+        curves: std::collections::BTreeSet::new(),
+        pcurves: std::collections::BTreeSet::new(),
+    };
+    let scope = make_scope();
+    let written_piece = make_scope();
+    let mut ranges = cadmpeg_lower::edge_ranges::EdgeRangePlan::default();
+    let dropped_edge = cadmpeg_ir::ids::EdgeId::mint("test:model:edge#a").expect("id");
+    let vertex = ir.geometry.vertices[0].id.clone();
+    ranges
+        .off_curve
+        .push((dropped_edge.clone(), vec![(vertex, 0.05)]));
+    let losses = crate::writer::range_losses(
+        &ranges,
+        &scope,
+        &[written_piece],
+        &[],
+        &std::collections::BTreeMap::new(),
+    );
+    assert!(
+        losses
+            .iter()
+            .all(|loss| !loss.message.contains(dropped_edge.as_str())),
+        "unwritten edge must not be matched by '.on-' prefix split: {losses:?}"
+    );
+}
