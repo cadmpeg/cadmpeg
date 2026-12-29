@@ -2628,4 +2628,76 @@ mod tests {
         .expect("ranges succeed");
         assert_eq!(recovered.get(&0), Some(&None));
     }
+
+    #[test]
+    fn tilted_large_radius_circle_is_not_flattened_to_plane_pcurve() {
+        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("plane"),
+        ));
+        let tilt = 0.0019_f64;
+        let circle = CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, tilt.sin(), tilt.cos()),
+            Vector3::new(1.0, 0.0, 0.0),
+            500.0,
+        )
+        .expect("tilted circle");
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        assert!(super::rebuild_flipped_planar_circle_pcurve(
+            &plane,
+            &circle,
+            [0.0, 1.0],
+            &mut refusal
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn single_face_box_settles_antipodal_semicircle_pair() {
+        let make_circle = |z: f64| {
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, z),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+            )
+            .expect("circle")
+        };
+        let c0 = make_circle(0.0);
+        let c1 = make_circle(0.0);
+        let ends = [Point3::new(1.0, 0.0, 0.0), Point3::new(-1.0, 0.0, 0.0)];
+        let make_support = |pos: usize, faces: [usize; 2]| StandardCurveSupport {
+            pos,
+            tag: u32::try_from(pos + 1).expect("small tag"),
+            faces,
+            geometry: StandardCurveGeometry::Circle {
+                center: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite"),
+                radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("positive"),
+            },
+        };
+        let supports = [make_support(0, [0, 1]), make_support(1, [0, 2])];
+        let neg_box = StandardFaceBounds {
+            aabb_center: [0.0, -1.0, 0.0].map(|v| FiniteReal::new(v).expect("finite")),
+            aabb_half_extents: [1.0, 0.5, 1.0]
+                .map(|v| cadmpeg_ir::scalar::NonNegativeLength::new(v).expect("nonneg")),
+            sphere_center: [0.0, 0.0, 0.0].map(|v| FiniteReal::new(v).expect("finite")),
+            sphere_radius: cadmpeg_ir::scalar::NonNegativeLength::new(1.0).expect("nonneg"),
+        };
+        let face_bounds = [None, None, Some(neg_box)];
+        let assignment = super::assign_antipodal_semicircle_pair(
+            0,
+            (0, &c0, ends),
+            (1, &c1, ends),
+            &supports,
+            &face_bounds,
+        )
+        .expect("assignment");
+        assert!(!assignment.inferred, "single face box must settle the pair");
+        assert!(assignment.ranges[1][1] < 0.0, "second arc must be negative");
+    }
 }

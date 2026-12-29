@@ -468,4 +468,21 @@ mod tests {
         add_mesh(&mut ir, 0.0, 0.0);
         assert_eq!(owners(&mut ir), [None, None]);
     }
+
+    #[test]
+    fn conflicting_orientation_votes_charge_loss() {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("cube");
+        ir.geometry.faces[0].sense = cadmpeg_ir::topology::Sense::Reversed;
+        let mut losses = Vec::new();
+        crate::test_support::with_service_context(|ctx| {
+            super::bind_and_orient(ctx, &mut ir, &mut Annotations::default(), &mut losses)
+        })
+        .expect("bind and orient");
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::CatiaLossCode::TopologyBoundaryDirectionAssumed.kind()
+            }),
+            "expected TopologyBoundaryDirectionAssumed loss, got {losses:?}"
+        );
+    }
 }

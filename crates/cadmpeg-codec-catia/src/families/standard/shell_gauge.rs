@@ -1180,4 +1180,35 @@ mod tests {
         reverse_loop(&mut ir, &lookup, &loop_id).expect("reverse skipped");
         assert_eq!(coedge_senses(&ir), vec![Sense::Forward; 3]);
     }
+
+    #[test]
+    fn a_planar_loop_with_a_chord_gives_no_reading() {
+        let outer = CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+        )
+        .expect("outer circle");
+        let inner = CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .expect("inner circle");
+        let mut ir = patch(
+            unit_plane(),
+            &[Point3::new(10.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
+            &[&[(0, 0, Some(outer))], &[(1, 1, Some(inner))]],
+            Vec::new(),
+        );
+        ir.model.tessellations.clear();
+        ir.geometry.edges[0].carrier = EdgeCarrier::new(None, None).expect("no curve");
+        ir.geometry.coedges[0].sense = Sense::Forward;
+        ir.geometry.coedges[1].sense = Sense::Reversed;
+        let before = coedge_senses(&ir);
+        orient(&mut ir);
+        assert_eq!(coedge_senses(&ir), before);
+    }
 }

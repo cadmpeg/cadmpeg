@@ -424,4 +424,163 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn contradictory_planar_hole_charges_loss() {
+        use super::repair;
+        use crate::places::Places;
+        use cadmpeg_ir::document::CadIr;
+        use cadmpeg_ir::geometry::analytic::LineCurve;
+        use cadmpeg_ir::geometry::{
+            Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+            SurfaceGeometry,
+        };
+        use cadmpeg_ir::ids::{
+            CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
+        };
+        use cadmpeg_ir::scalar::FinitePoint3;
+        use cadmpeg_ir::topology::{
+            Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
+            Point, Sense, Vertex,
+        };
+
+        let mut ir = CadIr::empty();
+        let surf_id = SurfaceId::mint("catia:test:plane#0").expect("surf");
+        ir.geometry.surfaces.push(Surface::new(
+            surf_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .expect("plane"),
+            )),
+        ));
+        let face_id = FaceId::mint("catia:test:face#0").expect("face");
+        let extra_face_id = FaceId::mint("catia:test:face#1").expect("extra face");
+        let shell_id = ShellId::mint("catia:test:shell#0").expect("shell");
+        let add_vertex = |ir: &mut CadIr, tag: &str, pt: Point3| {
+            let pid = PointId::mint(format!("catia:test:point#{tag}")).expect("pid");
+            let vid = VertexId::mint(format!("catia:test:vertex#{tag}")).expect("vid");
+            ir.geometry.points.push(Point::new(
+                pid.clone(),
+                FinitePoint3::new(pt).expect("finite"),
+                None,
+            ));
+            ir.geometry.vertices.push(Vertex::new(vid.clone(), pid));
+            vid
+        };
+        let add_line =
+            |ir: &mut CadIr, tag: &str, a: Point3, b: Point3, va: &VertexId, vb: &VertexId| {
+                let d = b.vector_from(a);
+                let len = d.norm();
+                let cid = CurveId::mint(format!("catia:test:curve#{tag}")).expect("cid");
+                let eid = EdgeId::mint(format!("catia:test:edge#{tag}")).expect("eid");
+                ir.geometry.curves.push(Curve::new(
+                    cid.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                        LineCurve::try_new(a, d.scale(1.0 / len)).expect("line"),
+                    )),
+                ));
+                ir.geometry.edges.push(Edge {
+                    ends: Some(EdgeEnds::new(va.clone(), vb.clone())),
+                    ..Edge::new(
+                        eid.clone(),
+                        EdgeCarrier::new(Some(cid), Some([0.0, len])).expect("carrier"),
+                    )
+                });
+                eid
+            };
+        let add_poly = |ir: &mut CadIr, tag: &str, owner: &FaceId, pts: &[Point3]| {
+            let vs: Vec<_> = pts
+                .iter()
+                .enumerate()
+                .map(|(i, &p)| add_vertex(ir, &format!("{tag}{i}"), p))
+                .collect();
+            let edges: Vec<_> = (0..pts.len())
+                .map(|i| {
+                    let j = (i + 1) % pts.len();
+                    add_line(ir, &format!("{tag}{i}"), pts[i], pts[j], &vs[i], &vs[j])
+                })
+                .collect();
+            let lid = LoopId::mint(format!("catia:test:loop#{tag}")).expect("lid");
+            let coedges: Vec<_> = edges
+                .iter()
+                .enumerate()
+                .map(|(i, eid)| {
+                    let cid = CoedgeId::mint(format!("catia:test:ce#{tag}{i}")).expect("ce");
+                    ir.geometry.coedges.push(Coedge::new(
+                        cid.clone(),
+                        lid.clone(),
+                        eid.clone(),
+                        cid.clone(),
+                        Sense::Forward,
+                    ));
+                    cid
+                })
+                .collect();
+            ir.geometry.loops.push(Loop {
+                id: lid.clone(),
+                face: owner.clone(),
+                boundary: LoopBoundary::Ring(LoopRing::new(coedges, Vec::new()).expect("ring")),
+            });
+            (lid, edges)
+        };
+        let (outer, outer_edges) = add_poly(
+            &mut ir,
+            "o",
+            &face_id,
+            &[
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(10.0, 0.0, 0.0),
+                Point3::new(10.0, 10.0, 0.0),
+                Point3::new(0.0, 10.0, 0.0),
+            ],
+        );
+        let (inner, _) = add_poly(
+            &mut ir,
+            "i",
+            &face_id,
+            &[
+                Point3::new(2.0, 2.0, 0.0),
+                Point3::new(4.0, 2.0, 0.0),
+                Point3::new(4.0, 4.0, 0.0),
+                Point3::new(2.0, 4.0, 0.0),
+            ],
+        );
+        for extra in ["x1", "x2"] {
+            let lid = LoopId::mint(format!("catia:test:loop#{extra}")).expect("lid");
+            let cid = CoedgeId::mint(format!("catia:test:ce#{extra}")).expect("ce");
+            ir.geometry.coedges.push(Coedge::new(
+                cid.clone(),
+                lid.clone(),
+                outer_edges[0].clone(),
+                cid.clone(),
+                Sense::Forward,
+            ));
+            ir.geometry.loops.push(Loop {
+                id: lid.clone(),
+                face: extra_face_id.clone(),
+                boundary: LoopBoundary::Ring(LoopRing::single(cid)),
+            });
+        }
+        ir.geometry.faces.push(Face::new(
+            face_id,
+            shell_id,
+            surf_id,
+            Sense::Forward,
+            FaceLoops::unspecified(vec![outer, inner]),
+        ));
+        let places = Places::new(&ir);
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        crate::test_support::with_service_context(|ctx| {
+            repair(ctx, &mut ir, &places, &mut refusal)
+        })
+        .expect("repair succeeds");
+        assert!(
+            !refusal.take_notes().is_empty(),
+            "expected a loss note for the contradictory planar loop group"
+        );
+    }
 }
