@@ -592,6 +592,7 @@ fn decode_container<'a>(
                 record_ordinals: Some(&record_ordinals),
                 every_record_read: assembly_inventory.every_occurrence_record_read
                     && assembly_placements.len() == assembly_inventory.placements.len(),
+                unread_entries: ufrx.unread_occurrence_count(),
             },
         )?
     };
@@ -2047,6 +2048,12 @@ fn decode_container<'a>(
                 assembly_projection.suppressed_flagged,
             ));
             losses.extend(occurrence_without_block_loss(assembly_projection.unblocked));
+            losses.extend(occurrence_without_reference_loss(
+                assembly_projection.unreferenced,
+            ));
+            losses.extend(occurrence_kind_conflict_loss(
+                assembly_projection.kind_conflicts,
+            ));
             if let UfrxState::Parsed(document) = &container.ufrx {
                 losses.extend(document.occurrence_stop.as_ref().map(occurrence_stop_loss));
                 losses.extend(InventorLossCode::AssemblyLodTableUnattributed.counted(document.extended_lod_table_entries, |count| format!("Read {count} extended level-of-detail table entries without neutral state semantics.")));
@@ -2066,14 +2073,6 @@ fn decode_container<'a>(
                         "The model-state count of the UFRxDoc stream does not settle the form of its level-of-detail table; a form that fits is assumed.",
                     ));
                 }
-                let name_blocks = document
-                    .occurrences
-                    .iter()
-                    .filter(|occurrence| occurrence.header_name.is_some())
-                    .count();
-                losses.extend(InventorLossCode::AssemblyOccurrenceNameBlockUnattributed.counted(name_blocks, |name_blocks| format!(
-                        "Retained {name_blocks} occurrence name block(s) in native occurrence records; the block name is not stated as an occurrence name."
-                    )));
             }
             let mut kept = assembly_projection
                 .unresolved_placements
@@ -3415,6 +3414,22 @@ fn occurrence_pattern_losses(
     .flatten()
 }
 
+fn occurrence_without_reference_loss(unreferenced: usize) -> Option<LossNote> {
+    InventorLossCode::AssemblyOccurrenceWithoutReference.counted(unreferenced, |unreferenced| {
+        format!(
+            "Retained {unreferenced} assembly occurrence(s) that name no external reference in native records."
+        )
+    })
+}
+
+fn occurrence_kind_conflict_loss(conflicts: usize) -> Option<LossNote> {
+    InventorLossCode::AssemblyOccurrenceKindConflict.counted(conflicts, |conflicts| {
+        format!(
+            "Read {conflicts} UFRxDoc record(s) as assembly occurrences because they have an AmDc occurrence, but their kind says that they stand for a document."
+        )
+    })
+}
+
 fn occurrence_stop_loss(stop: &crate::external_reference::UfrxOccurrenceStop) -> LossNote {
     InventorLossCode::AssemblyOccurrenceRecordUnread.note(format!(
         "Occurrence record {} of {} at offset {} does not match the known layout; the table read ends there and {} occurrence(s) before it are kept: {}",
@@ -3665,11 +3680,16 @@ fn project_ufrx_occurrence(
         header_value: occurrence.header_value,
         title: occurrence.title.as_deref().map(str::to_owned),
         header_padding_words: occurrence.header_padding_words,
-        header_name: occurrence.header_name.clone(),
         prototype_document_id: occurrence
             .prototype_document_id
             .map(cadmpeg_ir::native::bytes::NativeBytes::from),
         component_name: occurrence.component_name.clone(),
+        document: occurrence.document.as_ref().map(|document| {
+            crate::native::ufrx::UfrxOccurrenceDocumentRecord {
+                name: document.name.clone(),
+                id: document.id.into(),
+            }
+        }),
         record_len: cadmpeg_core::decode::u64_from_index(occurrence.source.window().len()),
         record_sha256: String::from(cadmpeg_ir::hash::digest::Sha256Digest::digest(
             occurrence.source.window(),
