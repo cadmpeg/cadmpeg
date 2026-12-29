@@ -638,6 +638,27 @@ pub(crate) enum SketchConstraintDefinition {
     },
 }
 
+/// The sides of the control polygon of a spline group with the two poles that
+/// each joins: the NURBS, which has `count` poles, is the last member, and
+/// member `i` joins the poles `i` and `i + 1`. `None` where the members do not
+/// count the poles.
+pub(crate) fn polygon_sides<'m, M, P: Copy + 'm>(
+    members: &'m [M],
+    count: usize,
+    mut poles: impl Iterator<Item = P> + 'm,
+) -> Option<impl Iterator<Item = (&'m M, [P; 2])> + 'm> {
+    if members.len() != count {
+        return None;
+    }
+    let (_, sides) = members.split_last()?;
+    let mut first = poles.next()?;
+    Some(sides.iter().zip(poles).map(move |(side, second)| {
+        let joined = [first, second];
+        first = second;
+        (side, joined)
+    }))
+}
+
 fn distinct<'a, T: Eq + std::hash::Hash + 'a>(
     entities: impl IntoIterator<Item = &'a T>,
     least: usize,
