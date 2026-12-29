@@ -3017,8 +3017,7 @@ fn exact_boundary_pcurve_with_index(
                             parameter,
                         ))?
                         else {
-                            ok = false;
-                            break;
+                            return Ok(None);
                         };
                         let Some(point) = finite_or_refusal(
                             cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(
@@ -3034,8 +3033,7 @@ fn exact_boundary_pcurve_with_index(
                             ),
                         )?
                         else {
-                            ok = false;
-                            break;
+                            return Ok(None);
                         };
                         let error = Point3::distance(point.get(), endpoint);
                         if !error.is_finite() || error > tolerance {
