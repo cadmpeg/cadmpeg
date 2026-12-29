@@ -2045,7 +2045,14 @@ impl UsedTopology {
                 .bodies
                 .iter()
                 .filter(|body| is_decoder_free_geometry_body(body))
-                .flat_map(|body| index.model.child_lists().stated_body_regions(&body.id))
+                .flat_map(|body| {
+                    index
+                        .model
+                        .child_lists()
+                        .stated_body_regions(&body.id)
+                        .iter()
+                        .copied()
+                })
                 .flat_map(cadmpeg_ir::topology::Region::stated_shells)
                 .filter_map(|shell| index.records.shells(shell.as_str()))
                 .flat_map(Shell::free_vertices)
