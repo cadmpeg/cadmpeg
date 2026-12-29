@@ -38,6 +38,7 @@ use cadmpeg_ir::ExternalDocument;
 
 pub(crate) mod array_layout;
 pub(crate) mod copies;
+pub(crate) mod selections;
 
 // resource-cap: MAX_LINK_ARRAY_ELEMENTS = 2
 const MAX_LINK_ARRAY_ELEMENTS: usize = 1_000_000;
@@ -747,6 +748,7 @@ pub(crate) struct Sources<'a> {
     pub(crate) payloads: &'a [ShapePayloadMeta],
     pub(crate) bodies: &'a [Body],
     pub(crate) tessellations: &'a [Tessellation],
+    pub(crate) selections: &'a HashMap<String, Option<selections::Content>>,
 }
 
 pub(crate) fn transfer_neutral(
@@ -945,6 +947,7 @@ fn project(
         payloads,
         bodies,
         tessellations,
+        selections,
     } = *sources;
     let records = nodes.records.as_slice();
     let properties_by_owner = properties_by_owner(properties);
@@ -954,10 +957,18 @@ fn project(
         object_by_id,
         datum_objects,
         link_objects,
-        objects: component_objects,
+        objects: mut component_objects,
         placed: mut placed_objects,
         link_prototypes,
     } = Components::new(records, joints, objects, &parent_map)?;
+    component_objects.extend(
+        records
+            .iter()
+            .filter(|record| selections.get(&record.object).is_some_and(Option::is_some))
+            .map(|record| record.object.as_str()),
+    );
+    component_objects.sort_unstable();
+    component_objects.dedup();
     let dropped_link =
         |object: &str| link_objects.contains(object) && !record_by_object.contains_key(object);
 
@@ -1156,6 +1167,25 @@ fn project(
         .copied()
         .collect::<HashSet<_>>();
     let content_cycles = content_cycle_nodes(&record_by_object, &shape_owners);
+    let array_objects = records
+        .iter()
+        .filter(|record| {
+            matches!(record.node, ProductNode::Occurrence(_))
+                && link_prototypes.contains(record.object.as_str())
+                && !shape_owners.contains(record.object.as_str())
+                && matches!(
+                    restored_cardinality(
+                        record,
+                        properties_by_owner
+                            .get(record.object.as_str())
+                            .map_or(&[][..], Vec::as_slice)
+                    ),
+                    LinkArrayCardinality::Elements(_)
+                )
+        })
+        .map(|record| record.object.as_str())
+        .collect::<HashSet<_>>();
+    placed_objects.extend(array_objects.iter().copied());
     let mut charged_links = HashSet::new();
     let mut transforms = HashMap::new();
     let mut occurrences = Vec::new();
@@ -1172,7 +1202,12 @@ fn project(
         let count = occurrence_count(record, cardinality)?.get();
         let is_array = matches!(cardinality, LinkArrayCardinality::Elements(_));
         let expanded = show_element(record, owned);
-        let listing = listing(record, &parent_map);
+        let grouped_array = array_objects.contains(record.object.as_str());
+        let listing = if grouped_array {
+            vec![Some(record.object.as_str())]
+        } else {
+            listing(record, &parent_map)
+        };
         if listing.is_empty() {
             continue;
         }
@@ -1181,9 +1216,10 @@ fn project(
             .local_transform()
             .map(FiniteFrame::transform)
             .or_else(|| placements_by_object.get(record.object.as_str()).copied())
-            .filter(|_| !is_product)
+            .filter(|_| !is_product && !grouped_array)
             .unwrap_or_default();
-        let record_unplaced = !is_product && unplaced.contains(record.object.as_str());
+        let record_unplaced =
+            !is_product && !grouped_array && unplaced.contains(record.object.as_str());
         let resolved = linked_prototype(
             ctx,
             record,
@@ -1198,6 +1234,7 @@ fn project(
                 shape_owners: &shape_owners,
                 objects: &object_by_id,
                 properties: &properties_by_owner,
+                selections,
             },
             &mut Links {
                 transforms: &mut transforms,
@@ -1288,7 +1325,11 @@ fn project(
                     Some(element_scale),
                     Prototype::At(prototype_transform),
                 ) => {
-                    let scale = link_scale_transform(record.scale().unwrap_or([1.0; 3]))?;
+                    let scale = link_scale_transform(if grouped_array {
+                        [1.0; 3]
+                    } else {
+                        record.scale().unwrap_or([1.0; 3])
+                    })?;
                     let element_scale = link_scale_transform(element_scale)?;
                     let composed = own_placement
                         .compose(scale)
@@ -1425,7 +1466,10 @@ fn project(
                 .filter(|value| !value.is_empty()),
             title: None,
             bom_properties,
-            bodies: definition_bodies,
+            bodies: selections
+                .get(object)
+                .and_then(Option::as_ref)
+                .map_or(definition_bodies, |content| content.bodies.clone()),
             native_ref: native_record_id((*object).to_owned()),
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
@@ -1462,7 +1506,7 @@ fn project(
         .filter(|object| placed_objects.contains(**object))
     {
         let unknown = unplaced.contains(*object);
-        let local_transform = (!unknown).then(|| {
+        let mut local_transform = (!unknown).then(|| {
             record_by_object
                 .get(*object)
                 .and_then(|record| record.local_transform())
@@ -1470,6 +1514,28 @@ fn project(
                 .or_else(|| placements_by_object.get(*object).copied())
                 .unwrap_or_default()
         });
+        if array_objects.contains(*object) {
+            let scale = record_by_object
+                .get(*object)
+                .and_then(|record| record.scale())
+                .unwrap_or([1.0; 3]);
+            if let Some(placement) = local_transform {
+                local_transform = match placement.compose(link_scale_transform(scale)?) {
+                    Ok(transform) => Some(transform),
+                    Err(error) => {
+                        deferred.push(Deferred {
+                            object: (*object).to_owned(),
+                            record: GivenUpRecord::new(
+                                Identity::try_from(*object).map_err(CodecError::malformed)?,
+                                Cause::Undecoded,
+                                format_args!("array placement and scale do not compose: {error}"),
+                            ),
+                        });
+                        None
+                    }
+                };
+            }
+        }
         for (position, container) in parent_map.containers(object).into_iter().enumerate() {
             let id = if position == 0 {
                 container_occurrence_id(object)?
@@ -1634,6 +1700,7 @@ struct Placements<'a> {
     shape_owners: &'a HashSet<&'a str>,
     objects: &'a HashMap<&'a str, &'a ObjectRecord>,
     properties: &'a HashMap<&'a str, Vec<&'a PropertyRecord>>,
+    selections: &'a HashMap<String, Option<selections::Content>>,
 }
 
 struct Links<'a> {
@@ -1718,6 +1785,22 @@ fn compose_prototype(
                 record.object
             )));
     }
+    if !cyclic && !record.linked_subelements().is_empty() {
+        resolved.object = placements
+            .selections
+            .get(&record.object)
+            .and_then(Option::as_ref)
+            .map(|_| record.object.clone());
+        if let Some(content) = placements
+            .selections
+            .get(&record.object)
+            .and_then(Option::as_ref)
+            .filter(|_| follows)
+        {
+            resolved.transform = Prototype::At(content.root);
+        }
+        return Ok(resolved);
+    }
     let mut nested = Prototype::At(Transform::identity());
     let mut scale = [1.0; 3];
     if let Some(target) = target {
@@ -1730,34 +1813,26 @@ fn compose_prototype(
                 restored_cardinality(target, owned),
                 LinkArrayCardinality::Elements(_)
             );
-        let unstated = if own_shape || cyclic {
-            None
-        } else if array {
-            Some("array link")
-        } else if target.linked_subelements().is_empty() {
-            None
-        } else {
-            Some("subelement link")
-        };
-        if let Some(kind) = unstated {
-            links
-                .losses
-                .push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
-                    "link {} targets {kind} {prototype}; its target definition is retained, \
-                 and the content chain does not state its content",
-                    record.object
-                )));
+        let boundary = array
+            && !own_shape
+            && !cyclic
+            && !placements.content_cycles.contains(prototype)
+            && !placements.followed_cycles.contains(prototype);
+        if boundary {
+            scale = target.scale().unwrap_or([1.0; 3]);
         }
         // A cyclic chain is followed for its placement only, which ends at a link that does not
         // follow its linked object.
-        if matches!(target.node, ProductNode::Occurrence(_)) && !own_shape && (follows || !cyclic) {
+        if matches!(target.node, ProductNode::Occurrence(_))
+            && !own_shape
+            && !boundary
+            && (follows || !cyclic)
+        {
             let content = linked_prototype(ctx, target, records, placements, links)?;
             links.depth += 1;
             nested = content.transform;
-            if !cyclic && unstated.is_none() {
+            if !cyclic {
                 resolved.object = content.object;
-            }
-            if unstated.is_none() {
                 scale = target.scale().unwrap_or([1.0; 3]);
             }
             if target.external_document().is_some() {
@@ -1777,7 +1852,7 @@ fn compose_prototype(
                 record.object
             )));
     }
-    if !follows {
+    if !follows && cyclic {
         return Ok(resolved);
     }
     let nested = match nested {
@@ -1787,21 +1862,39 @@ fn compose_prototype(
             return Ok(resolved);
         }
     };
-    if let Some(owner) = placements.dropped_elements.get(prototype) {
-        resolved.transform = Prototype::Unknown(owner.clone());
-        return Ok(resolved);
-    }
-    if placements.unplaced.contains(prototype) {
-        resolved.transform = Prototype::Unknown(prototype.to_owned());
-        return Ok(resolved);
-    }
-    // The bodies of an own shape are in the frame of its root location, which `placed` holds.
-    let placement = target
-        .filter(|_| !own_shape)
-        .and_then(ProductNodeRecord::local_transform)
-        .map(FiniteFrame::transform)
-        .or_else(|| placements.placed.get(prototype).copied())
-        .unwrap_or_default();
+    // A link that does not follow its linked object leaves out that object's own placement
+    // only. The scale and the content placement of a linked link still apply.
+    let placement = if follows {
+        if let Some(owner) = placements.dropped_elements.get(prototype) {
+            resolved.transform = Prototype::Unknown(owner.clone());
+            return Ok(resolved);
+        }
+        if placements.unplaced.contains(prototype) {
+            resolved.transform = Prototype::Unknown(prototype.to_owned());
+            return Ok(resolved);
+        }
+        // The bodies of an own shape are in the frame of its root location, which `placed` holds.
+        target
+            .filter(|_| !own_shape)
+            .and_then(ProductNodeRecord::local_transform)
+            .map(FiniteFrame::transform)
+            .or_else(|| placements.placed.get(prototype).copied())
+            .unwrap_or_default()
+    } else {
+        let unread_scale = !own_shape
+            && placements.unplaced.contains(prototype)
+            && target.is_some_and(|target| target.scale().is_none())
+            && placements.properties.get(prototype).is_some_and(|owned| {
+                owned
+                    .iter()
+                    .any(|property| matches!(property.name.as_str(), "Scale" | "ScaleVector"))
+            });
+        if unread_scale {
+            resolved.transform = Prototype::Unknown(prototype.to_owned());
+            return Ok(resolved);
+        }
+        Transform::identity()
+    };
     resolved.transform = match placement
         .compose(link_scale_transform(scale)?)
         .and_then(|transform| transform.compose(nested))
@@ -2108,6 +2201,11 @@ pub(crate) fn link_occurrence_count(
     let properties_by_owner = properties_by_owner(properties);
     let element_objects = listed_link_element_objects(records, objects);
     let parent_map = ParentMap::new(records, objects, &properties_by_owner);
+    let targeted = records
+        .iter()
+        .filter(|record| record.external_document().is_none())
+        .filter_map(ProductNodeRecord::prototype)
+        .collect::<HashSet<_>>();
     let mut total = 0_u64;
     for record in records
         .iter()
@@ -2125,6 +2223,20 @@ pub(crate) fn link_occurrence_count(
                 .ok_or_else(|| {
                     CodecError::malformed("FCStd link occurrence count overflows u64")
                 })?;
+        let count = count
+            .checked_add(
+                if matches!(record.node, ProductNode::Occurrence(_))
+                    && targeted.contains(record.object.as_str())
+                    && matches!(cardinality, LinkArrayCardinality::Elements(_))
+                {
+                    cadmpeg_core::decode::u64_from_index(
+                        parent_map.containers(&record.object).len(),
+                    )
+                } else {
+                    0
+                },
+            )
+            .ok_or_else(|| CodecError::malformed("FCStd array container count overflows u64"))?;
         total = total
             .checked_add(count)
             .ok_or_else(|| CodecError::malformed("FCStd link occurrence count overflows u64"))?;

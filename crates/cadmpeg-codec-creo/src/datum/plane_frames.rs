@@ -52,7 +52,11 @@ pub(crate) fn definition_agrees(frame: PositionalFrame, values: [f64; 12]) -> bo
         && vecmath::dot(delta, frame.axis()).abs() <= EPS_OUTLINE * scale
 }
 
-fn check_outline(envelope: [f64; 10], frame: PositionalFrame) -> Result<(), Refusal> {
+fn check_outline(
+    envelope: [f64; 10],
+    frame: PositionalFrame,
+    allow_off_plane_point: bool,
+) -> Result<(), Refusal> {
     let [u0, v0, u1, v1, x0, y0, z0, x1, y1, z1] = envelope;
     let (a, b) = ([x0, y0, z0], [x1, y1, z1]);
     let origin = frame.origin();
@@ -63,6 +67,7 @@ fn check_outline(envelope: [f64; 10], frame: PositionalFrame) -> Result<(), Refu
         .fold(1.0, f64::max);
     let close = |a: f64, b: f64| (a - b).abs() <= EPS_OUTLINE * scale;
     if a == b
+        && !allow_off_plane_point
         && ![a, b].into_iter().all(|p| {
             let delta = std::array::from_fn(|i| p[i] - origin[i]);
             close(vecmath::dot(delta, frame.axis()), 0.0)
@@ -99,6 +104,13 @@ fn check_outline(envelope: [f64; 10], frame: PositionalFrame) -> Result<(), Refu
 }
 
 pub(crate) fn positional(body: &[u8]) -> Result<([f64; 10], PositionalFrame), Refusal> {
+    positional_with(body, false)
+}
+
+fn positional_with(
+    body: &[u8],
+    allow_off_plane_point: bool,
+) -> Result<([f64; 10], PositionalFrame), Refusal> {
     let (values, end) =
         read_scalars_with(body, 0, 10, ScalarLane::SurfaceRow).ok_or(Refusal::Envelope)?;
     let envelope = values.try_into().map_err(|_| Refusal::Envelope)?;
@@ -119,11 +131,19 @@ pub(crate) fn positional(body: &[u8]) -> Result<([f64; 10], PositionalFrame), Re
     if body.get(end) != Some(&psb::token::COMPOUND_CLOSE) {
         return Err(Refusal::Frame);
     }
-    check_outline(envelope, frame)?;
+    check_outline(envelope, frame, allow_off_plane_point)?;
     Ok((envelope, frame))
 }
 
 pub(crate) fn named(body: &[u8], start: usize) -> Result<([f64; 10], PositionalFrame), Refusal> {
+    named_with(body, start, false)
+}
+
+fn named_with(
+    body: &[u8],
+    start: usize,
+    allow_off_plane_point: bool,
+) -> Result<([f64; 10], PositionalFrame), Refusal> {
     let (mut values, end) =
         read_scalars_with(body, start, 4, ScalarLane::SurfaceRow).ok_or(Refusal::Envelope)?;
     let outline = b"\xe0\x02outline\0\xf9\x02\x03";
@@ -152,7 +172,7 @@ pub(crate) fn named(body: &[u8], start: usize) -> Result<([f64; 10], PositionalF
         return Err(Refusal::Frame);
     }
     let frame = matrix(values.try_into().map_err(|_| Refusal::Frame)?).ok_or(Refusal::Frame)?;
-    check_outline(envelope, frame)?;
+    check_outline(envelope, frame, allow_off_plane_point)?;
     Ok((envelope, frame))
 }
 
@@ -187,7 +207,7 @@ pub(crate) fn scan(
                 payload
                     .get(start..end)
                     .ok_or(Refusal::Envelope)
-                    .and_then(positional)
+                    .and_then(|body| positional_with(body, true))
             } else {
                 let Some(body) = payload.get(row.offset..end) else {
                     note(losses, row.id, row.offset, Refusal::Envelope);
@@ -197,7 +217,7 @@ pub(crate) fn scan(
                 cadmpeg_core::bytes::find_from(body, label, 0)
                     .and_then(|at| at.checked_add(label.len()))
                     .ok_or(Refusal::Envelope)
-                    .and_then(|start| named(body, start))
+                    .and_then(|start| named_with(body, start, true))
             };
         match reading {
             Ok((_, frame)) => result.push(StoredPlane {

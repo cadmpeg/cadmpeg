@@ -317,6 +317,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-brlcad"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+]
+
+[[package]]
+name = "cadmpeg-codec-c3d"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+ "zip",
+]
+
+[[package]]
 name = "cadmpeg-codec-catia"
 version = "0.7.18"
 dependencies = [
@@ -351,6 +375,30 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
+]
+
+[[package]]
+name = "cadmpeg-codec-ckd"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+]
+
+[[package]]
+name = "cadmpeg-codec-cocreate"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
 ]
 
 [[package]]
@@ -454,6 +502,19 @@ dependencies = [
  "sha2",
  "toml",
  "zip",
+]
+
+[[package]]
+name = "cadmpeg-codec-fbx"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
 ]
 
 [[package]]
@@ -585,6 +646,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-kompas"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+]
+
+[[package]]
+name = "cadmpeg-codec-nwd"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+]
+
+[[package]]
 name = "cadmpeg-codec-nx"
 version = "0.7.18"
 dependencies = [
@@ -687,6 +773,18 @@ dependencies = [
  "cadmpeg-test-support",
  "roxmltree",
  "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-qif"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
 ]
 
 [[package]]
@@ -874,6 +972,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-svg"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+ "serde_json",
+]
+
+[[package]]
 name = "cadmpeg-codec-u3d"
 version = "0.7.18"
 dependencies = [
@@ -903,6 +1014,17 @@ dependencies = [
  "serde_json",
  "unicode-ident",
  "zmij",
+]
+
+[[package]]
+name = "cadmpeg-codec-vda"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
 ]
 
 [[package]]
@@ -1130,9 +1252,13 @@ dependencies = [
  "cadmpeg-codec-3dxml",
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-brep",
+ "cadmpeg-codec-brlcad",
+ "cadmpeg-codec-c3d",
  "cadmpeg-codec-catia",
  "cadmpeg-codec-catiav4",
  "cadmpeg-codec-cgr",
+ "cadmpeg-codec-ckd",
+ "cadmpeg-codec-cocreate",
  "cadmpeg-codec-creo",
  "cadmpeg-codec-dgn",
  "cadmpeg-codec-dwf",
@@ -1140,6 +1266,7 @@ dependencies = [
  "cadmpeg-codec-dxf",
  "cadmpeg-codec-edrawings",
  "cadmpeg-codec-f3d",
+ "cadmpeg-codec-fbx",
  "cadmpeg-codec-freecad",
  "cadmpeg-codec-idf",
  "cadmpeg-codec-idx",
@@ -1148,6 +1275,8 @@ dependencies = [
  "cadmpeg-codec-inventor",
  "cadmpeg-codec-ironcad",
  "cadmpeg-codec-jt",
+ "cadmpeg-codec-kompas",
+ "cadmpeg-codec-nwd",
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
  "cadmpeg-codec-openscad",
@@ -1155,6 +1284,7 @@ dependencies = [
  "cadmpeg-codec-pln",
  "cadmpeg-codec-prc",
  "cadmpeg-codec-pvz",
+ "cadmpeg-codec-qif",
  "cadmpeg-codec-rhino",
  "cadmpeg-codec-rvt",
  "cadmpeg-codec-sat",
@@ -1166,8 +1296,10 @@ dependencies = [
  "cadmpeg-codec-solidcraft",
  "cadmpeg-codec-solidedge",
  "cadmpeg-codec-step",
+ "cadmpeg-codec-svg",
  "cadmpeg-codec-u3d",
  "cadmpeg-codec-usd",
+ "cadmpeg-codec-vda",
  "cadmpeg-codec-vwx",
  "cadmpeg-codec-wire",
  "cadmpeg-codec-xt",

@@ -1807,6 +1807,7 @@ struct F3dDecodeSession<'a> {
     tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     joints: Vec<ScopeJoint>,
     prefetched_act: Option<crate::act::DecodedAct>,
+    decode_digest: Option<cadmpeg_ir::hash::digest::Sha256Digest>,
     native_compact: NativeCompact,
 }
 
@@ -1948,6 +1949,7 @@ impl<'a> F3dDecodeSession<'a> {
                 tail_nodes: None,
                 joints: Vec::new(),
                 prefetched_act,
+                decode_digest: None,
                 native_compact,
             },
             SessionPath::Geometry(Box::new(GeometrySessionPath {
@@ -2026,6 +2028,7 @@ impl<'a> F3dDecodeSession<'a> {
                 tail_nodes: None,
                 joints: Vec::new(),
                 prefetched_act: None,
+                decode_digest: None,
                 native_compact,
             },
             SessionPath::Bodyless {
@@ -2059,6 +2062,7 @@ impl<'a> F3dDecodeSession<'a> {
         let BesidePrereqs {
             mut prereqs,
             material_assets,
+            decode_digest: _,
         } = self.decode_product_prereqs(&path, pending)?;
         self.report
             .losses
@@ -2305,6 +2309,7 @@ impl<'a> F3dDecodeSession<'a> {
         let BesidePrereqs {
             mut prereqs,
             material_assets,
+            decode_digest,
         } = match pending {
             Some(PendingBeside::Direct(fork)) if self.ctx.commit_fork(&fork) => fork.value,
             Some(PendingBeside::Trace(beside, trace)) if self.ctx.accept_trace(&trace) => beside,
@@ -2312,10 +2317,12 @@ impl<'a> F3dDecodeSession<'a> {
         };
         prereqs.history_retained_allowance = allowance;
         prereqs.design_body_bindings = design_body_bindings;
+        self.decode_digest = decode_digest;
         self.given_up.append(&mut prereqs.given_up);
         Ok(BesidePrereqs {
             prereqs,
             material_assets,
+            decode_digest: None,
         })
     }
 
@@ -3109,6 +3116,7 @@ impl<'a> F3dDecodeSession<'a> {
                     records
                 },
                 native_compact: self.native_compact,
+                decode_digest: self.decode_digest,
             },
             &mut admitted_entities,
         )
@@ -3586,6 +3594,7 @@ fn decode_scanned_document<'a>(
                 joints: Vec::new(),
                 records: crate::design_v11::records::Records::default(),
                 native_compact,
+                decode_digest: None,
             },
             &mut admitted_entities,
         );
@@ -4688,6 +4697,7 @@ struct RetainedArtifacts {
     records: crate::design_v11::records::Records,
     joints: Vec<ScopeJoint>,
     native_compact: NativeCompact,
+    decode_digest: Option<cadmpeg_ir::hash::digest::Sha256Digest>,
 }
 
 fn decode_result(
@@ -4722,7 +4732,9 @@ fn decode_result(
         || ctx.wants(Product::ModelingHistory)
         || ctx.wants(Product::StoredStates)
     {
-        cadmpeg_ir::hash::digest::Sha256Digest::digest(scan.source_image)
+        retained
+            .decode_digest
+            .unwrap_or_else(|| cadmpeg_ir::hash::digest::Sha256Digest::digest(scan.source_image))
     } else {
         cadmpeg_ir::hash::digest::Sha256Digest::from_bytes([0; 32])
     };
@@ -5619,10 +5631,8 @@ pub(crate) fn compact_root_source_backed(token: NativeToken, ir: &mut CadIr, ref
             if !F3dNative::is_source_backed_arena(name.as_str()) {
                 return true;
             }
-            if matches!(
-                name.as_str(),
-                "asm_bulletin_boards" | "asm_entity_changes" | "asm_history_records"
-            ) && supplied_arenas.contains(name.as_str())
+            if cadmpeg_f3d_native::native::HISTORY_CHILD_ARENAS.contains(&name.as_str())
+                && supplied_arenas.contains(name.as_str())
             {
                 return !records.is_empty();
             }
@@ -5738,6 +5748,7 @@ pub(crate) fn source_has_history_records(scan: &ContainerScan<'_>) -> bool {
 struct BesidePrereqs {
     prereqs: prereqs::ProductPrereqs,
     material_assets: materials::DecodedMaterialAssets,
+    decode_digest: Option<cadmpeg_ir::hash::digest::Sha256Digest>,
 }
 
 enum PendingBeside {
@@ -5753,9 +5764,14 @@ fn decode_beside<'a>(
     let mut prereqs = prereqs::decode_with_mode(ctx, scan, mode)?;
     let material_assets = materials::decode_assets(ctx, scan)?;
     prereqs.design_material_assignments = material_assets.design_assignments();
+    let decode_digest = (ctx.wants_native("f3d")
+        || ctx.wants(Product::ModelingHistory)
+        || ctx.wants(Product::StoredStates))
+    .then(|| cadmpeg_ir::hash::digest::Sha256Digest::digest(scan.source_image));
     Ok(BesidePrereqs {
         prereqs,
         material_assets,
+        decode_digest,
     })
 }
 
