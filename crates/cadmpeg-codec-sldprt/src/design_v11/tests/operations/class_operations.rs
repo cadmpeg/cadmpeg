@@ -37,6 +37,20 @@ fn a_modeled_thread_changes_the_body_that_the_next_feature_reads() {
 }
 
 #[test]
+fn a_cosmetic_weld_leaves_the_next_feature_the_first_body() {
+    use cadmpeg_ir::design::options::Boolean;
+
+    for class in [
+        "moCosmeticWeldCutList_c",
+        "moCosmeticWeldSubFolder_c",
+        "moCosmeticWeldBead_c",
+    ] {
+        assert_eq!(loft_after(class), Some(Boolean::NewBody), "{class}");
+    }
+    assert_ne!(loft_after("moWeldBeadFeat_c"), Some(Boolean::NewBody));
+}
+
+#[test]
 fn the_named_bodies_of_a_feature_keep_the_stored_ones_as_native_text() {
     use crate::carchive::reader::WalkedEntity;
     use crate::records::FeatureInputBodySelection;

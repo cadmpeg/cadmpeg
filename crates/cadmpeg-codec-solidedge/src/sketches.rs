@@ -1902,6 +1902,11 @@ pub(crate) fn project(
             )),
         );
     }
+    let construction_ids: BTreeSet<_> = entities
+        .iter()
+        .filter(|entity| entity.construction == Some(true))
+        .map(|entity| entity.id.clone())
+        .collect();
     let entity_lookup: BTreeMap<SketchEntityId, PlanarCurve> = entities
         .iter()
         .filter_map(|entity| Some((entity.id.clone(), entity.definition.solved_curve()?.clone())))
@@ -1909,7 +1914,7 @@ pub(crate) fn project(
     let relation_contexts: Vec<relations::SketchContext> = contexts
         .into_iter()
         .map(|pending| {
-            let curves = pending
+            let curves: BTreeMap<_, _> = pending
                 .curve_members
                 .into_iter()
                 .filter_map(|(source_profile, member_id)| {
@@ -1922,7 +1927,13 @@ pub(crate) fn project(
                     Some((member_id, (id, curve)))
                 })
                 .collect();
+            let construction = curves
+                .iter()
+                .filter(|(_, (id, _))| construction_ids.contains(id))
+                .map(|(member, _)| *member)
+                .collect();
             relations::SketchContext {
+                construction,
                 profile: pending.primary_profile,
                 user_object: pending.user_object,
                 sketch: pending.sketch,
@@ -1950,6 +1961,14 @@ pub(crate) fn project(
                 }
             }
         }
+    }
+    if projected.assumed_dimensions > 0 {
+        losses.push(
+            SolidEdgeLossCode::SketchDimensionDrivingAssumed.note(format!(
+                "{} sketch dimensions use an assumed driving state",
+                projected.assumed_dimensions
+            )),
+        );
     }
     for ((class, reason), count) in projected.unread {
         losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(

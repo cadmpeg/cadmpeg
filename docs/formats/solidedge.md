@@ -1362,14 +1362,15 @@ stay unread or disagree.
 
 A `CLSID_JDim` profile member stores its dimension kind byte at offset 8, its
 linear orientation flags at offset 11, its radial-difference flag at offset 12,
-and its diameter form at offset 15:
+and its state flags at offset 15:
 
 | Offset | Field |
 | ---: | --- |
 | 8 | `u8` dimension kind |
 | 11 | `u8` linear orientation flags (bits `0x05`: `0x00` horizontal, `0x04` vertical, `0x01` aligned; bit `0x80`: radial difference) |
 | 12 | `u8` radial-difference flag (`1` for concentric radial difference) |
-| 15 | `u8` diameter form (bit `0x01` set: the header value is the radius; clear: the diameter) |
+| 15 | `u8` state flags; bit `0x01` is set for a driving dimension |
+| 17 | `u8` legacy measure flags; bit `0x01` selects an axis distance |
 
 | Value | Dimension kind |
 | ---: | --- |
@@ -1392,12 +1393,35 @@ Sixteen bytes separate the last operand entry from the stored `f64` value at
 radians for angular dimensions. For diameter kinds `4` and `5`, bit `0x01` of
 offset 15 tells whether that field holds the radius or the diameter; the trailing `f64` immediately before
 the `0x01 0x00 <kind> <flags>` marker holds the diameter in metres when
-present. The diameter form agrees with the trailing value in the records of
-kind `4` that store one; few of these records have the bit clear. For kind `5`
-and for a record without a trailing value, the meaning of the bit is inferred.
-Without a trailing value, a circle whose radius or diameter equals the header
-value decides the reading, and the bit decides only without such a circle.
-Driving and driven status remain open (DR-1099).
+present. With 38-byte operands, bit `0x01` of the state flags is clear for a
+driven dimension. The value after the operands is the measured value. A
+driving diameter dimension stores the radius there and a driven one the
+diameter. This agrees with the trailing value in the records of kind `4` that
+store one; few of these records have the bit clear. For kind `5` and for a
+record without a trailing value, this use of the bit is inferred. Without a
+trailing value, a circle whose radius or diameter equals the header value
+decides the reading, and the bit decides only without such a circle. The
+trailing set value of a driven dimension can be zero and then states no
+diameter. Another trailing value that is not positive keeps the dimension
+unread.
+
+The additional operand-count offsets are `112`, `92` and `88`.
+The shorter operand widths are 30 bytes at count offset 92 and 22 bytes at count offset 88.
+Each additional operand starts with a `u32` curve identifier at entry offset 0.
+A 38-byte legacy operand stores the point index at entry offset 18.
+Index `0` selects a line start, circle centre, arc centre or point; index `1`
+selects a line end or arc start; index `2` selects a line midpoint or arc end.
+Arc indices refer to the stored direction. The value starts 16 bytes after the
+last operand. The `u32` eight bytes after that operand names a reference line,
+or is zero. With a reference line, the value is the distance from that line to
+the selected point of the other operand. A nonzero reference must name one of
+the two operands. With no reference line, bit `0x01` at offset 17 selects an
+axis distance; bit `0x04` at offset 11 selects the y axis, otherwise the x axis.
+With bit `0x01` clear, the distance is aligned. The decoder first tests the
+38-byte layouts at the six offsets above, then these additional layouts.
+A two-operand dimension with shorter operands stays unread because its point
+selectors are unresolved. The driving state of a shorter operand form is read
+as driving with `sketch.dimension-driving-assumed` (DR-5496).
 
 For linear dimensions of kind `1` between two keypoints, when byte 12 is `0`
 and bit `0x80` of byte 11 is clear, bits `0x05` of byte 11 select horizontal
@@ -1438,6 +1462,31 @@ axis mode or reference direction is outside the settled values, stays unread.
 A member whose layout and operands parse but whose stored value or geometry
 disagrees with the saved sketch state is reported by class and reason in
 `sketch.relation-disagrees`.
+
+A fixed-curve selector is `u32` `0xFFFFFFFF` followed by the bytes
+`00 00 00 00 00 00 FF FF FF FF 00 40 00 00`. With the same suffix, selector
+`0` fixes the start of a line and selector `1` fixes its end. Other point-fix
+selectors stay unread. Each generated keypoint has the construction role of
+its curve.
+
+A dimension has a design parameter when it has a name, is driven, has a
+readable formula or external formula link, or is an input of a stated formula.
+A dimension parameter belongs to the feature that owns the sketch. A direct
+formula alias to an existing parameter uses that parameter when its quantity
+and stored value agree with the measured dimension. A mismatch keeps the
+literal dimension and charges `parameters.expression-unread`. A stored named value
+that disagrees with the measured dimension keeps both values, leaves the
+dimension literal and charges `parameters.link-mismatch`. A driving dimension
+refers to this parameter and both measured operands. A parameter edit changes
+the dimension value. A driven dimension refers to a parameter with a driven
+definition and the measured value. Angle parameters use radians. An unnamed
+driving dimension with no formula link keeps a literal value.
+
+The formula and variable records have the forms in §17. The decoder resolves
+formula inputs through named variables and stated sketch dimensions. A formula
+that cannot be transferred keeps the stored value and charges
+`sketch.dimension-formula-unread`. A readable native formula keeps its text
+and references when it has no neutral expression.
 
 The saved curves decide these relations: a horizontal or vertical line, two
 parallel, perpendicular, tangent, equal, concentric or collinear curves, two
@@ -5466,7 +5515,9 @@ these object identifiers after the end of its function name:
 | 180 | `Double Value Object` relief size |
 | 244 | `CLSID_JDim` corner gap |
 | 272 | `Double Value Object` overlap ratio |
-| 420 | `Double Value Object` that repeats the relief size |
+| 364 | `Double Value Object` relief offset |
+| 392 | `Double Value Object` cut angle |
+| 420 | `Double Value Object` square side |
 
 The overlap ratio at offset 272 is dimensionless. Closure `103` stores zero;
 closure `104` stores the overlap ratio.
@@ -5474,8 +5525,8 @@ closure `104` stores the overlap ratio.
 The closure code is `103` for closed faces and `104` for overlapped faces.
 The treatment code is `105` for no treatment, `106` for intersect, `107` for
 a circular cutout, `220` for a U cutout, `221` for a V cutout, `222` for a
-square cutout and `232` for a miter. The slots at offsets 300, 336, 364 and
-392 hold `2`, `1`, `0` and pi / 4 in every close corner.
+square cutout and `232` for a miter. The slots at offsets 300 and 336 hold
+`2` and `1`.
 
 The parameter slots and their values are independent of the bend angles of
 the adjacent flanges. Equal acute bends and equal obtuse bends use the same
@@ -5485,15 +5536,39 @@ states the corner geometry.
 When the selection names two edges and the closure code reads, the decoder
 states a `CornerSeam` between these edges. Closure `104` is the overlap seam
 with the stored gap. Closure `103` stays a native seam form, because no known
-field tells a butt seam from an open one. Treatment `105` is an absent relief,
-`107` a round one and `222` a square one. Whether the relief size is the
-diameter or the radius of the round cut, or the width of the square one, is not
-known, so the relief states no size. Each other treatment is a native relief.
+field tells a butt seam from an open one. Treatment `105` is an absent relief.
+For treatment `107`, the decoder reads offset 180 as the full diameter of a
+round hole. For treatment `222`, it reads offset 420 as the full side of a
+square hole. These dimension roles are assumptions. The decoder assumes
+that each hole is centred where the centre lines of the two developed bend
+zones meet. For a square, it also assumes that its sides are parallel to
+those lines.
+
+The decoder reads offset 364 as the distance along the square's bisector
+from its near corner to the corner point. This reading is an assumption.
+The square is centred when this distance equals its side divided by the
+square root of two, within `0.000001` mm. A positive side and a positive
+offset that give a different centre keep the square relief native, with its
+size. An offset of zero leaves the square relief stated without a width,
+under the assumption that zero does not displace it. Its side stays native. An unread offset leaves the square kind and its readable width stated
+under the centre assumption. The value at offset 392 is read as the cut
+angle in radians; this reading is an assumption. The offset and angle also
+stay native. `sheet-metal.corner-assumed` reports each applied assumption.
+
+A positive finite diameter or side states a length in millimetres. Its
+dimension links to the named variable of the size object when the variable's
+quantity and value agree, as for other feature dimensions (§17.1). A missing,
+zero, negative or non-finite active size leaves the round or square size
+unstated and adds `sheet-metal.corner-field-unread`. The relief kind and the
+corner stay stated. Each other treatment is a native relief with its readable
+sizes.
 With another selection the feature stays a native operation and adds
 `feature.kind-unknown`.
 
-The codes, the relief size, the gap and the overlap ratio are also native
-options. Each one that does not read adds `sheet-metal.corner-field-unread`.
+The codes, the relief size, the gap, the overlap ratio, the relief offset,
+the cut angle and the square side are also native options. Each one that
+does not read adds `sheet-metal.corner-field-unread`. Readable zero lengths
+stay native. An unread field keeps the other readable fields and the feature.
 Each corner seam adds `sheet-metal.corner-unstated`, which names what the design
 does not state.
 
@@ -5902,7 +5977,7 @@ value, the §7.1 header value is authoritative, except for kinds `4` and `5`.
 Their trailing value is the diameter, and their header value is the radius or
 the diameter (§5.5). Without a trailing value, the variable has the diameter
 that the sketch dimension of the same object states. Without such a dimension,
-the diameter form of the header decides, which is an inference for these
+the driving state of the header decides, which is an inference for these
 records (DR-4524): `parameters.diameter-assumed` names the variables.
 
 ### 17.3 Relation formulas
@@ -5933,12 +6008,31 @@ owner-tag `1` groups `3`, `5`, `7`, and `8`, owner-tag `0` `Double Value
 Object` shadow copies (flag `0x0100`), group-`4` dimensionless option codes
 without flag `0x0200`, and unnamed `Double Value Object` records. Relation
 formulas whose outputs are omitted `Name Manager object` entries or unnamed
-copies of omitted group-`4` option codes are omitted with no loss. For an
-emitted literal sketch dimension whose object identifier is not in the `Name
-Manager object`, a `0E` relation of the form `0E$1` (with optional `=` and
-spaces) binds `Dimension::Parameter` when input port `1` is a kept parameter
-with matching quantity and value within `1e-9` (relative above a magnitude
-of 1); any other
-`0E`, `1E`, or `0M` relation on an emitted literal sketch dimension keeps the
-literal value and adds one grouped `parameters.expression-unread` loss per
-kind.
+copies of omitted group-`4` option codes are omitted with no loss.
+
+A relation whose output is an emitted sketch dimension follows §5.5:
+
+- An unnamed sketch dimension that is an input of a relation gets a parameter,
+  unless it is itself a direct alias.
+- A direct alias is a `0E` relation that holds only one port token, for
+  example `0E$1` (with optional `=` and spaces). When its output is an unnamed
+  driving dimension and its input is a named variable that the decoder keeps,
+  the dimension refers to the parameter of the input and gets no parameter of
+  its own. The quantities must be equal and the values must agree within `1e-9`
+  (relative above a magnitude of 1). If they do not, the dimension keeps its
+  literal value and `parameters.expression-unread` is added.
+- Any other relation gives a driving output dimension its own parameter, and
+  the dimension refers to it. A `0E` arithmetic formula becomes a neutral
+  expression with no loss when all its inputs have parameters and the quantity
+  of its result is that of the dimension. An example is an alias of an unnamed
+  sketch dimension of the same quantity. A number in a formula text has no
+  unit, so its quantity is a real number.
+- A `1E` relation, and a `0E` relation without a neutral expression, keeps its
+  text and references as a native expression when all inputs have parameters.
+  For a length or angle dimension, this includes a constant such as `0E10`, and
+  `0E$1+1` and `0E$1*$1` when `$1` is a length or an angle.
+  A relation with an input that has no parameter, and a `0M` relation, keeps
+  the stored value as a literal expression. Each of these cases keeps the
+  stored value of the parameter and adds `sketch.dimension-formula-unread`.
+- A relation record that does not parse adds `parameters.expression-unread`, and
+  also `sketch.dimension-formula-unread` when its output is a sketch dimension.
