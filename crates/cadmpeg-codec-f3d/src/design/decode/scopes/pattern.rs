@@ -402,6 +402,17 @@ fn exact_pattern_direction_frame(
     use crate::layout::rectangular_pattern_linked_spacing_direction_record as linked;
     use crate::layout::rectangular_pattern_spacing_direction_record as spacing;
     use crate::layout::rectangular_pattern_typed_compact_spacing_direction_record as typed_compact;
+    const _: () = assert!(
+        frame::INDEX_PLUS_TWO_REFERENCE + 11 == frame::SEPARATOR_FLAG
+            && frame::SEPARATOR_FLAG + 1 == frame::SEPARATOR_ZERO_RUN
+            && frame::SEPARATOR_ZERO_RUN + 2 == frame::INDEX_PLUS_ONE_REFERENCE
+            && frame::INDEX_PLUS_ONE_REFERENCE + 11 == frame::SCOPE_SEPARATOR
+            && frame::SCOPE_SEPARATOR + 1 == frame::SCOPE_REFERENCE
+            && compact::INDEX_PLUS_TWO_REFERENCE + 11 == compact::SEPARATOR_ZERO_RUN
+            && compact::SEPARATOR_ZERO_RUN + 2 == compact::INDEX_PLUS_ONE_REFERENCE
+            && linked_extent::INDEX_PLUS_TWO_REFERENCE + 11 == linked_extent::SEPARATOR_ZERO_RUN
+            && linked_extent::SEPARATOR_ZERO_RUN + 2 == linked_extent::INDEX_PLUS_ONE_REFERENCE
+    );
 
     let entity_kind = View::u32_le_at(bytes, start + frame::ENTITY_KIND)?;
     let length = paired_at.checked_sub(start)?;
@@ -524,22 +535,22 @@ fn exact_pattern_direction_frame(
     if opaque_index == 0
         || !View::f64_le_at(bytes, at(frame::OPAQUE_SCALAR))?.is_finite()
         || View::u32_le_at(bytes, at(frame::OPAQUE_INDEX_REPEAT)) != Some(opaque_index)
-        || reference(at(frame::INDEX_PLUS_TWO_REFERENCE)) != record_index.checked_add(2)
-        || (!(compact_spacing || linked_unflagged)
-            && bytes.get(at(frame::SEPARATOR_FLAG)) != Some(&1))
-        || bytes.get(
-            if compact_spacing {
-                widened(compact::SEPARATOR_ZERO_RUN)
-            } else if linked_unflagged {
-                widened(linked_extent::SEPARATOR_ZERO_RUN)
-            } else {
-                at(frame::SEPARATOR_ZERO_RUN)
-            }..at(frame::INDEX_PLUS_ONE_REFERENCE),
-        ) != Some(&[0; 2])
-        || reference(at(frame::INDEX_PLUS_ONE_REFERENCE)) != record_index.checked_add(1)
-        || bytes.get(at(frame::SCOPE_SEPARATOR)) != Some(&0)
-        || reference(at(frame::SCOPE_REFERENCE)) != Some(scope_record_index)
     {
+        return None;
+    }
+    let close = crate::design::decode::operands::tail_marker::exact_selection_close(
+        bytes,
+        at(frame::INDEX_PLUS_TWO_REFERENCE),
+        record_index,
+        scope_record_index,
+        Some(paired_at),
+    )?;
+    let expected_separator: &[u8] = if compact_spacing || linked_unflagged {
+        &[0, 0]
+    } else {
+        &[1, 0, 0]
+    };
+    if close.separator != expected_separator {
         return None;
     }
     let (paired_class_tag, paired_after_tag) =
@@ -1622,27 +1633,26 @@ fn exact_legacy_circular_pattern_axis(
             len if len == LEGACY_AXIS_TAIL_LEN + 1 && leads_with_wrappers => Some(tail_at + 27),
             _ => return None,
         };
-        let shift = usize::from(separator_flag_at.is_some());
-        let separator_holds = match separator_flag_at {
-            Some(flag_at) => {
-                bytes.get(flag_at) == Some(&1)
-                    && bytes.get(flag_at + 1..flag_at + 3) == Some(&[0; 2])
-            }
-            None => bytes.get(tail_at + 27..tail_at + 29) == Some(&[0; 2]),
-        };
         let opaque_index = View::u32_le_at(bytes, tail_at)?;
         if opaque_index == 0
             || !View::f64_le_at(bytes, tail_at + 4)?.is_finite()
             || View::u32_le_at(bytes, tail_at + 12) != Some(opaque_index)
-            || marked_record_reference(bytes, tail_at + 16) != record_index.checked_add(2)
-            || bytes.get(tail_at + 21..tail_at + 27) != Some(&[0; 6])
-            || !separator_holds
-            || marked_record_reference(bytes, tail_at + 29 + shift) != record_index.checked_add(1)
-            || bytes.get(tail_at + 34 + shift..tail_at + 40 + shift) != Some(&[0; 6])
-            || bytes.get(tail_at + 40 + shift) != Some(&0)
-            || marked_record_reference(bytes, tail_at + 41 + shift) != Some(scope.record_index)
-            || bytes.get(tail_at + 46 + shift..tail_at + 52 + shift) != Some(&[0; 6])
         {
+            return None;
+        }
+        let close = crate::design::decode::operands::tail_marker::exact_selection_close(
+            bytes,
+            tail_at + 16,
+            record_index,
+            scope.record_index,
+            Some(paired_at),
+        )?;
+        let expected_separator: &[u8] = if separator_flag_at.is_some() {
+            &[1, 0, 0]
+        } else {
+            &[0, 0]
+        };
+        if close.separator != expected_separator {
             return None;
         }
         let (paired_class_tag, paired_after_tag) =

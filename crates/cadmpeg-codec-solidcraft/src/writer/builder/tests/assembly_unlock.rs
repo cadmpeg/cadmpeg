@@ -1179,6 +1179,7 @@ fn a_suppressed_occurrence_leaves_the_other_placement_of_its_component() {
         &built.omissions,
         true,
         built.appearances,
+        built.records,
     );
     assert_eq!(arenas.occurrences, ArenaDisposition::Reported);
     assert_eq!(arenas.product_definitions, ArenaDisposition::Written);
@@ -1232,6 +1233,7 @@ fn a_component_that_only_suppressed_occurrences_reach_is_left_out() {
             &built.omissions,
             false,
             built.appearances,
+            built.records,
         );
         assert_eq!(arenas.product_definitions, ArenaDisposition::Reported);
         assert_eq!(arenas.bodies, ArenaDisposition::Reported);

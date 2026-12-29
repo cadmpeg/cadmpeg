@@ -12,6 +12,8 @@ pub enum BodyEffect {
     MaySplit,
     /// Creates one separate body.
     Add,
+    /// Creates one or more separate bodies.
+    AddSome,
     /// Can decrease the number of bodies.
     MayMergeOrRemove,
     /// Has no body effect, including suppressed and rolled-back steps.
@@ -33,7 +35,7 @@ pub fn single_body_before(steps: &[BodyEffect], final_count: Option<usize>) -> V
         end = match effect {
             BodyEffect::InPlace | BodyEffect::None => end,
             BodyEffect::Add => end.and_then(|n| n.checked_sub(1)),
-            BodyEffect::First if end == Some(1) => Some(0),
+            BodyEffect::First | BodyEffect::AddSome if end == Some(1) => Some(0),
             BodyEffect::MaySplit if matches!(end, Some(0 | 1)) => end,
             _ => None,
         };
@@ -61,7 +63,7 @@ pub fn single_body_before(steps: &[BodyEffect], final_count: Option<usize>) -> V
 mod tests {
     use super::{
         single_body_before,
-        BodyEffect::{self, Add, First, InPlace, MayMergeOrRemove, MaySplit, Unknown},
+        BodyEffect::{self, Add, AddSome, First, InPlace, MayMergeOrRemove, MaySplit, Unknown},
     };
 
     #[test]
@@ -90,6 +92,14 @@ mod tests {
             single_body_before(&[First, MaySplit, InPlace, MayMergeOrRemove], Some(1)),
             [false, true, false, false]
         );
+    }
+
+    #[test]
+    fn bodies_of_an_unknown_number_are_one_only_by_the_final_state() {
+        let steps = [AddSome, InPlace, MaySplit];
+        assert_eq!(single_body_before(&steps, Some(1)), [false, true, true]);
+        assert_eq!(single_body_before(&steps, Some(2)), [false; 3]);
+        assert_eq!(single_body_before(&steps, None), [false; 3]);
     }
 
     #[test]
