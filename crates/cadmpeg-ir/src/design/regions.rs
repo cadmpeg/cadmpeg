@@ -66,7 +66,6 @@ impl Nearness {
     }
 }
 
-/// A sketch entity as the arrangement reads it.
 /// The role of a sketch entity when checking whether it can bound a region.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntityRole {
@@ -78,6 +77,7 @@ pub enum EntityRole {
     Curve,
 }
 
+/// A sketch entity as the arrangement reads it.
 #[derive(Debug, Clone, cadmpeg_derive::New)]
 pub struct ArrangedEntity<'a> {
     /// The entity's id.
