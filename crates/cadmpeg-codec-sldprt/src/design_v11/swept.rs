@@ -141,7 +141,7 @@ pub(super) fn changes_body(feature: &Feature, read: &Read<'_>) -> bool {
         && !class.is_some_and(|class| BODILESS_CLASSES.contains(&class))
 }
 
-const MODELED_THREAD_CLASS: &str = "moSweepThread_c";
+pub(super) const MODELED_THREAD_CLASS: &str = "moSweepThread_c";
 
 /// A sketch picture, a cosmetic weld bead, and the folders of the beads.
 const BODILESS_CLASSES: [&str; 4] = [
