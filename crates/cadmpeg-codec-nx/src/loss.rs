@@ -51,6 +51,7 @@ cadmpeg_ir::loss_codes! {
     /// A swept surface with a stated scale transferred as the sweep at unit
     /// parameter speed.
     CarrierSweptScaleAssumed => ("carrier.swept-scale-assumed", Warning, ObjectRecordsUntransferred),
+    CarrierSurfaceProfileUnresolved => ("carrier.surface-profile-unresolved", Warning, ObjectRecordsUntransferred),
     CarrierSpunFrameAssumed => ("carrier.spun-frame-assumed", Warning, ObjectRecordsUntransferred),
     CarrierMeshReceiveAssumed => ("carrier.mesh-receive-assumed", Warning, ObjectRecordsUntransferred),
     CarrierPolylineParameterAssumed => ("carrier.polyline-parameter-assumed", Warning, ObjectRecordsUntransferred),
@@ -220,6 +221,9 @@ pub(crate) fn xt_loss(fact: &cadmpeg_parasolid::xt::issue::XtLoss) -> LossNote {
         XtLoss::SchemaFieldListsAssumed { .. } => NxLossCode::KernelSchemaFieldsAssumed,
         XtLoss::CarrierBlendSubtypeAssumed { .. } => NxLossCode::CarrierBlendSubtypeAssumed,
         XtLoss::CarrierSweptScaleAssumed { .. } => NxLossCode::CarrierSweptScaleAssumed,
+        XtLoss::CarrierSurfaceProfileUnresolved { .. } => {
+            NxLossCode::CarrierSurfaceProfileUnresolved
+        }
         XtLoss::CarrierSpunFrameAssumed { .. } => NxLossCode::CarrierSpunFrameAssumed,
         XtLoss::CarrierMeshReceiveAssumed { .. } => NxLossCode::CarrierMeshReceiveAssumed,
         XtLoss::CarrierMeshNotTransferred { .. } => NxLossCode::CarrierMeshNotTransferred,
@@ -337,6 +341,7 @@ mod tests {
                 "carrier.blend-section-order-assumed",
                 "carrier.linear-pcurve-extension-assumed",
                 "carrier.swept-scale-assumed",
+                "carrier.surface-profile-unresolved",
                 "carrier.spun-frame-assumed",
                 "carrier.mesh-receive-assumed",
                 "carrier.polyline-parameter-assumed",

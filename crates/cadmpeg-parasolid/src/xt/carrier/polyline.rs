@@ -17,7 +17,7 @@ use crate::records::node_type::{POINT_VALUES, POLYLINE, POLYLINE_DATA};
 use crate::records::primary::Node;
 use crate::records::PrimaryRecords;
 
-const MILLIMETRES_PER_METRE: f64 = 1000.0;
+use crate::precision::MM_PER_METRE as MILLIMETRES_PER_METRE;
 const MINIMUM_POSITIONS: usize = 2;
 
 pub(crate) const SOURCE_CHORDAL_DEFLECTION: f64 = 0.0;
