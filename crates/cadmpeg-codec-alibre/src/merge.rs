@@ -183,7 +183,9 @@ pub(crate) fn merge_component(
         })?
         .append_to(parent, fidelity, Some(&definition))?;
     for loss in &mut body.losses {
-        if loss.give_up.is_none() {
+        if !cadmpeg_ir::unknown::part::gives_up(&loss.code)
+            && cadmpeg_ir::unknown::part::needs(loss).is_none()
+        {
             loss.message = rescope_text(keyed, &loss.message);
         }
     }
