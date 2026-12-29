@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::serde_erase::to_json_value;
 use cadmpeg_core::CodecError;
 use serde::Serialize;
