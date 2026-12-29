@@ -3664,11 +3664,13 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             );
             let assumed_three_point = resolve_connected_marker_arcs(&mut projected, QUANTUM);
             if assumed_three_point > 0 {
-                losses.push(SldprtLossCode::SketchMarkerReadingUntested.note(format!(
-                    "sketch {sketch_id}: {assumed_three_point} connected marker-arc component(s) \
-                     fitted a circle from three endpoints, which admits any non-collinear triple \
-                     without an independent witness."
-                )));
+                losses.push(
+                    crate::loss::SldprtLossCode::SketchMarkerReadingUntested.note(format!(
+                        "sketch {sketch_id}: {assumed_three_point} connected marker-arc component(s) \
+                         fitted a circle from three endpoints, which admits any non-collinear triple \
+                         without an independent witness."
+                    )),
+                );
             }
             for entity in &mut projected {
                 if let Some((geometry, endpoint_refs, center_ref)) =

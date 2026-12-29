@@ -304,7 +304,7 @@ pub(crate) fn reversed_end_specs(
     lanes: &[FeatureInputLane],
     walked: &WalkedStartTags,
 ) -> HashMap<String, Vec<EndSpecAnchor>> {
-    end_specs(histories, lanes, walked)
+    end_specs(histories, lanes, walked, None)
         .anchors
         .into_iter()
         .map(|(record, anchors)| {

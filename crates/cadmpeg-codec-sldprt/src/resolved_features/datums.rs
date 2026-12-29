@@ -600,17 +600,22 @@ impl<'a> Nodes<'a> {
         let mut chains_end = false;
         loop {
             let mut placed = Vec::new();
+            let parents: Vec<Option<usize>> = self
+                .0
+                .iter()
+                .map(|node| match node.offset {
+                    Some((_, Some(Reference::Node(reference)))) => Some(reference),
+                    _ => None,
+                })
+                .collect();
             let nodes = &mut self.0;
             let before_frames: Vec<bool> = frames.iter().map(Option::is_some).collect();
             place_chains(
                 &mut frames,
-                |index| match nodes[index].offset {
-                    Some((_, Some(Reference::Node(reference)))) => Some(reference),
-                    _ => None,
-                },
+                |index| parents[index],
                 |index, source| {
                     let node = &mut nodes[index];
-                    let (stated, _) = node.offset?;
+                    let stated = node.offset.as_ref()?.0;
                     let sided = node.side((source.0, source.1), stated, &mut report);
                     if let Some((distance, _)) = &mut node.offset {
                         *distance = sided;
@@ -691,21 +696,25 @@ impl<'a> Nodes<'a> {
             };
             frames[index] = frame;
         }
+        let parents: Vec<Option<usize>> = self
+            .0
+            .iter()
+            .map(|node| match node.offset {
+                Some((_, Some(Reference::Node(reference)))) => Some(reference),
+                _ => None,
+            })
+            .collect();
         let nodes = &mut self.0;
         place_chains(
             &mut frames,
-            |index| match nodes[index].offset {
-                Some((_, Some(Reference::Node(reference)))) => Some(reference),
-                _ => None,
-            },
+            |index| parents[index],
             |index, source| {
                 let node = &mut nodes[index];
-                let (stated, reference) = node.offset?;
-                if matches!(reference, Some(Reference::Node(parent)) if fallback.contains(&parent))
-                {
+                let (stated, reference) = node.offset.as_ref()?;
+                if matches!(reference, Some(Reference::Node(parent)) if fallback.contains(parent)) {
                     fallback.insert(index);
                 }
-                let sided = node.side((source.0, source.1), stated, &mut report);
+                let sided = node.side((source.0, source.1), *stated, &mut report);
                 if let Some((distance, _)) = &mut node.offset {
                     *distance = sided;
                 }
