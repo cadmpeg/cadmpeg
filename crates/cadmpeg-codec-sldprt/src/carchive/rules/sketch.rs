@@ -5971,7 +5971,7 @@ pub(crate) fn oblist(r: &mut Reader<'_>) -> Res<V> {
     }
     let trailers = r.st.sk.body_list();
     r.st.sk.set_body_list(false);
-    let mut out = r.object_list_storage(n)?;
+    let mut out = r.list_storage(n, 2, "read SLDPRT archive object list")?;
     let fillet = r.starts_fillet_list();
     let shell = fillet && r.list_owner() == Some("moShell_c");
     let mut after_face = false;
@@ -7039,10 +7039,10 @@ fn temp_axis_values_at(r: &Reader<'_>, at: usize) -> bool {
     else {
         return false;
     };
-    let length = values[4..].iter().map(|v| v * v).sum::<f64>();
+    let values = [0, 1, 2, 3, 4, 5, 6].map(|i| values[i]);
     let end = at + 8 * TEMP_AXIS_VALUES;
     values.iter().all(|v| v.is_finite())
-        && (length - 1.0).abs() < UNIT_VECTOR_TOLERANCE
+        && crate::axis_tail::unit_direction_values([values[4], values[5], values[6]]).is_some()
         && r.zeros(end, TEMP_AXIS_NAME_ZEROS_BEFORE_15000)
         && r.eq(end + TEMP_AXIS_NAME_ZEROS_BEFORE_15000, &STRING_MARKER)
 }
@@ -7225,7 +7225,7 @@ pub(crate) fn extline(r: &mut Reader<'_>) -> Res<V> {
 
 pub(crate) fn onecontour(r: &mut Reader<'_>) -> Res<V> {
     let n = u32::from(r.u16()?);
-    let mut out = r.object_list_storage(n)?;
+    let mut out = r.list_storage(n, 2, "read SLDPRT archive object list")?;
     for item in &mut out {
         *item = V::from(r.ptr(None)?);
     }
@@ -8689,28 +8689,13 @@ pub(crate) fn sgblock(r: &mut Reader<'_>) -> Res<V> {
     Ok(block)
 }
 
-const UNIT_DIRECTION_TOLERANCE: f64 = 1e-9;
-
-/// Whether eight zero bytes, seven finite f64 whose last three are a unit
-/// direction, and a zero byte follow at the read position.
+/// Whether eight zero bytes, seven finite f64 whose first is positive and last
+/// three are a unit direction, and a zero byte follow at the read position.
 fn axis_tail_follows(r: &Reader<'_>) -> bool {
     let values = r.p + 8;
-    if !r.zeros(r.p, 8) || r.zeros(values, 8) || !matches!(r.byte(values + 56), Ok(0)) {
-        return false;
-    }
-    let mut square = 0.0;
-    for index in 0..7 {
-        let Ok(value) = r.pf64(values + 8 * index) else {
-            return false;
-        };
-        if !value.is_finite() {
-            return false;
-        }
-        if index >= 4 {
-            square += value * value;
-        }
-    }
-    (square - 1.0).abs() <= UNIT_DIRECTION_TOLERANCE
+    r.zeros(r.p, 8)
+        && matches!(r.byte(values + 56), Ok(0))
+        && crate::axis_tail::AxisTail::at(r.slice(values, 56), 0).is_some()
 }
 
 /// The zero bytes after the version of a reference axis handle block with
