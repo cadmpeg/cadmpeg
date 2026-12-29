@@ -722,7 +722,7 @@ fn counted_ring_notes_piece_partition_when_foreign_curve_splits_an_edge() {
         (&entities[2], false, [1, 1]),
         (&entities[3], false, [1, 1]),
     ];
-    let rings = counted_ring_uses(&[outer.clone()]);
+    let rings = counted_ring_uses(std::slice::from_ref(&outer));
     let selected = crate::test_support::with_decode_context(|ctx| {
         super::super::super::arrangement_regions_matching_counted_rings(
             &sketch,
