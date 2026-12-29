@@ -71,6 +71,28 @@ impl serde::Serialize for Utf16CodeUnits<'_> {
     }
 }
 
+/// Zero-sized marker asserting a constant `u8` field on wire round-trips.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ConstU8<const V: u8>;
+
+impl<const V: u8> serde::Serialize for ConstU8<V> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u8(V)
+    }
+}
+
+impl<'de, const V: u8> serde::Deserialize<'de> for ConstU8<V> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = u8::deserialize(deserializer)?;
+        if value != V {
+            return Err(serde::de::Error::custom(format_args!(
+                "expected constant marker {V}, got {value}"
+            )));
+        }
+        Ok(Self)
+    }
+}
+
 pub(crate) fn admit_construction_records(
     ctx: &DecodeContext<'_>,
     namespace: &cadmpeg_ir::native::NativeNamespace,
