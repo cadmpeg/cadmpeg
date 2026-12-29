@@ -664,11 +664,11 @@ fn extrusion_ring_carrier_accepts_b_family_08_and_wide_18_counts() {
         bytes.extend(u32::try_from(jet.len()).expect("jet len").to_le_bytes());
         bytes.push(5);
         bytes.extend(jet);
-        // Record 5: class 0x30 base bridge (result/support -> 6, class B:0x31).
+        // Record 5: class 0x30 base bridge (result/support -> 6, class B:0x31, bounds contain jet u=[0.5, 1.5]).
         let mut base = vec![fwd(0), fwd(0)];
         base.extend(numbers(&[0.0]));
         base.extend(0_u16.to_le_bytes());
-        base.extend(numbers(&[1.0, 3.0, 0.0, 2.0]));
+        base.extend(numbers(&[0.0, 4.0, -2.0, 4.0]));
         frame(&mut bytes, 0x30, &base);
         // Record 6: class 0x28 cylinder support.
         frame(&mut bytes, 0x28, &cylinder_payload());

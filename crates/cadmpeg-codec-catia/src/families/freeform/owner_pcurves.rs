@@ -50,19 +50,34 @@ struct Plan {
     replaced_pcurve: Option<PcurveId>,
 }
 
+/// Whether `coedge` already carries pcurve use(s) whose coedge `pcurves` field
+/// and referenced pcurve entity/`geometry` fields are all byte-exact (the
+/// implicit sparse default when absent from `annotations.exactness()`).
 fn already_exact(coedge: &Coedge, annotations: &cadmpeg_ir::Annotations) -> bool {
+    let coedge_exact = annotations
+        .exactness()
+        .get(coedge.id.as_str())
+        .is_none_or(|note| {
+            note.fields()
+                .get("pcurves")
+                .copied()
+                .unwrap_or_else(|| note.entity())
+                == Exactness::ByteExact
+        });
     !coedge.pcurves.is_empty()
-        && annotations
-            .exactness()
-            .get(coedge.id.as_str())
-            .is_some_and(|note| note.fields().get("pcurves").copied() == Some(Exactness::ByteExact))
+        && coedge_exact
         && coedge.pcurves.iter().all(|usage| {
             annotations
                 .exactness()
                 .get(usage.pcurve.as_str())
-                .is_some_and(|note| {
+                .is_none_or(|note| {
                     note.entity() == Exactness::ByteExact
-                        && note.fields().get("geometry").copied() == Some(Exactness::ByteExact)
+                        && note
+                            .fields()
+                            .get("geometry")
+                            .copied()
+                            .unwrap_or(Exactness::ByteExact)
+                            == Exactness::ByteExact
                 })
         })
 }
