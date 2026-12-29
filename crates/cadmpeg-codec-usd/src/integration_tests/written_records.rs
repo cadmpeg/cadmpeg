@@ -347,3 +347,309 @@ fn the_outer_loop_of_an_unclassified_face_is_written_first() {
         assert_eq!(sizes(decode(&text).ir()), [4, 3], "{text}");
     }
 }
+
+#[test]
+fn an_external_occurrence_with_physics_keeps_a_prim() {
+    let source = "#usda 1.0\ndef Xform \"Root\"\n{\n    def Xform \"Child\" (\n        prepend references = @./part.usda@\n    )\n    {\n    }\n}\n";
+    let base = decode(source).ir().clone();
+    let child = base
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.name.as_deref() == Some("./part.usda"))
+        .expect("external occurrence");
+    let occurrence_target = PhysicsTarget::Occurrence {
+        occurrence: child.id.clone(),
+    };
+    let definition_target = PhysicsTarget::Definition {
+        definition: child.prototype.clone(),
+    };
+    for (label, target) in [
+        ("occurrence", occurrence_target),
+        ("definition", definition_target),
+    ] {
+        let mut ir = base.clone();
+        ir.model.mass_properties.push(MassProperties {
+            mass: PositiveReal::new(3.0),
+            ..MassProperties::new(
+                "test:model:mass-properties#child"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                target.into(),
+            )
+        });
+        let (text, _) = encode(&ir);
+        assert!(
+            text.contains("PhysicsMassAPI") && text.contains("float physics:mass = 3"),
+            "{label}: {text}"
+        );
+        assert!(
+            !has(&losses(&ir), "export.physics-not-written"),
+            "{label}: {text}"
+        );
+    }
+}
+
+#[test]
+fn an_unshared_definition_name_is_written_or_reported() {
+    let source = format!("#usda 1.0\ndef Xform \"Part\"\n{{\n    def Mesh \"M\"\n    {{\n        {MESH}\n    }}\n}}\n");
+    let base = decode(&source).ir().clone();
+    let part = base
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.name.as_deref() == Some("Part"))
+        .expect("Part occurrence");
+    let mut unnamed = base.clone();
+    unnamed
+        .model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.id == part.prototype)
+        .unwrap()
+        .source_name = Some("Bolt (M6)".to_owned());
+    unnamed
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|occurrence| occurrence.id == part.id)
+        .unwrap()
+        .name = None;
+    let (text, _) = encode(&unnamed);
+    assert!(
+        text.contains("displayName = \"Bolt (M6)\""),
+        "unnamed occurrence should carry definition displayName:\n{text}"
+    );
+
+    let mut named = unnamed;
+    named
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|occurrence| occurrence.id == part.id)
+        .unwrap()
+        .name = Some("Bolt:1".to_owned());
+    let (text, report) = encode(&named);
+    let kept = text.contains("Bolt (M6)");
+    let reported = report.losses.iter().any(|loss| {
+        loss.message.contains("Bolt (M6)") || loss.message.contains(part.prototype.as_str())
+    });
+    assert!(
+        kept || reported,
+        "named occurrence dropped definition name without report:\n{text}\n{:?}",
+        report.losses
+    );
+}
+
+#[test]
+fn a_collider_approximation_on_an_occurrence_is_written_on_a_mesh_or_reported() {
+    let source = format!(
+        "#usda 1.0\ndef Xform \"Group\"\n{{\n    def Mesh \"A\"\n    {{\n        {MESH}\n    }}\n    def Mesh \"B\"\n    {{\n        {MESH}\n    }}\n}}\n"
+    );
+    let base = decode(&source).ir().clone();
+    let group = base
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.name.as_deref() == Some("Group"))
+        .expect("Group occurrence");
+    for (label, target) in [
+        (
+            "occurrence",
+            PhysicsTarget::Occurrence {
+                occurrence: group.id.clone(),
+            },
+        ),
+        (
+            "definition",
+            PhysicsTarget::Definition {
+                definition: group.prototype.clone(),
+            },
+        ),
+    ] {
+        let mut ir = base.clone();
+        ir.model.colliders.push(Collider::new(
+            crate::ids::collider("group_hull"),
+            target.into(),
+            ColliderShape::ConvexHull,
+            true,
+        ));
+        let (text, _) = encode(&ir);
+        assert!(
+            !text.contains("PhysicsMeshCollisionAPI"),
+            "{label}: put PhysicsMeshCollisionAPI on an Xform:\n{text}"
+        );
+        assert!(
+            has(&losses(&ir), "export.physics-not-written"),
+            "{label}: expected export.physics-not-written:\n{text}"
+        );
+    }
+}
+
+#[test]
+fn a_collapsed_single_mesh_occurrence_writes_or_reports_approximations() {
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+
+    let make_body_under_root = || {
+        let mut ir = unit_cube().unwrap();
+        let body = ir.geometry.bodies[0].id.clone();
+        ir.geometry.bodies[0].name = Some("Part".to_owned());
+        let root_def: cadmpeg_ir::ids::ProductDefinitionId =
+            "test:model:product-definition#root".try_into().unwrap();
+        let part_def: cadmpeg_ir::ids::ProductDefinitionId =
+            "test:model:product-definition#part".try_into().unwrap();
+        let part_occ: cadmpeg_ir::ids::OccurrenceId =
+            "test:model:occurrence#part".try_into().unwrap();
+        ir.state_root_definition(
+            &service_decode_context(),
+            root_def.clone(),
+            ExternalDocument::default(),
+        )
+        .unwrap();
+        ir.model.product_definitions[0].bodies.clear();
+        ir.model.product_definitions[0].source_name = Some("Root".to_owned());
+        ir.model.product_definitions[0]
+            .occurrences
+            .push(part_occ.clone());
+        let mut child_def = ProductDefinition::new(part_def.clone(), Storage::Embedded);
+        child_def.bodies.push(body.clone());
+        ir.model.product_definitions.push(child_def);
+        let mut occ = Occurrence::new(part_occ.clone(), part_def, None);
+        occ.name = Some("Part".to_owned());
+        ir.model.occurrences.push(occ);
+        (ir, body, part_occ)
+    };
+
+    let options = SceneOptions {
+        exact_brep: false,
+        ..SceneOptions::DEFAULT
+    };
+    let encode_mesh = |ir: &CadIr| encode_with(ir, options);
+    let losses_mesh = |ir: &CadIr| -> Vec<(String, String)> {
+        encode_with(ir, options)
+            .1
+            .losses
+            .into_iter()
+            .map(|loss| (loss.code.to_string(), loss.message))
+            .collect()
+    };
+
+    // Collapsed single-Mesh occurrence with no body approximation writes the approximation.
+    let (mut ir, _, part_occ) = make_body_under_root();
+    ir.model.colliders.push(Collider::new(
+        crate::ids::collider("occ_box"),
+        PhysicsTarget::Occurrence {
+            occurrence: part_occ.clone(),
+        }
+        .into(),
+        ColliderShape::BoundingBox,
+        true,
+    ));
+    let (text, _) = encode_mesh(&ir);
+    assert!(
+        text.contains("def Mesh \"Part\"")
+            && text.contains("PhysicsMeshCollisionAPI")
+            && text.contains("uniform token physics:approximation = \"boundingCube\""),
+        "single-Mesh occurrence should write boundingCube:\n{text}"
+    );
+    assert!(
+        !has(&losses_mesh(&ir), "export.physics-not-written"),
+        "unexpected export.physics-not-written:\n{:?}",
+        losses_mesh(&ir)
+    );
+
+    // Collapsed single-Mesh occurrence whose body already has its own approximation reports the occurrence collider.
+    let (mut ir, body, part_occ) = make_body_under_root();
+    ir.model
+        .colliders
+        .push(collider(body.clone(), ColliderShape::ConvexHull));
+    let occ_box = crate::ids::collider("occ_box");
+    ir.model.colliders.push(Collider::new(
+        occ_box.clone(),
+        PhysicsTarget::Occurrence {
+            occurrence: part_occ.clone(),
+        }
+        .into(),
+        ColliderShape::BoundingBox,
+        true,
+    ));
+    let (text, _) = encode_mesh(&ir);
+    assert!(
+        text.contains("uniform token physics:approximation = \"convexHull\""),
+        "{text}"
+    );
+    assert!(
+        !text.contains("boundingCube"),
+        "should keep body approximation:\n{text}"
+    );
+    let notes = losses_mesh(&ir);
+    assert!(
+        notes.iter().any(|(code, msg)| {
+            code.ends_with("export.physics-not-written") && msg.contains(occ_box.as_str())
+        }),
+        "expected dropped occurrence approximation to be reported, got {notes:?}"
+    );
+
+    // Two different approximations on one occurrence report the second.
+    let (mut ir, _, part_occ) = make_body_under_root();
+    let second_occ = crate::ids::collider("occ_box_second");
+    ir.model.colliders.push(Collider::new(
+        crate::ids::collider("occ_hull_first"),
+        PhysicsTarget::Occurrence {
+            occurrence: part_occ.clone(),
+        }
+        .into(),
+        ColliderShape::ConvexHull,
+        true,
+    ));
+    ir.model.colliders.push(Collider::new(
+        second_occ.clone(),
+        PhysicsTarget::Occurrence {
+            occurrence: part_occ,
+        }
+        .into(),
+        ColliderShape::BoundingBox,
+        true,
+    ));
+    let (text, _) = encode_mesh(&ir);
+    assert!(
+        text.contains("uniform token physics:approximation = \"convexHull\""),
+        "{text}"
+    );
+    let notes = losses_mesh(&ir);
+    assert!(
+        notes.iter().any(|(code, msg)| {
+            code.ends_with("export.physics-not-written") && msg.contains(second_occ.as_str())
+        }),
+        "expected second occurrence approximation to be reported, got {notes:?}"
+    );
+
+    // Two different approximations on one body report the second.
+    let (mut ir, body, _) = make_body_under_root();
+    let second_body = crate::ids::collider("body_box_second");
+    ir.model.colliders.push(Collider::new(
+        crate::ids::collider("body_hull_first"),
+        PhysicsTarget::Body { body: body.clone() }.into(),
+        ColliderShape::ConvexHull,
+        true,
+    ));
+    ir.model.colliders.push(Collider::new(
+        second_body.clone(),
+        PhysicsTarget::Body { body }.into(),
+        ColliderShape::BoundingBox,
+        true,
+    ));
+    let (text, _) = encode_mesh(&ir);
+    assert!(
+        text.contains("uniform token physics:approximation = \"convexHull\""),
+        "{text}"
+    );
+    let notes = losses_mesh(&ir);
+    assert!(
+        notes.iter().any(|(code, msg)| {
+            code.ends_with("export.physics-not-written") && msg.contains(second_body.as_str())
+        }),
+        "expected second body approximation to be reported, got {notes:?}"
+    );
+}

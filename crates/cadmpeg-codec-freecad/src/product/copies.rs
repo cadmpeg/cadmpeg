@@ -215,7 +215,13 @@ pub(crate) fn transfer<'a>(
         if record.element_transforms().len() < 2 {
             continue;
         }
-        match super::array_layout::read(record, document.owned(&record.object)) {
+        let owned = document.owned(&record.object);
+        let path_array = document
+            .objects
+            .get(record.object.as_str())
+            .is_some_and(|object| is_draft_path_array(object, owned));
+        let lookup = |target: &str| Some((*document.objects.get(target)?, document.owned(target)));
+        match super::array_layout::read(ctx, record, owned, path_array, lookup) {
             Ok(pattern) => {
                 nodes.patterns.push(pattern);
             }
@@ -330,7 +336,20 @@ fn array(
                 return Err(Refusal::Reason(format!("{taker} takes its shape")));
             }
             let placement = document.placement(ctx, base)?;
-            let stored = crate::brep::copies::read(ctx, shape, document.shapes, placement)?;
+            let base_orientation = document
+                .shape(base)
+                .map(|base_shape| {
+                    crate::brep::copies::root_orientation(ctx, base_shape, document.shapes)
+                })
+                .transpose()?
+                .unwrap_or(cadmpeg_brep::TextOrientation::Forward);
+            let stored = crate::brep::copies::read(
+                ctx,
+                shape,
+                document.shapes,
+                placement,
+                base_orientation,
+            )?;
             let frame = |transform: Transform| {
                 FiniteFrame::try_from(transform.rows())
                     .map_err(|_| Refusal::from("a stored copy is not placed by a rigid motion"))

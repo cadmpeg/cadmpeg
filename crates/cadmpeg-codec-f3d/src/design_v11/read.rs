@@ -54,6 +54,8 @@ use crate::design::decode::meta::{
 };
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::face_resolve::placement_origin;
+use crate::loss::F3dLossCode;
+use crate::xref::operation_pose::agree;
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_f3d_native::history_records::same_axis_line_within;
 use cadmpeg_f3d_native::ids::native_stream;
@@ -61,7 +63,9 @@ use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
 use cadmpeg_f3d_native::records::canvas::DesignCanvasImage;
 use cadmpeg_f3d_native::records::decal::DesignDecalImage;
 use cadmpeg_f3d_native::records::entity_header::{SegmentType, SegmentTypeData};
-use cadmpeg_f3d_native::records::feature::combine::DesignCombineOperation;
+use cadmpeg_f3d_native::records::feature::combine::{
+    DesignCombineOperation, DesignCombineToolEntity,
+};
 use cadmpeg_f3d_native::records::feature::derived_base::{
     derived_base_groups, derived_base_owner, named_owner, partly_captured_owners,
 };
@@ -299,6 +303,11 @@ pub(super) struct LimitReach {
     pub(super) own_confirmed: Option<bool>,
     /// Whether the path leads to the component that a reader takes for the feature.
     pub(super) own_stated: bool,
+}
+
+struct ToolReach {
+    context: Option<PickContext>,
+    stands: bool,
 }
 
 pub(super) struct ProfileReach {
@@ -1930,7 +1939,66 @@ impl<'a> Read<'a> {
             let inserted = self.scope.inserted?;
             inserted.state((feature, scope), operation, context, &mut picks)
         }));
+        for (pick, tool) in picks.iter_mut().zip(operation.tools.iter()) {
+            let entity = scope
+                .combine_tool_entities
+                .iter()
+                .find(|entity| entity.record_index == tool.record_index);
+            let Some(entity) = entity else {
+                continue;
+            };
+            match self.tool_reach(entity, component) {
+                Ok(reach) => {
+                    pick.context = reach.context;
+                    if !reach.stands {
+                        losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
+                            "Combine {feature}: the components of the Combine and of its tool {} stood in another relative place at the pick; the pick states the present occurrence, and the design omits the earlier place",
+                            entity.record_index
+                        )));
+                    }
+                }
+                Err(reason) => {
+                    losses.push(F3dLossCode::FeatureOccurrencePathUnresolved.note(format!(
+                        "Combine {feature}: {reason}; the occurrence that supplies the tool {} is not stated",
+                        entity.record_index
+                    )));
+                }
+            }
+        }
         picks
+    }
+
+    fn tool_reach(
+        &self,
+        entity: &DesignCombineToolEntity,
+        component: Option<&ProductDefinitionId>,
+    ) -> Result<ToolReach, &'static str> {
+        let Scope {
+            definition,
+            places: held,
+            ..
+        } = self.scope;
+        let located = entity
+            .located
+            .as_ref()
+            .ok_or("the locators of a tool do not read")?;
+        if entity.is_located_elsewhere() {
+            return Err("the locator of a tool names another component than its body selection");
+        }
+        let own = held.named_since(&located.places.own.keys, definition);
+        let tool = held.named_since(&located.places.source.keys, definition);
+        let (own, tool) = own
+            .zip(tool)
+            .ok_or("the design holds no occurrence that the locators of a tool name")?;
+        let reach = self.reach_between(own, tool, component, None);
+        let picked = located.places.source.placement_in(&located.places.own);
+        Ok(ToolReach {
+            context: reach.context,
+            stands: reach
+                .placement
+                .zip(picked)
+                .is_some_and(|(present, picked)| agree(present, picked)),
+        })
     }
 
     pub(super) fn component(

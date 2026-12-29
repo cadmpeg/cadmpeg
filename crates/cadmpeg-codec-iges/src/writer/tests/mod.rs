@@ -45,16 +45,15 @@ use std::time::UNIX_EPOCH;
 
 use crate::card::write::FreeFormat;
 use crate::loss::IgesLossCode;
-use crate::test_support::plan_at;
 use crate::test_support::test_cards::{fixed_ascii_with_global, laid_out};
 use crate::test_support::test_curves_and_surfaces::point_file_with_global;
 use crate::test_support::test_drawing_and_trimming::trimmed_plane_with_inner_loop_file;
 use crate::test_support::test_solids_and_structure::parametrically_bounded_plane_file;
 use crate::test_support::test_surface_fixtures::trimmed_plane_file;
+use crate::test_support::{plan_at, write_at};
 use crate::writer::Entity;
 use crate::IgesVersion;
 use cadmpeg_ir::codec::DecodeResult;
-use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Coedge, Face};
 
@@ -109,19 +108,8 @@ pub(super) fn synthesis_and_dispositions(
 
 #[track_caller]
 pub(super) fn written(ir: &CadIr, version: IgesVersion) -> (Vec<LossNote>, Vec<u8>) {
-    let plan = plan_at(version, ir, None).expect("the document is written");
-    let losses = plan.report().losses.clone();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).expect("the file is written");
-    (losses, bytes)
-}
-
-#[track_caller]
-pub(super) fn write_at(ir: &CadIr, version: IgesVersion) -> (ExportReport, Vec<u8>) {
-    let plan = plan_at(version, ir, None).expect("the document is writable");
-    let mut written = Vec::new();
-    let report = plan.write_to(&mut written).expect("the file is written");
-    (report, written)
+    let (report, bytes) = write_at(ir, version);
+    (report.losses, bytes)
 }
 
 #[track_caller]
@@ -506,11 +494,7 @@ fn generated_global_uses_emitted_coordinate_bound() {
         None,
     ));
 
-    let plan = plan_at(IgesVersion::V5_3, &ir, None)
-        .expect("point has a supported semantic writer profile");
-    let mut written = Vec::new();
-    plan.write_to(&mut written)
-        .expect("generated IGES bytes are writable");
+    let (_, written) = write_at(&ir, IgesVersion::V5_3);
     let scan = crate::card::scan(&written).expect("generated IGES cards scan");
     let (global, _) =
         crate::test_support::parse_global(&scan).expect("generated Global record parses");
@@ -599,11 +583,7 @@ fn encode_uses_neutral_linear_tolerance_as_global_floor() {
         None,
     ));
 
-    let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("neutral tolerance floor is writable");
-    let mut written = Vec::new();
-    let report = plan
-        .write_to(&mut written)
-        .expect("neutral tolerance floor output is writable");
+    let (report, written) = write_at(&ir, IgesVersion::V5_3);
     let scan = crate::card::scan(&written).expect("neutral tolerance floor output scans");
     let (global, _) =
         crate::test_support::parse_global(&scan).expect("neutral tolerance floor Global parses");
@@ -624,12 +604,7 @@ fn encode_reports_when_source_resolution_is_raised_for_geometry() {
     let decoded = decode(point_file_with_global(global));
     assert_eq!(decoded.ir().tolerances.linear.get(), 0.001);
 
-    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None)
-        .expect("source resolution witness is writable");
-    let mut written = Vec::new();
-    let report = plan
-        .write_to(&mut written)
-        .expect("source resolution witness output is writable");
+    let (report, written) = write_at(decoded.ir(), IgesVersion::V5_3);
     let scan = crate::card::scan(&written).expect("source resolution output scans");
     let (global, _) =
         crate::test_support::parse_global(&scan).expect("source resolution output Global parses");

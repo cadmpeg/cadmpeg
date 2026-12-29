@@ -20,7 +20,7 @@ use crate::proxy::{counted_name_end, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profiles_selection, LOFT_SECTION_STRIDE};
 use crate::slots::{
-    has_slot_header, is, named, profile_side,
+    has_slot_header, is, named, profile_side, single_side,
     ScalarSlot::{Double, Measure},
     SIDE_BOTH,
 };
@@ -49,17 +49,43 @@ fn function_end(bytes: &[u8]) -> Option<usize> {
     counted_name_end(bytes, b"JMOffsetSurfaceAssocFunc\0")
 }
 
+/// An offset whose operands read, and what its losses state.
+struct ReadOffset {
+    operation: FeatureOperation,
+    /// Whether every selected face states its carrier.
+    faces_read: bool,
+    /// Why the side of the offset does not read.
+    side_unread: Option<String>,
+}
+
+/// The sign of the distance along the outward face normals (§12.1).
+fn offset_sign(slots: &FeatureSlots<'_, '_>) -> Result<f64, String> {
+    let side = slots.scalar(construction_offset_slots::SIDE, "offset side", Double)?;
+    Ok(if single_side(side)? { -1.0 } else { 1.0 })
+}
+
 fn read_offset(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
-) -> Result<(FeatureOperation, bool), String> {
-    let distance = FeatureSlots::new(cluster, types, object, end).scalar(
+) -> Result<ReadOffset, String> {
+    let slots = FeatureSlots::new(cluster, types, object, end);
+    let distance = slots.scalar(
         construction_offset_slots::DISTANCE,
         "surface offset distance",
         Measure,
     )?;
+    let (sign, side_unread) = match offset_sign(&slots) {
+        Ok(sign) => (sign, None),
+        Err(reason) => (1.0, Some(reason)),
+    };
+    // A zero distance copies the faces in place and has no sign.
+    let distance = if distance == 0.0 {
+        0.0
+    } else {
+        sign * distance
+    };
     let distance = Some(Dimension::Literal(
         Length::new(distance * MM_PER_M).ok_or("the offset distance is out of range")?,
     ));
@@ -79,7 +105,7 @@ fn read_offset(
         )])
         .map_err(|_| "the offset selection is invalid")?,
     );
-    let (mut faces, complete) = crate::proxy::face_selection(&proxy_object);
+    let (mut faces, faces_read) = crate::proxy::face_selection(&proxy_object);
     faces.native = native;
     let operation = FeatureOperation::Offset(Box::new(Offset {
         sets: vec![OffsetSet {
@@ -88,7 +114,11 @@ fn read_offset(
         }],
         ..Offset::new(OffsetResult::Copy(SheetOutput::new()))
     }));
-    Ok((operation, complete))
+    Ok(ReadOffset {
+        operation,
+        faces_read,
+        side_unread,
+    })
 }
 
 /// The slots of one direction of an extruded surface.
@@ -469,8 +499,8 @@ pub(crate) fn project(
             continue;
         };
         let projected = match read_offset(cluster, types, &object, end) {
-            Ok((operation, complete)) => {
-                let unresolved = if complete {
+            Ok(read) => {
+                let unresolved = if read.faces_read {
                     "the output closure is"
                 } else {
                     losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
@@ -479,11 +509,20 @@ pub(crate) fn project(
                     )));
                     "face membership and output closure are"
                 };
+                let direction = read.side_unread.map_or_else(
+                    || {
+                        "side 1 is read against the outward face normals and side 2 along them, which is assumed for the faces of a construction surface"
+                            .to_owned()
+                    },
+                    |reason| {
+                        format!("{reason}, so the offset is stated along the outward face normals")
+                    },
+                );
                 losses.push(SolidEdgeLossCode::FeatureConstructionOffsetAssumed.note(format!(
-                    "feature object {:#x}: the counted offset-surface function is read as a copy offset; the dimension is read along the selected surface normals; {unresolved} not resolved",
+                    "feature object {:#x}: the counted offset-surface function is read as a copy offset; {direction}; {unresolved} not resolved",
                     entry.object
                 )));
-                Ok((operation, !complete))
+                Ok((read.operation, !read.faces_read))
             }
             Err(reason) => Err((
                 SolidEdgeLossCode::FeatureConstructionOffsetUnread,

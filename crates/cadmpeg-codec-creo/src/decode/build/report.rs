@@ -17,8 +17,7 @@ use super::super::surfaces::brep::BrepTransferDiagnostics;
 use super::report_coverage::{push_configuration_driver_loss, push_undecoded_row_losses};
 use super::report_losses::{
     push_brep_transfer_note, push_carrier_transfer_notes, push_partial_record_losses,
-    push_report_loss, push_structural_layer_notes, push_unevaluated_expression_losses,
-    push_unread_legacy_rows,
+    push_structural_layer_notes, push_unevaluated_expression_losses, push_unread_legacy_rows,
 };
 use cadmpeg_ir::codec::DecodeBody;
 
@@ -94,9 +93,7 @@ pub(in super::super) fn build_report(
     let mut losses = Vec::new();
     losses.extend(scan.framing.local_work_cap_losses.iter().cloned());
     for offset in &scan.framing.unowned_physical_geometry {
-        push_report_loss(
-            &mut losses,
-            CreoLossCode::PhysicalGeometryOwnerUnresolved,
+        CreoLossCode::PhysicalGeometryOwnerUnresolved.push(&mut losses,
             format_args!(
                 "Physical DEPDB_DATA section at byte {offset} contains geometry-looking labels \
                  without a proven visible-geometry namespace owner; its complete bytes are retained."
@@ -110,7 +107,7 @@ pub(in super::super) fn build_report(
 
     let srf = OptionalCount(scan.framing.census.srf_array_count);
     let crv = OptionalCount(scan.framing.census.crv_array_count);
-    push_report_loss(&mut losses, CreoLossCode::ContainerCensus, format_args!(
+    CreoLossCode::ContainerCensus.push(&mut losses, format_args!(
         "PSB container decoded structurally: {} section(s), {} layout, VisibGeom namespace \
          census srf_array={srf} / crv_array={crv}; {} typed surface rows, {} labeled curve \
          prototypes, {} canonical curve-topology rows, and {} closed native loops were decoded. \

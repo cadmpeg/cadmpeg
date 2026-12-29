@@ -1221,6 +1221,19 @@ fn the_sweep_and_vertex_blend_admissions_refuse_their_remaining_optional_scalars
                         curve_endpoints: fields.curve_endpoints,
                     },
                 },
+                VertexBlendBoundary {
+                    boundary_type: true,
+                    magic: Vector3::new(0.0, 0.0, 1.0),
+                    u_smoothing: false,
+                    v_smoothing: false,
+                    fullness: 1.0,
+                    geometry: VertexBlendBoundaryGeometry::Exact {
+                        curve: curve(),
+                        curve_endpoints: fields.curve_endpoints,
+                        offset_curve: curve(),
+                        offset_curve_endpoints: fields.curve_endpoints,
+                    },
+                },
             ],
             ..VertexBlendConstruction::new(0, FitTolerance::try_new(0.0).unwrap())
         })

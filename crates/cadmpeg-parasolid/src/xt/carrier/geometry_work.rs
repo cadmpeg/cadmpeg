@@ -2,7 +2,7 @@
 //! Shared work accounting for adaptive geometry certification.
 
 use cadmpeg_core::decode::{AtomicWorkPool, BudgetExhausted, DecodeContext, WorkBudget};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -70,21 +70,35 @@ pub(crate) fn lane_geometry_work_limit(floor: usize, records: usize, charts: usi
 pub struct GeometryWorkBudget<'a> {
     work: WorkBudget,
     limit: usize,
+    workers: Cell<usize>,
     pub(crate) ctx: &'a DecodeContext<'a>,
     blend_frame_cache: Rc<RefCell<super::blend::BlendSurfaceFrameCache>>,
 }
 
 impl<'a> GeometryWorkBudget<'a> {
+    fn build(
+        ctx: &'a DecodeContext<'_>,
+        work: WorkBudget,
+        limit: usize,
+        blend_frame_cache: super::blend::BlendSurfaceFrameCache,
+    ) -> Self {
+        Self {
+            work,
+            limit,
+            workers: Cell::new(cadmpeg_core::parallelism()),
+            ctx,
+            blend_frame_cache: Rc::new(RefCell::new(blend_frame_cache)),
+        }
+    }
+
     /// Start one model-wide geometry budget from the caller context and limit.
     pub fn from_context(ctx: &'a DecodeContext<'_>, limit: usize) -> Self {
-        Self {
-            work: WorkBudget::new(limit),
-            limit,
+        Self::build(
             ctx,
-            blend_frame_cache: Rc::new(RefCell::new(
-                super::blend::BlendSurfaceFrameCache::default(),
-            )),
-        }
+            WorkBudget::new(limit),
+            limit,
+            super::blend::BlendSurfaceFrameCache::default(),
+        )
     }
 
     pub(crate) fn from_context_drawing_from(
@@ -92,14 +106,28 @@ impl<'a> GeometryWorkBudget<'a> {
         pool: &Arc<AtomicWorkPool>,
         limit: usize,
     ) -> Self {
-        Self {
-            work: WorkBudget::drawing_from(pool, limit),
-            limit,
+        Self::build(
             ctx,
-            blend_frame_cache: Rc::new(RefCell::new(
-                super::blend::BlendSurfaceFrameCache::default(),
-            )),
+            WorkBudget::drawing_from(pool, limit),
+            limit,
+            super::blend::BlendSurfaceFrameCache::default(),
+        )
+    }
+
+    pub(crate) fn workers(&self) -> usize {
+        self.workers.get()
+    }
+
+    pub(crate) fn with_workers<R>(&self, workers: usize, run: impl FnOnce() -> R) -> R {
+        struct Restore<'b, 'a>(&'b GeometryWorkBudget<'a>, usize);
+        impl Drop for Restore<'_, '_> {
+            fn drop(&mut self) {
+                self.0.workers.set(self.1);
+            }
         }
+        let previous = self.workers.replace(workers);
+        let _restore = Restore(self, previous);
+        run()
     }
 
     pub(super) fn lane_slice(&self, limit: usize) -> Option<GeometryWorkBudget<'_>> {
@@ -124,6 +152,7 @@ impl<'a> GeometryWorkBudget<'a> {
     ) -> GeometryWorkBudget<'a> {
         GeometryWorkBudget {
             limit: work.remaining(),
+            workers: Cell::new(self.workers.get()),
             work,
             ctx: self.ctx,
             blend_frame_cache,
@@ -198,14 +227,12 @@ impl<'a> GeometryWorkBudget<'a> {
         limit: usize,
         frozen: &Arc<super::blend::BlendSurfaceFrameCache>,
     ) -> Self {
-        Self {
-            work: WorkBudget::new(limit),
-            limit,
+        Self::build(
             ctx,
-            blend_frame_cache: Rc::new(RefCell::new(super::blend::BlendSurfaceFrameCache::fork(
-                frozen,
-            ))),
-        }
+            WorkBudget::new(limit),
+            limit,
+            super::blend::BlendSurfaceFrameCache::fork(frozen),
+        )
     }
 
     pub(super) fn into_blend_frame_fork(self) -> Option<super::blend::BlendSurfaceFrameCache> {
