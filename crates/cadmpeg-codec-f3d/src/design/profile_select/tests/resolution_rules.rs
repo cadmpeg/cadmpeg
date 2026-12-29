@@ -1235,8 +1235,7 @@ fn historical_face_profile_of(curved: bool) -> Option<PlanarProfileRef> {
         Some(0),
         std::slice::from_ref(&history),
         &mut note,
-    )
-    .unwrap();
+    );
     assert_eq!(
         note.map(|note| note.code),
         curved.then(|| crate::loss::F3dLossCode::FeatureExtrudeProfileFaceCurved.kind()),

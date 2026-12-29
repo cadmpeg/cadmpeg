@@ -2603,7 +2603,6 @@ fn match_member_rings(
                     || (counted.is_some() && ring.shared_fragments() != 0)
                 {
                     let program = geometric!(counted.and_then(|counted| counted.get(ring_index)));
-                    use counted_incidence::CircleSeams;
                     let mut holds = counted_incidence::ring_holds(
                         ring,
                         program,
@@ -2611,7 +2610,7 @@ fn match_member_rings(
                         tolerance,
                         work,
                         ctx,
-                        CircleSeams::Include,
+                        counted_incidence::CircleSeams::Include,
                     )?;
                     let mut used_twin_pi = false;
                     if !holds && counted_coincident {
@@ -2622,7 +2621,7 @@ fn match_member_rings(
                             tolerance,
                             work,
                             ctx,
-                            CircleSeams::Omit,
+                            counted_incidence::CircleSeams::Omit,
                         )?;
                         if !holds {
                             let named = program

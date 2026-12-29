@@ -75,8 +75,15 @@ fn sole_loop_with_non_construction_text_does_not_bind_loop_zero() {
 }
 
 #[test]
-fn untyped_local_id_matching_surface_slot_does_not_bind_historical_face() {
-    let topo = face_member_topology(false);
+fn untyped_local_id_with_cross_family_collision_does_not_bind_historical_face() {
+    let mut topo = face_member_topology(false);
+    // Face 10 owns loop 11 and surface 50; add a second face whose loop also uses slot 50.
+    topo.faces.push(20);
+    topo.loops.push(50);
+    topo.face_loops.push(AsmHistoricalRelation {
+        owner_ref: 20,
+        member_refs: vec![50],
+    });
     let history = history_with_topologies(&[topo]);
     let group = extrude_group(vec![50]);
     let member = make_member(group.record_index, 0, 50, None);
@@ -87,8 +94,7 @@ fn untyped_local_id_matching_surface_slot_does_not_bind_historical_face() {
         Some(0),
         std::slice::from_ref(&history),
         &mut note,
-    )
-    .unwrap();
+    );
     assert_eq!(profile, None);
 }
 

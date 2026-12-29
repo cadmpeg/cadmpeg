@@ -1196,7 +1196,7 @@ fn bind_one_extrude_profile_selection_indexed(
                             effective_previous_history_state_id,
                             scoped_histories,
                             &mut curved_face_note,
-                        )?
+                        )
                     };
                     if let Some(selection) = faces {
                         *profile = ProfileRef::Planar(selection);
@@ -2737,41 +2737,58 @@ fn historical_face_profile_selection(
     previous_state_id: Option<i64>,
     scoped_histories: &[cadmpeg_f3d_native::history_records::AsmHistory],
     curved_face_note: &mut Option<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
+) -> Option<crate::design::profiles::PlanarProfileRef> {
     use crate::design::profiles::PlanarProfileRef;
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
-    let Some(previous_state_id) = previous_state_id else {
-        return Ok(None);
-    };
-    let Some((history, state)) = unique_history_state(scoped_histories, previous_state_id) else {
-        return Ok(None);
-    };
-    let Some(topology) = history.topology(state) else {
-        return Ok(None);
-    };
-    let Some(stream) = groups.first().and_then(|group| native_stream(&group.id)) else {
-        return Ok(None);
-    };
+    const ALL_KINDS: [AsmHistoricalEntityKind; 9] = [
+        AsmHistoricalEntityKind::Face,
+        AsmHistoricalEntityKind::Loop,
+        AsmHistoricalEntityKind::Coedge,
+        AsmHistoricalEntityKind::Edge,
+        AsmHistoricalEntityKind::Pcurve,
+        AsmHistoricalEntityKind::Curve,
+        AsmHistoricalEntityKind::Vertex,
+        AsmHistoricalEntityKind::Point,
+        AsmHistoricalEntityKind::Surface,
+    ];
+
+    let previous_state_id = previous_state_id?;
+    let (history, state) = unique_history_state(scoped_histories, previous_state_id)?;
+    let topology = history.topology(state)?;
+    let stream = groups.first().and_then(|group| native_stream(&group.id))?;
     let carriers = face_profile_sets::FacePlanes::of(&topology);
     let mut selected_faces = Vec::new();
     for group in groups {
         if native_stream(&group.id) != Some(stream) {
-            return Ok(None);
+            return None;
         }
-        let Some(group_members) = member_run(group, members) else {
-            return Ok(None);
-        };
+        let group_members = member_run(group, members)?;
         let mut candidates = None::<FastSet<i64>>;
         for member in group_members {
-            let Some(binding) = &member.historical else {
-                return Ok(None);
+            let member_faces = match &member.historical {
+                Some(binding) => {
+                    if !binding.state_ids.is_empty()
+                        && !binding.state_ids.contains(&previous_state_id)
+                    {
+                        return None;
+                    }
+                    topology.entity_faces(binding.kind, binding.entity_ref, true, true)
+                }
+                None => {
+                    let entity_ref = i64::try_from(member.local_id).ok()?;
+                    let mut matched_faces = None::<FastSet<i64>>;
+                    for kind in ALL_KINDS {
+                        let found = topology.entity_faces(kind, entity_ref, true, true);
+                        if !found.is_empty() && matched_faces.replace(found).is_some() {
+                            return None;
+                        }
+                    }
+                    matched_faces?
+                }
             };
-            if !binding.state_ids.is_empty() && !binding.state_ids.contains(&previous_state_id) {
-                return Ok(None);
-            }
-            let member_faces = topology.entity_faces(binding.kind, binding.entity_ref, true, true);
             if member_faces.is_empty() {
-                return Ok(None);
+                return None;
             }
             candidates = Some(match candidates {
                 None => member_faces,
@@ -2781,32 +2798,27 @@ fn historical_face_profile_selection(
                 }
             });
         }
-        let Some(candidates) = candidates else {
-            return Ok(None);
-        };
-        let mut candidates = candidates.into_iter();
-        let Some(face) = candidates.next() else {
-            return Ok(None);
-        };
+        let mut candidates = candidates?.into_iter();
+        let face = candidates.next()?;
         if candidates.next().is_some() {
-            return Ok(None);
+            return None;
         }
         if carriers.is_curved(face) {
             *curved_face_note = Some(crate::loss::F3dLossCode::FeatureExtrudeProfileFaceCurved.note(format!(
                 "Extrude profile group {}: its selection reads face {face} of the preceding state, which is on a curved carrier; the profile stays native.",
                 group.id,
             )));
-            return Ok(None);
+            return None;
         }
         if !selected_faces.contains(&face) {
             selected_faces.push(face);
         }
     }
     if selected_faces.is_empty() {
-        return Ok(None);
+        return None;
     }
     let group_ids: Vec<_> = groups.iter().map(|group| group.id.clone()).collect();
-    Ok(PlanarProfileRef::historical_faces(previous_state_id, selected_faces, group_ids).ok())
+    PlanarProfileRef::historical_faces(previous_state_id, selected_faces, group_ids).ok()
 }
 
 fn compose_same_sketch_profile_group(
@@ -7053,7 +7065,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             .find(|revolution| revolution.group == group.id)
             .map(|revolution| revolution.scope);
         let _selection = profile_work.open_selection(selection_owner(owner, group), &coincident);
-        let Some(profile) = read_group_profile(
+        let GroupProfile::Parsed(profile) = read_group_profile(
             scan,
             stream,
             group,
@@ -7281,7 +7293,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         };
         let owner = scope_of_record(scopes, stream, group.scope_record_index);
         let _selection = profile_work.open_selection(selection_owner(owner, group), &coincident);
-        let Some(profile) = read_group_profile(
+        let GroupProfile::Parsed(profile) = read_group_profile(
             scan,
             stream,
             group,
@@ -7677,6 +7689,11 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
     })
 }
 
+enum GroupProfile {
+    Skip,
+    Parsed(Option<DesignSketchProfileOperand>),
+}
+
 fn read_group_profile(
     scan: &ContainerScan,
     stream: &str,
@@ -7684,16 +7701,16 @@ fn read_group_profile(
     header_index: &FastMap<(&str, u32), &DesignRecordHeader>,
     entities: &[DesignEntityHeader],
     require_header: bool,
-) -> Result<Option<Option<DesignSketchProfileOperand>>, CodecError> {
+) -> Result<GroupProfile, CodecError> {
     let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream) else {
-        return Ok(None);
+        return Ok(GroupProfile::Skip);
     };
     let bytes = scan.entry_bytes(&entry.name)?;
     if require_header {
         let Some(header) = header_index.get(&(stream, group.members()[0].value)) else {
-            return Ok(None);
+            return Ok(GroupProfile::Skip);
         };
-        return Ok(Some(parse_sketch_profile(
+        return Ok(GroupProfile::Parsed(parse_sketch_profile(
             bytes,
             stream,
             group.scope_reference_ordinal,
@@ -7713,7 +7730,7 @@ fn read_group_profile(
             )
         })
         .flatten();
-    Ok(Some(profile))
+    Ok(GroupProfile::Parsed(profile))
 }
 
 fn loft_curve_selections<'a>(
