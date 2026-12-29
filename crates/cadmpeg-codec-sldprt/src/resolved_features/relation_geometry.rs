@@ -677,7 +677,7 @@ pub(crate) fn project_relation_point_geometry(
                 marker.feature_ref.as_deref(),
                 marker
                     .coordinates_m
-                    .map(cadmpeg_ir::units::FiniteVector::get),
+                    .map(cadmpeg_ir::scalar::FiniteVector::get),
             ) else {
                 continue;
             };
@@ -2945,7 +2945,7 @@ mod relation_geometry_tests {
             let mut marker =
                 SketchInputEntity::new(id, "lane#test", ordinal, offset, SketchInputKind::Point);
             marker.feature_ref = Some("feature-native".into());
-            marker.coordinates_m = coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
+            marker.coordinates_m = coordinates_m.and_then(cadmpeg_ir::scalar::FiniteVector::new);
             marker
         };
         let operand = |offset: u64, entity_index: u16| FeatureInputOperand {
@@ -3130,7 +3130,7 @@ mod relation_geometry_tests {
                 SketchInputEntity::new(id, LANE, ordinal, offset, SketchInputKind::Point);
             marker.feature_ref = Some(FEATURE.into());
             marker.coordinates_m =
-                cadmpeg_ir::units::FiniteVector::new([u / NATIVE_TO_IR, v / NATIVE_TO_IR]);
+                cadmpeg_ir::scalar::FiniteVector::new([u / NATIVE_TO_IR, v / NATIVE_TO_IR]);
             marker
         };
         let mut first_start = point("first-start", 2, 10, 0.0, 0.0);

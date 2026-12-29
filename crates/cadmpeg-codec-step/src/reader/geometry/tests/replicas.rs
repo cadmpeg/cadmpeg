@@ -233,7 +233,7 @@ fn trimmed_curve_replica_keeps_parent_parameterization_for_both_selectors() {
             &CurveId::mint("step:data:curve#9").expect("identity grammar"),
             0.0
         )
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Ok(Point3::new(6.0, 0.0, 0.0))
     );
     assert_eq!(
@@ -243,7 +243,7 @@ fn trimmed_curve_replica_keeps_parent_parameterization_for_both_selectors() {
             &CurveId::mint("step:data:curve#9").expect("identity grammar"),
             2.0
         )
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Ok(Point3::new(12.0, 0.0, 0.0))
     );
 
@@ -366,7 +366,7 @@ fn surface_replica_dependencies_resolve_before_trimmed_surfaces() {
                 .procedural_surface_owner(&surface.id)
                 .map(SurfaceId::as_str)
                 == Some("step:data:surface#10")
-                && match surface.definition() { cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Subset(matched_payload) => matches!((matched_payload.support(), &matched_payload.parameter_ranges().map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints), matched_payload.u_sense(), matched_payload.v_sense(),), (support, [[0.0, 1.0], [0.0, 1.0]], Some(true), Some(true),) if support.as_str() == "step:data:surface#8"), _ => false }
+                && match surface.definition() { cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Subset(matched_payload) => matches!((matched_payload.support(), &matched_payload.parameter_ranges().map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints), matched_payload.u_sense(), matched_payload.v_sense(),), (support, [[0.0, 1.0], [0.0, 1.0]], Some(true), Some(true),) if support.as_str() == "step:data:surface#8"), _ => false }
         }));
     assert!(decoded.report().losses.iter().all(|loss| {
         !loss
@@ -397,7 +397,7 @@ fn surface_replica_dependencies_resolve_before_trimmed_surfaces() {
             0.0,
             0.0
         )
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Ok(Point3::new(0.0, 0.0, 0.0))
     );
     assert_eq!(
@@ -408,7 +408,7 @@ fn surface_replica_dependencies_resolve_before_trimmed_surfaces() {
             1.0,
             1.0
         )
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Ok(Point3::new(4.0, 4.0, 0.0))
     );
 
@@ -744,7 +744,7 @@ fn replicas_retain_bounded_parent_relations() {
             &CurveId::mint("step:data:curve#9").expect("identity grammar"),
             0.0
         )
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Ok(Point3::new(3.0, 0.0, 0.0))
     );
     assert_eq!(
@@ -755,7 +755,7 @@ fn replicas_retain_bounded_parent_relations() {
             0.0,
             0.0
         )
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Ok(Point3::new(3.0, 9.0, 0.0))
     );
 

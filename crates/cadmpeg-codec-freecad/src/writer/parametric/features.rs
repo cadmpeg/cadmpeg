@@ -12,7 +12,7 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, Targets,
 };
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::parameters::{LengthValue, Parameters};
 use super::{expressions, local_settings, unsupported};

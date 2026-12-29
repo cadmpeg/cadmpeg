@@ -8,9 +8,10 @@ use std::io::{Cursor, Write};
 use cadmpeg_core::json;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::nested_override::RepresentationRef;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::products::{Occurrence, ProductDefinition, RepresentationRef, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::Severity;
 use serde_json::Value;
 

@@ -17,18 +17,13 @@ use std::collections::BTreeMap;
 use crate::assets::AssetId;
 use crate::design::options::NativeOptions;
 use crate::geometry::pcurve::PcurveNurbs;
-use crate::ids::Identity;
+use crate::ids::{DrawingId, Identity};
 use crate::math::Vector3;
 use crate::pmi::PmiTarget;
 use crate::references::InstanceTarget;
+use crate::scalar::FinitePoint3;
 use crate::scalar::{Angle, PositiveLength, PositiveReal};
-use crate::units::FinitePoint3;
-use crate::units::{FiniteVector, NonzeroVector, UnitVector2};
-
-crate::ids::id_type!(
-    /// Stable identity of one neutral drawing record.
-    DrawingId, compose
-);
+use crate::scalar::{FiniteVector, NonzeroVector, UnitVector2};
 
 /// What one drawing record is.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -1162,7 +1157,8 @@ cadmpeg_core::named_optional_field!(deserialize_template_text_field, NonBlankStr
 
 #[cfg(test)]
 mod tests {
-    use super::{Drawing, DrawingDefinition, DrawingId};
+    use super::{Drawing, DrawingDefinition};
+    use crate::ids::DrawingId;
     use cadmpeg_core::serde_erase::json;
 
     fn record(definition: &serde_json::Value) -> serde_json::Value {
@@ -1412,7 +1408,7 @@ mod tests {
     fn a_piece_of_a_conic_is_complete_from_one_turn_on() {
         use super::DrawingCurveGeometry as Geometry;
         use crate::scalar::PositiveLength;
-        use crate::units::{FiniteVector, UnitVector2};
+        use crate::scalar::{FiniteVector, UnitVector2};
         use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
         let piece = |minor: f64, range| {

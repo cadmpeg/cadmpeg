@@ -29,6 +29,7 @@ use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::design::construction::{FrameAxis, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::ops::shared::{
     Alignment, AxisLimits, Bounds, Joint, JointConnector, JointKind, JointMotion, JointOffset,
 };
@@ -37,14 +38,13 @@ use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::products::{
-    ExternalDocument, NestedOverride, Occurrence, Placements, ProductDefinition, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, Placements, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::reference::ReferenceRule;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::ExternalDocument;
 use serde_json::{Map, Value};
 
 use super::make;

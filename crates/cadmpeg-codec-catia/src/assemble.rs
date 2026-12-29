@@ -25,7 +25,7 @@ use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 use cadmpeg_ir::SourceMeta;
@@ -1043,7 +1043,7 @@ mod route_tests {
     };
     use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId, UnknownId};
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::scalar::FinitePoint2;
 
     use cadmpeg_ir::native::unknown::UnknownRecord;
 

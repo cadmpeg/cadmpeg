@@ -8,9 +8,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set::{self, Flips};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{FaceLoops, PcurveUse, Sense};
 use cadmpeg_ir::CadIr;
@@ -263,11 +263,11 @@ mod tests {
         use cadmpeg_ir::ids::{
             CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
         };
+        use cadmpeg_ir::scalar::FinitePoint3;
         use cadmpeg_ir::topology::{
             Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, Point, Sense,
             Vertex,
         };
-        use cadmpeg_ir::units::FinitePoint3;
 
         let radius = 10.0_f64;
         let on_cyl =

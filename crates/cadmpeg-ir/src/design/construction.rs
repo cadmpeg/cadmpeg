@@ -22,10 +22,11 @@ use super::selection::{OrderedSelection, PickTarget, Picks, PrincipalEntity};
 use crate::design::ids::{ConfigurationId, ContainerId};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
+use crate::scalar::UnitVector3;
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::transform::Transform;
-use crate::units::{FinitePoint3, FiniteVector3};
-use crate::units::{Tolerances, UnitVector3};
+use crate::units::Tolerances;
 
 mod sealed {
     pub trait Sealed {}
@@ -154,8 +155,8 @@ pub mod kinds {
         AxisValue, Construction, ConstructionKind, ConstructionView, CurveValue, FrameValue, Kind,
         PlaneValue,
     };
-    use crate::units::FinitePoint3;
-    use crate::units::UnitVector3;
+    use crate::scalar::FinitePoint3;
+    use crate::scalar::UnitVector3;
 
     macro_rules! kinds {
         ($($(#[$meta:meta])* $name:ident => $value:ty),* $(,)?) => {$(

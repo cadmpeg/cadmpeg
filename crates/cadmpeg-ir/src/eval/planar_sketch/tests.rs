@@ -9,7 +9,7 @@ use crate::design::stated_relation::CurvePoint;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::Point2;
 use crate::scalar::{Angle, FiniteReal, PositiveLength};
-use crate::units::{FinitePoint2, UnitVector2};
+use crate::scalar::{FinitePoint2, UnitVector2};
 
 fn at(u: f64, v: f64) -> FinitePoint2 {
     FinitePoint2::new(Point2::new(u, v)).unwrap()

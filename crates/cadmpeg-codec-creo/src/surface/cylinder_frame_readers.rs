@@ -77,10 +77,7 @@ pub(crate) fn bounded_rotation_envelope(
             scalar::StatefulScalarKind::CylinderRotation,
         )
     })?;
-    if body.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        let (_, next) = psb::reference_id(body, cursor + 1).ok()?;
-        cursor = next;
-    }
+    cursor = psb::skip_entity_ref(body, cursor)?;
     let bounds = [values[0], values[1], values[2], values[3]];
     let corners = [
         values[4], values[5], values[6], values[7], values[8], values[9],
@@ -91,7 +88,7 @@ pub(crate) fn bounded_rotation_envelope(
 pub(crate) fn bounded_rotation_cylinder_frame(
     bounds: [f64; 4],
     corners: [f64; 6],
-    slots: cadmpeg_ir::units::FiniteVector<12>,
+    slots: cadmpeg_ir::scalar::FiniteVector<12>,
     radius: f64,
 ) -> Option<PositionalCylinderFrame> {
     (super::revolution::angular_interval_valid([bounds[0], bounds[2]]) && bounds[3] > bounds[1])
@@ -154,7 +151,7 @@ pub(crate) fn bounded_rotation_parameter_bounds(
         cadmpeg_ir::math::Vector3::from(n).cross(cadmpeg_ir::math::Vector3::from(u)),
     );
     let o = frame.frame().origin();
-    let slots = cadmpeg_ir::units::FiniteVector::new([
+    let slots = cadmpeg_ir::scalar::FiniteVector::new([
         u[0], v[0], n[0], u[1], v[1], n[1], u[2], v[2], n[2], o[0], o[1], o[2],
     ])?;
     bounded_rotation_cylinder_frame(bounds, corners, slots, frame.radius().get())?;
@@ -284,7 +281,7 @@ pub(crate) fn named_rotation_cylinder_parameter_frame(
 fn named_rotation_cylinder_slots(
     prototype: &super::SurfacePrototypeRecord,
     cache: &scalar::ScalarCache,
-) -> Option<(cadmpeg_ir::units::FiniteVector<12>, bool, bool)> {
+) -> Option<(cadmpeg_ir::scalar::FiniteVector<12>, bool, bool)> {
     let field = prototype.field("local_sys")?;
     let body = field.body.strip_prefix(&psb::token::LOCAL_SYSTEM_PREFIX)?;
     let (slots, end) = scalar::decode_cylinder_rotation_prefix(body, cache)?;
@@ -602,10 +599,7 @@ pub(super) fn decode_type24_axial_interval_corner_candidates(
             cursor = next;
         }
     }
-    if body.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        let (_, next) = psb::reference_id(body, cursor + 1).ok()?;
-        cursor = next;
-    }
+    cursor = psb::skip_entity_ref(body, cursor)?;
     if body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE) {
         cursor += 1;
     }
@@ -1353,7 +1347,7 @@ fn decode_local_system_cylinder_frame(
     let (radius_start, radius) = unique_terminal_positive_scalar(rest, cursor)?;
     let slots = crate::uniqueness::exactly_one((cursor..radius_start).filter_map(|start| {
         scalar::decode_positional_plane_local_system_slots(rest.get(start..radius_start)?, cache)
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
     }))?;
     let length = envelope[0];
     let scale = envelope

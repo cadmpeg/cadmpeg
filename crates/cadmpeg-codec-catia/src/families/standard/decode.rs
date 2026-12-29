@@ -52,9 +52,7 @@ use cadmpeg_ir::eval::pole_box::PoleBox;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
-use cadmpeg_ir::geometry::procedural_curves::{
-    DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
-};
+use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
@@ -66,15 +64,16 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, UnknownId, VertexId,
 };
-use cadmpeg_ir::math::planar::{circle_intersections, circle_touch};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::{circle_intersections, circle_touch};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundaryRole, PcurveUse, Point,
     Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::Exactness;
 use cadmpeg_ir::{AnnotationBuilder, Annotations};
 use std::borrow::Cow;
@@ -414,7 +413,7 @@ mod consolidated_revolution_binding_tests {
                 .expect("identity grammar");
             ir.geometry.points.push(Point::new(
                 point_id.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(7.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(7.0, 0.0, 0.0))
                     .expect("finite endpoint"),
                 None,
             ));
@@ -521,7 +520,7 @@ mod consolidated_revolution_binding_tests {
                     .expect("identity grammar");
                 ir.geometry.points.push(Point::new(
                     point.clone(),
-                    cadmpeg_ir::units::FinitePoint3::new(position)
+                    cadmpeg_ir::scalar::FinitePoint3::new(position)
                         .expect("a finite position is a point"),
                     None,
                 ));
@@ -640,7 +639,7 @@ mod consolidated_revolution_binding_tests {
             assert_eq!(
                 ir.geometry.edges[0]
                     .param_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get),
+                    .map(cadmpeg_ir::scalar::FiniteVector::get),
                 Some([0.0, 0.5])
             );
         }
@@ -3381,7 +3380,7 @@ pub(super) enum StandardSurfaceProcedure {
         support_object_id: u32,
         support: ResolvedOffsetSupport,
         distance: FiniteReal,
-        parameter_bounds: [cadmpeg_ir::topology::IncreasingParameterInterval; 2],
+        parameter_bounds: [cadmpeg_ir::scalar::IncreasingParameterInterval; 2],
     },
     Extrusion(Box<crate::families::b5::transfer::ResolvedExtrusionSurface>),
     Revolution(Box<crate::families::b5::transfer::ResolvedRevolutionSurface>),
@@ -4289,7 +4288,7 @@ impl LimitCurvePointSearch {
         {
             return None;
         }
-        let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve)?;
+        let domain = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(curve)?;
         let [parameter_start, parameter_end] = domain.endpoints();
         let parameter_span = parameter_end - parameter_start;
         let control_polygon_length = points
@@ -4631,10 +4630,10 @@ fn select_journal_or_trim_plane(
     let aligned = if axis_dot < 0.0 {
         let u = *jp.frame().reference().as_raw();
         let v = jp_axis.cross(u);
-        let neg_v = cadmpeg_ir::units::UnitVector3::new(Vector3::new(-v.x, -v.y, -v.z));
+        let neg_v = cadmpeg_ir::scalar::UnitVector3::new(Vector3::new(-v.x, -v.y, -v.z));
         neg_v
             .and_then(|nv| {
-                cadmpeg_ir::units::OrthonormalFrame3::completing(*jp.frame().reference(), nv)
+                cadmpeg_ir::scalar::OrthonormalFrame3::completing(*jp.frame().reference(), nv)
             })
             .map_or(*jp, |frame| {
                 cadmpeg_ir::geometry::analytic::PlaneSurface::new(jp.origin(), frame)
@@ -5520,7 +5519,7 @@ fn emit_standard_topology(
                         metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                             None,
                             Some(
-                                cadmpeg_ir::units::FiniteVector::new(range)
+                                cadmpeg_ir::scalar::FiniteVector::new(range)
                                     .ok_or(cadmpeg_ir::geometry::pcurve::PcurveMetadata::NON_FINITE_PARAMETER_RANGE)
                                     .map_err(cadmpeg_core::CodecError::malformed)?,
                             ),
@@ -6016,7 +6015,7 @@ mod circle_axis_tests {
     };
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
 
     fn unit(value: Vector3) -> UnitVector3 {
         UnitVector3::new(value).expect("unit fixture")

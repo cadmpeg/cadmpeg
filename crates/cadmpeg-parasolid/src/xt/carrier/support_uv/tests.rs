@@ -1102,7 +1102,7 @@ fn a_chart_sample_is_off_edge_outside_every_edge_interval_and_vertex() {
             .expect("identity grammar");
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(x, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ));

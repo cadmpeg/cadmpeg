@@ -90,6 +90,24 @@ fn a_feature_record_without_a_scope_frame_is_reported() {
 }
 
 #[test]
+fn a_paste_object_with_a_read_scope_is_not_reported_and_each_unread_scope_is() {
+    let archive = include_bytes!("../../../../corpus/f3d/cut_paste_body_into_component.f3d");
+    let code = F3dLossCode::FeatureScopeEnvelopeUnparsed;
+    let (native, losses) = read(archive);
+    assert!(!reports(&losses, code), "{losses:#?}");
+    for kind in ["RemoveBody", "Extrude", "Sketch", "Base Feature"] {
+        let count = |native: &F3dNative| {
+            let scopes = native.design_parameter_scopes.iter();
+            scopes.filter(|scope| scope.kind_name() == kind).count()
+        };
+        let at = scope(&native, kind).expect(kind).reference_count_offset();
+        let (damaged, losses) = damaged(archive, at, &u32::MAX.to_le_bytes());
+        assert_eq!(count(&damaged) + 1, count(&native), "{kind}");
+        assert!(reports(&losses, code), "{kind} {losses:#?}");
+    }
+}
+
+#[test]
 fn a_feature_record_without_a_paired_header_is_reported() {
     let archive = include_bytes!("../../../../corpus/f3d/stitch_closed_box.f3d");
     let (native, _) = read(archive);

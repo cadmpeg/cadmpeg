@@ -285,7 +285,7 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
         operation_label: label.id.clone(),
         name: "Point1".to_string(),
         points: vec!["payload-point".to_string()],
-        coordinates: cadmpeg_ir::units::FiniteVector::new([12.5, -3.0])
+        coordinates: cadmpeg_ir::scalar::FiniteVector::new([12.5, -3.0])
             .expect("finite coordinates"),
     };
     let point_use = crate::native::features::FeatureSketchPointUse {
@@ -372,14 +372,14 @@ fn attach_sketch_graph_duplicate_point_use_preserves_other_group() {
         operation_label: label.id.clone(),
         name: "PointA".to_string(),
         points: vec!["payload-point-a".to_string()],
-        coordinates: cadmpeg_ir::units::FiniteVector::new([1.0, 2.0]).unwrap(),
+        coordinates: cadmpeg_ir::scalar::FiniteVector::new([1.0, 2.0]).unwrap(),
     };
     let group_b = crate::native::features::FeatureSketchPointGroup {
         id: "nx:feature-history:sketch-point-group#b".to_string(),
         operation_label: label.id.clone(),
         name: "PointB".to_string(),
         points: vec!["payload-point-b".to_string()],
-        coordinates: cadmpeg_ir::units::FiniteVector::new([3.0, 4.0]).unwrap(),
+        coordinates: cadmpeg_ir::scalar::FiniteVector::new([3.0, 4.0]).unwrap(),
     };
     let use_a = crate::native::features::FeatureSketchPointUse {
         id: "nx:feature-history:sketch-point-use#section-8-0".to_string(),

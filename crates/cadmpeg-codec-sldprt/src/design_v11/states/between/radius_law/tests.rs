@@ -16,7 +16,8 @@ use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::NonNegativeLength;
-use cadmpeg_ir::topology::{EdgeCarrier, ParameterInterval};
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::EdgeCarrier;
 use serde_json::Value;
 
 fn fillet(stations: &[f64], curve: &Value) -> Feature {

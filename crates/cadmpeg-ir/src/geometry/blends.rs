@@ -9,8 +9,8 @@ use super::revision_forms::{RevisionCacheForm, RevisionSurfaceParameterization};
 use super::variable_blends::VariableBlendSupportKind;
 use crate::ids::{CurveId, SurfaceId};
 use crate::math::{Point3, Vector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::scalar::{FiniteReal, PositiveI64};
-use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;

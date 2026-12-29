@@ -24,12 +24,11 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::physics::KG_PER_M3_TO_KG_PER_MM3;
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity, UnknownRecord};
 
@@ -84,6 +83,7 @@ struct LegacyPlacement {
     node: AccessNode,
     name: String,
     transform: Option<Transform>,
+    smartpaint: Option<appearance::SmartPaint>,
 }
 
 pub(crate) fn decode(
@@ -91,7 +91,10 @@ pub(crate) fn decode(
     token: NativeToken,
     root: View<'_>,
 ) -> Result<Decoded, CodecError> {
-    let snapshot = container::open(ctx, root)?;
+    let (snapshot, kind) = container::open_classified(ctx, root)?;
+    if kind == container::DocumentKind::Drawing {
+        return crate::drawing::decode(ctx, root, &snapshot);
+    }
     let mut layers = dialect::layers();
     let mut streams = StreamLedger::default();
     let mut losses = Vec::new();
@@ -272,13 +275,24 @@ pub(crate) fn decode(
             source_fidelity,
         });
     }
-    let result_bodies: Vec<Vec<BodyId>> = if scene.legacy_placements.is_none() {
-        bodies.results.iter().map(|(_, ids)| ids.clone()).collect()
-    } else {
-        Vec::new()
-    };
+    let result_bodies: Vec<Vec<BodyId>> =
+        bodies.results.iter().map(|(_, ids)| ids.clone()).collect();
+    let legacy_paints: Option<Vec<Option<appearance::SmartPaint>>> =
+        scene.legacy_placements.as_ref().map(|placements| {
+            bodies
+                .results
+                .iter()
+                .map(|(ordinal, _)| placements.get(*ordinal).and_then(|p| p.smartpaint.clone()))
+                .collect()
+        });
     let mut decoded = transfer(ctx, token, ir, bodies, scene, losses, digest)?;
-    optional_last(ctx, &snapshot, &result_bodies, &mut decoded)?;
+    optional_last(
+        ctx,
+        &snapshot,
+        &result_bodies,
+        legacy_paints.as_deref(),
+        &mut decoded,
+    )?;
     Ok(decoded)
 }
 
@@ -286,11 +300,16 @@ fn optional_last(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
     result_bodies: &[Vec<BodyId>],
+    legacy_paints: Option<&[Option<appearance::SmartPaint>]>,
     decoded: &mut Decoded,
 ) -> Result<(), CodecError> {
     let ir = &mut decoded.ir;
     let mut spare = Spare::default();
-    appearance::project(ctx, snapshot, result_bodies, ir, &mut spare)?;
+    if let Some(paints) = legacy_paints {
+        appearance::project_legacy(ctx, paints, result_bodies, ir);
+    } else {
+        appearance::project(ctx, snapshot, result_bodies, ir, &mut spare)?;
+    }
     shared_objects::project(ctx, snapshot, ir, &mut spare)?;
     animation::project(ctx, snapshot, &mut spare)?;
     pmi_draft::project(ctx, snapshot, &mut spare)?;
@@ -996,6 +1015,7 @@ fn decode_legacy<'a>(
                     node: part.node.clone(),
                     name: part.name.clone(),
                     transform: part.transform,
+                    smartpaint: part.smartpaint.clone(),
                 })
                 .collect();
             let sats: Vec<Vec<View<'a>>> = resolved.into_iter().map(|part| part.sats).collect();

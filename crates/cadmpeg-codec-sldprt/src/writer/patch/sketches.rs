@@ -16,7 +16,7 @@ use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::{Edit, Patcher, Unwritable};
 use crate::design_read::sketches::{EllipseRadii, SketchGeometry, SketchGeometryDefinition};

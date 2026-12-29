@@ -80,9 +80,7 @@ fn envelope(body: &[u8], cache: &scalar::ScalarCache) -> Option<Envelope> {
             cursor = end;
             slot = next;
         }
-        if body.get(cursor) == Some(&psb::token::ENTITY_REF) {
-            cursor = psb::reference_id(body, cursor + 1).ok()?.1;
-        }
+        cursor = psb::skip_entity_ref(body, cursor)?;
         Some((
             Envelope {
                 bounds: [[values[0], values[2]], [values[1], values[3]]],
@@ -119,7 +117,7 @@ pub(super) fn has_invalid_inline_angular_domain(body: &[u8], cache: &scalar::Sca
 
 fn bounded_frame(
     envelope: Envelope,
-    slots: cadmpeg_ir::units::FiniteVector<12>,
+    slots: cadmpeg_ir::scalar::FiniteVector<12>,
     radius: f64,
 ) -> Option<PositionalCylinderFrame> {
     angular_interval_valid(envelope.bounds[0]).then_some(())?;
@@ -255,9 +253,7 @@ pub(super) fn inline_body(body: &[u8], cache: &scalar::ScalarCache) -> Option<In
     }
     if body.get(close) == Some(&0xe1) {
         close = close.checked_add(1)?;
-        if body.get(close) == Some(&psb::token::ENTITY_REF) {
-            close = psb::reference_id(body, close + 1).ok()?.1;
-        }
+        close = psb::skip_entity_ref(body, close)?;
     }
     (body.get(close) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
     let frame = match plane_frames {
@@ -377,14 +373,14 @@ mod tests {
         ];
         assert!(bounded_frame(
             envelope,
-            cadmpeg_ir::units::FiniteVector::new(values).expect("finite rotation"),
+            cadmpeg_ir::scalar::FiniteVector::new(values).expect("finite rotation"),
             1.0
         )
         .is_some());
         values[1] = 0.5 + 1.0e-10;
         assert!(bounded_frame(
             envelope,
-            cadmpeg_ir::units::FiniteVector::new(values).expect("finite rotation"),
+            cadmpeg_ir::scalar::FiniteVector::new(values).expect("finite rotation"),
             1.0
         )
         .is_none());
@@ -392,7 +388,7 @@ mod tests {
         values[8] = 1.0e-17;
         assert!(bounded_frame(
             envelope,
-            cadmpeg_ir::units::FiniteVector::new(values).expect("finite rotation"),
+            cadmpeg_ir::scalar::FiniteVector::new(values).expect("finite rotation"),
             1.0
         )
         .is_none());

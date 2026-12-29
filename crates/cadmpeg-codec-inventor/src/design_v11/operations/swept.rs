@@ -9,8 +9,8 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::{BodyForm, Boolean, SolidOutput, Targets};
 use cadmpeg_ir::design::selection::Picked;
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 
 use crate::feature::operation::{BodyBoolean, PlaneSource};
 

@@ -174,7 +174,7 @@ pub(super) fn inline_body(
 
 pub(super) fn named_frame(
     parameter: &super::SurfaceParameterRecord,
-    slots: cadmpeg_ir::units::FiniteVector<12>,
+    slots: cadmpeg_ir::scalar::FiniteVector<12>,
     radius: Option<f64>,
     cache: &scalar::ScalarCache,
 ) -> Option<super::cylinder_frame_readers::CylinderRotationFrame> {

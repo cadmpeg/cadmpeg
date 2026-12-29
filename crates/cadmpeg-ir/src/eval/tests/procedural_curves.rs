@@ -60,7 +60,7 @@ fn cached_subset_retains_local_parameters_for_points_derivatives_and_inversion()
                 &subset,
                 1.0
             )
-            .map(crate::units::FinitePoint3::get),
+            .map(crate::scalar::FinitePoint3::get),
             Ok(expected)
         );
         let differential = model_curve_differential_by_id(
@@ -188,7 +188,7 @@ fn subset_curve_over_wide_interval_maps_finite_local_parameter() {
             &subset,
             f64::MAX
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(0.0, 0.0, 0.0))
     );
 }
@@ -196,7 +196,7 @@ fn subset_curve_over_wide_interval_maps_finite_local_parameter() {
 #[test]
 fn model_differential_refusal_stops_later_derivatives() {
     use crate::eval::EvaluationFailure;
-    use crate::units::{FinitePoint3, FiniteVector3};
+    use crate::scalar::{FinitePoint3, FiniteVector3};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     for tangent_refuses in [false, true] {
         let mut policy = DecodePolicy::service();
@@ -840,11 +840,12 @@ fn surface_on_pcurve_differential_reversed_range_scale_overflow_and_refusal() {
     use crate::geometry::analytic::CylinderSurface;
     use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
     use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
-    use crate::geometry::procedural_curves::{DirectedParameterRange, SupportPcurve};
+    use crate::geometry::procedural_curves::SupportPcurve;
     use crate::geometry::surface_curves::SurfaceCurveFamily;
     use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
     use crate::ids::SurfaceId;
     use crate::math::Point2;
+    use crate::scalar::DirectedParameterRange;
 
     let build = |source_range: [f64; 2], pcurve_range: [f64; 2]| {
         let mut ir = CadIr::empty();
@@ -988,7 +989,7 @@ fn nurbs_pcurve_differential_keeps_valid_tangent_when_second_basis_is_none() {
         |i| {
             poles
                 .get(i)
-                .and_then(|p| crate::units::FinitePoint3::new(Point3::new(p.u, p.v, 0.0)))
+                .and_then(|p| crate::scalar::FinitePoint3::new(Point3::new(p.u, p.v, 0.0)))
         },
         None,
         t,

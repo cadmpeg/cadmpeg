@@ -60,7 +60,7 @@ use crate::decode::section::SectionGeometry;
 use cadmpeg_ir::geometry::revolved::revolved_circle;
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::BTreeSet;
 
@@ -69,8 +69,10 @@ fn push_saved_spline_loss(
     spline: &crate::feature::definitions::FeatureSavedSpline,
     reason: impl std::fmt::Display,
 ) {
-    let message = format!("Saved section spline at offset {} {reason}", spline.offset);
-    losses.push(crate::loss::CreoLossCode::SectionSplineUnresolved.note(message));
+    crate::loss::CreoLossCode::SectionSplineUnresolved.push(
+        losses,
+        format_args!("Saved section spline at offset {} {reason}", spline.offset),
+    );
 }
 
 /// The curve of a saved spline. A spline that forms none is a loss.

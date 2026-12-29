@@ -20,7 +20,7 @@ use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use crate::nurbs::nurbs_surface_parameter_domain;
 use crate::offset_nurbs::OffsetNurbs;
@@ -239,7 +239,7 @@ impl<'index, 'ir> Support<'index, 'ir> {
                 }
             }
         };
-        Ok(finite_or_refusal(found)?.map(cadmpeg_ir::units::FinitePoint3::get))
+        Ok(finite_or_refusal(found)?.map(cadmpeg_ir::scalar::FinitePoint3::get))
     }
 
     pub(crate) fn foot(
@@ -279,13 +279,13 @@ impl<'index, 'ir> Support<'index, 'ir> {
                     ctx, nurbs, point, None,
                 )
                 .map(|found| found.map(|(uv, _)| uv))?
-                .map(cadmpeg_ir::units::FinitePoint2::get)
+                .map(cadmpeg_ir::scalar::FinitePoint2::get)
             }
             Carrier::Solved(SolvedSurfaceGeometry::Nurbs(_)) | Carrier::Construction { .. } => near,
             Carrier::Solved(solved) => {
                 let nearest = solved
                     .nearest_point(point)
-                    .map_or(point, cadmpeg_ir::units::FinitePoint3::get);
+                    .map_or(point, cadmpeg_ir::scalar::FinitePoint3::get);
                 let uv = cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, nearest);
                 return match uv {
                     Some(uv) => self.foot_at(ctx, uv.get()),
@@ -534,7 +534,7 @@ fn construction_partials(
     }
     let at = |u: f64, v: f64| -> Result<Option<Point3>, ResourceLimit> {
         Ok(finite_or_refusal(evaluator.point(ctx.into(), u, v))?
-            .map(cadmpeg_ir::units::FinitePoint3::get))
+            .map(cadmpeg_ir::scalar::FinitePoint3::get))
     };
     let Some([[u0, u1], [v0, v1]]) = difference_steps(bounds, uv) else {
         return Ok(None);
@@ -570,7 +570,7 @@ fn jet_partials(
         stations
             .iter()
             .map(|&v| {
-                Ok(finite_or_refusal(section.point(v))?.map(cadmpeg_ir::units::FinitePoint3::get))
+                Ok(finite_or_refusal(section.point(v))?.map(cadmpeg_ir::scalar::FinitePoint3::get))
             })
             .collect()
     };
@@ -635,8 +635,10 @@ fn curve_lane(curve: &SolvedCurveGeometry) -> Option<Lane> {
 
 fn curve_domain(curve: &SolvedCurveGeometry) -> Option<[f64; 2]> {
     match curve {
-        SolvedCurveGeometry::Nurbs(nurbs) => cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+        SolvedCurveGeometry::Nurbs(nurbs) => {
+            cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
+        }
         SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => Some([0.0, TAU]),
         _ => None,
     }

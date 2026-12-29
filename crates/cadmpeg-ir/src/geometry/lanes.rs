@@ -27,9 +27,9 @@ use super::variable_blends::{
 use super::LegacyExtensionFlags;
 use crate::ids::{CurveId, SurfaceId};
 use crate::math::{Point3, Vector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::scalar::{FiniteReal, PositiveI64};
-use crate::topology::{IncreasingParameterInterval, ParameterInterval};
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::{IncreasingParameterInterval, ParameterInterval};
 use std::num::NonZeroI64;
 
 /// A value whose raw representation admits into a finite representation and

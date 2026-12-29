@@ -727,7 +727,7 @@ impl CodecBackend for RepeatedIdentityCodec {
             let mut point = ir.geometry.points[0].clone();
             if self.differ {
                 point.set_position(
-                    crate::units::FinitePoint3::new(crate::math::Point3::new(at, 0.0, 0.0))
+                    crate::scalar::FinitePoint3::new(crate::math::Point3::new(at, 0.0, 0.0))
                         .expect("finite"),
                 );
             }

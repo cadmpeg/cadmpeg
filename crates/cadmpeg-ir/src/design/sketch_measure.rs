@@ -21,8 +21,9 @@ use super::selection::PrincipalEntity;
 use super::stated_relation::{EntityClass, Place, StatedRelation};
 use crate::geometry::InlineCurve;
 use crate::math::{portable::Portable, Vector3};
-use crate::topology::IncreasingParameterInterval;
-use crate::units::{FinitePoint2, Tolerances};
+use crate::scalar::FinitePoint2;
+use crate::scalar::IncreasingParameterInterval;
+use crate::units::Tolerances;
 
 /// How exact the solved coordinates of a sketch are.
 pub trait Tolerance {
