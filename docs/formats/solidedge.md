@@ -5934,7 +5934,7 @@ offset `12` with no padding:
 | object identifier | `u32` |
 | name code-unit count `c` | `u32` |
 | variable name | `c` UTF-16LE code units |
-| owner tag | `u32` (`0`, `1`, `2`, or `3`) |
+| owner tag | `u32` (`0`, `1`, `2`, `3`, or `5`) |
 | owner payload | depends on owner tag |
 
 The owner payload layout is:
@@ -5945,12 +5945,20 @@ The owner payload layout is:
 | 1 | `u32` group, `u32` slot, `u8` flag |
 | 2 | `u32` ref count `r`, `r` × `u32` owner ids, `u32` `x`, `u32` `y`, `u8` flag |
 | 3 | `u32` ref count `r1`, `r1` × `u32` owner ids, `u32` sub count `r2`, `r2` × `u32` sub ids, `u32` `z`, `u8` flag |
+| 5 | `u32` ref count `r`, `r` × `u32` owner ids, eight unread `u32` words, `u8` flag |
+
+An older table has the same header, and its entries end after the variable
+name: they hold no owner tag and no owner payload. No field states which form a
+table has. The decoder reads the form with owners first. If that form does not
+end at the end of the object and the form without owners does, the decoder uses
+the form without owners. If neither form ends there, the decoder transfers the
+entries before the first unread entry and charges `parameters.unread`.
 
 Owner-tag `1` groups are: `2` (flat-pattern cut sizes), `3`
 (physical-property density and accuracy), `4` (sheet-metal rule variables),
 `5` (weld-bead density), `7` (mass and inertia properties), and `8`
-(material thermal and mechanical properties). Owner tags `2` and `3` name the
-owning feature object in `refs[0]`.
+(material thermal and mechanical properties). Owner tags `2`, `3`, and `5` name
+the owning feature object in `refs[0]`.
 
 When a feature's input slot names an emitted variable object and both
 canonical values agree within tolerance, the decoder links that feature field
@@ -6051,7 +6059,11 @@ owner-tag `1` groups `3`, `5`, `7`, and `8`, owner-tag `0` `Double Value
 Object` shadow copies (flag `0x0100`), group-`4` dimensionless option codes
 without flag `0x0200`, and unnamed `Double Value Object` records. Relation
 formulas whose outputs are omitted `Name Manager object` entries or unnamed
-copies of omitted group-`4` option codes are omitted with no loss.
+copies of omitted group-`4` option codes are omitted with no loss. In a table
+without owners, the decoder omits `PhysicalProperties_Density`,
+`PhysicalProperties_Accuracy`, their `_` copies, and each entry whose name is
+the name of another entry followed by `_` and whose value and unit are equal to
+those of that entry.
 
 A relation whose output is an emitted sketch dimension follows §5.5:
 
