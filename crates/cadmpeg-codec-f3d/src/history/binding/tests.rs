@@ -1190,7 +1190,7 @@ fn t4_binder_archive_revisions_waves_and_binder_subtype_meta_parity_at_work_boun
     .history_smbh();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let framing = HistoryFraming::scan(&bytes, 0);
+    let framing = HistoryFraming::scan(&bytes, width, 0);
     let mut compact = crate::history::compact::read_states_compact(
         &ctx, &bytes, "test", width, &framing, 1, true,
     )

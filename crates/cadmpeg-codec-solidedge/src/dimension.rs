@@ -111,19 +111,23 @@ pub(crate) fn value(bytes: &[u8]) -> Option<f64> {
     })
 }
 
-const DIAMETER_HEADER_IS_RADIUS: u8 = 0x01;
+const STATE_DRIVING: u8 = 0x01;
 const EPS_DIAMETER_M: f64 = 1e-6;
 
 /// The diameter, in metres, of a diameter dimension with the header value and
 /// the trailing value of `bytes`, where `circle` is the diameter of its circle
-/// (§5.5), and whether only the diameter form of the header states it.
+/// (§5.5), and whether only the driving state of the header states it. The
+/// trailing value of a driven dimension can be zero and is then not stated.
 pub(crate) fn diameter(
     bytes: &[u8],
     header: Option<f64>,
     tail: Option<f64>,
     circle: Option<f64>,
 ) -> Option<(f64, bool)> {
-    if let Some(tail) = tail {
+    let driving = bytes
+        .get(sketch_dim_header::STATE)
+        .map(|state| state & STATE_DRIVING != 0);
+    if let Some(tail) = tail.filter(|tail| *tail != 0.0 || driving != Some(false)) {
         return Some((tail, false));
     }
     let header = header?;
@@ -135,9 +139,7 @@ pub(crate) fn diameter(
     if let Some(diameter) = fits {
         return Some((diameter, false));
     }
-    let form = bytes.get(sketch_dim_header::DIAMETER_FORM)?;
-    let radius = form & DIAMETER_HEADER_IS_RADIUS != 0;
-    Some((if radius { 2.0 * header } else { header }, true))
+    Some((if driving? { 2.0 * header } else { header }, true))
 }
 
 const JDIM_MARKER: [u8; 2] = [0x01, 0x00];

@@ -301,7 +301,10 @@ A node states these tokens in the binary order of §2:
 | `i`, `v`, `h`, `b` | The component reals in order. A null token in place of a vector states a vector whose three reals are the null real. |
 
 A real token holds at most 16 significant digits. It reads as the binary64
-value nearest to its decimal value. When the header declares a nonzero
+value nearest to its decimal value. Writers running under a decimal-comma locale
+can emit a single `,` in place of `.` in a real token; the reader normalizes it
+and records the assumption. Integers, indices, and counts never use `,`. When
+the header declares a nonzero
 `user_fields` count, each non-terminator node is followed by that many decimal
 integer words. The terminator is the node type `1` and the null index `0`.
 
@@ -1280,7 +1283,7 @@ belong to the type-38 node of the replayed state that holds the image (§4.2
 "Main-line replay"). Physical order alone does not identify a state; the paired
 partition supplies the current image.
 
-The chart/start-term/end-term witness slots `ref[2:5]` are either all null reference `1` (no chart or terminators), or a non-null chart reference `ref[2] > 1` with optional start/end term-use references `ref[3..=4] >= 1`. A closed chart may store null term-use references for both ends. An open chart that leaves either term-use reference null recovers that end from a unique matching carrying EDGE whose endpoints agree with the chart endpoints within the chart allowance, or keeps the chart endpoint as an assumed limit loss when the host permits it. Type-38 common-header `attributes` is null reference `1`. Deltas type-38 pointer fields carry binary status bytes (`00` or `01`); the status is separate from the reference identity.
+The chart/start-term/end-term witness slots `ref[2:5]` carry a chart reference (null `1` or non-null `> 1`) and optional start/end term-use references (`>= 1`), with at least one non-null support in `ref[0..2]`. Pre-11004 schema `1012` omits `chart` (normalized to null `1`) and schema `4039` may also store a null `chart` with non-null term-use references. A closed chart may store null term-use references for both ends. An open chart that leaves either term-use reference null recovers that end from a unique matching carrying EDGE whose endpoints agree with the chart endpoints within the chart allowance, or keeps the chart endpoint as an assumed limit loss when the host permits it. Type-38 common-header `attributes` is null reference `1`. Deltas type-38 pointer fields carry binary status bytes (`00` or `01`); the status is separate from the reference identity.
 
 A topology-referenced record with a non-null chart reference that does not resolve remains a typed unresolved intersection only when at least one serialized support resolves as a surface and its endpoint relation is independently witnessed by both term-use records or by one unique edge-endpoint pair. The all-null witness form remains a typed construction when a serialized support resolves. A type marker with no resolved support, or with a non-null unresolved chart and no endpoint relation, is not an intersection construction.
 
@@ -2008,3 +2011,8 @@ The declaration of this class has the `type_id` 8001, the action codes
 of code 2. The attributes of one class in a body are a chain through `next_of_type`
 and `previous_of_type`. BODY `attribute_chains` names a LIST (70) whose block names
 the first attribute of each chain.
+
+`SDL/TYSA_NAME` states an entity name. Its declaration has `type_id` 8017 and one
+character field (code 3). In pre-11004 schema `1012`, `ATTRIB_DEF` omits the
+`identifier` pointer, and a declaration with `type_id` 8017 and one code-3 field
+still names `SDL/TYSA_NAME`.

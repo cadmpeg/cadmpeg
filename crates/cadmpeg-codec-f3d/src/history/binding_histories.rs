@@ -11,6 +11,20 @@ use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
+pub(super) fn checkpoint_chunk_len(
+    history_len: usize,
+    item_count: usize,
+    (workers, min_per_chunk): (usize, usize),
+) -> Option<usize> {
+    let min_per_chunk = if history_len >= 64 {
+        1
+    } else {
+        min_per_chunk.max(1)
+    };
+    let chunk_count = workers.min(12).min(item_count / min_per_chunk).max(1);
+    (chunk_count > 1).then(|| item_count.div_ceil(chunk_count))
+}
+
 pub(super) fn map_behind_checkpoints<R: Send>(
     history: &AsmHistory,
     (item_count, max_rank): (usize, usize),
@@ -18,11 +32,11 @@ pub(super) fn map_behind_checkpoints<R: Send>(
     wait_rank: impl Fn(std::ops::Range<usize>) -> Option<usize> + Sync,
     run: impl Fn(std::ops::Range<usize>) -> R + Sync,
 ) -> Vec<R> {
-    let chunk_count = workers.min(12).min(item_count / min_per_chunk).max(1);
-    if chunk_count <= 1 {
+    let Some(chunk_len) =
+        checkpoint_chunk_len(history.states().len(), item_count, (workers, min_per_chunk))
+    else {
         return vec![run(0..item_count)];
-    }
-    let chunk_len = item_count.div_ceil(chunk_count);
+    };
     let actual_chunks = item_count.div_ceil(chunk_len);
     let spacing = checkpoint_spacing(history.states().len()).max(1);
     history.with_checkpoints(max_rank, |checkpoints| {
@@ -728,6 +742,7 @@ pub(crate) struct PostRelatedHistoryInputs<'a> {
     pub(crate) sketch_placements: &'a [cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement],
     pub(crate) foot_origins: &'a std::collections::BTreeSet<String>,
     pub(crate) linear_tolerance: f64,
+    pub(crate) naming_spaces: &'a [cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace],
     pub(crate) timelines: &'a [cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
     pub(crate) headers: &'a crate::design::decode::operands::face_sources::OperandHeaderIndex<'a>,
     pub(crate) recipes: &'a [cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
@@ -789,6 +804,7 @@ fn bind_post_related_history_sweep_workers(
         sketch_placements,
         foot_origins,
         linear_tolerance,
+        naming_spaces,
         timelines,
         headers,
         recipes,
@@ -841,6 +857,7 @@ fn bind_post_related_history_sweep_workers(
         sketch_placements,
         foot_origins,
         linear_tolerance,
+        naming_spaces,
     };
     let derivation_prep = super::sketch_derivations::prepare_sketch_derivation_sources(
         scan,
@@ -1414,6 +1431,7 @@ mod tests {
                             sketch_placements: &[],
                             foot_origins: &empty_roots,
                             linear_tolerance: 1.0e-6,
+                            naming_spaces: &[],
                             timelines: &[],
                             headers: &header_index,
                             recipes: &[],
