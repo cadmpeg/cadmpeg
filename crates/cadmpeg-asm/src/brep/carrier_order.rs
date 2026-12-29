@@ -20,9 +20,9 @@ use super::carriers::CarrierDecodes;
 use super::dense::{RecordKind, FLAG_HAS_BSPLINE_MARKER, FLAG_HAS_SUBTYPE_OPEN};
 use super::entity::RecordGraph;
 use super::geometry::{
-    analytic_procedural_surface, coedge_pcurve_interval, inline_pcurve_scope, intcurve_side,
-    pcurve_uv_offset, procedural_surface_definition_is_exact_carrier, record_reversed,
-    reverse_procedural_curve_definition, wrapper_reversed,
+    analytic_procedural_surface, coedge_pcurve_interval_with_period, inline_pcurve_scope,
+    intcurve_side, pcurve_uv_offset, procedural_surface_definition_is_exact_carrier,
+    record_reversed, reverse_procedural_curve_definition, wrapper_reversed,
 };
 use super::predecode::{PreDecoded, PreDecodedCurve, PreDecodedSurface};
 use super::topology::intcurve_recovery::{recover_cacheless_intcurve, EdgeUseContext};
@@ -377,8 +377,17 @@ impl CarrierReader<'_, '_> {
         {
             return Ok(None);
         }
-        let (interval, fallback) =
-            coedge_pcurve_interval(&curve, edge, sense, wrapper_reversed(pcurve) == Some(true));
+        let edge_period = edge
+            .and_then(|edge| edge.ref_at(8))
+            .filter(|&curve| graph.kind(curve) == Some(RecordKind::Ellipse))
+            .map(|_| std::f64::consts::TAU);
+        let (interval, fallback) = coedge_pcurve_interval_with_period(
+            &curve,
+            edge,
+            sense,
+            wrapper_reversed(pcurve) == Some(true),
+            edge_period,
+        );
         Ok(interval.map(|interval| (curve, interval, fallback)))
     }
 
