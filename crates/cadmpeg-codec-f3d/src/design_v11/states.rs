@@ -699,9 +699,11 @@ pub(crate) fn prepare_pending_projection(
             let mandatory_roots = read.projection.rooted_walks();
             let memo_roots = memo.rooted_walks();
             arena.sweep(&mandatory_roots, &memo_roots);
-            PendingScope::resident(
-                read.projection,
-                receipt,
+            PendingScope::new(
+                PendingOutcome::Resident {
+                    projection: Box::new(read.projection),
+                    receipt,
+                },
                 arena,
                 memo,
                 scope_index,
@@ -712,11 +714,11 @@ pub(crate) fn prepare_pending_projection(
             let empty_roots = FastSet::default();
             let memo_roots = memo.rooted_walks();
             arena.sweep(&empty_roots, &memo_roots);
-            PendingScope::unread(
-                F3dLossCode::HistoryStatesUnread.note(format!(
+            PendingScope::new(
+                PendingOutcome::Unread(F3dLossCode::HistoryStatesUnread.note(format!(
                     "scope {}: the states after its timeline items are not stated: {reason}.",
                     scope.definition
-                )),
+                ))),
                 arena,
                 memo,
                 scope_index,
@@ -5207,7 +5209,7 @@ impl<'r> Reader<'r, '_> {
                             SPECULATIVE_RESERVATION_DENIALS.fetch_add(1, Relaxed);
                             return Some(SpeculativeOutcome::ReservationDenied);
                         };
-                        if !attempt.cancelled && !is_heavy_item {
+                        if !attempt.cancelled {
                             shared.fetch_min(attempt.stop, Relaxed);
                         }
                         Some(SpeculativeOutcome::Complete(Box::new(
