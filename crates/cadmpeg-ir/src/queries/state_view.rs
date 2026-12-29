@@ -23,6 +23,7 @@ use crate::transform::Transform;
 use crate::CadIr;
 
 mod chains;
+pub(in crate::queries) use chains::is_usable_root;
 pub use chains::{StateBodies, StateChain, StateChains};
 mod resolver;
 pub(super) use resolver::apply_chain;
@@ -378,13 +379,9 @@ impl CadIr {
                     continue;
                 }
             };
-            let current = chain.root.is_none_or(|current| {
-                current.status == EvaluationStatus::Current
-                    && self.design.scopes.iter().any(|held| {
-                        held.definition == *scope
-                            && held.active_configuration.as_ref() == configuration
-                    })
-            });
+            let current = chain
+                .root
+                .is_none_or(|current| is_usable_root(&self.design, scope, configuration, current));
             if !current || !chain.evaluations.iter().copied().all(holds) {
                 continue;
             }

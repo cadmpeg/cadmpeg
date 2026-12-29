@@ -9,7 +9,7 @@ use std::sync::Arc;
 use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 
 use super::super::EditError;
-use super::chains::StateChains;
+use super::chains::{is_usable_root, StateChains};
 use super::{ResolvedState, StateResolutionError};
 use crate::brep::Topology;
 use crate::design::evaluation::{Evaluation, EvaluationStatus, StateDelta};
@@ -930,11 +930,12 @@ impl<'a> EvaluationResolver<'a> {
                 }
             };
             let current = chain.root.is_none_or(|(scope_idx, current_idx)| {
-                design.scopes[scope_idx].current[current_idx].status == EvaluationStatus::Current
-                    && design.scopes.iter().any(|held| {
-                        held.definition == *scope
-                            && held.active_configuration.as_ref() == configuration
-                    })
+                is_usable_root(
+                    design,
+                    scope,
+                    configuration,
+                    &design.scopes[scope_idx].current[current_idx],
+                )
             });
             if !current || !chain.evaluations.iter().copied().all(holds) {
                 continue;

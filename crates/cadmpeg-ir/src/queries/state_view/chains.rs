@@ -9,8 +9,10 @@ use super::StateResolutionError;
 use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
+use crate::design::ids::ConfigurationId;
 use crate::design::refs::{Position, RecordRef};
 use crate::design::state_chain::{Chain, ChainWalk, StateLink};
+use crate::document::Design;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::CadIr;
@@ -37,6 +39,21 @@ impl<'a, C> StateChain<'a, C> {
             .iter()
             .filter_map(|evaluation| Some(&evaluation.content.as_ref()?.delta))
     }
+}
+
+/// Whether `current`, as the root of a state chain for `scope` and
+/// `configuration`, is current and belongs to the active configuration of
+/// `scope`.
+pub(in crate::queries) fn is_usable_root(
+    design: &Design,
+    scope: &ProductDefinitionId,
+    configuration: Option<&ConfigurationId>,
+    current: &CurrentState,
+) -> bool {
+    current.status == EvaluationStatus::Current
+        && design.scopes.iter().any(|held| {
+            held.definition == *scope && held.active_configuration.as_ref() == configuration
+        })
 }
 
 /// The base chains of a set of evaluations, each walked once.
