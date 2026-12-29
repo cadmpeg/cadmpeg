@@ -311,7 +311,7 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
                 {
                     curve.reverse_parameterization();
                 }
-                if verify_candidate(ctx, &curve, uses, &[], primary.tolerance)? {
+                if verify_candidate(ctx, &curve, uses, &[], [primary.tolerance; 2])? {
                     return Ok(Some(RecoveredCurve::exact((curve, WayRound::Stated))));
                 }
             }
@@ -328,7 +328,7 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
 
     for [s0, s1] in pairs.clone() {
         if let Some(found) = exact_analytic_ssi(s0, s1, span, mid_hint) {
-            if verify_candidate(ctx, &found.0, uses, &[s0, s1], primary.tolerance)? {
+            if verify_candidate(ctx, &found.0, uses, &[s0, s1], [primary.tolerance; 2])? {
                 return Ok(Some(RecoveredCurve::exact(found)));
             }
         }
@@ -350,7 +350,7 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
                 &curve,
                 uses,
                 first_pair.as_ref().map_or(&[][..], |p| &p[..]),
-                primary.tolerance.max(residual),
+                [primary.tolerance, primary.tolerance.max(residual)],
             )? {
                 return Ok(Some(RecoveredCurve {
                     curve,
@@ -370,7 +370,7 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
                 &curve,
                 uses,
                 &[s0, s1],
-                primary.tolerance.max(residual),
+                [primary.tolerance, primary.tolerance.max(residual)],
             )? {
                 return Ok(Some(RecoveredCurve {
                     curve,
@@ -804,7 +804,7 @@ fn fit_from_pcurve(
     })?;
     Ok(residuals
         .map(|errors| (curve, worst(&errors)))
-        .filter(|(_, residual)| *residual <= tol.max(EPS_MARCH_RESIDUAL_MAX)))
+        .filter(|(_, residual)| residual.is_finite()))
 }
 
 fn worst(residuals: &[f64]) -> f64 {
@@ -1158,7 +1158,7 @@ fn verify_candidate(
     curve: &NurbsCurve,
     uses: &[EdgeUseContext],
     surfaces: &[&SurfaceGeometry],
-    tol: f64,
+    [endpoint_tol, support_tol]: [f64; 2],
 ) -> Result<bool, CodecError> {
     let mut reversed = curve.clone();
     reversed.reverse_parameterization();
@@ -1179,7 +1179,7 @@ fn verify_candidate(
         let (Some(at_start), Some(at_end)) = (eval_pt(range[0])?, eval_pt(range[1])?) else {
             return Ok(false);
         };
-        if at_start.distance(start) > tol || at_end.distance(end) > tol {
+        if at_start.distance(start) > endpoint_tol || at_end.distance(end) > endpoint_tol {
             return Ok(false);
         }
         if !surfaces.is_empty() {
@@ -1189,10 +1189,10 @@ fn verify_candidate(
                     return Ok(false);
                 };
                 for &surf in surfaces {
-                    let Some(d) = point_surface_distance(ctx, mid, surf, tol)? else {
+                    let Some(d) = point_surface_distance(ctx, mid, surf, support_tol)? else {
                         return Ok(false);
                     };
-                    if d > tol {
+                    if d > support_tol {
                         return Ok(false);
                     }
                 }
@@ -1703,7 +1703,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pcurve_fit_with_a_large_residual_is_rejected() {
+    fn a_pcurve_fit_with_a_large_residual_is_kept_but_does_not_widen_endpoint_checks() {
         use super::{recover_cacheless_intcurve, EdgeUseContext};
         use cadmpeg_ir::math::Point2;
         use cadmpeg_ir::scalar::FinitePoint2;
@@ -1732,14 +1732,14 @@ mod tests {
             false,
         )
         .expect("a polyline pcurve with a sharp corner");
-        let recovered = with_context(|ctx| {
+        let (kept, rejected) = with_context(|ctx| {
             let start = cadmpeg_ir::eval::decode::surface_point(ctx, &cyl_solved, 0.0, 0.0)
                 .unwrap()
                 .get();
             let end = cadmpeg_ir::eval::decode::surface_point(ctx, &cyl_solved, 1.0, 0.0)
                 .unwrap()
                 .get();
-            let uses = [EdgeUseContext {
+            let primary = EdgeUseContext {
                 start: Some(start),
                 end: Some(end),
                 raw_range: Some([0.0, 1.0]),
@@ -1747,13 +1747,40 @@ mod tests {
                 tolerance: 1.0e-3,
                 adjacent_surfaces: vec![1],
                 coedge_pcurves: vec![(1, pcurve)],
-            }];
-            recover_cacheless_intcurve(ctx, false, None, |id| (id == 1).then_some(&cyl), &uses)
-                .unwrap()
+            };
+            let kept = recover_cacheless_intcurve(
+                ctx,
+                false,
+                None,
+                |id| (id == 1).then_some(&cyl),
+                std::slice::from_ref(&primary),
+            )
+            .unwrap();
+            let mismatched_use = EdgeUseContext {
+                start: Some(Point3::new(start.x, start.y, start.z + 0.1)),
+                end: Some(end),
+                raw_range: Some([0.0, 1.0]),
+                sense: Sense::Forward,
+                tolerance: 1.0e-3,
+                adjacent_surfaces: Vec::new(),
+                coedge_pcurves: Vec::new(),
+            };
+            let rejected = recover_cacheless_intcurve(
+                ctx,
+                false,
+                None,
+                |id| (id == 1).then_some(&cyl),
+                &[primary, mismatched_use],
+            )
+            .unwrap();
+            (kept, rejected)
         });
+        let kept = kept.expect("a fitted curve with exact endpoints is kept with its residual");
+        let residual = kept.max_residual.expect("residual reported in loss");
+        assert!(residual > 0.1, "expected large residual, got {residual}");
         assert!(
-            recovered.is_none(),
-            "a pcurve fit whose residual exceeds the tolerance cap must be rejected"
+            rejected.is_none(),
+            "endpoint check must use primary.tolerance instead of widening to residual {residual}"
         );
     }
 
