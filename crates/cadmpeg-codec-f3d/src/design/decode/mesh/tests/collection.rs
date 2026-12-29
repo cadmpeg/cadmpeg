@@ -64,8 +64,9 @@ pub(super) fn operation_body_graph() -> SyntheticMeshGraph {
             record.bulk_offset -= 11;
         }
     }
-    let frames = typed_primary_frames(&graph.bytes, &graph.meta, MESH_BODY_TYPE_GUID, "test")
-        .unwrap()
+    let primary = design_primary_frames(&graph.bytes, &graph.meta).unwrap();
+    let frames = PrimaryRecords::new(&primary, &graph.meta)
+        .typed(MESH_BODY_TYPE_GUID, "test")
         .frames;
     let body_start = frames
         .iter()
@@ -143,8 +144,9 @@ pub(super) fn operation_body_graph() -> SyntheticMeshGraph {
 
 pub(super) fn two_scope_graph() -> SyntheticMeshGraph {
     let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
-    let body_frames = typed_primary_frames(&graph.bytes, &graph.meta, MESH_BODY_TYPE_GUID, "test")
-        .unwrap()
+    let primary = design_primary_frames(&graph.bytes, &graph.meta).unwrap();
+    let body_frames = PrimaryRecords::new(&primary, &graph.meta)
+        .typed(MESH_BODY_TYPE_GUID, "test")
         .frames;
     let second_body_start = body_frames
         .iter()
@@ -277,8 +279,9 @@ fn collection_prefix_count_records_bodies_that_the_list_no_longer_holds() {
 #[test]
 fn records_of_an_earlier_mesh_state_leave_the_current_bodies_joined() {
     let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
-    let second = typed_primary_frames(&graph.bytes, &graph.meta, MESH_BODY_TYPE_GUID, "test")
-        .unwrap()
+    let primary = design_primary_frames(&graph.bytes, &graph.meta).unwrap();
+    let second = PrimaryRecords::new(&primary, &graph.meta)
+        .typed(MESH_BODY_TYPE_GUID, "test")
         .frames
         .into_iter()
         .find(|frame| frame.entity_id == 117)
@@ -481,14 +484,10 @@ fn register(graph: &mut SyntheticMeshGraph, type_guid: &str, index: u64) {
 #[test]
 fn a_body_that_reuses_a_scene_auxiliary_costs_only_its_own_mesh() {
     let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
-    let frames = typed_primary_frames(
-        &graph.bytes,
-        &graph.meta,
-        SCENE_NODE_TYPE_GUID,
-        "mesh-scene-node",
-    )
-    .unwrap()
-    .frames;
+    let primary = design_primary_frames(&graph.bytes, &graph.meta).unwrap();
+    let frames = PrimaryRecords::new(&primary, &graph.meta)
+        .typed(SCENE_NODE_TYPE_GUID, "mesh-scene-node")
+        .frames;
     let second = frames.iter().find(|frame| frame.entity_id == 120).unwrap();
     put_reference(
         &mut graph.bytes,
@@ -524,8 +523,9 @@ fn a_body_that_reuses_a_scene_auxiliary_costs_only_its_own_mesh() {
 }
 
 fn start_of(graph: &SyntheticMeshGraph, type_guid: &str, index: u64) -> usize {
-    typed_primary_frames(&graph.bytes, &graph.meta, type_guid, "test")
-        .unwrap()
+    let primary = design_primary_frames(&graph.bytes, &graph.meta).unwrap();
+    PrimaryRecords::new(&primary, &graph.meta)
+        .typed(type_guid, "test")
         .frames
         .into_iter()
         .find(|frame| frame.entity_id == index)

@@ -946,6 +946,12 @@ impl ExactProfiles {
         owned.collect()
     }
 
+    /// Whether the record at `offset` of the lane is the head of an `sgSlot_c` object.
+    pub(crate) fn is_slot(&self, lane: &str, offset: u64) -> bool {
+        let mut slots = self.slice(lane, |walk| &walk.slots).iter();
+        slots.any(|&slot| u64_from_index(slot) == offset)
+    }
+
     /// The sketches of the lane, where the walk reached its end.
     pub(crate) fn walked_sketches(
         &self,

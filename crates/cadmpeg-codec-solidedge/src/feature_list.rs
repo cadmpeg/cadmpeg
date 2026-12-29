@@ -132,6 +132,7 @@ pub(crate) fn carrier_candidates(
                 "JMMirrorCopyFunction"
                     | "JMUserDefinedPatternFunction"
                     | "JMFastPatternFunction"
+                    | "JMBodyPatternFunction"
                     | "JMSmartPatternFunction"
                     | "JMFastMirrorFunction"
                     | "JMGroupDummyFastPatternFunction"
