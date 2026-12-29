@@ -227,7 +227,7 @@ pub(super) fn index<'a>(
     result
 }
 /// One or two linear runs. A second run repeats the first run (`seed_only`
-/// false), which is how both PartDesign patterns and Draft arrays state it.
+/// false), which is how both `PartDesign` patterns and Draft arrays state it.
 pub(super) fn linear_layout(first: LinearRun, second: Option<LinearRun>) -> LinearLayout {
     let seed_only = second.as_ref().map(|_| Dimension::Literal(false));
     LinearLayout {

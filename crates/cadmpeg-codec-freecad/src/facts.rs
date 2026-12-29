@@ -254,7 +254,7 @@ pub(crate) fn native_name(value: impl Into<String>) -> Option<NativeName> {
     )))
 }
 
-/// A FreeCAD name whose value is already parsed (text, or an integer index).
+/// A `FreeCAD` name whose value is already parsed (text, or an integer index).
 pub(crate) fn native_name_from(value: NativeNameValue) -> NativeName {
     NativeName {
         codec: cadmpeg_ir::codec_id!("fcstd"),

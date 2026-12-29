@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU64;
 
-/// Geometric tolerances shared across the FreeCAD codec.
+/// Geometric tolerances shared across the `FreeCAD` codec.
 pub(crate) const POSITION_TOLERANCE_MM: f64 = 1.0e-5;
 pub(crate) const COINCIDENT_MM: f64 = 1.0e-6;
 pub(crate) const DIRECTION_TOLERANCE: f64 = 1.0e-6;
