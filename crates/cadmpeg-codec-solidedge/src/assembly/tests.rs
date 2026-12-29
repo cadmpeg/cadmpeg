@@ -658,22 +658,24 @@ fn mirrored_occurrences_keep_proper_placements_about_each_axis() {
 
 #[test]
 fn earlier_tail_reads_site_and_placement_with_assumption() {
-    let result = single(|spec| {
-        spec.early_tail = true;
-        spec.translation = [0.01, 0.02, 0.03];
-        spec.rotation = [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
-        spec.keep = Some(217);
-    });
-    let [occurrence] = occurrences(&result) else {
-        panic!("one occurrence")
-    };
-    assert_eq!(path(&result, occurrence), Some(ABSOLUTE));
-    assert!(near(
-        place(occurrence, [40.0, 0.0, 0.0]),
-        [10.0, 60.0, 30.0]
-    ));
-    assert_eq!(count(&result, "assembly.reference-tail-shifted"), 1);
-    assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
+    for (tail_shift, length) in [(4, 225), (12, 217)] {
+        let result = single(|spec| {
+            spec.tail_shift = tail_shift;
+            spec.translation = [0.01, 0.02, 0.03];
+            spec.rotation = [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+            spec.keep = Some(length);
+        });
+        let [occurrence] = occurrences(&result) else {
+            panic!("one occurrence")
+        };
+        assert_eq!(path(&result, occurrence), Some(ABSOLUTE));
+        assert!(near(
+            place(occurrence, [40.0, 0.0, 0.0]),
+            [10.0, 60.0, 30.0]
+        ));
+        assert_eq!(count(&result, "assembly.reference-tail-shifted"), 1);
+        assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
+    }
 }
 
 #[test]
