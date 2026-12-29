@@ -8,6 +8,7 @@ use super::brep_source::{
 use super::face_boundaries::face_boundary_contexts_for_slots;
 use super::topology_cache::TopologyQueryCache;
 use super::{EPS_HISTORY_CYCLIC_POINT_SUBSEQUENCE_E12, EPS_HISTORY_SURFACE_RADIUS_E9};
+use crate::design::decode::own_reference::precedes_closing_table;
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
@@ -350,6 +351,7 @@ pub(super) fn grouped_reference_face_candidate<S: BuildHasher>(
         || !crate::design::decode::dimension_frames::is_grouped_recipe_reference_frame(
             &operand.recipe_prefix_bytes,
         )
+        || precedes_closing_table(&operand.recipe_prefix_bytes)
     {
         return None;
     }
