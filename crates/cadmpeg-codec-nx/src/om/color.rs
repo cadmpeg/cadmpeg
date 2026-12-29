@@ -125,7 +125,8 @@ impl ColorComponent {
             Self::read,
             |c| c.raw().len(),
             |c| c.value(),
-            "invalid normalized color atom",
+            "raw_components: invalid normalized color atom",
+            "rgb: differs from raw_components",
         )
     }
 }

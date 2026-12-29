@@ -30,6 +30,7 @@ impl BodyWriteIndex {
             |t| t.raw().len(),
             |t| t.value(),
             "invalid body-write reference token",
+            "body-write index/raw token: value or width mismatch",
         )
     }
     pub(crate) fn value(self) -> u32 {

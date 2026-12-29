@@ -47,6 +47,7 @@ impl StateIndexToken {
             |t| t.raw().len(),
             |t| t.value(),
             "invalid non-null state-index token",
+            "decoded value disagrees with raw token",
         )
     }
 

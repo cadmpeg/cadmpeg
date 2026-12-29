@@ -49,7 +49,8 @@ impl ReferenceIndexToken {
             r,
             |t| t.raw().len(),
             |t| t.value(),
-            "invalid required reference token",
+            "raw_object_index: invalid required reference token",
+            "object_index disagrees with raw_object_index",
         )
     }
 
@@ -113,7 +114,8 @@ impl FeatureReferenceToken {
             Self::read,
             |t| t.raw().len(),
             |t| t.value(),
-            "invalid feature reference token",
+            "raw_object_index: invalid feature reference token",
+            "object_index/raw_object_index: value or width mismatch",
         )
     }
 
@@ -159,6 +161,7 @@ impl CanonicalFeatureReferenceToken {
             |t| t.raw().len(),
             |t| t.value(),
             "invalid canonical feature reference token",
+            "object_index/raw_object_index: value or width mismatch",
         )
     }
 
@@ -191,7 +194,8 @@ impl PayloadIndexToken {
             Self::read,
             |t| t.raw().len(),
             |t| t.value(),
-            "invalid payload reference token",
+            "raw_object_index: invalid payload reference token",
+            "object_index/raw_object_index: value or width mismatch",
         )
     }
 

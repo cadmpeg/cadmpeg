@@ -273,10 +273,13 @@ pub(crate) fn decode_slice_wire<T, V: PartialEq>(
     read: fn(&[u8]) -> Option<T>,
     raw_len: fn(&T) -> usize,
     val: fn(&T) -> V,
-    err: &'static str,
+    parse_err: &'static str,
+    mismatch_err: &'static str,
 ) -> Result<T, &'static str> {
-    let token = read(raw).filter(|t| raw_len(t) == raw.len()).ok_or(err)?;
-    (&val(&token) == value).then_some(token).ok_or(err)
+    let token = read(raw)
+        .filter(|t| raw_len(t) == raw.len())
+        .ok_or(parse_err)?;
+    (&val(&token) == value).then_some(token).ok_or(mismatch_err)
 }
 
 pub(crate) fn decode_fixed_wire<T, V: PartialEq, R>(
@@ -284,9 +287,11 @@ pub(crate) fn decode_fixed_wire<T, V: PartialEq, R>(
     raw: R,
     read: fn(R) -> Option<T>,
     val: fn(&T) -> V,
-    err: &'static str,
+    parse_err: &'static str,
+    mismatch_err: &'static str,
 ) -> Result<T, &'static str> {
-    read(raw).filter(|t| &val(t) == value).ok_or(err)
+    let token = read(raw).ok_or(parse_err)?;
+    (&val(&token) == value).then_some(token).ok_or(mismatch_err)
 }
 
 fn color_components(bytes: &[u8], at: &mut usize) -> Option<[(ColorComponent, usize); 3]> {

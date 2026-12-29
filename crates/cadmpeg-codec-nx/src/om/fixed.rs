@@ -41,7 +41,8 @@ impl Q155 {
             raw,
             Self::from_raw,
             |s| s.value(),
-            "invalid signed Q1.55 atom",
+            "signed Q1.55 raw_values must form a valid signed atom",
+            "values must match signed Q1.55 raw_values",
         )
     }
 }

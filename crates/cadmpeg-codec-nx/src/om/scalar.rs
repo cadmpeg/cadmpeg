@@ -38,7 +38,8 @@ impl ShiftedBinary64 {
             raw,
             |b| Self::try_from(b).ok(),
             |a| a.value().get(),
-            "invalid shifted binary64",
+            "raw_scalars must contain shifted binary64 markers",
+            "scalars must match raw_scalars",
         )
     }
 }
@@ -96,7 +97,8 @@ impl ShiftedBinary32 {
             raw.as_slice(),
             Self::read,
             |s| s.value().get(),
-            "invalid shifted binary32",
+            "raw_values must contain shifted binary32 atoms",
+            "values must match raw_values atoms",
         )
     }
 
@@ -134,7 +136,8 @@ impl ShiftedScalar {
             Self::read,
             |s| s.raw().len(),
             |s| s.value().get(),
-            "invalid shifted scalar",
+            "raw_values must contain shifted scalar atoms",
+            "values must match exact raw_values atoms",
         )
     }
 
@@ -226,7 +229,8 @@ impl PayloadScalarAtom {
             Self::read,
             |a| a.raw().len(),
             |a| (a.value().get(), a.encoding()),
-            "invalid scalar atom",
+            "raw_values must contain complete scalar atoms",
+            "values and encodings must match raw_values",
         )
     }
 }

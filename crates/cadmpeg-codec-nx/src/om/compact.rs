@@ -66,7 +66,8 @@ impl CompactIndexAtom {
             Self::read,
             |t| t.raw().len(),
             |t| t.value(),
-            "invalid non-null compact index",
+            "index raw token: invalid non-null compact encoding",
+            "index/raw token: value or width mismatch",
         )
     }
 }
@@ -174,6 +175,7 @@ impl ExtendedCompactIndex {
             Self::read,
             |i| i.value(),
             "invalid two-byte compact index",
+            "index/raw token: value mismatch",
         )
     }
 }
@@ -203,6 +205,7 @@ impl WrappedCompactIndex {
             Self::read,
             |a| a.value(),
             "invalid wrapped compact index",
+            "index/raw word: value mismatch",
         )
     }
 }
