@@ -389,3 +389,34 @@ fn finished_body_proves_only_unique_surface_producers_active() {
     ir.geometry.faces.clear();
     assert!(active_features(&ir, &bodies, &timeline, &names).is_empty());
 }
+
+#[test]
+fn only_an_assumed_hole_sense_charges_the_direction_note() {
+    use crate::decode::operation::{Hole, HoleForm, HolePlacement};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
+    let hole = |assumed| {
+        Operation::Hole(Hole {
+            entry: None,
+            placements: vec![HolePlacement::Directed {
+                position: FinitePoint3::new(Point3::new(0., 0., 0.)).unwrap(),
+                direction: NonzeroVector3::new(Vector3::new(0., 0., 1.)).unwrap(),
+            }],
+            direction_from_axis: assumed,
+            form: HoleForm::Simple,
+            diameter: None,
+            depth: None,
+            flat_bottom: false,
+        })
+    };
+    for assumed in [false, true] {
+        let (_, losses) = project_model(vec![record(42, hole(assumed))], vec![]);
+        assert_eq!(
+            losses
+                .iter()
+                .any(|loss| loss.code
+                    == crate::loss::CreoLossCode::FeatureHoleDirectionAssumed.kind()),
+            assumed
+        );
+    }
+}

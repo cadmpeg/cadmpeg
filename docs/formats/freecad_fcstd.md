@@ -1585,7 +1585,9 @@ the reason. Its stored shape stays where it has one. The reasons are: `Fuse` or 
 true; `Base` is absent, in another document, a link, a datum, or a member of a `PartDesign::Body`;
 `Count` is absent or different from the number of placements; the array stores neither carrier, or a
 `PlacementList` and a `Shape` that place different copies; a value does not read; the stored compound
-does not have the form above; another object takes the stored shape as an operand; the chain of
+does not have the form above; another object takes the stored shape as an operand (entries in
+`Group`, `ElementList`, `LinkedObject`, and the `App::PropertyLinkList` `Objects` selection of an
+`App::FeaturePython` with `Proxy` `ArchSectionPlane._SectionPlane` are excluded); the chain of
 bases returns to the array; or the base is such an array and stores no shape.
 
 A `Part::Mirroring` whose `Source` is an `App::Part`, an assembly, or an array of its own container
