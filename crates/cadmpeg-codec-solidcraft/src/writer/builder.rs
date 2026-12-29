@@ -730,17 +730,6 @@ struct SerializedFeatures {
     blobs: Vec<super::import::Blob>,
     stored_imports: usize,
     body_counts: Vec<BodyCount>,
-    /// The records that `export_stored` completes.
-    exports: Vec<StoredExport>,
-}
-
-/// A stored feature whose record names its bodies and does not hold them yet.
-struct StoredExport {
-    /// The place in the records.
-    record: usize,
-    /// The place in the timeline.
-    feature: usize,
-    names: Vec<String>,
 }
 
 /// The number of bodies that the writer counts after a written feature that
@@ -817,6 +806,8 @@ struct FeatureWrite<'a, 'ir> {
     failed_at: &'a std::cell::Cell<usize>,
     ctx: &'a DecodeContext<'a>,
     states: &'a RefCell<EvaluationResolver<'ir>>,
+    /// The places of the features whose bodies an earlier pass exported.
+    exported: &'a RefCell<BTreeSet<usize>>,
     encoding: Encoding,
     exporter: Option<crate::StepExporter>,
 }
@@ -879,23 +870,6 @@ impl FeatureWrite<'_, '_> {
             encoding: self.encoding,
             step_exporter: self.exporter,
         })
-    }
-
-    /// The record and the bodies of the import that stands for the feature at
-    /// `index`.
-    fn stored_import(
-        &self,
-        ir: &CadIr,
-        lowered: &LoweredDesign,
-        index: usize,
-        names: &[String],
-    ) -> Result<Option<(Value, Option<super::import::Blob>)>, CodecError> {
-        let (scope, configuration) = (lowered.scope.as_ref(), lowered.configuration.as_ref());
-        let request = self.stored_request(ir, scope, configuration, &lowered.features, index);
-        let states = &mut self.states.borrow_mut();
-        request
-            .map(|request| super::stored::export(self.ctx, states, &request, names))
-            .transpose()
     }
 
     fn freezes_independent(&self, item: &LoweredFeature) -> bool {
@@ -992,62 +966,6 @@ fn made_body<'a>(
     })
 }
 
-fn component_number(assembly: &AssemblyPlan, item: &LoweredFeature) -> Option<u64> {
-    let id = item.feature.component.as_ref();
-    id.and_then(|id| assembly.components.get(id))
-        .copied()
-        .filter(|&id| id != 0)
-}
-
-/// Exports the bodies of the stored features of `done`.
-fn export_stored(
-    ir: &CadIr,
-    lowered: &LoweredDesign,
-    write: &FeatureWrite<'_, '_>,
-    assembly: &AssemblyPlan,
-    done: &mut SerializedFeatures,
-) -> Result<(), CodecError> {
-    for export in std::mem::take(&mut done.exports) {
-        write.failed_at.set(export.feature);
-        let Some((mut record, blob)) =
-            write.stored_import(ir, lowered, export.feature, &export.names)?
-        else {
-            continue;
-        };
-        if let Some(component) = component_number(assembly, &lowered.features[export.feature]) {
-            record["component"] = json!(component);
-        }
-        done.records[export.record] = record;
-        done.blobs.extend(blob);
-    }
-    Ok(())
-}
-
-/// The first stored feature before the one at `end` that `is_asked` selects and
-/// whose bodies the writer cannot export.
-fn unexportable(
-    ir: &CadIr,
-    lowered: &LoweredDesign,
-    write: &FeatureWrite<'_, '_>,
-    end: usize,
-    is_asked: impl Fn(&LoweredFeature) -> bool,
-) -> Result<Option<(usize, CodecError)>, CodecError> {
-    let before = lowered.features.iter().enumerate().take(end);
-    for (index, item) in before.skip(write.start) {
-        if !write.emits_record(item) || !is_asked(item) {
-            continue;
-        }
-        match write.stored_import(ir, lowered, index, &[]) {
-            Ok(_) => {}
-            Err(error @ CodecError::NotImplemented(_)) => return Ok(Some((index, error))),
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(None)
-}
-
-/// The records of the features. Those of stored features do not hold their
-/// bodies before `export_stored`.
 fn serialize_features(
     ir: &CadIr,
     lowered: &mut LoweredDesign,
@@ -1062,15 +980,22 @@ fn serialize_features(
         .map(|id| (id.as_str(), id))
         .collect();
     let sketches = super::sketch::SketchSource::new(ir);
+    let component_of = |item: &LoweredFeature| {
+        let id = item.feature.component.as_ref();
+        id.and_then(|id| assembly.components.get(id))
+            .copied()
+            .filter(|&id| id != 0)
+    };
     let (features, scope) = (&lowered.features, lowered.scope.as_ref());
     let configuration = lowered.configuration.as_ref();
     let stored_request =
         |index: usize| write.stored_request(ir, scope, configuration, features, index);
     let mut exports = Vec::new();
+    let mut blobs = Vec::new();
     let mut stored_imports = 0usize;
     let mut sources = Vec::new();
     let mut body_counts = Vec::<BodyCount>::new();
-    let records = lowered
+    let mut records = lowered
         .features
         .iter()
         .enumerate()
@@ -1225,6 +1150,17 @@ fn serialize_features(
                     ));
                 }
                 let names = super::stored::body_names(&request, &lowered.lineage.body_counter)?;
+                let is_exported = write.exported.borrow().contains(&index);
+                let record = if is_exported {
+                    Value::Null
+                } else {
+                    let states = &mut write.states.borrow_mut();
+                    let (record, blob) =
+                        super::stored::export(write.ctx, states, &request, &names)?;
+                    write.exported.borrow_mut().insert(index);
+                    blobs.extend(blob);
+                    record
+                };
                 if !item.suppressed {
                     for (body, name) in request.bodies.iter().zip(&names) {
                         lowered
@@ -1251,12 +1187,10 @@ fn serialize_features(
                 if !item.suppressed && !item.rolled_back && !write.freezes_independent(item) {
                     stored_imports += 1;
                 }
-                exports.push(StoredExport {
-                    record: sources.len(),
-                    feature: index,
-                    names,
-                });
-                return Ok(Value::Null);
+                if is_exported {
+                    exports.push((sources.len(), index, names));
+                }
+                return Ok(record);
             }
             if let FeatureOperation::Split(split) = &item.feature.definition.operation {
                 let non_root_component = item
@@ -1507,7 +1441,7 @@ fn serialize_features(
             Ok(record)
             })();
             Some(result.map(|mut record| {
-                if let Some(component) = component_number(assembly, item) {
+                if let Some(component) = component_of(item) {
                     record["component"] = json!(component);
                     if !item.suppressed {
                         for id in before + 1..=lowered.lineage.body_counter.last() {
@@ -1526,6 +1460,20 @@ fn serialize_features(
             }))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    // Bodies that can be exported wait until each other record is written.
+    for (place, index, names) in exports {
+        write.failed_at.set(index);
+        let Some(request) = stored_request(index) else {
+            continue;
+        };
+        let states = &mut write.states.borrow_mut();
+        let (mut record, blob) = super::stored::export(write.ctx, states, &request, &names)?;
+        if let Some(component) = component_of(&lowered.features[index]) {
+            record["component"] = json!(component);
+        }
+        records[place] = record;
+        blobs.extend(blob);
+    }
     let live = lowered.features.iter().skip(write.start);
     let treated = live.filter(|item| write.makes_result(item) && item.feature.treats_its_result());
     lowered
@@ -1541,10 +1489,9 @@ fn serialize_features(
     Ok(SerializedFeatures {
         records,
         sources,
-        blobs: Vec::new(),
+        blobs,
         stored_imports,
         body_counts,
-        exports,
     })
 }
 
@@ -1746,9 +1693,9 @@ fn component_imports(
     groups: &BTreeMap<u64, &cadmpeg_ir::products::ProductDefinition>,
     lowered: &LoweredDesign,
     write: &FeatureWrite<'_, '_>,
-) -> Result<ComponentImports, ImportFailure> {
+) -> Result<ComponentImports, CodecError> {
     if lowered.features.iter().any(|item| item.rolled_back) {
-        return Err(refuse("assembly STEP import cannot preserve rollback").into());
+        return Err(refuse("assembly STEP import cannot preserve rollback"));
     }
     if ir
         .design
@@ -1757,7 +1704,9 @@ fn component_imports(
         .flat_map(|scope| &scope.current)
         .any(|state| state.status != EvaluationStatus::Current || !state.poses.is_empty())
     {
-        return Err(refuse("assembly STEP import requires current geometry without poses").into());
+        return Err(refuse(
+            "assembly STEP import requires current geometry without poses",
+        ));
     }
     if let Some(last) = lowered.features.last() {
         let at = Position::After(Member::Feature(last.feature.id.clone()));
@@ -1766,7 +1715,9 @@ fn component_imports(
             .as_ref()
             .is_some_and(|scope| current_is_after(ir, scope, lowered.configuration.as_ref(), &at));
         if !current {
-            return Err(refuse("assembly STEP import requires the final current body set").into());
+            return Err(refuse(
+                "assembly STEP import requires the final current body set",
+            ));
         }
     }
     let mut final_state = CadIr::empty();
@@ -1797,16 +1748,9 @@ fn component_imports(
             encoding: write.encoding,
             step_exporter: write.exporter,
         };
+        let names = super::stored::body_names(&request, &counter)?;
         let states = &mut final_state.evaluation_resolver();
-        let (names, (mut record, blob)) = super::stored::body_names(&request, &counter)
-            .and_then(|names| {
-                let export = super::stored::export(write.ctx, states, &request, &names)?;
-                Ok((names, export))
-            })
-            .map_err(|error| ImportFailure {
-                component: matches!(error, CodecError::NotImplemented(_)).then_some(component),
-                error,
-            })?;
+        let (mut record, blob) = super::stored::export(write.ctx, states, &request, &names)?;
         record["component"] = json!(component);
         let bodies = product.bodies.iter().cloned().zip(names);
         imports
@@ -1816,29 +1760,6 @@ fn component_imports(
         imports.blobs.extend(blob);
     }
     Ok(imports)
-}
-
-/// Why the components cannot be imported.
-struct ImportFailure {
-    /// The component whose bodies cannot be exported. `None` where the design
-    /// has no import of a component at all.
-    component: Option<u64>,
-    error: CodecError,
-}
-
-impl From<CodecError> for ImportFailure {
-    fn from(error: CodecError) -> Self {
-        Self {
-            component: None,
-            error,
-        }
-    }
-}
-
-impl From<ImportFailure> for CodecError {
-    fn from(failure: ImportFailure) -> Self {
-        failure.error
-    }
 }
 
 #[derive(Default)]
@@ -1860,17 +1781,18 @@ impl ComponentImports {
 
 fn assembly_imports(
     ir: &CadIr,
-    imports: ComponentImports,
+    groups: &BTreeMap<u64, &cadmpeg_ir::products::ProductDefinition>,
     lowered: &mut LoweredDesign,
     write: &FeatureWrite<'_, '_>,
     body_components: &mut BTreeMap<String, u64>,
     failure: Option<(usize, &CodecError)>,
-) -> WrittenTimeline {
+) -> Result<WrittenTimeline, CodecError> {
+    let imports = component_imports(ir, groups, lowered, write)?;
     body_components.clear();
     lowered.lineage.body_ids.clear();
     lowered.lineage.sketches.clear();
     imports.state(&mut lowered.lineage, body_components);
-    WrittenTimeline {
+    Ok(WrittenTimeline {
         frozen_imports: imports.records.len(),
         cut: lowered.features.len(),
         freezes: failure
@@ -1880,7 +1802,7 @@ fn assembly_imports(
         records: imports.records,
         blobs: imports.blobs,
         ..WrittenTimeline::default()
-    }
+    })
 }
 
 /// Reports that the STEP imports `records` hold the results of all features,
@@ -1915,7 +1837,7 @@ fn component_cut(
     assembly: &AssemblyPlan,
     body_components: &mut BTreeMap<String, u64>,
     (at, reason): (usize, &CodecError),
-) -> Result<Option<(LoweredDesign, WrittenTimeline)>, ImportFailure> {
+) -> Result<Option<(LoweredDesign, WrittenTimeline)>, CodecError> {
     let component = |item: &LoweredFeature| {
         let id = item.feature.component.as_ref();
         id.and_then(|id| assembly.components.get(id))
@@ -1957,14 +1879,14 @@ fn component_cut(
         })? {
             break None;
         }
+        // A component without an import refuses the design: the import of all
+        // components holds it too.
+        component_imports(ir, &BTreeMap::from([(refused, *product)]), lowered, write)?;
         let held: BTreeMap<_, _> = groups
             .iter()
             .filter(|(component, _)| refusals.contains_key(component))
             .map(|(component, product)| (*component, *product))
             .collect();
-        // A component that cannot be imported ends the search before the rest
-        // is written again.
-        component_imports(ir, &BTreeMap::from([(refused, *product)]), lowered, write)?;
         let held_bodies = held.values().map(|product| product.bodies.len()).sum();
         let mut trial = built_on(lowered, held_bodies, 0, held.len());
         trial.lineage.omits_bodies = true;
@@ -1972,25 +1894,18 @@ fn component_cut(
             trial.lineage.leave_out(id);
         }
         body_components.clear();
-        let mut done = match serialize_features(ir, &mut trial, write, assembly, body_components) {
-            Ok(done) => done,
+        match serialize_features(ir, &mut trial, write, assembly, body_components) {
+            Ok(done) => break Some((trial, held, done)),
             Err(error @ CodecError::NotImplemented(_)) => {
                 refusal = (write.failed_at.get(), error);
-                continue;
             }
-            Err(error) => return Err(error.into()),
-        };
-        match export_stored(ir, &trial, write, assembly, &mut done) {
-            Ok(()) => break Some((trial, component_imports(ir, &held, lowered, write)?, done)),
-            Err(error @ CodecError::NotImplemented(_)) => {
-                // A later refusal can go where this component is frozen.
-                let at = write.failed_at.get();
-                refusals.retain(|_, (refused, _)| *refused < at);
-                refusal = (at, error);
-            }
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(error),
         }
     };
+    let cut = cut.and_then(|(trial, held, done)| {
+        let imports = component_imports(ir, &held, lowered, write).ok()?;
+        Some((trial, imports, done))
+    });
     let Some((mut trial, imports, done)) = cut else {
         write.omitted = omitted;
         return Ok(None);
@@ -2497,6 +2412,7 @@ fn build_document(
     let failed_at = std::cell::Cell::new(0);
     let has_pieces = std::cell::Cell::new(false);
     let states = RefCell::new(ir.evaluation_resolver());
+    let exported = RefCell::new(BTreeSet::new());
     let mut write = FeatureWrite {
         start: 0,
         omitted,
@@ -2505,6 +2421,7 @@ fn build_document(
         failed_at: &failed_at,
         ctx,
         states: &states,
+        exported: &exported,
         encoding,
         exporter: step_exporter,
     };
@@ -2513,17 +2430,11 @@ fn build_document(
     } else {
         let initial_losses = lowered.lineage.losses.borrow().len();
         let unusable = matches!(lowered.order, Order::Unusable(_));
-        let serialized = if let Order::Unusable(reason) = lowered.order {
+        let result = if let Order::Unusable(reason) = lowered.order {
             Err(refuse(reason))
         } else {
             serialize_features(ir, &mut lowered, &write, &assembly, &mut body_components)
         };
-        // The stored features before a refused record are not exported yet.
-        let is_open = serialized.is_err() && !unusable;
-        let result = serialized.and_then(|mut done| {
-            export_stored(ir, &lowered, &write, &assembly, &mut done)?;
-            Ok(done)
-        });
         let refused = write.failed_at.get();
         let holds_no_body = assembly.has_omissions() && !assembly.holds_bodies(ir);
         let needs_import = !holds_no_body
@@ -2549,66 +2460,31 @@ fn build_document(
                 };
                 lowered.lineage.losses.borrow_mut().truncate(initial_losses);
                 let groups = written_body_groups(ir, &assembly)?;
-                let mut failure = failure.map(|reason| (refused, reason));
-                let mut imports = None;
-                let omitted = write.omitted.clone();
-                let cut = loop {
-                    let Some((at, reason)) = failure.as_ref().filter(|_| !unusable) else {
-                        break None;
-                    };
-                    let cut = component_cut(
+                let failure = failure.as_ref().map(|reason| (refused, reason));
+                let cut = match failure.filter(|_| !unusable) {
+                    Some(failure) => component_cut(
                         ir,
                         &groups,
                         &lowered,
                         &mut write,
                         &assembly,
                         &mut body_components,
-                        (*at, reason),
-                    );
-                    match cut {
-                        Ok(Some(cut)) => break Some(cut),
-                        Ok(None)
-                        | Err(ImportFailure {
-                            component: Some(_), ..
-                        }) => {}
-                        Err(failure) => return Err(failure.into()),
-                    }
-                    write.omitted.clone_from(&omitted);
-                    if imports.is_some() {
-                        break None;
-                    }
-                    let whole = component_imports(ir, &groups, &lowered, &write);
-                    let unimported = whole.as_ref().err().map(|failure| failure.component);
-                    imports = Some(whole);
-                    if !is_open || unimported == Some(None) {
-                        break None;
-                    }
-                    // A cut that freezes the component without an import fails.
-                    let is_asked = |item: &LoweredFeature| {
-                        let component = component_number(&assembly, item).unwrap_or(0);
-                        unimported.flatten() != Some(component)
-                    };
-                    match unexportable(ir, &lowered, &write, *at, is_asked)? {
-                        Some(earlier) => failure = Some(earlier),
-                        None => break None,
-                    }
+                        failure,
+                    )?,
+                    None => None,
                 };
                 if let Some((trial, timeline)) = cut {
                     lowered = trial;
                     timeline
                 } else {
-                    let imports = match imports {
-                        Some(imports) => imports?,
-                        None => component_imports(ir, &groups, &lowered, &write)?,
-                    };
                     assembly_imports(
                         ir,
-                        imports,
+                        &groups,
                         &mut lowered,
                         &write,
                         &mut body_components,
-                        failure.as_ref().map(|(at, reason)| (*at, reason)),
-                    )
+                        failure,
+                    )?
                 }
             }
             Ok(done)
@@ -2638,7 +2514,7 @@ fn build_document(
                 live_timeline(&lowered, &write, done)?
             }
             Err(error) => {
-                let mut cut = if unusable {
+                let cut = if unusable {
                     Err(error)
                 } else {
                     prefix_cut(
@@ -2650,28 +2526,6 @@ fn build_document(
                         error,
                     )
                 };
-                let start = std::mem::take(&mut write.start);
-                let mut earlier = None;
-                // A stored feature before the refused record can begin the cut.
-                if is_open
-                    && (cut.is_ok()
-                        || has_earlier_cut(ir, &lowered, &mut write, &assembly, refused)?)
-                {
-                    earlier = unexportable(ir, &lowered, &write, refused, |_| true)?;
-                }
-                if let Some((at, error)) = earlier {
-                    write.failed_at.set(at);
-                    cut = prefix_cut(
-                        ir,
-                        &lowered,
-                        &mut write,
-                        &assembly,
-                        &mut body_components,
-                        error,
-                    );
-                } else {
-                    write.start = start;
-                }
                 let states = ir.design.features.iter().any(|feature| {
                     matches!(
                         feature.definition.operation,
@@ -3031,68 +2885,6 @@ fn live_timeline(
     })
 }
 
-/// The design whose features before `end` are one import of `topology`.
-fn trial_behind(
-    ir: &CadIr,
-    base: &LoweredDesign,
-    lowered: &LoweredDesign,
-    write: &FeatureWrite<'_, '_>,
-    assembly: &AssemblyPlan,
-    (topology, end): (&Topology, usize),
-) -> LoweredDesign {
-    let names = body_names(topology);
-    let mut trial = built_on(base, names.len(), end, 1);
-    let omissions = assembly.omission_losses(ir, &lowered.features);
-    trial.lineage.losses.get_mut().extend(omissions);
-    for (body, name) in topology.bodies.iter().zip(&names) {
-        trial.lineage.body_ids.insert(body.id.clone(), name.clone());
-    }
-    trial.lineage.active_bodies = names;
-    for item in &trial.features {
-        if write.omitted.contains(&item.feature.id) {
-            omit_marker(item, &mut trial.lineage, assembly);
-        }
-    }
-    trial
-}
-
-/// Whether the records behind the last cut before the feature at `refused` can
-/// be written. The features behind that cut are behind each earlier one too.
-fn has_earlier_cut(
-    ir: &CadIr,
-    lowered: &LoweredDesign,
-    write: &mut FeatureWrite<'_, '_>,
-    assembly: &AssemblyPlan,
-    refused: usize,
-) -> Result<bool, CodecError> {
-    let mut before = lowered.features.iter().take(refused);
-    let first = before.position(|item| {
-        let operation = &item.feature.definition.operation;
-        matches!(operation, FeatureOperation::Stored { .. }) && write.emits_record(item)
-    });
-    let (Some(first), Some(plan)) = (first, planned(ir, lowered, &write.omitted)) else {
-        return Ok(false);
-    };
-    let limits = &write.ctx.policy().limits;
-    let Some((boundary, stored)) = plan.last_boundary_before(first, refused, limits) else {
-        return Ok(false);
-    };
-    let Ok(base) = super::lower::lower(ir) else {
-        return Ok(false);
-    };
-    let (start, end) = (write.start, boundary.end());
-    let cut = (stored.topology(), end);
-    let mut trial = trial_behind(ir, &base, lowered, write, assembly, cut);
-    write.start = end;
-    let written = serialize_features(ir, &mut trial, write, assembly, &mut BTreeMap::new());
-    write.start = start;
-    match written {
-        Ok(_) => Ok(true),
-        Err(CodecError::NotImplemented(_)) => Ok(false),
-        Err(error) => Err(error),
-    }
-}
-
 /// The timeline in which one STEP import holds the first usable state from the
 /// refused feature on, and the features after that state are written, as the
 /// design that states them.
@@ -3106,7 +2898,6 @@ fn prefix_cut(
 ) -> Result<(LoweredDesign, WrittenTimeline), CodecError> {
     let trigger = write.failed_at.get();
     let mut later = BTreeMap::new();
-    let mut trials = Vec::new();
     let template = std::cell::OnceCell::new();
     let ctx = write.ctx;
     if let (Some(scope), Some(plan)) = (&lowered.scope, planned(ir, lowered, &write.omitted)) {
@@ -3117,21 +2908,32 @@ fn prefix_cut(
             let Ok(base) = template.get_or_init(|| super::lower::lower(ir)) else {
                 return Err(native_err);
             };
-            let mut trial = trial_behind(ir, base, lowered, write, assembly, (topology, end));
+            let mut trial = built_on(base, names.len(), end, 1);
+            let omissions = assembly.omission_losses(ir, &lowered.features);
+            trial.lineage.losses.get_mut().extend(omissions);
+            trial.lineage.active_bodies.clone_from(&names);
+            for (body, name) in topology.bodies.iter().zip(&names) {
+                trial.lineage.body_ids.insert(body.id.clone(), name.clone());
+            }
+            for item in &trial.features {
+                if write.omitted.contains(&item.feature.id) {
+                    omit_marker(item, &mut trial.lineage, assembly);
+                }
+            }
             body_components.clear();
             write.start = end;
-            let written = serialize_features(ir, &mut trial, write, assembly, body_components)
-                .and_then(|mut done| {
-                    export_stored(ir, &trial, write, assembly, &mut done)?;
-                    Ok(done)
-                });
+            let written = serialize_features(ir, &mut trial, write, assembly, body_components);
             let downstream = match written {
                 Ok(downstream) => downstream,
                 Err(CodecError::ResourceLimit(limit)) => {
                     return Err(CodecError::ResourceLimit(limit));
                 }
                 Err(error) => {
-                    trials.push((end, write.failed_at.get(), error));
+                    let at = write.failed_at.get();
+                    let refused = &lowered.features[at].feature;
+                    later.entry(at).or_insert_with(|| {
+                        refused_feature(refused, &error, "It moves the cut behind it.")
+                    });
                     continue;
                 }
             };
@@ -3146,27 +2948,6 @@ fn prefix_cut(
             ) else {
                 continue;
             };
-            // A record is refused before the bodies of the features that stand
-            // before it are exported.
-            let mut unexported = Vec::new();
-            let last = trials.iter().map(|(_, at, _)| *at).max().unwrap_or(0);
-            write.start = trials.first().map_or(last, |(from, ..)| *from);
-            while let Some((at, error)) = unexportable(ir, lowered, write, last.min(end), |_| true)?
-            {
-                write.start = at + 1;
-                unexported.push((at, error));
-            }
-            write.start = end;
-            for (from, at, error) in &trials {
-                let hidden = unexported
-                    .iter()
-                    .find(|(held, _)| (from..at).contains(&held));
-                let (at, error) = hidden.map_or((at, error), |(held, error)| (held, error));
-                later.entry(*at).or_insert_with(|| {
-                    let refused = &lowered.features[*at].feature;
-                    refused_feature(refused, error, "It moves the cut behind it.")
-                });
-            }
             let freezes = vec![freeze(
                 &trial.lineage,
                 &lowered.features[trigger].feature,
