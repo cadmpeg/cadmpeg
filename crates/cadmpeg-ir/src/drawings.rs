@@ -363,8 +363,8 @@ impl View {
     /// where the two are parallel.
     #[must_use]
     pub fn axes(&self) -> Option<[Vector3; 3]> {
-        let z = UnitVector3::normalized(*self.direction?.as_raw())?;
-        let x = *UnitVector3::normalized(*self.x_direction?.as_raw())?.as_raw();
+        let z = UnitVector3::normalized(Vector3::from(*self.direction?.as_raw()))?;
+        let x = *UnitVector3::normalized(Vector3::from(*self.x_direction?.as_raw()))?.as_raw();
         let across = z.perpendicular_part(x);
         if across.norm() <= EPS_PARALLEL_VIEW_AXES {
             return None;

@@ -291,20 +291,19 @@ pub fn dropped_with(record: impl Into<Identity>, needs: impl Into<Identity>) -> 
 /// [`CodecError::Malformed`] when `map` returns text that is no id, or the
 /// error `map` returns.
 fn rewrite_give_up_message(
-    loss: &mut LossNote,
+    message: &mut String,
     old_head: &str,
     old_tail: &str,
     new_head: &str,
     new_tail: &str,
 ) {
-    let Some(prefix) = loss
-        .message
+    let Some(prefix) = message
         .strip_suffix(old_tail)
         .and_then(|without_tail| without_tail.strip_suffix(old_head))
     else {
         return;
     };
-    loss.message = format!("{prefix}{new_head}{new_tail}");
+    *message = format!("{prefix}{new_head}{new_tail}");
 }
 
 pub fn rescope_give_up(
@@ -316,7 +315,7 @@ pub fn rescope_give_up(
     };
     map_give_up(loss, map)?;
     if let Some((head, tail)) = loss.give_up.as_deref().map(give_up_text) {
-        rewrite_give_up_message(loss, &old_head, &old_tail, &head, &tail);
+        rewrite_give_up_message(&mut loss.message, &old_head, &old_tail, &head, &tail);
     }
     Ok(())
 }
@@ -379,7 +378,13 @@ pub fn rescope_stream(loss: &mut LossNote, stream: Moved<'_>) -> Result<(), Code
         let old_tail = tail_text(tail);
         head.set_stream(new.as_str().to_owned(), provenance.offset);
         let new_head = head.render(named);
-        rewrite_give_up_message(loss, &old_head, &old_tail, &new_head, &old_tail);
+        rewrite_give_up_message(
+            &mut loss.message,
+            &old_head,
+            &old_tail,
+            &new_head,
+            &old_tail,
+        );
     }
     provenance.set_stream(new);
     Ok(())
@@ -844,11 +849,10 @@ impl GivenUpPart {
         }) = loss.give_up.as_deref_mut()
         {
             *charge_named = named;
-            match charge_head {
-                ChargeHead::Custom { nested: slot, .. } => {
-                    *slot = Some((kind, nested.as_str().to_owned()));
-                }
-                other => other.set_stream(nested.as_str().to_owned(), offset),
+            if let ChargeHead::Custom { nested: slot, .. } = charge_head {
+                *slot = Some((kind, nested.as_str().to_owned()));
+            } else {
+                charge_head.set_stream(nested.as_str().to_owned(), offset);
             }
             head = charge_head.render(charge_named);
         } else if gives_up(&loss.code) {
