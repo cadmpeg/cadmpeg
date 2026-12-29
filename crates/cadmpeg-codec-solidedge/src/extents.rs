@@ -1230,7 +1230,8 @@ pub(crate) fn project(
                     )));
                 }
                 charge_key_point(&operation, object_id, losses);
-                if profiles.len() > 1 && !combination::settled(cluster, types, function, &profiles)
+                if profiles.len() > 1
+                    && !combination::settled(ir, cluster, types, function, &profiles)
                 {
                     losses.push(
                         SolidEdgeLossCode::FeatureProfileCombinationAssumed.note(format!(

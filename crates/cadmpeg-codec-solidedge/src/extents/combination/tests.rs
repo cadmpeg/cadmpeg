@@ -33,13 +33,18 @@ fn rectangle([a, b]: [f64; 2], [c, d]: [f64; 2]) -> Vec<Member2d> {
 }
 
 fn check(function: &str, profiles: &[(ProfileFrame, Vec<Member2d>)], assumed: bool) {
-    let result = decode(profile_run_document(
-        function,
-        profiles,
-        false,
-        Slot::Empty,
-        Slot::Double(0.01),
-    ));
+    let document = profile_run_document_in_set(function, profiles);
+    check_document(function, document, 1, assumed);
+}
+
+fn check_separate(profiles: &[(ProfileFrame, Vec<Member2d>)]) {
+    let function = "JMCutoutFunction";
+    let document = profile_run_document(function, profiles, false, Slot::Empty, Slot::Double(0.01));
+    check_document(function, document, profiles.len(), true);
+}
+
+fn check_document(function: &str, document: Vec<u8>, sketches: usize, assumed: bool) {
+    let result = decode(document);
     assert_eq!(
         messages(&result, "feature.profile-combination-assumed").len(),
         usize::from(assumed)
@@ -51,8 +56,8 @@ fn check(function: &str, profiles: &[(ProfileFrame, Vec<Member2d>)], assumed: bo
     let Picks::Named(picks) = &extrude.profile.picks else {
         panic!("profiles")
     };
-    assert_eq!(picks.as_slice().len(), profiles.len());
-    assert_eq!(result.ir().design.sketches.len(), profiles.len());
+    assert_eq!(picks.as_slice().len(), sketches);
+    assert_eq!(result.ir().design.sketches.len(), sketches);
     assert_eq!(
         matches!(
             extrude.output.boolean,
@@ -191,32 +196,30 @@ fn cutout_combination_keeps_assumptions_for_other_functions_and_curve_forms() {
 }
 
 #[test]
-fn cutout_combination_compares_planes_and_transforms_coplanar_frames() {
+fn cutout_combination_keeps_assumptions_for_separate_sketches() {
+    for other in [circle(0.0, 0.006), circle(0.03, 0.002), circle(0.01, 0.01)] {
+        check_separate(&[(xy(), circle(0.0, 0.01)), (xy(), other)]);
+    }
     let mut turned = xy();
     turned.x_axis = [0.0, 1.0, 0.0];
     turned.origin = [0.01, 0.0, 0.0];
-    check(
-        "JMCutoutFunction",
-        &[(xy(), circle(0.0, 0.002)), (turned, circle(0.0, 0.002))],
-        false,
-    );
     let mut moved = xy();
     moved.origin[2] = 0.001;
-    check(
-        "JMCutoutFunction",
-        &[(xy(), circle(0.0, 0.002)), (moved, circle(0.0, 0.002))],
-        true,
-    );
     let tilted = ProfileFrame {
         origin: [0.0; 3],
         normal: [0.0, 1.0, 0.0],
         x_axis: [1.0, 0.0, 0.0],
     };
-    check(
-        "JMCutoutFunction",
-        &[(xy(), circle(0.0, 0.002)), (tilted, circle(0.0, 0.002))],
-        true,
-    );
+    for frame in [turned, moved, tilted] {
+        let profiles = [(xy(), circle(0.0, 0.002)), (frame, circle(0.0, 0.002))];
+        check_separate(&profiles);
+        check_document(
+            "JMCutoutFunction",
+            profile_run_document_in_set("JMCutoutFunction", &profiles),
+            2,
+            true,
+        );
+    }
 }
 
 #[test]

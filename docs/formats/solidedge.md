@@ -1017,8 +1017,8 @@ does not read and keeps the others with the extent offsets of the full run (§6)
 unresolved.
 
 The profiles of a run bound one set of regions together. Profile order does
-not change the regions. A `JMCutoutFunction` combines profiles on one plane,
-each with one closed loop of lines, arcs and circles, as follows:
+not change the regions. A `JMCutoutFunction` combines profiles of one sketch
+(§5.1), each with one closed loop of lines, arcs and circles, as follows:
 
 - Nested loops alternate: remove the outer area, keep the second area as an
   island, and remove the third area inside that island.
@@ -1031,8 +1031,8 @@ The decoder applies the same region reading to other runs and charges
 cutouts, more than three nested levels, loops that touch or share curves,
 loops that cross at more than two points, three or more profiles with a
 crossing, profiles with several loops, chains that close only together,
-profiles with splines or ellipses, and profiles on different planes. These
-runs keep their readable curves and extent.
+profiles with splines or ellipses, and profiles in separate sketches, on the
+same plane or on different planes. These runs keep their readable curves and extent.
 
 When the profiles belong to one `CLSID_JProfileSet` with equal frames (§5.1),
 one sketch holds all of their curves and relations. When they belong to separate sketches (such as
