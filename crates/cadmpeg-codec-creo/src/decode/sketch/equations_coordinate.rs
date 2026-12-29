@@ -701,9 +701,7 @@ pub(in crate::decode) fn solve_unsigned_dimension_coordinates(
                 "skipped a section distance component with {} distances because MAX_SIGNED_BRANCHES ({MAX_SIGNED_BRANCHES}) bounds the sign-branch search",
                 component_distances.len()
             );
-            if !losses.iter().any(|loss| loss.message == message) {
-                losses.push(crate::loss::CreoLossCode::SectionSignBranchesCapped.note(message));
-            }
+            losses.push(crate::loss::CreoLossCode::SectionSignBranchesCapped.note(message));
             continue;
         }
         let mut component_equations = Vec::new();

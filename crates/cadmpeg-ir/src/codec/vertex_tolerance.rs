@@ -46,7 +46,6 @@ use cadmpeg_core::decode::{
     DecodeArena, DecodeContext, DecodeDemand, DecodePolicy, ResourceLimit, WorkBudget,
 };
 use cadmpeg_core::parallelism::Schedule;
-use cadmpeg_core::CodecError;
 
 use crate::annotations::{
     AnnotationBuilder, AnnotationKey, Annotations, ExactnessNote, FieldName, Qualifier,
@@ -214,7 +213,6 @@ fn widen_on(
         )));
     }
     if let Some(stopped) = stopped {
-        let stopped = CodecError::from(stopped);
         let named = if unresolved.is_empty() {
             String::new()
         } else {
@@ -1607,6 +1605,85 @@ mod parallel_tests {
         assert_eq!(parallel.len(), serial.len());
         for (k, v) in &serial {
             assert_eq!(parallel.get(k), Some(v));
+        }
+    }
+
+    #[test]
+    fn extent_error_reports_real_cause_under_unmeasured_loss_and_visits_other_forest() {
+        use crate::design::evaluation::{EvaluationStatus, StateBase, StateDelta};
+        use crate::geometry::{
+            PlacedSurface, SolvedSurfaceGeometry, SurfaceGeometry, MAX_GEOMETRY_NESTING,
+        };
+        use crate::process::state::{ProcessBase, ProcessContent, ProcessState, ProcessStateOf};
+        use crate::transform::Transform;
+        use cadmpeg_core::CodecError;
+
+        let mut ir = document();
+        let mut surface = SolvedSurfaceGeometry::Nurbs(
+            crate::test_support::nurbs::bilinear_surface([0.0, 0.0, 1.0, 1.0], 1.0, 1.0),
+        );
+        for _ in 0..MAX_GEOMETRY_NESTING {
+            surface = SolvedSurfaceGeometry::Transformed(
+                PlacedSurface::try_new(Box::new(surface), Transform::identity())
+                    .expect("admitted nesting"),
+            );
+        }
+        ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(surface);
+        let process_id: crate::design::ids::ProcessStateId = id("process_state", "empty-stock");
+        ir.process.states.push(ProcessState {
+            content: Some(ProcessContent {
+                base: ProcessBase::Design(StateBase::Empty),
+                delta: StateDelta::default(),
+            }),
+            ..ProcessState::new(
+                process_id.clone(),
+                ProcessStateOf::Stock(id("setup", "setup-1")),
+                EvaluationStatus::Current,
+            )
+        });
+
+        let mut policy = DecodePolicy::default();
+        policy.limits.max_recursion_depth =
+            cadmpeg_core::decode::u64_from_index(MAX_GEOMETRY_NESTING * 4);
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes_at(&[], &arena, &policy, DecodeDemand::everything())
+                .unwrap();
+        let mut visited = Vec::new();
+        let err = visit_resolved_states(&ctx, &ir, &mut |state| {
+            visited.push(state.holder.to_owned());
+            Ok(())
+        })
+        .expect_err("extent read past default recursion depth must return Err");
+        assert!(matches!(err, CodecError::Malformed(_)), "{err:?}");
+        assert!(
+            visited.contains(&process_id.as_str().to_owned()),
+            "failing evaluation forest must not skip process forest: {visited:?}"
+        );
+
+        let expected_code = DecodeLossCode::VertexToleranceUnmeasured.note("").code;
+        for workers in [1, 4] {
+            let mut annotations = Annotations::default();
+            let mut model = ir.clone();
+            let losses = widen_on(
+                &mut model,
+                &mut annotations,
+                &policy,
+                Measured::Region,
+                workers,
+            );
+            let unmeasured: Vec<_> = losses
+                .iter()
+                .filter(|loss| loss.code == expected_code)
+                .collect();
+            assert!(!unmeasured.is_empty(), "{losses:?}");
+            assert!(
+                unmeasured
+                    .iter()
+                    .any(|loss| loss.message.contains("stopped (")
+                        && !loss.message.contains("resolved no state of")),
+                "{unmeasured:?}"
+            );
         }
     }
 }

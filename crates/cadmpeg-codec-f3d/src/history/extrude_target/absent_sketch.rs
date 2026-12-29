@@ -437,7 +437,7 @@ impl Inputs<'_> {
             .iter()
             .filter_map(|slot| {
                 let (origin, axis) = plane(index, *slot)?;
-                ((axis.dot(normal).abs() - 1.0).abs() <= self.angular_tolerance
+                (super::aligned(axis, normal, self.angular_tolerance)
                     && topology.outward_normal(*slot)?.dot(normal) * outward > 0.0)
                     .then(|| (*slot, origin.vector_from(ORIGIN).dot(normal)))
             })
@@ -566,7 +566,7 @@ impl Inputs<'_> {
             .iter()
             .filter_map(|slot| plane(&index, *slot))
             .any(|(origin, axis)| {
-                (axis.dot(normal).abs() - 1.0).abs() <= self.angular_tolerance
+                super::aligned(axis, normal, self.angular_tolerance)
                     && self.level(origin.vector_from(start).dot(normal), 0.0)
             })
     }
