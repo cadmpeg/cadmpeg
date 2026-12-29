@@ -1302,16 +1302,19 @@ pub(super) fn validate_design_type_edits(
 }
 
 fn validate_fixed_design_string(id: &str, before: &str, after: &str) -> Result<(), CodecError> {
-    if before.len() != after.len()
-        || !after
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
-    {
+    if !fixed_ascii_matches(before, after, true) {
         return Err(CodecError::NotImplemented(format!(
             "F3D object string {id} must retain its encoded length and alphabet"
         )));
     }
     Ok(())
+}
+
+fn fixed_ascii_matches(before: &str, after: &str, allow_sep: bool) -> bool {
+    after.len() == before.len()
+        && after
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || (allow_sep && matches!(b, b'-' | b'_')))
 }
 
 pub(super) fn validate_configuration_edits(
@@ -1660,9 +1663,7 @@ pub(super) fn validate_construction_recipe_edits(
             }
             if let (Some(before), Some(after)) = (&before.design, &after.design) {
                 let (before, after) = (&before.id, &after.id);
-                if after.value.len() != before.value.len()
-                    || !after.value.bytes().all(|byte| byte.is_ascii_alphanumeric())
-                {
+                if !fixed_ascii_matches(&before.value, &after.value, false) {
                     return Err(CodecError::NotImplemented(format!(
                         "ASCII F3D recipe design id {id} must retain its encoded length"
                     )));

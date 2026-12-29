@@ -524,15 +524,6 @@ fn skip_list(bytes: &[u8], at: &mut usize) -> Option<()> {
     Some(())
 }
 
-fn skip(bytes: &[u8], at: &mut usize, count: usize) -> Option<()> {
-    let end = at.checked_add(count)?;
-    if end > bytes.len() {
-        return None;
-    }
-    *at = end;
-    Some(())
-}
-
 /// Whether the part navigator name stands at its grammar position (§4.1).
 /// An object with the navigator GUID and another name, such as an
 /// assembly's, is not a part navigator.
@@ -540,7 +531,7 @@ fn names_navigator(bytes: &[u8]) -> bool {
     let mut at = navigator_prefix::GUID + NAVIGATOR_GUID.len();
     skip_list(bytes, &mut at)
         .and_then(|()| skip_list(bytes, &mut at))
-        .and_then(|()| skip(bytes, &mut at, BLOCK_BEFORE_NAME))
+        .and_then(|()| cadmpeg_core::bytes::take_at(bytes, &mut at, BLOCK_BEFORE_NAME).map(|_| ()))
         .and_then(|()| word(bytes, &mut at))
         .is_some_and(|length| {
             usize::try_from(length).is_ok_and(|length| length == NAVIGATOR_NAME.len())
@@ -553,7 +544,7 @@ fn sections_offset(bytes: &[u8]) -> Option<usize> {
     let mut at = navigator_prefix::GUID.checked_add(NAVIGATOR_GUID.len())?;
     skip_list(bytes, &mut at)?;
     skip_list(bytes, &mut at)?;
-    skip(bytes, &mut at, BLOCK_BEFORE_NAME)?;
+    cadmpeg_core::bytes::take_at(bytes, &mut at, BLOCK_BEFORE_NAME)?;
     if !counted_name(bytes, &mut at, NAVIGATOR_NAME) {
         return None;
     }
@@ -561,8 +552,8 @@ fn sections_offset(bytes: &[u8]) -> Option<usize> {
     if counted_name(bytes, &mut solver, SOLVER_NAME) {
         at = solver;
     }
-    skip(bytes, &mut at, BLOCK_AFTER_NAME)?;
-    skip(bytes, &mut at, WORDS_BEFORE_SECTIONS)?;
+    cadmpeg_core::bytes::take_at(bytes, &mut at, BLOCK_AFTER_NAME)?;
+    cadmpeg_core::bytes::take_at(bytes, &mut at, WORDS_BEFORE_SECTIONS)?;
     Some(at)
 }
 

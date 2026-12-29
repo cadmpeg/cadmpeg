@@ -2030,14 +2030,17 @@ fn patch_retained_record(
                 };
                 bytes.extend(value.to_le_bytes());
             }
-            overwrite_bytes(
-                payload,
-                offset
-                    + TRANSFORMED_REFERENCE_PLANE_TOKEN.len()
-                    + crate::layout::transformed_reference_plane_metadata::LEN,
-                &bytes,
-            )
-            .map_err(mismatch)
+            let start = offset
+                .checked_add(TRANSFORMED_REFERENCE_PLANE_TOKEN.len())
+                .and_then(|at| {
+                    at.checked_add(crate::layout::transformed_reference_plane_metadata::LEN)
+                })
+                .ok_or_else(|| {
+                    mismatch(CodecError::Malformed(
+                        "retained metadata offset overflow".into(),
+                    ))
+                })?;
+            overwrite_bytes(payload, start, &bytes).map_err(mismatch)
         }
         MetadataRecord::PartRecord {
             first_word,
@@ -2054,12 +2057,15 @@ fn patch_retained_record(
                 return Err(Unwritten::NoSerializer);
             }
             if let Some(word) = trailing_word {
-                overwrite_bytes(
-                    payload,
-                    resident.body_offset + crate::layout::part_root_long::TRAILING_WORD,
-                    &word.to_le_bytes(),
-                )
-                .map_err(mismatch)?;
+                let at = resident
+                    .body_offset
+                    .checked_add(crate::layout::part_root_long::TRAILING_WORD)
+                    .ok_or_else(|| {
+                        mismatch(CodecError::Malformed(
+                            "retained metadata offset overflow".into(),
+                        ))
+                    })?;
+                overwrite_bytes(payload, at, &word.to_le_bytes()).map_err(mismatch)?;
             }
             overwrite_bytes(payload, resident.body_offset, &first_word.to_le_bytes())
                 .map_err(mismatch)
@@ -2104,7 +2110,11 @@ fn patch_retained_metadata_reals(
 }
 
 fn require_token(payload: &[u8], offset: usize, token: &[u8]) -> Result<(), CodecError> {
-    if payload.get(offset..offset + token.len()) == Some(token) {
+    if payload
+        .get(offset..)
+        .and_then(|tail| tail.get(..token.len()))
+        == Some(token)
+    {
         Ok(())
     } else {
         Err(CodecError::Malformed(
@@ -2114,13 +2124,8 @@ fn require_token(payload: &[u8], offset: usize, token: &[u8]) -> Result<(), Code
 }
 
 fn overwrite_bytes(payload: &mut [u8], offset: usize, bytes: &[u8]) -> Result<(), CodecError> {
-    let target = payload
-        .get_mut(offset..offset + bytes.len())
-        .ok_or_else(|| {
-            CodecError::Malformed("retained SLDPRT metadata field is truncated".into())
-        })?;
-    target.copy_from_slice(bytes);
-    Ok(())
+    cadmpeg_core::bytes::overwrite(payload, offset, bytes)
+        .map_err(|_| CodecError::Malformed("retained SLDPRT metadata field is truncated".into()))
 }
 
 type PatchedXml = Result<Option<(Vec<u8>, bool)>, &'static str>;
@@ -2424,7 +2429,7 @@ fn resolved_feature_payload(
 }
 
 fn marker_field(payload: &mut [u8], at: usize, length: usize) -> Result<&mut [u8], CodecError> {
-    payload.get_mut(at..at + length).ok_or_else(|| {
+    cadmpeg_core::bytes::slot_mut(payload, at, length).map_err(|_| {
         CodecError::Malformed("feature-input marker field exceeds retained payload".into())
     })
 }
@@ -2434,22 +2439,15 @@ fn splice_renamed_names(
     payload: &mut Vec<u8>,
     renames: &[patch::FeatureInputRename],
 ) -> Result<(), CodecError> {
-    let mut lane_renames = renames
-        .iter()
-        .filter(|rename| rename.lane == lane.id)
-        .map(|rename| {
-            let name = lane.names.get(rename.name_index).ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "feature-input lane {} has no object name {}",
-                    lane.id, rename.name_index
-                ))
-            })?;
-            Ok((name, rename))
-        })
-        .collect::<Result<Vec<_>, CodecError>>()?;
-    lane_renames.sort_by_key(|(name, _)| std::cmp::Reverse(name.offset));
     let name_marker = crate::resolved_features::names::name_marker(&lane.native_payload);
-    for (name, rename) in lane_renames {
+    let mut splices = Vec::new();
+    for rename in renames.iter().filter(|rename| rename.lane == lane.id) {
+        let name = lane.names.get(rename.name_index).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "feature-input lane {} has no object name {}",
+                lane.id, rename.name_index
+            ))
+        })?;
         let utf16 = rename.value.as_str().encode_utf16().collect::<Vec<_>>();
         let length = u8::try_from(utf16.len()).map_err(|_| {
             CodecError::NotImplemented("feature-input object name exceeds 255 UTF-16 units".into())
@@ -2460,7 +2458,11 @@ fn splice_renamed_names(
         let end = name
             .end()
             .ok_or_else(|| CodecError::Malformed("feature-input name range overflow".into()))?;
-        if payload.get(start..start + name_marker.len()) != Some(name_marker.as_slice()) {
+        if payload
+            .get(start..)
+            .and_then(|tail| tail.get(..name_marker.len()))
+            != Some(name_marker.as_slice())
+        {
             return Err(CodecError::Malformed(
                 "feature-input name marker does not match retained payload".into(),
             ));
@@ -2470,7 +2472,15 @@ fn splice_renamed_names(
         for unit in utf16 {
             replacement.extend_from_slice(&unit.to_le_bytes());
         }
-        payload.splice(start..end, replacement);
+        splices.push(cadmpeg_core::bytes::Splice {
+            range: start..end,
+            with: std::borrow::Cow::Owned(replacement),
+        });
+    }
+    if !splices.is_empty() {
+        *payload = cadmpeg_core::bytes::splice(payload, &mut splices).map_err(|_| {
+            CodecError::Malformed("feature-input name ranges overlap or leave their payload".into())
+        })?;
     }
     Ok(())
 }
@@ -3211,6 +3221,14 @@ mod conversion_correction_tests {
         );
         assert!(tessellation_f32(f64::NAN, "position").is_err());
         assert!(tessellation_f32(f64::INFINITY, "position").is_err());
+    }
+
+    #[test]
+    fn overwrite_bytes_refuses_overflowing_offset_without_panicking() {
+        let mut payload = [0_u8; 8];
+        let error = super::overwrite_bytes(&mut payload, usize::MAX, &[1, 2])
+            .expect_err("overflowing offset must fail");
+        assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
     }
 }
 

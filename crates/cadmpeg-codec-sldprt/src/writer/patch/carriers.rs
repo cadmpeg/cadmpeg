@@ -483,9 +483,9 @@ impl Patcher<'_> {
                     continue;
                 };
                 let payload = &mut self.native.feature_input_lanes[lane].native_payload;
-                let stored = payload.get_mut(field..field + 2);
-                if let Some(stored) =
-                    stored.filter(|stored| **stored == u16::from(base).to_le_bytes())
+                if let Some(stored) = cadmpeg_core::bytes::slot_mut(payload, field, 2)
+                    .ok()
+                    .filter(|stored| **stored == u16::from(base).to_le_bytes())
                 {
                     stored.copy_from_slice(&u16::from(flag).to_le_bytes());
                 }
@@ -524,15 +524,13 @@ pub(super) fn write_scalar(
         .ok_or_else(|| CodecError::malformed("SLDPRT scalar update is non-finite"))?;
     let offset = usize::try_from(scalar.offset)
         .map_err(|_| CodecError::Malformed("SLDPRT scalar offset exceeds address space".into()))?;
-    lane.native_payload
-        .get_mut(offset..offset + 8)
-        .ok_or_else(|| {
+    cadmpeg_core::bytes::overwrite(&mut lane.native_payload, offset, &number.to_le_bytes())
+        .map_err(|_| {
             CodecError::malformed(format_args!(
                 "SLDPRT scalar {} lies outside its payload",
                 scalar.id
             ))
-        })?
-        .copy_from_slice(&number.to_le_bytes());
+        })?;
     scalar.value = Some(value);
     Ok(())
 }

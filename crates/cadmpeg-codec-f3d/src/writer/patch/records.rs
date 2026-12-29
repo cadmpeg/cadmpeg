@@ -37,9 +37,9 @@ fn payload_at<'a>(
     field: &str,
 ) -> Result<&'a mut [u8], CodecError> {
     usize::try_from(offset)
-        .ok()
-        .and_then(|start| bytes.get_mut(start..)?.get_mut(..len))
-        .ok_or_else(|| CodecError::malformed(format_args!("{field} is outside its stream")))
+        .map_err(|_| cadmpeg_core::bytes::RangeError::AddressSpace)
+        .and_then(|start| cadmpeg_core::bytes::slot_mut(bytes, start, len))
+        .map_err(|_| CodecError::malformed(format_args!("{field} is outside its stream")))
 }
 
 fn patch_bytes_at(
@@ -48,8 +48,8 @@ fn patch_bytes_at(
     encoded: &[u8],
     field: &str,
 ) -> Result<(), CodecError> {
-    payload_at(bytes, offset, encoded.len(), field)?.copy_from_slice(encoded);
-    Ok(())
+    cadmpeg_core::bytes::overwrite_at(bytes, offset, encoded)
+        .map_err(|_| CodecError::malformed(format_args!("{field} is outside its stream")))
 }
 
 pub(super) fn patch_body_members(
@@ -392,4 +392,18 @@ fn patch_sketch_nurbs(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::patch_bytes_at;
+    use cadmpeg_core::CodecError;
+
+    #[test]
+    fn patch_bytes_at_refuses_u64_max_without_panicking() {
+        let mut bytes = [0_u8; 8];
+        let error = patch_bytes_at(&mut bytes, u64::MAX, &[1, 2], "field")
+            .expect_err("u64::MAX offset must fail");
+        assert!(matches!(error, CodecError::Malformed(_)));
+    }
 }

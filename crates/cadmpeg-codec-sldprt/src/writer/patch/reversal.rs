@@ -36,12 +36,11 @@ impl Patcher<'_> {
         for anchor in &anchors {
             let lane = &self.native.feature_input_lanes[anchor.lane];
             let at = anchor.offset + REVERSAL;
-            payloads
+            let payload = payloads
                 .entry(anchor.lane)
-                .or_insert_with(|| lane.native_payload.clone())
-                .get_mut(at..at + 4)
-                .ok_or("its end spec lies outside its lane")?
-                .copy_from_slice(&0_u32.to_le_bytes());
+                .or_insert_with(|| lane.native_payload.clone());
+            cadmpeg_core::bytes::overwrite(payload, at, &0_u32.to_le_bytes())
+                .map_err(|_| "its end spec lies outside its lane")?;
             let id = &lane.id;
             let place = match lane_configurations.get(&anchor.lane) {
                 Some(configuration) if configuration.active => continue,

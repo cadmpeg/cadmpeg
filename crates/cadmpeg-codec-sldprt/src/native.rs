@@ -303,25 +303,10 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
 const SLDPRT_CATALOGUE: Catalogue<'static, SldprtNative, (), cadmpeg_ir::NativeNamespace, ()> =
     Catalogue::new(SLDPRT_FAMILIES);
 
-const fn arena_name_eq(left: &str, right: &str) -> bool {
-    let (left, right) = (left.as_bytes(), right.as_bytes());
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut index = 0;
-    while index < left.len() {
-        if left[index] != right[index] {
-            return false;
-        }
-        index += 1;
-    }
-    true
-}
-
 const fn family_declares(name: &str) -> bool {
     let mut index = 0;
     while index < SLDPRT_FAMILIES.len() {
-        if arena_name_eq(SLDPRT_FAMILIES[index].arena, name) {
+        if cadmpeg_core::bytes::bytes_eq(SLDPRT_FAMILIES[index].arena.as_bytes(), name.as_bytes()) {
             return true;
         }
         index += 1;
@@ -332,7 +317,7 @@ const fn family_declares(name: &str) -> bool {
 const fn pinned_declares(name: &str) -> bool {
     let mut index = 0;
     while index < SLDPRT_ARENA_NAMES.len() {
-        if arena_name_eq(SLDPRT_ARENA_NAMES[index], name) {
+        if cadmpeg_core::bytes::bytes_eq(SLDPRT_ARENA_NAMES[index].as_bytes(), name.as_bytes()) {
             return true;
         }
         index += 1;

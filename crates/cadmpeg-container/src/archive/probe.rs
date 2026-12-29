@@ -190,27 +190,26 @@ fn directory_image(
         .read(start, end_record + end_record::LEN)?
         .into_owned();
     let mut put = |at: usize, value: &[u8]| {
-        if let Some(field) = image.get_mut(at..at + value.len()) {
-            field.copy_from_slice(value);
-        }
+        cadmpeg_core::bytes::overwrite(&mut image, at, value)
+            .map_err(|_| CodecError::malformed("ZIP probe field lies outside its directory image"))
     };
     put(
         end_record + end_record::DIRECTORY_POSITION,
         &0_u32.to_le_bytes(),
-    );
+    )?;
     put(
         end_record + end_record::COMMENT_LENGTH,
         &0_u16.to_le_bytes(),
-    );
+    )?;
     if let Some(locator) = candidate.locator() {
         put(
             offset_in_image(end)? + zip64_end::DIRECTORY_POSITION,
             &0_u64.to_le_bytes(),
-        );
+        )?;
         put(
             offset_in_image(locator)? + zip64_locator::END_RECORD_POSITION,
             &(end - start).to_le_bytes(),
-        );
+        )?;
     }
     Ok(image)
 }
