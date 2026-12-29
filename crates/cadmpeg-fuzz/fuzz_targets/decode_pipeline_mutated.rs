@@ -25,6 +25,9 @@ use cadmpeg_codec_catiav4::CatiaV4Codec;
 use cadmpeg_codec_cgr::CgrCodec;
 #[cfg(feature = "cocreate")]
 use cadmpeg_codec_cocreate::CoCreateCodec;
+
+#[cfg(feature = "ckd")]
+use cadmpeg_codec_ckd::CkdCodec;
 #[cfg(feature = "creo")]
 use cadmpeg_codec_creo::CreoCodec;
 #[cfg(feature = "dgn")]
@@ -58,6 +61,8 @@ use cadmpeg_codec_inventor::InventorCodec;
 use cadmpeg_codec_ironcad::IronCadCodec;
 #[cfg(feature = "jt")]
 use cadmpeg_codec_jt::JtCodec;
+#[cfg(feature = "kompas")]
+use cadmpeg_codec_kompas::KompasCodec;
 #[cfg(feature = "nwd")]
 use cadmpeg_codec_nwd::NwdCodec;
 #[cfg(feature = "nx")]
@@ -215,6 +220,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(VdaCodec),
         #[cfg(feature = "nwd")]
         Box::new(NwdCodec),
+        #[cfg(feature = "ckd")]
+        Box::new(CkdCodec),
         #[cfg(feature = "zw3d")]
         Box::new(Zw3dCodec),
         #[cfg(feature = "plasticity")]
@@ -245,6 +252,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(SvgCodec),
         #[cfg(feature = "cocreate")]
         Box::new(CoCreateCodec),
+        #[cfg(feature = "kompas")]
+        Box::new(KompasCodec),
         #[cfg(feature = "cgr")]
         Box::new(CgrCodec),
         #[cfg(feature = "brep")]

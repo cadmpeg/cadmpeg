@@ -21,6 +21,7 @@ default = [
   "catia",
   "catiav4",
   "cgr",
+  "ckd",
   "cocreate",
   "creo",
   "dgn",
@@ -38,6 +39,7 @@ default = [
   "inventor",
   "ironcad",
   "jt",
+  "kompas",
   "nwd",
   "nx",
   "onshape",
@@ -76,6 +78,7 @@ brlcad = ["_reader", "dep:cadmpeg-codec-brlcad"]
 catia = ["_reader", "dep:cadmpeg-codec-catia"]
 catiav4 = ["_reader", "dep:cadmpeg-codec-catiav4"]
 cgr = ["_reader", "dep:cadmpeg-codec-cgr"]
+ckd = ["_reader", "dep:cadmpeg-codec-ckd"]
 cocreate = ["_reader", "dep:cadmpeg-codec-cocreate"]
 creo = ["_reader", "dep:cadmpeg-codec-creo"]
 dgn = ["_reader", "dep:cadmpeg-codec-dgn"]
@@ -93,6 +96,7 @@ iges = ["_writer", "dep:cadmpeg-codec-iges"]
 inventor = ["_reader", "dep:cadmpeg-codec-inventor"]
 ironcad = ["_reader", "dep:cadmpeg-codec-ironcad"]
 jt = ["_reader", "dep:cadmpeg-codec-jt"]
+kompas = ["_reader", "dep:cadmpeg-codec-kompas"]
 nwd = ["_reader", "dep:cadmpeg-codec-nwd"]
 nx = ["_reader", "dep:cadmpeg-codec-nx"]
 onshape = ["_reader", "dep:cadmpeg-codec-onshape", "step"]
@@ -144,6 +148,7 @@ cadmpeg-codec-brlcad = { workspace = true, optional = true }
 cadmpeg-codec-catia = { workspace = true, optional = true }
 cadmpeg-codec-catiav4 = { workspace = true, optional = true }
 cadmpeg-codec-cgr = { workspace = true, optional = true }
+cadmpeg-codec-ckd = { workspace = true, optional = true }
 cadmpeg-codec-cocreate = { workspace = true, optional = true }
 cadmpeg-codec-creo = { workspace = true, optional = true }
 cadmpeg-codec-dgn = { workspace = true, optional = true }
@@ -161,6 +166,7 @@ cadmpeg-codec-iges = { workspace = true, optional = true }
 cadmpeg-codec-inventor = { workspace = true, optional = true }
 cadmpeg-codec-ironcad = { workspace = true, optional = true }
 cadmpeg-codec-jt = { workspace = true, optional = true }
+cadmpeg-codec-kompas = { workspace = true, optional = true }
 cadmpeg-codec-nwd = { workspace = true, optional = true }
 cadmpeg-codec-nx = { workspace = true, optional = true }
 cadmpeg-codec-onshape = { workspace = true, optional = true }

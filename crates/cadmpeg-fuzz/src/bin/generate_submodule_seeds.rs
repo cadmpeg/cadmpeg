@@ -396,6 +396,9 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/vda_codec", "minimal", SYNTHETIC_VDA_SEED)?;
 
     write_seed("seeds/nwd_codec", "minimal", &synthetic_nwd_seed()?)?;
+    write_seed("seeds/ckd_codec", "minimal", &synthetic_ckd_seed())?;
+
+    write_seed("seeds/kompas_codec", "minimal", &synthetic_kompas_seed()?)?;
     write_seed("seeds/ifc_codec", "minimal", &synthetic_ifc_seed())?;
     write_seed("seeds/idf_codec", "minimal", &synthetic_idf_seed())?;
 
@@ -1067,6 +1070,49 @@ fn synthetic_nwd_seed() -> std::io::Result<Vec<u8>> {
     )?;
     out.extend_from_slice(&encoder.finish()?);
     Ok(out)
+}
+
+fn synthetic_ckd_seed() -> Vec<u8> {
+    let mut out = b"KeyCreator CKD V2024.0\n".to_vec();
+    out.extend_from_slice(
+        b"Title=Seed Block\0Author=Seed\0Units=mm\0EntityTable\0LevelTable\0LayoutData\0NotesData\0",
+    );
+    out.extend_from_slice(b"ACIS BinaryFile");
+    for word in [21_800_u32, 0, 1, 0] {
+        out.extend_from_slice(&word.to_le_bytes());
+    }
+    out.extend_from_slice(b"\x0d\x04body\x0c\xff\xff\xff\xff\x11\x0d\x10End-of-ACIS-data");
+    out
+}
+
+fn synthetic_kompas_seed() -> std::io::Result<Vec<u8>> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .last_modified_time(zip::DateTime::default());
+        writer
+            .start_file("MetaInfo", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(
+            &mut writer,
+            br#"<?xml version="1.0" encoding="utf-8"?><MetaInfo kompasVersion="V22.0" docType="part"/>"#,
+        )?;
+        writer
+            .start_file("MetaProductInfo", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(
+            &mut writer,
+            br#"<?xml version="1.0" encoding="utf-8"?><MetaProductInfo docType="m3d" designation="SEED.001" name="Seed Part" material="Steel 45" mass="1.0 kg"/>"#,
+        )?;
+        writer
+            .start_file("Model", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(&mut writer, b"C3D\x00Math3D\x00MbSolid\x00seed")?;
+        writer.finish().map_err(std::io::Error::other)?;
+    }
+    Ok(cursor.into_inner())
 }
 
 fn push_skp_mfc_utf16(out: &mut Vec<u8>, text: &str) {
