@@ -67,7 +67,9 @@ pub(in crate::validate) fn check_procedural_owners(ir: &CadIr, findings: &mut Ve
             .iter()
             .map(|s| {
                 (
-                    s.geometry.procedural_construction().map(|id| id.as_str()),
+                    s.geometry
+                        .procedural_construction()
+                        .map(cadmpeg_ir::ids::ProceduralSurfaceId::as_str),
                     s.geometry.solved_cache().is_some(),
                 )
             })
@@ -86,7 +88,9 @@ pub(in crate::validate) fn check_procedural_owners(ir: &CadIr, findings: &mut Ve
             .iter()
             .map(|c| {
                 (
-                    c.geometry.procedural_construction().map(|id| id.as_str()),
+                    c.geometry
+                        .procedural_construction()
+                        .map(cadmpeg_ir::ids::ProceduralCurveId::as_str),
                     c.geometry.solved_cache().is_some(),
                 )
             })

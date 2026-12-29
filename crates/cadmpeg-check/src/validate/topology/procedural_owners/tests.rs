@@ -52,11 +52,12 @@ fn a_cacheless_procedural_carrier_cannot_state_cache_fit_tolerance() {
     use cadmpeg_ir::ids::ProceduralCurveId;
 
     let mut ir = cube_with_procedural(&[0]);
+    let id = ir.geometry.procedural_surfaces[0].id.clone();
     let mut definition = ir.geometry.procedural_surfaces[0].definition().clone();
     definition
         .set_legacy_cache(Some(LegacyCache::try_new(0.01).unwrap()))
         .unwrap();
-    ir.geometry.procedural_surfaces[0].replace_definition(definition);
+    ir.geometry.procedural_surfaces[0] = ProceduralSurface::new(id, definition, None);
     let surface_findings = owner_findings(&ir);
     assert!(
         !surface_findings.is_empty(),
