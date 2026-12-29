@@ -1956,9 +1956,13 @@ fn main_data_stream(
 
 const PER_CONTAINER_METADATA_STREAMS: [&str; 2] = ["CATPropertySets", "CATStorageProperty"];
 
-fn outer_stream_ambiguities(data: &[u8], outer: Option<&InnerDir>) -> usize {
+fn outer_stream_ambiguities(
+    ctx: &DecodeContext<'_>,
+    data: &[u8],
+    outer: Option<&InnerDir>,
+) -> Result<usize, CodecError> {
     let Some(outer) = outer else {
-        return 0;
+        return Ok(0);
     };
     let mut by_name = std::collections::BTreeMap::<&str, Vec<&Descriptor>>::new();
     for descriptor in &outer.descriptors {
@@ -1971,25 +1975,42 @@ fn outer_stream_ambiguities(data: &[u8], outer: Option<&InnerDir>) -> usize {
                 .push(descriptor);
         }
     }
-    by_name
-        .into_values()
-        .filter(|descriptors| {
-            descriptors.len() > 1 && descriptors_differ(data, outer.inner, descriptors)
-        })
-        .count()
+    let mut count = 0usize;
+    for descriptors in by_name.into_values() {
+        if descriptors.len() > 1 && descriptors_differ(ctx, data, outer.inner, &descriptors)? {
+            count += 1;
+        }
+    }
+    Ok(count)
 }
 
-fn descriptors_differ(data: &[u8], inner: usize, descriptors: &[&Descriptor]) -> bool {
+fn descriptors_differ(
+    ctx: &DecodeContext<'_>,
+    data: &[u8],
+    inner: usize,
+    descriptors: &[&Descriptor],
+) -> Result<bool, CodecError> {
     let Some((first, rest)) = descriptors.split_first() else {
-        return false;
+        return Ok(false);
     };
     let first_len = first.logical_length();
     if rest.iter().any(|desc| desc.logical_length() != first_len) {
-        return true;
+        return Ok(true);
     }
-    let first_bytes = descriptor_bytes(data, first, inner).map(|(bytes, _)| bytes);
-    rest.iter()
-        .any(|desc| descriptor_bytes(data, desc, inner).map(|(bytes, _)| bytes) != first_bytes)
+    ctx.retain_bytes(first_len, "catia_outer_stream_compare")?;
+    let Some(first_bytes) = descriptor_bytes(data, first, inner).map(|(bytes, _)| bytes) else {
+        return Ok(true);
+    };
+    for desc in rest {
+        ctx.retain_bytes(desc.logical_length(), "catia_outer_stream_compare")?;
+        let Some(bytes) = descriptor_bytes(data, desc, inner).map(|(bytes, _)| bytes) else {
+            return Ok(true);
+        };
+        if bytes.as_ref() != first_bytes.as_ref() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn unique_largest_descriptor<'a>(
@@ -2048,7 +2069,7 @@ pub(crate) fn scan_bytes<'a>(
     };
     let (preview, preview_unreadable) = preview_image_status(&data, outer.as_ref());
     let (summary, summary_ambiguous) = summary_information_status(&data, outer.as_ref());
-    let outer_stream_ambiguities = outer_stream_ambiguities(&data, outer.as_ref());
+    let outer_stream_ambiguities = outer_stream_ambiguities(ctx, &data, outer.as_ref())?;
     let outer_container_inventory = container_inventory(&data, outer.as_ref());
 
     let mut census = Census {

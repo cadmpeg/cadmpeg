@@ -952,19 +952,37 @@ fn outer_directory_duplicate_stream_reports_loss_only_when_content_differs() {
     let small = preview_stream(&sample_jpeg());
     let mut large = small.clone();
     large.extend_from_slice(&[0x00, 0x00]);
-    let conflict = crate::test_support::decode_catpart(outer_package_catpart(&[
-        ("CATPreview", small.as_slice()),
-        ("CATPreview", large.as_slice()),
-    ]));
-    assert!(
-        conflict
+    let mut same_len_different = small.clone();
+    let last = same_len_different.len() - 1;
+    same_len_different[last] ^= 0xff;
+    for streams in [
+        [
+            ("CATPreview", small.as_slice()),
+            ("CATPreview", large.as_slice()),
+        ],
+        [
+            ("CATPreview", small.as_slice()),
+            ("CATPreview", same_len_different.as_slice()),
+        ],
+    ] {
+        let decoded = crate::test_support::decode_catpart(outer_package_catpart(&streams));
+        let loss = decoded
             .report()
             .losses
             .iter()
-            .any(|loss| loss.code == crate::loss::CatiaLossCode::SourceOuterStreamAmbiguous.kind()),
-        "expected an outer-stream ambiguity loss, got {:?}",
-        conflict.report().losses
-    );
+            .find(|loss| loss.code == crate::loss::CatiaLossCode::SourceOuterStreamAmbiguous.kind())
+            .unwrap_or_else(|| {
+                panic!(
+                    "expected an outer-stream ambiguity loss, got {:?}",
+                    decoded.report().losses
+                )
+            });
+        assert!(
+            loss.message.contains("disagree"),
+            "unexpected message: {:?}",
+            loss.message
+        );
+    }
     let identical = crate::test_support::decode_catpart(outer_package_catpart(&[
         ("CATPreview", small.as_slice()),
         ("CATPreview", small.as_slice()),
@@ -978,6 +996,19 @@ fn outer_directory_duplicate_stream_reports_loss_only_when_content_differs() {
         "unexpected ambiguity loss for identical duplicates: {:?}",
         identical.report().losses
     );
+    let unreadable = super::InnerDir {
+        inner: 0,
+        header_offset: 0,
+        descriptors: vec![
+            test_descriptor("CATPreview", 10, 4),
+            test_descriptor("CATPreview", 20, 4),
+        ],
+    };
+    let count = crate::test_support::with_service_context(|ctx| {
+        super::outer_stream_ambiguities(ctx, &[], Some(&unreadable))
+    })
+    .expect("ambiguity check");
+    assert_eq!(count, 1);
 }
 
 #[test]

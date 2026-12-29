@@ -1582,7 +1582,9 @@ fn decode_result(
                 body.losses
                     .push(CatiaLossCode::SourceOuterStreamAmbiguous.note_count(
                         count,
-                        format!("{count} outer stream name(s) have more than one descriptor"),
+                        format!(
+                            "{count} outer stream name(s) have descriptors that disagree or cannot be compared"
+                        ),
                     ));
             }
         }
