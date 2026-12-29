@@ -1081,26 +1081,22 @@ pub(in super::super) fn signed_unit_chart(
         (left - right).abs() <= EPS_TABULATED_FRAME_EXACT * left.abs().max(right.abs()).max(1.0)
     };
     let mut mapping = None;
-    for first_sign in [-1.0, 1.0] {
-        for second_sign in [-1.0, 1.0] {
-            let frame = [first_sign * frame[0], second_sign * frame[1]];
-            for reversed in [false, true] {
-                let target = if reversed {
-                    [frame[1], frame[0]]
-                } else {
-                    frame
-                };
-                let slope = if reversed { -1.0 } else { 1.0 };
-                let chart_intercept = target[0] - slope * local[0];
-                if endpoint_close(target[1], slope * local[1] + chart_intercept)
-                    && frame_close(chart_intercept.abs(), offset)
-                {
-                    let candidate = (slope, chart_intercept);
-                    if mapping.is_some_and(|existing| existing != candidate) {
-                        return None;
-                    }
-                    mapping = Some(candidate);
+    for slope in [1.0, -1.0] {
+        for reversed in [false, true] {
+            let target = if reversed {
+                [frame[1], frame[0]]
+            } else {
+                frame
+            };
+            let chart_intercept = target[0] - slope * local[0];
+            if endpoint_close(target[1], slope * local[1] + chart_intercept)
+                && frame_close(chart_intercept.abs(), offset)
+            {
+                let candidate = (slope, chart_intercept);
+                if mapping.is_some_and(|existing| existing != candidate) {
+                    return None;
                 }
+                mapping = Some(candidate);
             }
         }
     }
@@ -1125,12 +1121,64 @@ fn tabulated_cylinder_placement(
     let [Some(p0), Some(p1), Some(p2), Some(p3)] = replay.control_points else {
         return None;
     };
-    let points = [p0, p1, p2, p3];
+    let mut points = [p0, p1, p2, p3];
+    // Tabulated-cylinder directrix point bodies use the symmetric `+0x19`
+    // sign-pair table (`0x28`/`0x41` -> `0x3f`/`0xbf`, `0x2d`/`0x46` ->
+    // `0x40`/`0xc0`), whereas the shared surface-row scalar lanes keep
+    // opposite signs for other surface families (`cap_envelopes`, rotation
+    // frames, plane support, and paired-short partner lookups). Flip those
+    // signs strictly here during tabulated-cylinder placement.
+    let default_cache = crate::scalar::ScalarCache::default();
+    for (point, body) in points.iter_mut().zip(&replay.control_point_bodies) {
+        let body = body.as_ref();
+        let Some(&first_head) = body.first() else {
+            continue;
+        };
+        if first_head == 0x41 && body.len() >= 8 {
+            point[0] = -point[0];
+        }
+        let first_len =
+            crate::scalar::decode_tabulated_cylinder_first_coordinate(body, 0, &default_cache)
+                .map_or(
+                    if matches!(first_head, 0x28 | 0x2d | 0x41 | 0x46) {
+                        8
+                    } else {
+                        7
+                    },
+                    |(_, end)| end,
+                );
+        if matches!(body.get(first_len), Some(0x41 | 0x2d | 0x46)) && body.len() == first_len + 8 {
+            point[1] = -point[1];
+        }
+    }
     let (values, layout) = parameters
         .tabulated_cylinder_frame()
         .map(|frame| {
-            let values = frame.values().get();
+            let mut values = frame.values().get();
             let heads = frame.prefixes();
+            // Apply the tabulated-cylinder sign-pair table per frame lane
+            // without changing the shared scalar decoders used by other
+            // surface families:
+            // - slots 0/3 (first frame lane): `0x41` (`0x3f` -> `0xbf`) and
+            //   `0x4a` (`0x40` -> `0xc0`).
+            // - slots 1/4 (sweep lane; `0x2d` uses first frame lane): `0x41`
+            //   (`0x3f` -> `0xbf`) and `0x46` (`0x40` -> `0xc0`).
+            // - slots 2/5 (second lane): `0x41` (`0x3f` -> `0xbf`), `0x2d`
+            //   (`0xc0` -> `0x40`), and `0x46` (`0x40` -> `0xc0`).
+            for (slot, value) in values.iter_mut().enumerate() {
+                let Some(&head) = heads.get(slot) else {
+                    continue;
+                };
+                let negate = match slot {
+                    0 | 3 => matches!(head, 0x41 | 0x4a),
+                    1 | 4 => matches!(head, 0x41 | 0x46),
+                    2 | 5 => matches!(head, 0x41 | 0x2d | 0x46),
+                    _ => false,
+                };
+                if negate {
+                    *value = -*value;
+                }
+            }
             let offset_planar_layout = matches!(heads.as_slice(), [_, 0x46, _, _, 0x46, _]);
             let zero_offset_layout = matches!(heads.as_slice(), [_, 0x42, _, _, 0x18, _]);
             if offset_planar_layout {
