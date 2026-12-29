@@ -974,7 +974,7 @@ fn zero_offset_standard_section_plane_equation(
     instructions
         .all(|candidate| {
             candidate.kind == instruction.kind
-                && candidate.zero_offset == instruction.zero_offset
+                && candidate.offset_value == instruction.offset_value
                 && candidate.dimension_id == instruction.dimension_id
                 && candidate.reference_id == instruction.reference_id
                 && candidate.geometry1_id == instruction.geometry1_id
@@ -984,8 +984,7 @@ fn zero_offset_standard_section_plane_equation(
         })
         .then_some(())?;
     (instruction.kind == 20_127
-        && instruction.zero_offset
-        && !instruction.offset_unread
+        && instruction.offset_value.is_zero()
         && instruction.dimension_id.is_none()
         && instruction.reference_id.is_none()
         && instruction.geometry1_id == Some(reference_id)

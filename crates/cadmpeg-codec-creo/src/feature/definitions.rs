@@ -54,11 +54,27 @@ pub(crate) struct FeatureParameterFrame {
     pub(crate) offset: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PlacementInstructionOffset {
+    Zero,
+    Value(f64),
+    Unread,
+}
+
+impl PlacementInstructionOffset {
+    pub(crate) fn is_zero(self) -> bool {
+        matches!(self, Self::Zero)
+    }
+
+    pub(crate) fn is_unread(self) -> bool {
+        matches!(self, Self::Unread)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeaturePlacementInstruction {
     pub(crate) kind: u32,
-    pub(crate) zero_offset: bool,
-    pub(crate) offset_unread: bool,
+    pub(crate) offset_value: PlacementInstructionOffset,
     pub(crate) dimension_id: Option<u32>,
     pub(crate) reference_id: Option<u32>,
     pub(crate) geometry1_id: Option<u32>,
@@ -66,6 +82,12 @@ pub(crate) struct FeaturePlacementInstruction {
     pub(crate) member1: u32,
     pub(crate) member2: u32,
     pub(crate) offset: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PlacementInstructionScan {
+    pub(crate) instructions: Vec<FeaturePlacementInstruction>,
+    pub(crate) missing_rows: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1876,87 +1898,93 @@ pub(crate) fn equation_table(
 pub(crate) fn placement_instructions(
     definition: &FeatureDefinition,
 ) -> impl Iterator<Item = FeaturePlacementInstruction> + '_ {
+    placement_instruction_scan(definition)
+        .instructions
+        .into_iter()
+}
+
+pub(crate) fn placement_instruction_scan(
+    definition: &FeatureDefinition,
+) -> PlacementInstructionScan {
     placement_instruction_rows(&definition.body, definition.offset)
 }
 
-fn placement_instruction_rows(
+fn placement_instruction_offset(
     payload: &[u8],
-    definition_offset: usize,
-) -> impl Iterator<Item = FeaturePlacementInstruction> + '_ {
-    let header = named_array_header(payload, b"place_instruction_ptrs\0", 0, payload.len());
-    let cache = scalar::ScalarCache::default();
-    let mut emitted = 0usize;
-    let mut prev_row_end: Option<usize> = None;
-    let (table_count, table_class, table_start) = match header {
-        Some((count, class, start)) => (usize::try_from(count).unwrap_or(0), Some(class), start),
-        None => (0, None, payload.len()),
-    };
-    (table_start..payload.len()).filter_map(move |marker| {
-        let table_class = table_class?;
-        if payload.get(marker..marker + 2) != Some(&[0xf1, psb::token::ENTITY_REF]) {
-            return None;
-        }
-        let Ok((class, after_class)) = psb::reference_id(payload, marker + 2) else {
-            return None;
-        };
-        if class != table_class || payload.get(after_class) != Some(&psb::token::COMPOUND_CLOSE) {
-            return None;
-        }
-        let mut cursor = after_class + 1;
-        let kind = next_solver_int(payload, &mut cursor)?;
-        let (zero_offset, offset_unread, after_offset) = match payload.get(cursor) {
-            Some(&0x18) => (true, false, cursor + 1),
-            Some(&0x10) => (false, false, cursor + 1),
-            _ => {
-                let (value, next) = decode_variable_scalar(payload, cursor, payload.len(), &cache);
-                match value {
-                    ScalarLane::Value(scalar) if next > cursor => (scalar == 0.0, false, next),
-                    ScalarLane::OpaqueFullWidth if next > cursor => (false, true, next),
-                    _ => {
-                        let in_slot = (marker == table_start || prev_row_end == Some(marker))
-                            && emitted < table_count;
-                        if !in_slot {
-                            return None;
-                        }
-                        emitted += 1;
-                        prev_row_end = None;
-                        return Some(FeaturePlacementInstruction {
-                            kind,
-                            zero_offset: false,
-                            offset_unread: true,
-                            dimension_id: None,
-                            reference_id: None,
-                            geometry1_id: None,
-                            geometry2_id: None,
-                            member1: 0,
-                            member2: 0,
-                            offset: definition_offset + marker,
-                        });
-                    }
+    cursor: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<(PlacementInstructionOffset, usize)> {
+    // `place_instruction_ptrs` uses the lattice/unit token table for scalar
+    // offsets: 0x18 is zero, 0x0f is +1.0, and 0x10 is -1.0 (not the row lane
+    // where 0x0f is zero).
+    match payload.get(cursor)? {
+        0x18 => Some((PlacementInstructionOffset::Zero, cursor + 1)),
+        0x0f => Some((PlacementInstructionOffset::Value(1.0), cursor + 1)),
+        0x10 => Some((PlacementInstructionOffset::Value(-1.0), cursor + 1)),
+        _ => {
+            let (value, next) = decode_variable_scalar(payload, cursor, payload.len(), cache);
+            match value {
+                ScalarLane::Value(scalar) if next > cursor => {
+                    let offset = if scalar == 0.0 {
+                        PlacementInstructionOffset::Zero
+                    } else {
+                        PlacementInstructionOffset::Value(scalar)
+                    };
+                    Some((offset, next))
                 }
+                ScalarLane::OpaqueFullWidth if next > cursor => {
+                    Some((PlacementInstructionOffset::Unread, next))
+                }
+                _ => None,
             }
-        };
-        cursor = after_offset;
-        let Ok(dimension_id) = next_nullable_segment_int(payload, &mut cursor) else {
-            return None;
-        };
-        let Ok(reference_id) = next_nullable_segment_int(payload, &mut cursor) else {
-            return None;
-        };
-        let Ok(geometry1_id) = next_nullable_segment_int(payload, &mut cursor) else {
-            return None;
-        };
-        let Ok(geometry2_id) = next_nullable_segment_int(payload, &mut cursor) else {
-            return None;
-        };
-        let member1 = next_segment_int(payload, &mut cursor)?;
-        let member2 = next_segment_int(payload, &mut cursor)?;
-        emitted += 1;
-        prev_row_end = Some(cursor);
-        Some(FeaturePlacementInstruction {
+        }
+    }
+}
+
+fn parse_placement_instruction_row(
+    payload: &[u8],
+    marker: usize,
+    table_class: u32,
+    definition_offset: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<(FeaturePlacementInstruction, Option<usize>)> {
+    if payload.get(marker..marker + 2) != Some(&[0xf1, psb::token::ENTITY_REF]) {
+        return None;
+    }
+    let (class, after_class) = psb::reference_id(payload, marker + 2).ok()?;
+    if class != table_class || payload.get(after_class) != Some(&psb::token::COMPOUND_CLOSE) {
+        return None;
+    }
+    let mut cursor = after_class + 1;
+    let kind = next_solver_int(payload, &mut cursor)?;
+    let Some((offset_value, after_offset)) = placement_instruction_offset(payload, cursor, cache)
+    else {
+        return Some((
+            FeaturePlacementInstruction {
+                kind,
+                offset_value: PlacementInstructionOffset::Unread,
+                dimension_id: None,
+                reference_id: None,
+                geometry1_id: None,
+                geometry2_id: None,
+                member1: 0,
+                member2: 0,
+                offset: definition_offset + marker,
+            },
+            None,
+        ));
+    };
+    cursor = after_offset;
+    let dimension_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
+    let reference_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
+    let geometry1_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
+    let geometry2_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
+    let member1 = next_segment_int(payload, &mut cursor)?;
+    let member2 = next_segment_int(payload, &mut cursor)?;
+    Some((
+        FeaturePlacementInstruction {
             kind,
-            zero_offset,
-            offset_unread,
+            offset_value,
             dimension_id,
             reference_id,
             geometry1_id,
@@ -1964,8 +1992,130 @@ fn placement_instruction_rows(
             member1,
             member2,
             offset: definition_offset + marker,
-        })
-    })
+        },
+        Some(cursor),
+    ))
+}
+
+fn placement_instruction_array_headers(
+    payload: &[u8],
+    start: usize,
+    table_class: u32,
+) -> Vec<(usize, usize, usize)> {
+    let mut headers = Vec::new();
+    let mut offset = start;
+    while offset < payload.len() {
+        if payload[offset] == psb::token::ARRAY_OPEN {
+            if let Some((count, Some((class, _)), after_ref)) =
+                array_count_and_entity_ref(payload, offset)
+            {
+                if class == table_class
+                    && payload.get(after_ref..after_ref + 2)
+                        == Some(&[psb::token::ARRAY_CLOSE, psb::token::COMPOUND_CLOSE])
+                {
+                    if let Ok(count) = usize::try_from(count) {
+                        headers.push((offset, after_ref + 2, count));
+                    }
+                    offset = after_ref + 2;
+                    continue;
+                }
+            }
+        }
+        offset += 1;
+    }
+    headers
+}
+
+fn placement_instruction_rows(
+    payload: &[u8],
+    definition_offset: usize,
+) -> PlacementInstructionScan {
+    let Some((array_offset, count, table_class, after_ref)) =
+        named_array_header(payload, b"place_instruction_ptrs\0", 0, payload.len())
+    else {
+        return PlacementInstructionScan {
+            instructions: Vec::new(),
+            missing_rows: 0,
+        };
+    };
+    let Ok(table_count) = usize::try_from(count) else {
+        return PlacementInstructionScan {
+            instructions: Vec::new(),
+            missing_rows: 0,
+        };
+    };
+    let cache = scalar::ScalarCache::default();
+    let mut instructions = Vec::new();
+    let mut missing_rows = 0usize;
+
+    // Flat positional tables open with `fb e2` and hold `table_count` contiguous
+    // `f1 f7 <class> e3` rows immediately after the header.
+    if payload.get(after_ref..after_ref + 2) == Some(&[psb::token::ARRAY_CLOSE, 0xe2]) {
+        let mut cursor = after_ref + 2;
+        let mut emitted = 0usize;
+        while emitted < table_count && cursor < payload.len() {
+            let Some((row, next_cursor)) = parse_placement_instruction_row(
+                payload,
+                cursor,
+                table_class,
+                definition_offset,
+                &cache,
+            ) else {
+                break;
+            };
+            instructions.push(row);
+            emitted += 1;
+            let Some(next) = next_cursor else {
+                break;
+            };
+            cursor = next;
+        }
+        missing_rows = table_count.checked_sub(emitted).unwrap_or(0);
+        return PlacementInstructionScan {
+            instructions,
+            missing_rows,
+        };
+    }
+
+    // Real definitions open each `place_instruction_ptrs` sub-array with
+    // `f8 <count> f7 <class> fb e3`. Blocks of count 1 hold only a prototype
+    // row; blocks of count >= 2 hold at least one `f1 f7 <class> e3` row.
+    let headers = placement_instruction_array_headers(payload, array_offset, table_class);
+    for (index, &(_, body_start, block_count)) in headers.iter().enumerate() {
+        if block_count <= 1 {
+            continue;
+        }
+        let block_end = headers
+            .get(index + 1)
+            .map_or(payload.len(), |&(next_start, _, _)| next_start);
+        let block_max = block_count - 1;
+        let mut block_emitted = 0usize;
+        let mut marker = body_start;
+        while marker < block_end && block_emitted < block_max {
+            if let Some((row, next_cursor)) = parse_placement_instruction_row(
+                payload,
+                marker,
+                table_class,
+                definition_offset,
+                &cache,
+            ) {
+                instructions.push(row);
+                block_emitted += 1;
+                marker = next_cursor.unwrap_or(marker + 1);
+            } else {
+                marker += 1;
+            }
+        }
+        if block_emitted == 0 {
+            if let Some(next_missing) = missing_rows.checked_add(1) {
+                missing_rows = next_missing;
+            }
+        }
+    }
+    PlacementInstructionScan {
+        instructions,
+        missing_rows,
+    }
 }
 
 fn segment_table(payload: &[u8], start: usize, end: usize) -> Option<FeatureSegmentTable> {
@@ -4345,25 +4495,18 @@ fn named_array_header(
     label: &[u8],
     start: usize,
     end: usize,
-) -> Option<(u32, u32, usize)> {
+) -> Option<(usize, u32, u32, usize)> {
     let label = find_bytes(payload, label, start, end)? + label.len();
     let array =
         (label..end).find(|offset| payload.get(*offset) == Some(&psb::token::ARRAY_OPEN))?;
     let (count, Some((class, _)), after_ref) = array_count_and_entity_ref(payload, array)? else {
         return None;
     };
-    let mut body_start = after_ref;
-    if payload.get(body_start) == Some(&psb::token::ARRAY_CLOSE) {
-        body_start += 1;
-    }
-    if payload.get(body_start) == Some(&0xe2) {
-        body_start += 1;
-    }
-    Some((count, class, body_start))
+    Some((array, count, class, after_ref))
 }
 
 fn named_array_class(payload: &[u8], label: &[u8], start: usize, end: usize) -> Option<u32> {
-    named_array_header(payload, label, start, end).map(|(_, class, _)| class)
+    named_array_header(payload, label, start, end).map(|(_, _, class, _)| class)
 }
 
 fn named_solver_table_header(

@@ -818,15 +818,39 @@ pub(super) struct CreoFeatureSectionTransformRecord<'a> {
     source_section: &'a str,
 }
 
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub(super) enum CreoPlacementInstructionOffset {
+    Zero,
+    Value(f64),
+    Unread,
+}
+
+impl From<crate::feature::definitions::PlacementInstructionOffset>
+    for CreoPlacementInstructionOffset
+{
+    fn from(offset: crate::feature::definitions::PlacementInstructionOffset) -> Self {
+        match offset {
+            crate::feature::definitions::PlacementInstructionOffset::Zero => Self::Zero,
+            crate::feature::definitions::PlacementInstructionOffset::Value(v) => Self::Value(v),
+            crate::feature::definitions::PlacementInstructionOffset::Unread => Self::Unread,
+        }
+    }
+}
+
+impl CreoPlacementInstructionOffset {
+    pub(super) fn is_unread(self) -> bool {
+        matches!(self, Self::Unread)
+    }
+}
+
 #[derive(Serialize)]
 pub(super) struct CreoFeaturePlacementInstructionRecord<'a> {
     pub(super) id: String,
     definition_id: u32,
     owner_feature_id: Option<u32>,
     instruction_type: u32,
-    zero_offset: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub(super) offset_unread: bool,
+    pub(super) offset_value: CreoPlacementInstructionOffset,
     dimension_id: Option<u32>,
     reference_id: Option<u32>,
     geometry1_id: Option<u32>,
@@ -1607,10 +1631,19 @@ pub(super) fn feature_section_transform_records<'a>(
 
 pub(super) fn feature_placement_instruction_records<'a>(
     scan: &'a ContainerScan,
-) -> Vec<CreoFeaturePlacementInstructionRecord<'a>> {
+) -> (Vec<CreoFeaturePlacementInstructionRecord<'a>>, Vec<String>) {
     let mut records = Vec::new();
+    let mut missing_definitions = Vec::new();
     for definition in &scan.features.definitions {
-        for instruction in crate::feature::definitions::placement_instructions(definition) {
+        let parsed = crate::feature::definitions::placement_instruction_scan(definition);
+        if parsed.missing_rows > 0 {
+            missing_definitions.push(format!(
+                "creo:featdefs:definition#{} ({} missing)",
+                definition.identity.id(),
+                parsed.missing_rows
+            ));
+        }
+        for instruction in parsed.instructions {
             let id = format!(
                 "creo:featdefs:placement_instruction#{}:{}",
                 definition.identity.id(),
@@ -1621,8 +1654,7 @@ pub(super) fn feature_placement_instruction_records<'a>(
                 definition_id: definition.identity.id(),
                 owner_feature_id: definition.identity.owner_feature_id(),
                 instruction_type: instruction.kind,
-                zero_offset: instruction.zero_offset,
-                offset_unread: instruction.offset_unread,
+                offset_value: instruction.offset_value.into(),
                 dimension_id: instruction.dimension_id,
                 reference_id: instruction.reference_id,
                 geometry1_id: instruction.geometry1_id,
@@ -1634,21 +1666,20 @@ pub(super) fn feature_placement_instruction_records<'a>(
             });
         }
     }
-    records
+    (records, missing_definitions)
 }
 
 #[cfg(test)]
 pub(super) fn placement_instruction_test_record(
     id: &str,
-    offset_unread: bool,
+    offset_value: crate::feature::definitions::PlacementInstructionOffset,
 ) -> CreoFeaturePlacementInstructionRecord<'static> {
     CreoFeaturePlacementInstructionRecord {
         id: id.to_owned(),
         definition_id: 42,
         owner_feature_id: Some(42),
         instruction_type: 20_127,
-        zero_offset: false,
-        offset_unread,
+        offset_value: offset_value.into(),
         dimension_id: None,
         reference_id: None,
         geometry1_id: None,
