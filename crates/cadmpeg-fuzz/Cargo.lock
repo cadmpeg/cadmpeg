@@ -361,6 +361,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-kompas"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "roxmltree",
+]
+
+[[package]]
 name = "cadmpeg-codec-nwd"
 version = "0.7.18"
 dependencies = [
@@ -758,6 +768,7 @@ dependencies = [
  "cadmpeg-codec-inventor",
  "cadmpeg-codec-ironcad",
  "cadmpeg-codec-jt",
+ "cadmpeg-codec-kompas",
  "cadmpeg-codec-nwd",
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
