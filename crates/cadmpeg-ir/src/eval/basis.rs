@@ -509,60 +509,63 @@ pub fn differentiate_window_const<const DEGREE: usize>(
     window: &[f64],
     level: &mut [f64],
 ) -> Option<()> {
-    differentiate_window(DEGREE, &window[..2 * DEGREE + 2], &mut level[..=DEGREE])
+    differentiate_window_inline::<DEGREE>(&window[..2 * DEGREE + 2], &mut level[..=DEGREE])
 }
 
-#[inline]
-pub(super) fn differentiate_window(degree: usize, window: &[f64], level: &mut [f64]) -> Option<()> {
+fn differentiate_window_inline<const DEGREE: usize>(
+    window: &[f64],
+    level: &mut [f64],
+) -> Option<()> {
     const DEGREE_F64: [f64; 6] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
     const INF_BITS: u64 = f64::INFINITY.to_bits();
+    let degree_real = if DEGREE < DEGREE_F64.len() {
+        DEGREE_F64[DEGREE]
+    } else {
+        f64_from_index(DEGREE)?
+    };
+    let mut ok = ((window[DEGREE] - window[0]).to_bits() & 0x7fff_ffff_ffff_ffff) < INF_BITS
+        && ((window[2 * DEGREE + 1] - window[DEGREE + 1]).to_bits() & 0x7fff_ffff_ffff_ffff)
+            < INF_BITS;
+    let mut denoms = [0.0_f64; DEGREE];
+    for (local, slot) in denoms.iter_mut().enumerate() {
+        let d = window[DEGREE + 1 + local] - window[local + 1];
+        *slot = d;
+        ok &= (d.to_bits() & 0x7fff_ffff_ffff_ffff) < INF_BITS;
+    }
+    if !ok {
+        return None;
+    }
+    let mut rights = [0.0_f64; DEGREE];
+    for ((right, &d), &lv) in rights.iter_mut().zip(&denoms).zip(level.iter()) {
+        *right = if d == 0.0 { 0.0 } else { degree_real * lv / d };
+    }
+    let mut left = 0.0;
+    for (lv, &right) in level.iter_mut().zip(&rights) {
+        *lv = left - right;
+        left = right;
+    }
+    level[DEGREE] = left;
+    Some(())
+}
+
+pub(super) fn differentiate_window(degree: usize, window: &[f64], level: &mut [f64]) -> Option<()> {
+    const DEGREE_F64: [f64; 6] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
     let degree_real = if degree < DEGREE_F64.len() {
         DEGREE_F64[degree]
     } else {
         f64_from_index(degree)?
     };
-    let mut ok = ((window[degree] - window[0]).to_bits() & 0x7fff_ffff_ffff_ffff) < INF_BITS
-        && ((window[2 * degree + 1] - window[degree + 1]).to_bits() & 0x7fff_ffff_ffff_ffff)
-            < INF_BITS;
-    if degree <= decode::INLINE_SUPPORT {
-        let mut denoms = [0.0_f64; decode::INLINE_SUPPORT];
-        for (local, slot) in denoms.iter_mut().enumerate().take(degree) {
-            let d = window[degree + 1 + local] - window[local + 1];
-            *slot = d;
-            ok &= (d.to_bits() & 0x7fff_ffff_ffff_ffff) < INF_BITS;
-        }
-        if !ok {
-            return None;
-        }
-        let mut rights = [0.0_f64; decode::INLINE_SUPPORT];
-        for ((right, &d), &lv) in rights
-            .iter_mut()
-            .zip(&denoms)
-            .zip(level.iter())
-            .take(degree)
-        {
-            *right = if d == 0.0 { 0.0 } else { degree_real * lv / d };
-        }
-        let mut left = 0.0;
-        for (lv, &right) in level.iter_mut().zip(&rights).take(degree) {
-            *lv = left - right;
-            left = right;
-        }
-        level[degree] = left;
-        return Some(());
-    }
-    if !ok {
+    if !(window[degree] - window[0]).is_finite()
+        || !(window[2 * degree + 1] - window[degree + 1]).is_finite()
+    {
         return None;
-    }
-    for local in 0..degree {
-        let d = window[degree + 1 + local] - window[local + 1];
-        if (d.to_bits() & 0x7fff_ffff_ffff_ffff) >= INF_BITS {
-            return None;
-        }
     }
     let mut left = 0.0;
     for local in 0..degree {
         let denominator = window[degree + 1 + local] - window[local + 1];
+        if !denominator.is_finite() {
+            return None;
+        }
         let right = if denominator == 0.0 {
             0.0
         } else {

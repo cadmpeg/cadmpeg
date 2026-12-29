@@ -3723,6 +3723,7 @@ impl CurvePoles<'_> {
         }
     }
 
+    #[inline]
     fn point_at(self, index: usize) -> Option<FinitePoint3> {
         match self {
             Self::Slice { points, .. } => points.get(index).copied(),
