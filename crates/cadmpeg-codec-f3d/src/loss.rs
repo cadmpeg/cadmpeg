@@ -464,6 +464,8 @@ pub(crate) enum F3dLossCode {
     FeatureBaseFeatureSuffixRunOrderAssumed,
     FeatureBaseFeatureStateBodyAssumed,
     FeatureFilletPaddingAssumed,
+    /// A Fillet set list has a set form, a type version, a flag run, an inline type, or an order whose reading is assumed, or a set that names no tangency weight.
+    FeatureFilletSetVersionAssumed,
     FeatureFilletRunFlagUnread,
     /// A full-round Fillet retains identity references, a tail reference, a word, and a scalar whose meaning is open.
     FeatureFilletFullRoundFieldsOpen,
@@ -824,6 +826,7 @@ pub(crate) enum F3dLossCode {
     FeatureCombineComponentDestinationAssumed,
     FeatureCombineNamedTailPrologueAssumed,
     FeatureCombineToolExternalBodyUnbound,
+    FeatureCombineToolEntityUnbound,
     FeatureCombinePrologueAssumed,
     FeatureCombineOperationEntriesAssumed,
     FeatureCombineKeptToolsJoinAssumed,
@@ -1581,6 +1584,7 @@ impl F3dLossCode {
             }
             Self::FeatureBaseFeatureStateBodyAssumed => "feature.base-feature-state-body-assumed",
             Self::FeatureFilletPaddingAssumed => "feature.fillet-padding-assumed",
+            Self::FeatureFilletSetVersionAssumed => "feature.fillet-set-version-assumed",
             Self::FeatureFilletRunFlagUnread => "feature.fillet-run-flag-unread",
             Self::FeatureFilletFullRoundFieldsOpen => "feature.fillet-full-round-fields-open",
             Self::FeatureFilletFullRoundGroupUnlistedAssumed => {
@@ -2012,6 +2016,7 @@ impl F3dLossCode {
             Self::FeatureCombineToolExternalBodyUnbound => {
                 "feature.combine-tool-external-body-unbound"
             }
+            Self::FeatureCombineToolEntityUnbound => "feature.combine-tool-entity-unbound",
             Self::FeatureCombinePrologueAssumed => "feature.combine-prologue-assumed",
             Self::FeatureCombineOperationEntriesAssumed => {
                 "feature.combine-operation-entries-assumed"
@@ -2712,6 +2717,7 @@ impl F3dLossCode {
             | Self::FeatureBaseFeatureSuffixRunOrderAssumed
             | Self::FeatureBaseFeatureStateBodyAssumed
             | Self::FeatureFilletPaddingAssumed
+            | Self::FeatureFilletSetVersionAssumed
             | Self::FeatureFilletRunFlagUnread
             | Self::FeatureFilletFullRoundFieldsOpen
             | Self::FeatureFilletFullRoundGroupUnlistedAssumed
@@ -3019,6 +3025,7 @@ impl F3dLossCode {
             | Self::FeatureCombineComponentDestinationAssumed
             | Self::FeatureCombineNamedTailPrologueAssumed
             | Self::FeatureCombineToolExternalBodyUnbound
+            | Self::FeatureCombineToolEntityUnbound
             | Self::FeatureCombinePrologueAssumed
             | Self::FeatureCombineOperationEntriesAssumed
             | Self::FeatureCombineKeptToolsJoinAssumed
@@ -3528,6 +3535,7 @@ impl F3dLossCode {
             | Self::FeatureBaseFeatureSuffixRunOrderAssumed
             | Self::FeatureBaseFeatureStateBodyAssumed
             | Self::FeatureFilletPaddingAssumed
+            | Self::FeatureFilletSetVersionAssumed
             | Self::FeatureFilletRunFlagUnread
             | Self::FeatureFilletFullRoundFieldsOpen
             | Self::FeatureFilletFullRoundGroupUnlistedAssumed
@@ -3809,6 +3817,7 @@ impl F3dLossCode {
             | Self::FeatureCombineComponentDestinationAssumed
             | Self::FeatureCombineNamedTailPrologueAssumed
             | Self::FeatureCombineToolExternalBodyUnbound
+            | Self::FeatureCombineToolEntityUnbound
             | Self::FeatureCombinePrologueAssumed
             | Self::FeatureCombineOperationEntriesAssumed
             | Self::FeatureCombineKeptToolsJoinAssumed
@@ -4554,6 +4563,7 @@ mod tests {
                 "feature.base-feature-suffix-run-order-assumed",
                 "feature.base-feature-state-body-assumed",
                 "feature.fillet-padding-assumed",
+                "feature.fillet-set-version-assumed",
                 "feature.fillet-run-flag-unread",
                 "feature.fillet-full-round-fields-open",
                 "feature.fillet-full-round-group-unlisted-assumed",
@@ -4860,6 +4870,7 @@ mod tests {
                 "feature.combine-component-destination-assumed",
                 "feature.combine-named-tail-prologue-assumed",
                 "feature.combine-tool-external-body-unbound",
+                "feature.combine-tool-entity-unbound",
                 "feature.combine-prologue-assumed",
                 "feature.combine-operation-entries-assumed",
                 "feature.combine-kept-tools-join-assumed",

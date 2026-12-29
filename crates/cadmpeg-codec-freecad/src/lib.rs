@@ -1321,6 +1321,7 @@ impl CodecBackend for FcstdCodec {
                                 graph: &graph,
                                 read: &read,
                                 features: &read_features,
+                                entries: &scan.data,
                             },
                             &design::v11::Assembly {
                                 nodes: &product_layer,
