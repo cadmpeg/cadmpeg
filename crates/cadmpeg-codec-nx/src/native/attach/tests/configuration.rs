@@ -602,6 +602,50 @@ fn extrusion_is_new_body_only_for_one_first_written_surface_or_solid_output() {
     });
 }
 
+#[test]
+fn report_unclaimed_internal_hole_members_charges_loss_only_for_unclaimed() {
+    let face = |name: &str| cadmpeg_core::text::NonBlankString::new(name.to_owned()).unwrap();
+    let claimed = crate::native::operation::ResultState {
+        feature: cadmpeg_ir::design::ids::FeatureId::mint("nx:feature-history:feature#0-6")
+            .unwrap(),
+        members: crate::native::operation::ResultMembers {
+            faces: vec![face("nx:s0:face#1")],
+            edges: Vec::new(),
+            vertices: Vec::new(),
+        },
+    };
+    let internal = crate::native::operation::ResultMembers {
+        faces: vec![face("nx:s0:face#1"), face("nx:s0:face#2")],
+        edges: Vec::new(),
+        vertices: Vec::new(),
+    };
+    let mut losses = Vec::new();
+    super::super::report_unclaimed_internal_hole_members(
+        std::slice::from_ref(&claimed),
+        &[("nx:feature-history:operation-label#0-3", internal)],
+        &mut losses,
+    );
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::NxLossCode::FeatureOutputLineageIncomplete.kind()
+    );
+    assert!(losses[0].message.contains("1 face(s)"));
+
+    let mut clean_losses = Vec::new();
+    let fully_claimed = crate::native::operation::ResultMembers {
+        faces: vec![face("nx:s0:face#1")],
+        edges: Vec::new(),
+        vertices: Vec::new(),
+    };
+    super::super::report_unclaimed_internal_hole_members(
+        &[claimed],
+        &[("nx:feature-history:operation-label#0-3", fully_claimed)],
+        &mut clean_losses,
+    );
+    assert!(clean_losses.is_empty());
+}
+
 mod colors;
 
 mod body_selection;

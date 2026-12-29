@@ -516,11 +516,11 @@ fn attach_records(
         )));
     }
     let has_object_sections = !scan.container.indexed_om_sections().is_empty();
-    let has_material_textures = scan.container.entries.iter().any(|entry| {
-        entry
-            .name
-            .starts_with(crate::native::om::material_texture::TEXTURE_PREFIX)
-    });
+    let has_material_textures = scan
+        .container
+        .entries
+        .iter()
+        .any(crate::native::om::material_texture::is_material_texture_entry);
     let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     if model.is_empty() && !has_object_sections && !has_material_textures {
         return Ok(History::default());
@@ -584,6 +584,13 @@ fn attach_records(
         unknowns,
         losses,
     )?;
+    if !model.om.part_attributes_assumptions.is_empty() {
+        losses.push(NxLossCode::PartAttributesSchemaAssumed.note(format!(
+            "{}: {}.",
+            PART_ATTRIBUTES_ENTRY,
+            model.om.part_attributes_assumptions.join("; ")
+        )));
+    }
     attach_part_attributes(
         ir,
         model.om.part_attributes.iter().map(|attribute| {
@@ -1116,11 +1123,7 @@ fn attach_material_texture_assets(
         .container
         .entries
         .iter()
-        .filter(|entry| {
-            entry
-                .name
-                .starts_with(crate::native::om::material_texture::TEXTURE_PREFIX)
-        })
+        .filter(|entry| crate::native::om::material_texture::is_material_texture_entry(entry))
         .enumerate()
     {
         let Some((source_offset, bytes)) = entry.payload_in(&scan.container.data) else {
@@ -2442,6 +2445,31 @@ fn attach_feature_operations(
             }
         }
     }
+    if !hole_packages.internal_operations.is_empty() {
+        let mut internal_member_sets = Vec::new();
+        for label in chronological_labels {
+            if !hole_packages.internal_operations.contains(&label.id) {
+                continue;
+            }
+            let Some(writes) = body_writes_by_operation.get(label.id.as_str()) else {
+                continue;
+            };
+            let mut members = ResultMembers::default();
+            for write in writes {
+                let write_members = operation_body_write_result_group_members(
+                    write.id.as_str(),
+                    operation_body_partition_uses,
+                    body_write_group_partition_uses,
+                    &parasolid_group_members,
+                )?;
+                members.faces.extend(write_members.faces);
+                members.edges.extend(write_members.edges);
+                members.vertices.extend(write_members.vertices);
+            }
+            internal_member_sets.push((label.id.as_str(), members));
+        }
+        report_unclaimed_internal_hole_members(&history.results, &internal_member_sets, losses);
+    }
     let writers_by_operation: BTreeMap<_, _> = history
         .operations
         .iter()
@@ -2486,6 +2514,43 @@ fn append_distinct_result_members(
         }
     }
     true
+}
+
+fn report_unclaimed_internal_hole_members(
+    results: &[ResultState],
+    internal_members: &[(&str, ResultMembers)],
+    losses: &mut Vec<LossNote>,
+) {
+    let mut claimed_faces = BTreeSet::new();
+    let mut claimed_edges = BTreeSet::new();
+    let mut claimed_vertices = BTreeSet::new();
+    for result in results {
+        claimed_faces.extend(result.members.faces.iter().map(NonBlankString::as_str));
+        claimed_edges.extend(result.members.edges.iter().map(NonBlankString::as_str));
+        claimed_vertices.extend(result.members.vertices.iter().map(NonBlankString::as_str));
+    }
+    for (operation_id, members) in internal_members {
+        let dropped_faces = members
+            .faces
+            .iter()
+            .filter(|m| !claimed_faces.contains(m.as_str()))
+            .count();
+        let dropped_edges = members
+            .edges
+            .iter()
+            .filter(|m| !claimed_edges.contains(m.as_str()))
+            .count();
+        let dropped_vertices = members
+            .vertices
+            .iter()
+            .filter(|m| !claimed_vertices.contains(m.as_str()))
+            .count();
+        if dropped_faces > 0 || dropped_edges > 0 || dropped_vertices > 0 {
+            losses.push(NxLossCode::FeatureOutputLineageIncomplete.note(format!(
+                "Internal hole-package operation {operation_id} was absorbed without projecting its unclaimed GROUP members ({dropped_faces} face(s), {dropped_edges} edge(s), {dropped_vertices} vertex(es))."
+            )));
+        }
+    }
 }
 
 fn operation_body_write_result_group_members(

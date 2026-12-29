@@ -625,3 +625,150 @@ fn decode_reports_unreadable_part_attributes() {
         );
     }
 }
+
+#[test]
+fn plain_qafmetadata_without_unmapped_location_has_no_loss() {
+    let plain = br#"<?xml version="1.0" encoding="UTF-8"?><folderContents><folderProperties location="images/preview"><createTime>t1</createTime><modifyTime>t2</modifyTime></folderProperties><folderProperties location="materialsTif/a"><createTime>t3</createTime><modifyTime>t4</modifyTime></folderProperties></folderContents>"#.to_vec();
+    let file = prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+        ("/Root/qafmetadata", plain),
+    ]);
+    let result = decode_prt(file);
+    assert!(result
+        .ir()
+        .native
+        .namespace_any("nx")
+        .is_none_or(|namespace| {
+            namespace
+                .arena_as::<super::super::MaterialTextureCatalogEntry>(
+                    "material_texture_catalog_entries",
+                )
+                .expect("catalog arena")
+                .is_empty()
+        }));
+    assert!(
+        !result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("/Root/qafmetadata")),
+        "unexpected loss for plain /Root/qafmetadata: {:?}",
+        result.report().losses
+    );
+    assert!(
+        !result
+            .ir()
+            .native_unknowns("nx")
+            .unwrap_or_default()
+            .iter()
+            .any(|u| u.id.as_str().contains("asset-catalog")),
+        "unexpected retained record for plain /Root/qafmetadata"
+    );
+
+    let broken = prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+        ("/Root/qafmetadata", b"<folderContents><broken".to_vec()),
+    ]);
+    let result = decode_prt(broken);
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+                && loss.message.contains("/Root/qafmetadata")
+        }),
+        "expected record.unreadable loss for broken /Root/qafmetadata, got: {:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn decode_part_attributes_versions_empty_and_undeclared_xsi() {
+    let v3 = br#"<?xml version="1.0" encoding="UTF-8"?><UgAttributes version="3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><Attribute owner="part" pdmBased="false" title="k" utf8title="Key" value="v" utf8value="Val" version="3" xsi:type="StringAttributeType"/></UgAttributes>"#.to_vec();
+    let result = decode_prt(prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+        ("/Root/part/attrs", v3),
+    ]));
+    let attrs = result
+        .ir()
+        .native
+        .namespace_any("nx")
+        .expect("nx namespace")
+        .arena_as::<super::super::PartAttribute>("part_attributes")
+        .expect("part_attributes arena");
+    assert_eq!(attrs.len(), 1);
+    assert_eq!(attrs[0].title, "Key");
+    assert_eq!(attrs[0].value, "Val");
+    assert_eq!(attrs[0].value_type, "StringAttributeType");
+    assert!(
+        !result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("/Root/part/attrs")),
+        "unexpected loss for v3 /Root/part/attrs: {:?}",
+        result.report().losses
+    );
+
+    for empty in [
+        br#"<?xml version="1.0" encoding="UTF-8"?><UgAttributes/>"#.to_vec(),
+        br#"<?xml version="1.0" encoding="UTF-8"?><UgAttributes version="3"/>"#.to_vec(),
+    ] {
+        let result = decode_prt(prt_with_named_payloads(&[
+            ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+            ("/Root/part/attrs", empty),
+        ]));
+        assert!(result
+            .ir()
+            .native
+            .namespace_any("nx")
+            .is_none_or(|namespace| {
+                namespace
+                    .arena_as::<super::super::PartAttribute>("part_attributes")
+                    .expect("part_attributes arena")
+                    .is_empty()
+            }));
+        assert!(
+            !result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains("/Root/part/attrs")),
+            "unexpected loss for empty /Root/part/attrs: {:?}",
+            result.report().losses
+        );
+    }
+
+    let undeclared_xsi = br#"<?xml version="1.0" encoding="UTF-8"?><UgAttributes><Attribute owner="part" pdmBased="false" title="Title" value="Value" version="3" xsi:type="StringAttributeType"/></UgAttributes>"#.to_vec();
+    let result = decode_prt(prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+        ("/Root/part/attrs", undeclared_xsi),
+    ]));
+    let attrs = result
+        .ir()
+        .native
+        .namespace_any("nx")
+        .expect("nx namespace")
+        .arena_as::<super::super::PartAttribute>("part_attributes")
+        .expect("part_attributes arena");
+    assert_eq!(attrs.len(), 1);
+    assert_eq!(attrs[0].title, "Title");
+    assert_eq!(attrs[0].value, "Value");
+    assert_eq!(attrs[0].value_type, "StringAttributeType");
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::NxLossCode::PartAttributesSchemaAssumed.kind()
+                && loss.message.contains("missing UgAttributes version")
+                && loss.message.contains("undeclared xsi namespace prefix")
+        }),
+        "expected PartAttributesSchemaAssumed loss, got: {:?}",
+        result.report().losses
+    );
+    assert!(
+        !result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()),
+        "did not expect record.unreadable loss, got: {:?}",
+        result.report().losses
+    );
+}

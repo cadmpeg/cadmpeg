@@ -2733,9 +2733,7 @@ fn parse_material_texture_catalog(
         let Some(storage_path) = node.attribute("location") else {
             return Ok(Err("a folderProperties element has no location"));
         };
-        let Some(material_path) = node.attribute("unmappedLocation") else {
-            return Ok(Err("a folderProperties element has no unmappedLocation"));
-        };
+        let material_path = node.attribute("unmappedLocation");
         let mut children = node.children().filter(roxmltree::Node::is_element);
         let (Some(create), Some(modify), None) =
             (children.next(), children.next(), children.next())
@@ -2758,6 +2756,9 @@ fn parse_material_texture_catalog(
         if !storage_path.starts_with("materialsTif/") {
             continue;
         }
+        let Some(material_path) = material_path else {
+            continue;
+        };
         let Some(asset) = assets_by_path.get(storage_path) else {
             return Ok(Err("a catalog entry names a missing texture asset"));
         };
@@ -3152,36 +3153,49 @@ struct XmlStream<'a> {
     document: cadmpeg_core::decode::tree::XmlDocument<'a>,
 }
 
-fn read_xml_stream<'a>(
-    ctx: &DecodeContext<'_>,
+fn read_xml_entry<'a>(
     container: &'a Container,
     entry_name: &str,
-) -> Result<Result<Option<XmlStream<'a>>, &'static str>, CodecError> {
+) -> Result<Option<(usize, &'a str, u64, &'a str)>, &'static str> {
     let mut matches = container
         .entries
         .iter()
         .enumerate()
         .filter(|(_, entry)| entry.name == entry_name);
     let Some((entry_index, entry)) = matches.next() else {
-        return Ok(Ok(None));
+        return Ok(None);
     };
     if matches.next().is_some() {
-        return Ok(Err("the path of the table occurs more than once"));
+        return Err("the path of the table occurs more than once");
     }
     let Some((offset, payload)) = entry.payload_in(&container.data) else {
-        return Ok(Err("the file does not hold the bytes of the table"));
+        return Err("the file does not hold the bytes of the table");
     };
     let Some(xml) = xml_stream_text(payload) else {
-        return Ok(Err(
-            "the table is not one UTF-8 document with at most one final null byte",
-        ));
+        return Err("the table is not one UTF-8 document with at most one final null byte");
+    };
+    Ok(Some((entry_index, &entry.name, offset, xml)))
+}
+
+fn read_xml_stream<'a>(
+    ctx: &DecodeContext<'_>,
+    container: &'a Container,
+    entry_name: &str,
+) -> Result<Result<Option<XmlStream<'a>>, &'static str>, CodecError> {
+    let Some((entry_index, source_entry, offset, xml)) =
+        (match read_xml_entry(container, entry_name) {
+            Ok(entry) => entry,
+            Err(refusal) => return Ok(Err(refusal)),
+        })
+    else {
+        return Ok(Ok(None));
     };
     let Some(document) = readable(ctx.parse_xml(xml, "decode XML tree"))? else {
         return Ok(Err("the table is not a well-formed XML document"));
     };
     Ok(Ok(Some(XmlStream {
         entry_index,
-        source_entry: &entry.name,
+        source_entry,
         offset,
         document,
     })))
@@ -3273,17 +3287,21 @@ pub(super) fn configuration_attribute_uses(
     }]
 }
 
+pub(super) type PartAttributesParsed = (Vec<PartAttribute>, Vec<&'static str>);
+
 pub(super) fn part_attributes(
     ctx: &DecodeContext<'_>,
     container: &Container,
-) -> Result<Result<Vec<PartAttribute>, &'static str>, CodecError> {
-    let Some(stream) = (match read_xml_stream(ctx, container, PART_ATTRIBUTES_ENTRY)? {
-        Ok(stream) => stream,
-        Err(refusal) => return Ok(Err(refusal)),
-    }) else {
-        return Ok(Ok(Vec::new()));
+) -> Result<Result<PartAttributesParsed, &'static str>, CodecError> {
+    let Some((entry_index, source_entry, offset, xml)) =
+        (match read_xml_entry(container, PART_ATTRIBUTES_ENTRY) {
+            Ok(entry) => entry,
+            Err(refusal) => return Ok(Err(refusal)),
+        })
+    else {
+        return Ok(Ok((Vec::new(), Vec::new())));
     };
-    parse_part_attributes_document(&stream)
+    parse_part_attributes_xml(ctx, xml, entry_index, source_entry, offset)
 }
 
 #[cfg(test)]
@@ -3297,33 +3315,89 @@ fn parse_part_attributes(
     let Some(xml) = xml_stream_text(payload) else {
         return Ok(None);
     };
-    let Some(document) = readable(ctx.parse_xml(xml, "decode XML tree"))? else {
-        return Ok(None);
-    };
-    let stream = XmlStream {
-        entry_index,
-        source_entry,
-        offset: entry_offset,
-        document,
-    };
-    Ok(parse_part_attributes_document(&stream)?.ok())
+    Ok(
+        parse_part_attributes_xml(ctx, xml, entry_index, source_entry, entry_offset)?
+            .ok()
+            .map(|(attributes, _)| attributes),
+    )
+}
+
+fn inject_xsi_namespace(xml: &str) -> Option<(String, usize, usize)> {
+    const TAG: &str = "<UgAttributes";
+    const DECL: &str = r#" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance""#;
+    if xml.contains("xmlns:xsi=") {
+        return None;
+    }
+    let tag_start = xml.find(TAG)?;
+    let insert_at = tag_start + TAG.len();
+    let next = xml.as_bytes().get(insert_at).copied()?;
+    if !matches!(next, b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/') {
+        return None;
+    }
+    let mut patched = String::with_capacity(xml.len() + DECL.len());
+    patched.push_str(&xml[..insert_at]);
+    patched.push_str(DECL);
+    patched.push_str(&xml[insert_at..]);
+    Some((patched, insert_at, DECL.len()))
+}
+
+fn parse_part_attributes_xml(
+    ctx: &DecodeContext<'_>,
+    xml: &str,
+    entry_index: usize,
+    source_entry: &str,
+    offset: u64,
+) -> Result<Result<PartAttributesParsed, &'static str>, CodecError> {
+    match ctx.parse_xml(xml, "decode XML tree") {
+        Ok(document) => {
+            let stream = XmlStream {
+                entry_index,
+                source_entry,
+                offset,
+                document,
+            };
+            parse_part_attributes_document(&stream, false, None)
+        }
+        Err(CodecError::Malformed(message)) if message.contains("'xsi'") => {
+            let Some((patched, insert_at, inserted_len)) = inject_xsi_namespace(xml) else {
+                return Ok(Err("the table is not a well-formed XML document"));
+            };
+            let Some(document) = readable(ctx.parse_xml(&patched, "decode XML tree"))? else {
+                return Ok(Err("the table is not a well-formed XML document"));
+            };
+            let stream = XmlStream {
+                entry_index,
+                source_entry,
+                offset,
+                document,
+            };
+            parse_part_attributes_document(&stream, true, Some((insert_at, inserted_len)))
+        }
+        Err(CodecError::Malformed(_)) => Ok(Err("the table is not a well-formed XML document")),
+        Err(error) => Err(error),
+    }
 }
 
 fn parse_part_attributes_document(
     stream: &XmlStream<'_>,
-) -> Result<Result<Vec<PartAttribute>, &'static str>, CodecError> {
+    assumed_xsi: bool,
+    offset_shift: Option<(usize, usize)>,
+) -> Result<Result<PartAttributesParsed, &'static str>, CodecError> {
     let root = stream.document.root_element();
-    let Some(version) = root
-        .attribute("version")
-        .and_then(|version| version.parse::<u32>().ok())
-    else {
-        return Ok(Err("the root element has no valid version"));
-    };
-    if root.tag_name().name() != "UgAttributes" || version < 4 {
-        return Ok(Err(
-            "the root element is not UgAttributes version 4 or later",
-        ));
+    if root.tag_name().name() != "UgAttributes" {
+        return Ok(Err("the root element is not UgAttributes"));
     }
+    let assumed_version = match root.attribute("version") {
+        Some(raw) => {
+            if raw.parse::<u32>().ok().is_none_or(|v| v < 3) {
+                return Ok(Err(
+                    "the root element is not UgAttributes version 3 or later",
+                ));
+            }
+            false
+        }
+        None => true,
+    };
     let mut output = Vec::new();
     for (ordinal, node) in root
         .children()
@@ -3353,11 +3427,14 @@ fn parse_part_attributes_document(
                 "an Attribute element is missing or has an invalid field",
             ));
         };
+        let raw_start = stream.document.source_range(node.range()).start;
+        let orig_start = match offset_shift {
+            Some((insert_at, len)) if raw_start >= insert_at + len => raw_start - len,
+            _ => raw_start,
+        };
         let source_offset = stream
             .offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(
-                stream.document.source_range(node.range()).start,
-            ))
+            .checked_add(cadmpeg_core::decode::u64_from_index(orig_start))
             .ok_or_else(|| CodecError::malformed("NX part attribute source offset overflows"))?;
         output.push(PartAttribute {
             id: format!(
@@ -3374,7 +3451,16 @@ fn parse_part_attributes_document(
             source_offset,
         });
     }
-    Ok(Ok(output))
+    let mut assumptions = Vec::new();
+    if !output.is_empty() {
+        if assumed_version {
+            assumptions.push("missing UgAttributes version (read as version 3/4 format)");
+        }
+        if assumed_xsi {
+            assumptions.push("undeclared xsi namespace prefix (read as XML Schema instance)");
+        }
+    }
+    Ok(Ok((output, assumptions)))
 }
 
 fn xml_stream_text(payload: &[u8]) -> Option<&str> {

@@ -104,3 +104,49 @@ fn invalid_material_texture_tiff_retains_unknown_and_charges_loss() {
         result.report().losses
     );
 }
+
+#[test]
+fn material_texture_directory_entry_emits_no_loss() {
+    let file = crate::test_support::test_prt::prt_with_named_payloads(&[]);
+    let mut container = crate::container::scan_bytes(file.as_slice()).unwrap();
+    container.entries.push(crate::container::DirEntry {
+        name: "/Root/materialsTif/".to_owned(),
+        region: crate::container::Region::Header,
+        body: crate::container::DirEntryBody::Directory,
+    });
+    let file_folder = crate::container::DirEntry {
+        name: "/Root/materialsTif/".to_owned(),
+        region: crate::container::Region::Header,
+        body: crate::container::DirEntryBody::File { offset: 0, len: 0 },
+    };
+    assert!(
+        !crate::native::om::material_texture::is_material_texture_entry(
+            &container.entries.last().unwrap()
+        )
+    );
+    assert!(!crate::native::om::material_texture::is_material_texture_entry(&file_folder));
+    let textures =
+        crate::native::om::material_texture::material_texture_assets(&container).unwrap();
+    assert!(textures.is_empty());
+    let scan = crate::scan::Scan {
+        container,
+        streams: Vec::new(),
+        losses: Vec::new(),
+    };
+    let mut unknowns = Vec::new();
+    let mut losses = Vec::new();
+    crate::test_support::with_decode_context(|ctx| {
+        super::super::attach_material_texture_assets(
+            ctx,
+            &mut CadIr::empty(),
+            &textures,
+            &scan,
+            &mut AnnotationBuilder::new(),
+            &mut unknowns,
+            &mut losses,
+        )
+    })
+    .unwrap();
+    assert!(unknowns.is_empty(), "unexpected unknowns: {unknowns:?}");
+    assert!(losses.is_empty(), "unexpected losses: {losses:?}");
+}

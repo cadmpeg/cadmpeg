@@ -165,6 +165,14 @@ impl TryFrom<TextureWire> for MaterialTextureAsset {
     }
 }
 
+pub(in crate::native) fn is_material_texture_entry(entry: &crate::container::DirEntry) -> bool {
+    entry.content() == crate::container::EntryContent::MaterialTexture
+        && entry
+            .name
+            .strip_prefix(TEXTURE_PREFIX)
+            .is_some_and(|name| !name.is_empty())
+}
+
 pub(in crate::native) fn parse_material_texture_header(
     entry_name: &str,
     payload: &[u8],
@@ -188,7 +196,7 @@ pub(in crate::native) fn material_texture_assets(
     let mut entries = container
         .entries
         .iter()
-        .filter(|entry| entry.name.starts_with(TEXTURE_PREFIX))
+        .filter(|entry| is_material_texture_entry(entry))
         .collect::<Vec<_>>();
     entries.sort_by(|first, second| first.name.cmp(&second.name));
     let mut assets = Vec::new();
