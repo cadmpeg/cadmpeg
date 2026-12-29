@@ -1160,6 +1160,7 @@ mod tests {
                 "topology.fbb-rows-withheld",
                 "topology.graph-not-built",
                 "topology.sheet-components-inferred",
+                "topology.sheet-fill-unread",
                 "topology.standard-search-bounded",
                 "topology.planar-boundary-bounded",
                 "topology.e5-graph-unclosed",

@@ -5671,7 +5671,8 @@ impl CatiaNative {
                 ]
             })
             .collect();
-        let streams = legacy_entity::RunStreams::of(bytes);
+        let streams =
+            legacy_entity::RunStreams::of_charged(&ctx, bytes).expect("scan the legacy runs");
         let runs = streams.runs();
         Self::decode_with_record_sources(
             &ctx,

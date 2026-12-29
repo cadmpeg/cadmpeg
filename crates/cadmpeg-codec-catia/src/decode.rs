@@ -606,7 +606,7 @@ fn finish_decode(
         "admit CATIA route entities",
     )?;
     let consolidated_record_sources = container::consolidated_record_sources(scan);
-    let legacy_streams = RunStreams::of(&scan.data);
+    let legacy_streams = RunStreams::of_charged(ctx, &scan.data)?;
     let legacy_runs = legacy_streams.runs();
     let design = DesignSource::new(
         ctx,

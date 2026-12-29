@@ -18,7 +18,7 @@ use cadmpeg_ir::pmi::{
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::topology::Unstated;
 
-use super::source::entry;
+use super::source::{entry, same_entity_frame};
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
 use crate::native::named_records::NamedRecords;
 use crate::native::paired_records::pair_in_graph;
@@ -374,7 +374,15 @@ struct Graph<'a, 's> {
 
 impl<'a> Graph<'a, '_> {
     fn record(&self, id: u32) -> Option<(&'a CatiaEntityRecord, &'a CatiaObjectRecord)> {
-        pair_in_graph(self.root, &self.entities, id)
+        let (entity, object) = pair_in_graph(self.root, &self.entities, id)?;
+        same_entity_frame(self.source, entity)?;
+        let frame = framed(self.source, object.byte_offset, object.byte_len, 9)?;
+        if let Some(body) = &object.inline_body {
+            if frame.unread() != body {
+                return None;
+            }
+        }
+        Some((entity, object))
     }
 
     fn selected(&self, id: u32, names: [&str; 2]) -> Option<Field<'a>> {

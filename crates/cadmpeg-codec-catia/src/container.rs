@@ -1045,7 +1045,12 @@ pub(crate) struct FragmentedStream {
 }
 
 impl FragmentedStream {
-    pub(crate) fn holding(data: &[u8], directory: &InnerDir, offsets: &[usize]) -> Vec<Self> {
+    pub(crate) fn holding(
+        ctx: Option<&DecodeContext<'_>>,
+        data: &[u8],
+        directory: &InnerDir,
+        offsets: &[usize],
+    ) -> Result<Vec<Self>, CodecError> {
         let mut streams = Vec::<Self>::new();
         let mut room = data.len();
         for descriptor in &directory.descriptors {
@@ -1060,8 +1065,16 @@ impl FragmentedStream {
                 let Some(left) = room.checked_sub(extents.len()) else {
                     continue;
                 };
-                let Some(bytes) = extents.read_all(data) else {
-                    continue;
+                let bytes = match ctx {
+                    Some(ctx) => {
+                        extents.read_retained(ctx, data, "catia_fragmented_legacy_stream")?
+                    }
+                    None => {
+                        let Some(bytes) = extents.read_all(data) else {
+                            continue;
+                        };
+                        bytes
+                    }
                 };
                 room = left;
                 streams.push(Self {
@@ -1071,7 +1084,7 @@ impl FragmentedStream {
                 });
             }
         }
-        streams
+        Ok(streams)
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -1147,12 +1160,18 @@ impl<'a> V5OuterStreamView<'a> {
         }
         let outer = parse_outer_stream_directory(data);
         let inventory = container_inventory(data, outer.as_ref());
-        let kind =
-            classify_v5_with_outer(data, outer.as_ref(), &inventory.declared_classes, || {
+        let kind = classify_v5_with_outer(
+            None,
+            data,
+            outer.as_ref(),
+            &inventory.declared_classes,
+            || {
                 nested_store::select(data, outer.as_ref())
                     .as_ref()
                     .is_some_and(catalogs_part_stream)
-            });
+            },
+        )
+        .unwrap_or(V5DocumentKind::UnknownV5);
         Some(Self {
             data,
             outer,
@@ -1306,27 +1325,43 @@ fn contains_unprefixed_marker(data: &[u8], marker: &[u8], forbidden_prefix: u8) 
 }
 
 fn classify_v5_with_outer<S: AsRef<str>>(
+    ctx: Option<&DecodeContext<'_>>,
     data: &[u8],
     outer: Option<&InnerDir>,
     declared_classes: &[S],
     nested_part: impl FnOnce() -> bool,
-) -> V5DocumentKind {
+) -> Result<V5DocumentKind, CodecError> {
     const UTF16_SURFACIC_REPS: &[u8] = b"S\0u\0r\0f\0a\0c\0i\0c\0R\0e\0p\0s\0";
 
     if let Some(kind) = kind_of(|class| declared_classes.iter().any(|c| c.as_ref() == class)) {
-        return kind;
+        return Ok(kind);
     }
 
     if outer.is_some_and(catalogs_part_stream) || nested_part() {
-        return V5DocumentKind::CatPart;
+        return Ok(V5DocumentKind::CatPart);
     }
 
     if let Some(dir) = outer {
         let has_stream = |name: &str| dir.descriptors.iter().any(|desc| desc.name == name);
         if has_stream("SceneGraph") && !has_stream("Data") && !has_stream(STREAM_MAIN_DATA) {
-            return V5DocumentKind::Cgr;
+            return Ok(V5DocumentKind::Cgr);
         }
-        if let Some(data_stream) = stream_bytes_from_outer(data, dir, "Data") {
+        let data_stream = match ctx {
+            Some(ctx) => {
+                let descriptor =
+                    unique_largest_descriptor(dir.descriptors.iter().filter(|d| d.name == "Data"));
+                match descriptor.and_then(|d| d.logical_extents(dir.inner, data.len())) {
+                    Some(extents) => {
+                        let bytes =
+                            extents.read_retained(ctx, data, "catia_classify_data_stream")?;
+                        (!bytes.is_empty()).then_some(bytes)
+                    }
+                    None => None,
+                }
+            }
+            None => stream_bytes_from_outer(data, dir, "Data"),
+        };
+        if let Some(data_stream) = data_stream {
             let ds = data_stream.as_ref();
             for rule in &DATA_KIND_ORDER {
                 let class_hit = rule
@@ -1339,11 +1374,11 @@ fn classify_v5_with_outer<S: AsRef<str>>(
                     .marker
                     .is_some_and(|m| contains_unprefixed_marker(ds, m, b'.'));
                 if class_hit || product_hit || marker_hit {
-                    return rule.kind;
+                    return Ok(rule.kind);
                 }
             }
         }
-        return V5DocumentKind::UnknownV5;
+        return Ok(V5DocumentKind::UnknownV5);
     }
 
     if find(data, STREAM_MAIN_DATA.as_bytes()).is_some()
@@ -1351,10 +1386,10 @@ fn classify_v5_with_outer<S: AsRef<str>>(
         || find(data, UTF16_MAIN_DATA_STREAM).is_some()
         || find(data, UTF16_SURFACIC_REPS).is_some()
     {
-        return V5DocumentKind::CatPart;
+        return Ok(V5DocumentKind::CatPart);
     }
 
-    V5DocumentKind::UnknownV5
+    Ok(V5DocumentKind::UnknownV5)
 }
 
 /// Whether a byte prefix starts with the `V5_CFV2\0` container magic.
@@ -2155,11 +2190,12 @@ pub(crate) fn scan_bytes<'a>(
     }
 
     let document_kind = classify_v5_with_outer(
+        Some(ctx),
         &data,
         outer.as_ref(),
         &outer_container_inventory.declared_classes,
         || inner.as_ref().is_some_and(catalogs_part_stream),
-    );
+    )?;
     let mut scan_notes = Vec::new();
     if preview_unreadable {
         scan_notes.push(ScanNote::PreviewUnreadable);
