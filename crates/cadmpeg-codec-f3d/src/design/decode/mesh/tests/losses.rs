@@ -17,8 +17,9 @@ pub(super) fn replace_frame(
     entity_id: u64,
     replace: impl FnOnce(&[u8]) -> Vec<u8>,
 ) {
-    let frame = typed_primary_frames(&graph.bytes, &graph.meta, type_guid, "test")
-        .unwrap()
+    let primary = design_primary_frames(&graph.bytes, &graph.meta).unwrap();
+    let frame = PrimaryRecords::new(&primary, &graph.meta)
+        .typed(type_guid, "test")
         .frames
         .into_iter()
         .find(|frame| frame.entity_id == entity_id)
@@ -163,4 +164,117 @@ fn stream_and_face_group_emitters_name_each_retained_record() {
             }
         );
     }
+}
+
+#[test]
+fn a_broken_sibling_mesh_stream_reports_a_loss_without_dropping_siblings() {
+    use crate::test_support::streams_fixture::design_metastream_with_records;
+    use crate::test_support::with_decode_context;
+    use crate::test_support::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
+    use cadmpeg_f3d_native::records::entity_header::BaseTypeGuid;
+    use std::io::{Cursor, Read, Write};
+
+    let archive_with_broken_sibling = |good_bulk: &[u8], good_meta: &[u8]| {
+        let base = f3d_with_smbh_and_instance_properties_and_design_with_metastream(
+            b"",
+            &[],
+            good_bulk,
+            good_meta,
+        );
+        let mut src = zip::ZipArchive::new(Cursor::new(base)).unwrap();
+        let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let opts = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
+        for index in 0..src.len() {
+            let mut entry = src.by_index(index).unwrap();
+            let name = entry.name().unwrap().into_owned();
+            let mut content = Vec::new();
+            entry.read_to_end(&mut content).unwrap();
+            out.start_file(name, opts).unwrap();
+            out.write_all(&content).unwrap();
+        }
+        let broken_meta = design_metastream_with_records(&[], &[(100, 9999)]);
+        out.start_file(
+            "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat",
+            opts,
+        )
+        .unwrap();
+        out.write_all(&[0; 16]).unwrap();
+        out.start_file(
+            "FusionAssetName[Active]/FusionDesignSegmentType1/MetaStream.dat",
+            opts,
+        )
+        .unwrap();
+        out.write_all(&broken_meta).unwrap();
+        out.finish().unwrap().into_inner()
+    };
+
+    // Case 1: stream A has no mesh features; broken stream B must produce a loss, not Err.
+    let empty_meta = design_metastream_with_records(&[], &[]);
+    let empty_and_broken = archive_with_broken_sibling(&[], &empty_meta);
+    let (graphs, _) = with_decode_context(|ctx| {
+        let scan = crate::container::scan(
+            ctx,
+            cadmpeg_core::decode::View::over_retained(&empty_and_broken),
+        )
+        .unwrap();
+        super::super::decode_mesh_design_records(ctx, &scan)
+    })
+    .expect("broken stream should report a loss rather than fail the decode");
+    assert!(graphs
+        .iter()
+        .flat_map(|graph| &graph.losses)
+        .any(|loss| loss.code.local_code() == "mesh.body-unjoined"));
+
+    // Case 2: stream A has a valid mesh body; broken stream B must leave stream A intact.
+    let good = synthetic_mesh_graph(false);
+    let entities = good
+        .meta
+        .types
+        .iter()
+        .map(|row| row.entities.values().copied().collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    let types = good
+        .meta
+        .types
+        .iter()
+        .zip(&entities)
+        .map(|(row, ids)| {
+            let base = match &row.base_type_guid {
+                BaseTypeGuid::Guid { value, .. } => value.as_str(),
+                BaseTypeGuid::Absent | BaseTypeGuid::EmptyRoot { .. } => "",
+            };
+            (
+                row.type_guid.as_str(),
+                base,
+                row.version,
+                row.module.as_str(),
+                ids.as_slice(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let records = good
+        .meta
+        .records
+        .iter()
+        .map(|record| (record.entity_id, record.bulk_offset))
+        .collect::<Vec<_>>();
+    let good_meta = design_metastream_with_records(&types, &records);
+    let two_stream = archive_with_broken_sibling(&good.bytes, &good_meta);
+    let (graphs, _) = with_decode_context(|ctx| {
+        let scan =
+            crate::container::scan(ctx, cadmpeg_core::decode::View::over_retained(&two_stream))
+                .unwrap();
+        super::super::decode_mesh_design_records(ctx, &scan)
+    })
+    .expect("two-stream decode succeeds with broken sibling");
+    assert!(graphs.iter().any(|graph| {
+        graph
+            .features
+            .iter()
+            .any(|feature| !feature.bodies().is_empty())
+    }));
+    assert!(graphs.iter().flat_map(|graph| &graph.losses).any(|loss| {
+        loss.code.local_code() == "mesh.body-unjoined"
+            && loss.message.contains("FusionDesignSegmentType1")
+    }));
 }

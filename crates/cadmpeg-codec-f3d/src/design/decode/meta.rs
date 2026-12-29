@@ -941,15 +941,6 @@ pub(crate) fn primary_frames_given_up(
     Ok(given_up)
 }
 
-#[cfg(test)]
-pub(super) fn unambiguous_design_primary_frames<'a>(
-    bytes: &[u8],
-    meta: &'a crate::metastream::MetaStream,
-) -> Result<Vec<DesignPrimaryFrame<'a>>, CodecError> {
-    let frames = design_primary_frames(bytes, meta)?;
-    Ok(filter_unambiguous_design_primary_frames(frames, meta))
-}
-
 pub(crate) fn scan_unambiguous_design_primary_frames<'a>(
     scan: &ContainerScan,
     bulk_entry_name: &str,
@@ -1004,17 +995,6 @@ impl TypedPrimaryFrame<'_> {
 pub(super) struct TypedFrames<'a> {
     pub(super) frames: Vec<TypedPrimaryFrame<'a>>,
     pub(super) refused: Vec<(u64, CodecError)>,
-}
-
-#[cfg(test)]
-pub(super) fn typed_primary_frames<'a>(
-    bytes: &[u8],
-    meta: &'a crate::metastream::MetaStream,
-    type_guid: &str,
-    record_kind: &str,
-) -> Result<TypedFrames<'a>, CodecError> {
-    let frames = design_primary_frames(bytes, meta)?;
-    Ok(PrimaryRecords::new(&frames, meta).typed(type_guid, record_kind))
 }
 
 pub(super) fn scan_typed_primary_frames<'a>(

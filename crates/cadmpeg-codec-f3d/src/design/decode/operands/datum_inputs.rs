@@ -10,9 +10,7 @@ use super::work_constructions::{recipe_envelope_end, resolve_sketch_point_select
 use crate::container::ContainerScan;
 use crate::design::decode::meta::stream_types_by_entity;
 use crate::design::decode::scopes::point_data::exact_point_data_construction;
-use crate::design::decode::scopes::point_direction::{
-    point_direction_carrier_at, PointDirectionBoundary,
-};
+use crate::design::decode::scopes::point_direction::indexed_single_input_carrier;
 use crate::design::extrude_travel::LimitGroups;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::container::ContainerRole;
@@ -530,41 +528,19 @@ impl Reader<'_, '_> {
                 _ => Ok(DatumInputName::Unread),
             };
         }
-        let version = self
-            .types
-            .get(u64::from(record))
-            .filter(|(guid, _)| guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID))
-            .map(|(_, version)| version);
-        let mut frames = self.records.frames(record);
-        let (Some(version), Some((start, end)), None) = (version, frames.next(), frames.next())
+        let Some((carrier, _, target)) = indexed_single_input_carrier(
+            self.ctx,
+            self.bytes,
+            self.records,
+            &self.types,
+            record,
+            |guid, _| guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID),
+        )?
         else {
             return Ok(DatumInputName::Unread);
         };
-        let Some(carrier) = point_direction_carrier_at(
-            self.ctx,
-            self.bytes,
-            start,
-            PointDirectionBoundary::Indexed(end),
-            record,
-            version,
-        )?
-        .filter(|carrier| carrier.inputs_complete) else {
-            return Ok(DatumInputName::Unread);
-        };
-        match (
-            carrier.inputs.as_slice(),
-            carrier.position,
-            carrier.direction,
-        ) {
-            ([input], Some(position), Some(direction)) => {
-                let Some(target) = input
-                    .value
-                    .local()
-                    .and_then(|(target, _)| u32::try_from(target).ok())
-                    .filter(|target| *target != 0)
-                else {
-                    return Ok(DatumInputName::Unread);
-                };
+        match (target, carrier.position, carrier.direction) {
+            (target, Some(position), Some(direction)) if target != 0 => {
                 self.selection(target, DatumLocus::Axis(point(position), vector(direction)))
             }
             _ => Ok(DatumInputName::Unread),

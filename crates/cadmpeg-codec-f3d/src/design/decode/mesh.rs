@@ -3153,7 +3153,7 @@ mod tests {
         SCENE_AUXILIARY_BASE_TYPE_GUID, SCENE_AUXILIARY_TYPE_GUID, SCENE_AUXILIARY_TYPE_VERSION,
         SCENE_MODULE, SCENE_NODE_BASE_TYPE_GUID, SCENE_NODE_TYPE_GUID, SCENE_NODE_TYPE_VERSION,
     };
-    use crate::design::decode::meta::{typed_primary_frames, TypedPrimaryFrame};
+    use crate::design::decode::meta::{design_primary_frames, PrimaryRecords, TypedPrimaryFrame};
     use crate::design::test_support::{design_type, primary_record};
     use crate::layout::{
         paramesh_collection_owner_backlink_prefix as collection_owner,
@@ -3929,8 +3929,9 @@ mod tests {
         graph: &'a SyntheticMeshGraph,
         type_guid: &str,
     ) -> TypedPrimaryFrame<'a> {
-        let frames = typed_primary_frames(&graph.bytes, &graph.meta, type_guid, "test record")
-            .expect("typed test frame")
+        let primary = design_primary_frames(&graph.bytes, &graph.meta).expect("primary frames");
+        let frames = PrimaryRecords::new(&primary, &graph.meta)
+            .typed(type_guid, "test record")
             .frames;
         let [frame] = frames.as_slice() else {
             panic!("one typed test frame");
