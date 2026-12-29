@@ -168,7 +168,7 @@ impl Format {
                 .1
                 .binary_dialects
                 .iter()
-                .any(|binary| binary.as_str() == dialect.as_str())
+                .any(|binary| DialectId::from_static(*binary) == *dialect)
     }
 }
 
