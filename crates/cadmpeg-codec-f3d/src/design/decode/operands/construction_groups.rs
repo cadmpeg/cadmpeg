@@ -3,7 +3,6 @@
 
 use super::extrude_roles::{assign_extrude_face_roles, assign_slotted_extrude_face_targets};
 use super::extrude_selections::parse_extrude_identity_member;
-use super::face_operand_frames::has_typed_edge_treatment_group;
 use super::face_sources::OperandHeaderIndex;
 use super::tail_marker::is_following_tail_marker;
 use crate::container::ContainerScan;

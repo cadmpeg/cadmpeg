@@ -5,7 +5,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::bytes::zeros_in;
 
-use crate::metastream::{registered_as, RegisteredTypes};
+use crate::metastream::RegisteredTypes;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::identity_hash::IdentityHasher;
 use std::cell::RefCell;

@@ -93,7 +93,7 @@ pub(in crate::design::decode) struct PointDirectionCarrier<'a> {
     pub(super) reference_type_at: usize,
     pub(super) tangent_point_data: Option<DesignHoleTangentPoint>,
     pub(super) input_count: Option<Located<u32>>,
-    pub(super) inputs: Vec<Located<Reference<&'a str, Utf16View<'a>>>>,
+    pub(in crate::design::decode) inputs: Vec<Located<Reference<&'a str, Utf16View<'a>>>>,
     pub(in crate::design::decode) inputs_complete: bool,
     frame_references: Option<[Option<u32>; 2]>,
 }

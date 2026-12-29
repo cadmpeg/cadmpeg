@@ -75,7 +75,7 @@ fn operation_bodies_report_their_compact_matrix_frame_and_wrapper_tail() {
         panic!("one operation body");
     };
     assert_eq!(operation.body.placement.record().record_index(), 117);
-    let by_code = |features, code| {
+    let by_code = |features: &[cadmpeg_f3d_native::records::mesh::DesignMeshFeature], code| {
         notes(
             mesh_feature_losses(features)
                 .into_iter()
@@ -115,7 +115,7 @@ fn stream_and_face_group_emitters_name_each_retained_record() {
         &mut no_texture_asset,
     )
     .expect("mesh graph");
-    let component_flags = |features| {
+    let component_flags = |features: &[cadmpeg_f3d_native::records::mesh::DesignMeshFeature]| {
         notes(
             mesh_feature_losses(features)
                 .into_iter()

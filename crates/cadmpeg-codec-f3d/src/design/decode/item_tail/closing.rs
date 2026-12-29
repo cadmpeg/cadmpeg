@@ -7,7 +7,6 @@ use cadmpeg_f3d_native::bytes::take_reference;
 use cadmpeg_f3d_native::records::feature::scope_layout::OptionalTailReference;
 use cadmpeg_f3d_native::records::identity::Located;
 
-use super::LOCAL_REFERENCE_LEN;
 use crate::design::decode::scopes::parameter_scope::tail_label;
 use crate::layout::named_parameter_scope_tail as tail;
 

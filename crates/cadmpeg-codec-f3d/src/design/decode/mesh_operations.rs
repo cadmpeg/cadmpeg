@@ -801,7 +801,7 @@ impl<'a> Cursor<'a> {
         field: &'static str,
         expected: T,
     ) -> Result<(), MeshOperationFraming> {
-        self.read_checked(field, |value| value == expected)?;
+        self.read_checked::<T>(field, |value| value == expected)?;
         Ok(())
     }
 

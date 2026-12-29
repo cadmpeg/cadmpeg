@@ -8,7 +8,6 @@ use super::sketch_profiles::parse_sketch_profile_region_selection_frame;
 use super::tail_marker::{nested_record, NestedRecord, NESTED_AFTER_MARKER};
 use crate::design::decode::dimension_frames::recipe_envelope;
 use crate::design::decode::SliceCache;
-use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
@@ -33,7 +32,7 @@ std::thread_local! {
 
 fn full_recipe_fingerprint(recipes: &[ConstructionRecipe]) -> u64 {
     use std::hash::Hasher;
-    let mut hasher = cadmpeg_f3d_native::history_records::fast_map::IdentityHasher::default();
+    let mut hasher = cadmpeg_ir::identity_hash::IdentityHasher::default();
     hasher.write_usize(recipes.len());
     for recipe in recipes {
         hasher.write_u64(recipe.byte_offset);
@@ -331,15 +330,6 @@ pub(crate) fn parse_face_operand(
     })
     .ok()
     .map(Ok)
-}
-
-pub(in crate::design) fn has_typed_edge_treatment_group(
-    kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
-) -> bool {
-    matches!(
-        design_feature_family(kind),
-        Some(DesignFeatureFamily::Fillet | DesignFeatureFamily::Chamfer)
-    )
 }
 
 pub(crate) fn construction_operand_group_is_retained(

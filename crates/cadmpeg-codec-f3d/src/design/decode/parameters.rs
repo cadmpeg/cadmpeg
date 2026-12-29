@@ -224,9 +224,9 @@ fn rule_thickness_parameters(
     let types = super::meta::StreamTypes::of(&meta.types);
     let records = scan.design_record_offsets(stream)?;
     Ok(types
-        .keys()
-        .filter_map(|index| {
-            let index = u32::try_from(*index).ok()?;
+        .iter()
+        .filter_map(|(index, _)| {
+            let index = u32::try_from(index).ok()?;
             rule_values(bytes, &records, &types, index).map(|rule| rule.thickness_parameter)
         })
         .collect())
