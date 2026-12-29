@@ -159,6 +159,8 @@ pub(super) struct Sketches {
     pub(super) stated_rows: Vec<SketchConstraintId>,
     /// The rows with an operand outside their sketch that has no name in the design.
     pub(super) unnamed_references: Vec<SketchConstraintId>,
+    /// The rows that hold a point or a tangent on an ellipse past the ends of its arc.
+    pub(super) past_arcs: Vec<SketchConstraintId>,
     pub(super) native_relations: Vec<SketchConstraintId>,
     pub(super) helpers: Helpers,
     pub(super) repeated: Vec<Repeated>,
@@ -1233,6 +1235,7 @@ impl Sketches {
             }
         }
         self.unnamed_references = stated.unnamed;
+        self.past_arcs = stated.past_arcs;
         let rows = stated.derived.iter().map(|(row, ..)| row.clone());
         self.stated_rows = rows.chain(stated.members).collect();
         self.derived = stated
