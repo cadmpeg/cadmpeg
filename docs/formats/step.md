@@ -3977,19 +3977,34 @@ Each stated count is a separate assertion, including contradictory assertions.
 
 Reader capability: after product structure and PMI decoding, each supported
 count is compared with the records decoded for its target definition. An equal
-count is consumed. A difference emits `assembly.child-count-differs` for children
-or `pmi.count-differs` for PMI, with warning severity, the definition, the count
-type, and both numbers. A difference permits decode to continue. An unresolved
-target or an unreadable, negative, or fractional count keeps the existing opaque
-record loss. Saved views remain outside this comparison: `number of views` and
-counts attached to saved-view records remain opaque. Counts add no CADIR member.
+count is consumed. A `number of children` difference emits
+`assembly.child-count-differs` with error severity and records a
+`DeclaredQuantity::Count` validation measure so `check` fails, naming the
+definition and both numbers. A PMI count difference emits `pmi.count-differs`
+with warning severity. A saved-view `number of views` difference emits
+`drawing.view-count-differs` with warning severity and records a
+`DeclaredQuantity::Count` validation measure so `check` warns without failing.
+An unresolved target or an unreadable, negative, or fractional count keeps the
+existing opaque record loss.
 
 Writer capability: schemas that support validation properties receive
 `number of children` for each emitted assembly definition, including an empty
-assembly. The writer counts the usage occurrences that it emits and writes a
-geometric validation property of the definition shape. AP203 edition 1 omits
-these properties, as it does geometric validation measures. PMI counts remain
-outside the writer capability.
+assembly, `pmi validation property` counts computed from emitted PMI records
+(counting datum features only, excluding datums established solely by datum
+targets), and `number of views` computed from emitted saved views. Source count
+assertions are never copied verbatim to the output. AP203 edition 1 omits these
+properties, as it does geometric validation measures.
+
+AP242 Edition 4 quality-report controls (`reader::validation::quality_reports`)
+resolve `GAP_IN_TRIANGULATED_FACE` criteria,
+`TSDQ_POSITIVE_LENGTH_MEASURE_FOR_GAP_IN_TRIANGULATED_FACE` offset-radius
+parameters (kept separate from the Boolean inspection judgement),
+`TSDQ_LOCATION_OF_EXTREME_VALUE` face/edge-set bindings,
+missing-presentation finding provenance (`AuthorSupplied` vs `LocalRecheck`)
+across graphic-link moves, and criterion/instance summaries with or without
+`A3M_DETAILED_REPORT_REQUEST`. A summary alone establishes no affected edge or
+annotation. Older target schemas report the exact unsupported quality-report
+scope and retain independently usable geometry.
 
 A material property is a `PROPERTY_DEFINITION` named `material property`
 whose definition is a product definition or a `PRODUCT_DEFINITION_SHAPE`.

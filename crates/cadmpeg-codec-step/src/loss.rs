@@ -588,6 +588,7 @@ impl StepLossCode {
     const fn severity(self) -> Severity {
         match self {
             Self::ByteAccountingUnclassified
+            | Self::AssemblyChildCountDiffers
             | Self::DocumentLengthUnitUnresolved
             | Self::DocumentAngleUnitUnresolved
             | Self::LineParameterScaleUnresolved

@@ -5681,7 +5681,20 @@ pub struct DeclaredMeasure {
     pub native_ref: Option<Identity>,
 }
 pub enum MeasureBasis { Validation, Cache }
-pub enum DeclaredTarget { Definition { definition: ProductDefinitionId }, Bodies { bodies: Vec<BodyId> }, State(StateRef), Unresolved }
+pub enum DeclaredTarget { Definition { definition: ProductDefinitionId }, Bodies { bodies: Vec<BodyId> }, Occurrence { occurrence: OccurrenceId }, State(StateRef), Unresolved }
+pub enum CountSubject {
+    Children,
+    Annotations,
+    DimensionalLocations,
+    DimensionalSizes,
+    GeometricTolerances,
+    CompositeTolerances,
+    Datums,
+    DatumTargets,
+    Views,
+    Attributes,
+    Plies,
+}
 pub enum DeclaredQuantity {
     Volume { value: FiniteReal },
     SolidArea { value: FiniteReal },
@@ -5689,11 +5702,12 @@ pub enum DeclaredQuantity {
     SolidCentroid { value: FinitePoint3 },
     SheetArea { value: FiniteReal },
     SheetCentroid { value: FinitePoint3 },
+    Count { subject: CountSubject, value: u64 },
 }
 ```
 
 - An asset is a resource that model, drawing, or presentation records name: bytes embedded in the document, or an external resource by its URI, with its display name and IANA media type. The URI is the path that the source states, read from the decoded file: where a second file states a path, the path of that file precedes it. No document or written file states where the machine that decodes the source keeps a file.
-- A declared measure states a quantity that the source stores for its own bodies, so that a reader can compare it with what it measures on the geometry: the enclosed volume of the solids, the area of every face of the solids or of their outer shells only (`WettedArea`), the centroid of their volume, the area of the sheets, or the centroid of the sheets' area. Its target is a definition's bodies in the definition's coordinates (a solid quantity covers its solids and a sheet quantity its sheets, and a body whose `visible` is false is not covered), listed bodies, a state of the design (`State`, whether or not that state's geometry is stored), or `Unresolved`, a target the source names that resolves to no bodies. `label` is the description the source stores with it. It holds only a quantity that no physics record holds: a source's stored mass and centre of mass are `MassProperties`, never a declared measure. `basis` states whether the value can predate the bodies: `Validation`, a value written with the bodies for a reader to check a transfer against (a STEP validation property); `Cache`, the source's own last computation, which an edit after it leaves stale (the volume and area a SolidWorks part stores with its mass properties). `None` states neither. `precision` is the bound within which the stored value holds the value the source computed, in the quantity's canonical unit and for each coordinate of a centroid: a value stored with six fractional digits holds it within half a unit of its last digit.
+- A declared measure states a quantity that the source stores for its own bodies, occurrences, or definitions, so that a reader can compare it with what it measures or counts on the decoded model: the enclosed volume of the solids, the area of every face of the solids or of their outer shells only (`WettedArea`), the centroid of their volume, the area of the sheets, the centroid of the sheets' area, or an exact nonnegative whole `Count` of a `CountSubject` (children, annotations, dimensional locations, dimensional sizes, geometric tolerances, composite tolerances, datum features excluding datum targets, datum targets, views, attributes, or plies). Its target is a definition's bodies in the definition's coordinates (a solid quantity covers its solids and a sheet quantity its sheets, and a body whose `visible` is false is not covered), listed bodies, a placed `Occurrence` in the root chain's coordinates, a state of the design (`State`, whether or not that state's geometry is stored), or `Unresolved`, a target the source names that resolves to no bodies. `label` is the description the source stores with it. It holds only a quantity that no physics record holds: a source's stored mass and centre of mass are `MassProperties`, never a declared measure. `basis` states whether the value can predate the bodies: `Validation`, a value written with the bodies for a reader to check a transfer against (a STEP validation property); `Cache`, the source's own last computation, which an edit after it leaves stale (the volume and area a SolidWorks part stores with its mass properties). `None` states neither. `precision` is the bound within which the stored value holds the value the source computed, in the quantity's canonical unit and for each coordinate of a centroid: a value stored with six fractional digits holds it within half a unit of its last digit.
 - **Native namespaces.** Format id → arena → ID-sorted records; `unknowns` holds given-up parts' stubs.
 
 ### 8.1 Products, occurrences, and documents

@@ -168,6 +168,8 @@ impl<'a> Writer<'_, 'a> {
                 .emit_raw("GEOMETRIC_TOLERANCE", &format!("({})", parts.join(" ")))
         };
         self.record(annotation, reference, shape);
+        self.record_shapes.insert(annotation.id.as_str(), shape);
+        self.emitted_counts.entry(shape.0).or_default().tolerances += 1;
         for zone in zones {
             self.zone(annotation, zone, reference, shape);
         }
@@ -310,11 +312,17 @@ impl<'a> Writer<'_, 'a> {
             return;
         };
         match self.records.get(upper.as_str()).copied() {
-            Some(upper) => {
+            Some(upper_ref) => {
                 self.b.emitter.emit(
                     "GEOMETRIC_TOLERANCE_RELATIONSHIP",
-                    &format!("'composite','',{upper},{lower}"),
+                    &format!("'composite','',{upper_ref},{lower}"),
                 );
+                if let Some(&shape) = self.record_shapes.get(upper.as_str()) {
+                    self.composite_uppers
+                        .entry(shape.0)
+                        .or_default()
+                        .insert(upper_ref.0);
+                }
             }
             None => self
                 .charges
