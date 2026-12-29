@@ -15,7 +15,7 @@ fn the_item_of_a_derive_without_a_scope_links_its_source_and_stays_incomplete() 
     let context: DesignDerivedContext = json::from_value(cadmpeg_core::json!({
         "id": format!("{STREAM}:design-derived-context#900"), "byte_offset": 900,
         "record_index": 40, "ordinal": 1, "source_name": "Source v17",
-        "source_version_urn": VERSION, "scopes": []
+        "source_version_urn": VERSION, "scopes": [], "empty_body_container": true
     }))
     .unwrap();
     let mut ir = cadmpeg_ir::CadIr::empty();

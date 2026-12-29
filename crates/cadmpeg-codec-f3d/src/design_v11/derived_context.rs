@@ -348,11 +348,10 @@ pub(super) fn linked(
 }
 
 /// The bodies that the item of `context`, a record without a derived base
-/// scope, adds. Each result body of a `DerivedContext` record has such a scope
-/// (f3d.md §1.5). An `ExternalDerived` record can derive components without one,
-/// so the bodies of its item stay unstated.
+/// scope, adds: none where the file states an empty list of them, and otherwise
+/// unstated.
 fn item_bodies(context: &DesignDerivedContext) -> Option<Vec<BodyId>> {
-    (!context.external_derived).then(Vec::new)
+    context.empty_body_container.then(Vec::new)
 }
 
 /// State the timeline item of each derive record without a derived base scope
