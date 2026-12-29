@@ -381,10 +381,7 @@ pub(crate) fn build(
                             continue;
                         }
                     }
-                    Ok(None) => {
-                        built.outcome.undecoded += 1;
-                        continue;
-                    }
+                    Ok(None) => Unbuilt::Undecoded,
                     Err(why) => why,
                 };
                 match why {

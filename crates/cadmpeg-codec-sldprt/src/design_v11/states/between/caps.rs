@@ -26,7 +26,7 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{EdgeCarrier, LoopBoundary};
 
 use super::super::super::profile_check;
@@ -283,9 +283,10 @@ fn curve_through<'c>(
     let on = curves
         .iter()
         .filter(|(_, curve)| {
-            points
-                .iter()
-                .all(|&(x, y, _)| distance(curve, x, y).is_some_and(|d| d <= EPS_ON_CURVE_MM))
+            !matches!(curve, PlanarCurve::Point(_))
+                && points
+                    .iter()
+                    .all(|&(x, y, _)| curve.passes_through(Point2::new(x, y), EPS_ON_CURVE_MM))
         })
         .collect::<Vec<_>>();
     if let [(entity, _)] = on.as_slice() {
@@ -304,28 +305,7 @@ fn curve_through<'c>(
     sole(ending).map(|(entity, _)| *entity)
 }
 
-fn distance(curve: &PlanarCurve, u: f64, v: f64) -> Option<f64> {
-    Some(match curve {
-        PlanarCurve::Line { start, end } => {
-            let (from, to) = (start.get(), end.get());
-            let (du, dv) = (to.u - from.u, to.v - from.v);
-            let length = du.hypot(dv);
-            if length == 0.0 {
-                return None;
-            }
-            let along =
-                (((u - from.u) * du + (v - from.v) * dv) / (length * length)).clamp(0.0, 1.0);
-            (u - from.u - along * du).hypot(v - from.v - along * dv)
-        }
-        PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. } => {
-            let center = center.get();
-            ((u - center.u).hypot(v - center.v) - radius.get()).abs()
-        }
-        _ => return None,
-    })
-}
-
-fn edge_samples(
+pub(in crate::design_v11) fn edge_samples(
     records: &TopologyRecords<'_>,
     edge: &EdgeId,
 ) -> Result<Option<Vec<Point3>>, ResourceLimit> {

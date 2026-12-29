@@ -77,6 +77,7 @@ fn sheet(definition: &ProceduralSurfaceDefinition, v_min: f64) -> DecodedFace<'_
         },
         inner: vec![],
         failed_sites: BTreeMap::new(),
+        alternate_lines_bounded: std::cell::Cell::new(false),
     }
 }
 
@@ -202,6 +203,7 @@ fn spline_trims_share_the_lifted_edges_clamped_chart() {
                 transverse_recovery: TransverseRecovery::None,
                 bounds: None,
                 sites: RefCell::default(),
+                alternate_bounded: std::cell::Cell::new(false),
             },
             false,
         )
@@ -294,7 +296,7 @@ fn offset_construction_recovers_trims_outside_the_cache_window() {
         face.carrier = Carrier::OffsetTensor(&surface, [[0.0, 1.0], [0.0, 0.1]], distance);
         assert!(face
             .outer
-            .patch(&face.carrier, face.face_pos, face.member, None, None)
+            .patch(&face.carrier, face.face_pos, face.member, None, None, None)
             .is_none());
         let patch = face
             .patch(None)
@@ -424,6 +426,7 @@ fn mapped_edge_intervals_locate_a_collinear_ring_vertex() {
                 transverse_recovery: TransverseRecovery::None,
                 bounds: None,
                 sites: RefCell::default(),
+                alternate_bounded: std::cell::Cell::new(false),
             },
         )
         .expect("mapped collinear boundary");
@@ -437,4 +440,41 @@ fn mapped_edge_intervals_locate_a_collinear_ring_vertex() {
             }
         }
     }
+}
+
+#[test]
+fn five_alternate_lines_report_reached_bound() {
+    let mut bytes = vec![0x84, 0x00];
+    for value in [
+        0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 5.0, -1.0, 5.0,
+    ] {
+        bytes.extend(value.to_le_bytes());
+    }
+    let carrier = Carrier::Plane(SpatialPlane::read(&bytes).expect("plane chart"));
+    let definition = cylinder_section();
+    let mut face = sheet(&definition, 0.1);
+    face.carrier = carrier;
+    let template = face.outer.trims[0].clone();
+    let corners = [[0.0, 0.0], [1.0, 0.0], [2.0, 1.0], [1.0, 2.0], [0.0, 1.0]];
+    let mut trims = Vec::new();
+    for i in 0..corners.len() {
+        let j = (i + 1) % corners.len();
+        let mut trim = template.clone();
+        trim.edge = i;
+        trim.source = i;
+        trim.vertices = [i, j];
+        trim.pcurve = line_pcurve(
+            [0.0, 1.0],
+            [corners[i], [corners[j][0] + 5.0, corners[j][1]]],
+        )
+        .expect("unmatched primary line")
+        .into();
+        trim.alternate_line = Some(line_geometry([corners[i], corners[j]]).expect("alternate"));
+        trim.symmetric_line = false;
+        trim.stations = [Some(0.0), Some(1.0)];
+        trims.push(trim);
+    }
+    face.outer.trims = trims;
+    assert!(face.patch(None).is_none());
+    assert!(face.take_alternate_lines_bounded());
 }

@@ -5083,6 +5083,37 @@ Unstated regions:
 - `916..940` (24 B): Other feature fields.
 - `944..968` (24 B): Other feature fields.
 
+## `reference_plane_parent_slots`
+
+Spec §8.2 · layout: byte offsets · size: 268 B
+
+Offsets are relative to the end of the counted construction function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/reference_planes/parents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 40 | 4 | `kind` | `u32` | little | spec | \| 40 \| identifier of a `Double Value Object`, the construction type \| |
+| 68 | 4 | `first_parent` | `u32` | little | spec | \| 68 \| first parent \| |
+| 96 | 4 | `second_parent` | `u32` | little | spec | \| 96 \| second parent \| |
+| 124 | 4 | `edge` | `u32` | little | spec | \| 124 \| edge or third point \| |
+| 152 | 4 | `measure` | `u32` | little | spec | \| 152 \| distance or angle scalar, or curve-end scalar \| |
+| 180 | 4 | `side` | `u32` | little | spec | \| 180 \| identifier of a `Double Value Object`, the side \| |
+| 208 | 4 | `edge_sense` | `u32` | little | spec | \| 208 \| identifier of a `Double Value Object`, the edge sense \| |
+| 264 | 4 | `key_point` | `u32` | little | spec | \| 264 \| key point \| |
+
+Unstated regions:
+
+- `0..40` (40 B): Other operand data and slot headers.
+- `44..68` (24 B): Other operand data and slot headers.
+- `72..96` (24 B): Other operand data and slot headers.
+- `100..124` (24 B): Other operand data and slot headers.
+- `128..152` (24 B): Other operand data and slot headers.
+- `156..180` (24 B): Other operand data and slot headers.
+- `184..208` (24 B): Other operand data and slot headers.
+- `212..264` (52 B): Other operand data and slot headers.
+
 ## `assembly_ref_plane_prefix`
 
 Spec §9.7 · layout: byte offsets · size: 16 B

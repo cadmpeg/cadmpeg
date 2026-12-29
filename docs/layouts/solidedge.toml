@@ -12308,6 +12308,111 @@ source = "spec"
 anchor = "| 968 | `Double Value Object` bend allowance |"
 
 [[record]]
+name = "reference_plane_parent_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/reference_planes/parents.rs"
+section = "8.2"
+anchor = "The function-name position can vary."
+size = 268
+note = "Offsets are relative to the end of the counted construction function name."
+
+[[record.gap]]
+offset = 0
+size = 40
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "kind"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "| 40 | identifier of a `Double Value Object`, the construction type |"
+
+[[record.gap]]
+offset = 44
+size = 24
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "first_parent"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| 68 | first parent |"
+
+[[record.gap]]
+offset = 72
+size = 24
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "second_parent"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "| 96 | second parent |"
+
+[[record.gap]]
+offset = 100
+size = 24
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "edge"
+offset = 124
+type = "u32"
+source = "spec"
+anchor = "| 124 | edge or third point |"
+
+[[record.gap]]
+offset = 128
+size = 24
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "measure"
+offset = 152
+type = "u32"
+source = "spec"
+anchor = "| 152 | distance or angle scalar, or curve-end scalar |"
+
+[[record.gap]]
+offset = 156
+size = 24
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "side"
+offset = 180
+type = "u32"
+source = "spec"
+anchor = "| 180 | identifier of a `Double Value Object`, the side |"
+
+[[record.gap]]
+offset = 184
+size = 24
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "edge_sense"
+offset = 208
+type = "u32"
+source = "spec"
+anchor = "| 208 | identifier of a `Double Value Object`, the edge sense |"
+
+[[record.gap]]
+offset = 212
+size = 52
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "key_point"
+offset = 264
+type = "u32"
+source = "spec"
+anchor = "| 264 | key point |"
+
+[[record]]
 name = "assembly_ref_plane_prefix"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"

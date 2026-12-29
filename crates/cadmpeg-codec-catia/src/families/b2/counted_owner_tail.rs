@@ -14,7 +14,7 @@ pub(crate) struct CountedOwnerBounds {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CountedOwnerTail(NativeBytes);
 
-pub(super) fn read_owner_numeric_bounds(
+pub(in crate::families) fn read_owner_numeric_bounds(
     bytes: &[u8],
     header_len: usize,
 ) -> Option<CountedOwnerBounds> {
