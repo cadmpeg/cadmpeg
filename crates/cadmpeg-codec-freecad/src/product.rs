@@ -77,7 +77,7 @@ enum Stored<'a, T> {
     Unreadable(&'a PropertyRecord, CodecError),
 }
 
-impl<T> Stored<'_, T> {
+impl<'a, T> Stored<'a, T> {
     fn read(self) -> Option<T> {
         match self {
             Self::Read(value) => Some(value),

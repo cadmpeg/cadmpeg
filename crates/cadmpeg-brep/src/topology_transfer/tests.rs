@@ -485,12 +485,12 @@ Ed 0.001 1 1 0 7 1 2 1 0 0 1001000 +3 0 -2 0 *\n\
 +1 0 *";
     let ir = transfer_text_brep(text);
     let referenced: std::collections::HashSet<&str> = ir
-        .model
+        .geometry
         .edges
         .iter()
         .filter_map(|edge| edge.curve().map(|id| id.as_str()))
         .chain(
-            ir.model
+            ir.geometry
                 .coedges
                 .iter()
                 .filter_map(|coedge| coedge.use_curve.as_ref().map(|id| id.as_str())),
