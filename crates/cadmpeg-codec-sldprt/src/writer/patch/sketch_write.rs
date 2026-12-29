@@ -9,12 +9,10 @@ use cadmpeg_ir::{design::ids::SketchId, geometry::analytic::OrderedMajorRadius};
 use std::collections::BTreeMap;
 use std::io::Write;
 
-use crate::brep::patch::StreamPatch;
+use crate::brep::patch::{same_point, StreamPatch};
 use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::design_read::DesignRead;
 use crate::stored::IR_TO_NATIVE;
-
-const EPS_SKETCH_WRITE_GEOMETRY: f64 = 1.0e-9;
 
 pub(super) fn patch_line_profile(
     read: &DesignRead,
@@ -49,8 +47,7 @@ pub(super) fn patch_line_profile(
         let new = lift_point(new, origin.get(), u_axis.get(), v_axis);
         match requested.insert((stream, attr), (old, new)) {
             Some((prev_old, prev_new))
-                if Point3::distance(prev_new, new) > EPS_SKETCH_WRITE_GEOMETRY
-                    || Point3::distance(prev_old, old) > EPS_SKETCH_WRITE_GEOMETRY =>
+                if !same_point(prev_new, new) || !same_point(prev_old, old) =>
             {
                 Err(cadmpeg_core::CodecError::malformed(format_args!(
                     "SLDPRT shared sketch point {reference} has conflicting positions"

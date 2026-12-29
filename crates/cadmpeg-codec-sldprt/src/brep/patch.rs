@@ -43,6 +43,53 @@ pub(crate) fn write_trailing_values(bytes: &mut [u8], end: usize, values: &[f64]
         .is_some_and(|at| write_values(bytes, at, values))
 }
 
+/// Length tolerance (in model millimetres) shared by sketch write-back and
+/// Parasolid stream patching when matching stored points, radii, and lifted
+/// frames against values computed in floating point.
+pub(crate) const EPS_SKETCH_WRITE_GEOMETRY: f64 = 1.0e-9;
+
+/// True when `a` and `b` lie within [`EPS_SKETCH_WRITE_GEOMETRY`] millimetres.
+pub(crate) fn same_point(a: Point3, b: Point3) -> bool {
+    Point3::distance(a, b) <= EPS_SKETCH_WRITE_GEOMETRY
+}
+
+fn same_frame(
+    a: &cadmpeg_ir::scalar::OrthonormalFrame3,
+    b: &cadmpeg_ir::scalar::OrthonormalFrame3,
+) -> bool {
+    let same_dir = |u: &cadmpeg_ir::scalar::UnitVector3, v: &cadmpeg_ir::scalar::UnitVector3| {
+        let (u, v) = (u.as_raw(), v.as_raw());
+        Point3::distance(Point3::new(u.x, u.y, u.z), Point3::new(v.x, v.y, v.z))
+            <= EPS_SKETCH_WRITE_GEOMETRY
+    };
+    same_dir(a.axis(), b.axis()) && same_dir(a.reference(), b.reference())
+}
+
+fn same_curve(stored: &CurveGeometry, old: &CurveGeometry) -> bool {
+    match (stored, old) {
+        (
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(a)),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(b)),
+        ) => {
+            same_point(a.center().get(), b.center().get())
+                && (a.radius().get() - b.radius().get()).abs() <= EPS_SKETCH_WRITE_GEOMETRY
+                && same_frame(a.frame(), b.frame())
+        }
+        (
+            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(a)),
+            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(b)),
+        ) => {
+            same_point(a.center().get(), b.center().get())
+                && (a.major_radius().get() - b.major_radius().get()).abs()
+                    <= EPS_SKETCH_WRITE_GEOMETRY
+                && (a.minor_radius().get() - b.minor_radius().get()).abs()
+                    <= EPS_SKETCH_WRITE_GEOMETRY
+                && same_frame(a.frame(), b.frame())
+        }
+        _ => stored == old,
+    }
+}
+
 pub(crate) fn patch_point_values(
     stream: &mut [u8],
     xyz_at: usize,
@@ -51,10 +98,10 @@ pub(crate) fn patch_point_values(
 ) -> bool {
     let read =
         |slot: usize| Some(View::f64_be_at(stream, xyz_at + slot * 8)? * IR_TO_NATIVE.recip());
-    [old.x, old.y, old.z]
-        .into_iter()
-        .enumerate()
-        .all(|(slot, old)| read(slot) == Some(old))
+    let Some(((x, y), z)) = read(0).zip(read(1)).zip(read(2)) else {
+        return false;
+    };
+    same_point(Point3::new(x, y, z), old)
         && write_values(
             stream,
             xyz_at,
@@ -100,7 +147,7 @@ impl<'a> StreamPatch<'a> {
     pub(crate) fn curve_values(&mut self, xmt: u32, old: &CurveGeometry, values: &[f64]) -> bool {
         self.curves
             .get(&xmt)
-            .filter(|(_, stored)| stored == old)
+            .filter(|(_, stored)| same_curve(stored, old))
             .is_some_and(|&(end, _)| write_trailing_values(self.stream, end, values))
     }
 
@@ -209,39 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn stream_patch_nurbs_keeps_first_curve_for_repeated_xmt_id() {
-        let mut nodes = XtNodes::new();
-        nodes.nurbs_curve(
-            70,
-            71,
-            2,
-            &[[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [1.0, 0.0, 0.0]],
-            &[0.0, 1.0],
-            &[3, 3],
-        );
-        nodes.nurbs_curve(
-            70,
-            75,
-            2,
-            &[[2.0, 0.0, 0.0], [2.5, 0.0, 0.0], [3.0, 0.0, 0.0]],
-            &[0.0, 1.0],
-            &[3, 3],
-        );
-        let mut stream = crate::test_support::parasolid::parasolid_with_body(
-            "feature input sketch",
-            crate::test_support::parasolid::BODY_SCHEMA,
-            &nodes.stream_body(),
-        );
-        let first_pole = 0.5_f64.to_be_bytes();
-        let second_pole = 2.5_f64.to_be_bytes();
-        let first_at = stream
-            .windows(8)
-            .position(|window| window == first_pole)
-            .expect("first curve pole");
-        let second_at = stream
-            .windows(8)
-            .position(|window| window == second_pole)
-            .expect("second curve pole");
+    fn stream_patch_nurbs_refuses_duplicate_b_curve_id_and_patches_unique_id() {
         let updated = cadmpeg_ir::geometry::nurbs::NurbsCurve::new(
             2,
             vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
@@ -255,10 +270,61 @@ mod tests {
             false,
         )
         .unwrap();
-        let mut patch = StreamPatch::new(&mut stream);
-        assert!(patch.nurbs(70, &updated).unwrap());
-        assert_eq!(&stream[first_at..first_at + 8], &0.6_f64.to_be_bytes());
-        assert_eq!(&stream[second_at..second_at + 8], &second_pole);
+
+        // Duplicate (BCurve, 70) nodes are poisoned by Graph::select_unique_candidates,
+        // so neither is admitted and patching must refuse without changing the stream.
+        let mut duplicate_nodes = XtNodes::new();
+        duplicate_nodes.nurbs_curve(
+            70,
+            71,
+            2,
+            &[[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            &[0.0, 1.0],
+            &[3, 3],
+        );
+        duplicate_nodes.nurbs_curve(
+            70,
+            75,
+            2,
+            &[[2.0, 0.0, 0.0], [2.5, 0.0, 0.0], [3.0, 0.0, 0.0]],
+            &[0.0, 1.0],
+            &[3, 3],
+        );
+        let mut duplicate_stream = crate::test_support::parasolid::parasolid_with_body(
+            "feature input sketch",
+            crate::test_support::parasolid::BODY_SCHEMA,
+            &duplicate_nodes.stream_body(),
+        );
+        let before = duplicate_stream.clone();
+        assert!(!StreamPatch::new(&mut duplicate_stream)
+            .nurbs(70, &updated)
+            .unwrap());
+        assert_eq!(duplicate_stream, before);
+
+        // A unique (BCurve, 70) node is patched in place.
+        let mut unique_nodes = XtNodes::new();
+        unique_nodes.nurbs_curve(
+            70,
+            71,
+            2,
+            &[[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            &[0.0, 1.0],
+            &[3, 3],
+        );
+        let mut unique_stream = crate::test_support::parasolid::parasolid_with_body(
+            "feature input sketch",
+            crate::test_support::parasolid::BODY_SCHEMA,
+            &unique_nodes.stream_body(),
+        );
+        let old_pole = 0.5_f64.to_be_bytes();
+        let pole_at = unique_stream
+            .windows(8)
+            .position(|window| window == old_pole)
+            .expect("curve pole");
+        assert!(StreamPatch::new(&mut unique_stream)
+            .nurbs(70, &updated)
+            .unwrap());
+        assert_eq!(&unique_stream[pole_at..pole_at + 8], &0.6_f64.to_be_bytes());
     }
 
     #[test]
@@ -272,7 +338,10 @@ mod tests {
         assert_ne!((old.x * 0.001).to_bits(), stored[0].to_bits());
         let new = Point3::new(1.0, 2.0, 3.0);
         assert!(!patch_point_values(&mut stream, 4, new, old));
-        assert!(patch_point_values(&mut stream, 4, old, new));
+        let slightly_off = Point3::new(0.9, 1.0e-6, -250.0);
+        assert!(!patch_point_values(&mut stream, 4, slightly_off, new));
+        let rounded_old = Point3::new(0.9, 1.0e-12, -250.0);
+        assert!(patch_point_values(&mut stream, 4, rounded_old, new));
         assert_eq!(stream[4..12], 0.001_f64.to_be_bytes());
         assert_eq!(stream[..4], [0xaa; 4]);
         assert_eq!(stream[28..], [0xaa; 4]);
