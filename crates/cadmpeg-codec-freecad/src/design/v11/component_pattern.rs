@@ -14,7 +14,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::names::InstanceIndex;
 use cadmpeg_ir::design::ops::assembly::{ComponentInstance, ComponentPattern};
 use cadmpeg_ir::design::ops::shared::{
@@ -435,7 +435,8 @@ mod tests {
     use crate::product::array_layout::{CopyLayout, CopyPattern, CopyRun};
 
     use super::super::Source;
-    use super::parameters;
+    use super::{feature_id, parameters, StoredParameter};
+    use cadmpeg_ir::design::ids::ParameterId;
 
     fn prop(
         owner: &str,

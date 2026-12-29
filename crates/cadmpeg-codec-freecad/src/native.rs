@@ -2221,7 +2221,7 @@ impl PropertyRecord {
         }
     }
 
-    fn dynamic(&self) -> Option<&DynamicPropertyMeta> {
+    pub(crate) fn dynamic(&self) -> Option<&DynamicPropertyMeta> {
         match &self.body {
             PropertyBody::Persisted { dynamic, .. } => dynamic.as_ref(),
             PropertyBody::Transient | PropertyBody::Unreadable(_) => None,
