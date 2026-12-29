@@ -256,15 +256,21 @@ impl<T: AsmHistoricalRow> LazyKeyedRows<T> {
         &self.rows
     }
 
+    #[inline]
     fn order(&self) -> Option<&[usize]> {
+        if self.rows.in_key_order() {
+            return None;
+        }
         self.order.get_or_init(|| key_order(&self.rows)).as_deref()
     }
 
     /// The rank in key order of the first row of `key`.
     #[inline]
     pub fn first_rank(&self, key: i64) -> Option<usize> {
-        if let Some(Some(dense)) = self.dense.get() {
-            return dense.rank(key);
+        if self.rows.len() >= 64 {
+            if let Some(Some(dense)) = self.dense.get() {
+                return dense.rank(key);
+            }
         }
         let (rank, row) = match self.order() {
             Some(order) => {
@@ -282,6 +288,9 @@ impl<T: AsmHistoricalRow> LazyKeyedRows<T> {
     /// Finds the keys of a dense table without a search from now on. Whether
     /// the table is dense.
     pub fn ensure_dense(&self) -> bool {
+        if self.rows.len() < 64 || !self.rows.in_key_order() {
+            return false;
+        }
         self.dense
             .get_or_init(|| DenseRanks::new(&self.rows))
             .is_some()
@@ -303,8 +312,10 @@ impl<T: AsmHistoricalRow> LazyKeyedRows<T> {
 
     #[inline]
     pub fn sole(&self, key: i64) -> Option<&T> {
-        if let Some(Some(dense)) = self.dense.get() {
-            return dense.rank(key).map(|rank| &self.rows[rank]);
+        if self.rows.len() >= 64 {
+            if let Some(Some(dense)) = self.dense.get() {
+                return dense.rank(key).map(|rank| &self.rows[rank]);
+            }
         }
         if let Some(order) = self.order() {
             let after = order.partition_point(|&row| self.rows[row].key() <= key);

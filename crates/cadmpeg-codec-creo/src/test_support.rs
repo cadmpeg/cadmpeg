@@ -640,7 +640,7 @@ pub(crate) fn diameter_relation_table(
             operands: Vec::new(),
             operand_vectors: Some(operand_vectors),
             sign: 1,
-            dimension_id: 0,
+            dimension_id: Some(0),
             relation_type,
             body: Vec::new(),
             offset: 0,

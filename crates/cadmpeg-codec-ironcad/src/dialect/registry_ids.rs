@@ -13,5 +13,7 @@ pub(crate) const FORMAT: &str = "ironcad";
 
 /// Registry-owned dialect id `ironcad:cfb`.
 pub(crate) const IRONCAD_CFB: DialectId = cadmpeg_core::dialect_id!("ironcad:cfb");
+/// Registry-owned dialect id `ironcad:icd`.
+pub(crate) const IRONCAD_ICD: DialectId = cadmpeg_core::dialect_id!("ironcad:icd");
 /// Registry-owned dialect id `ironcad:unknown`.
 pub(crate) const IRONCAD_UNKNOWN: DialectId = cadmpeg_core::dialect_id!("ironcad:unknown");
