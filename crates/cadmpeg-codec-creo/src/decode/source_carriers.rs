@@ -1725,7 +1725,7 @@ mod tests {
             None,
         );
         source_carriers
-            .admit_procedural_surface(&mut ir, &surface_id, procedural)
+            .admit_procedural(&mut ir, &surface_id, procedural)
             .expect("procedural attachment");
         let ProceduralSurfaceDefinition::Extrusion(construction) =
             ir.geometry.procedural_surfaces[0].definition()
@@ -1745,7 +1745,7 @@ mod tests {
     fn procedural_surface_without_owner_is_malformed_at_attachment() {
         let mut ir = CadIr::empty();
         let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        let error = (source_carriers.admit_procedural_surface(
+        let error = (source_carriers.admit_procedural(
             &mut ir,
             &mint::<SurfaceId>("creo:visibgeom:surface#1"),
             ProceduralSurface::new(
@@ -1785,7 +1785,7 @@ mod tests {
         })
         .expect("curve admission");
         source_carriers
-            .admit_procedural_curve(
+            .admit_procedural(
                 &mut ir,
                 &curve_id,
                 ProceduralCurve::new(

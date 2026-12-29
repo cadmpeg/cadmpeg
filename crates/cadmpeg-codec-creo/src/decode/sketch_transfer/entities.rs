@@ -314,17 +314,17 @@ pub(super) fn transfer_section_entities(
             },
         )?;
     }
-    let mut emit_segment_row = |ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-                                annotations: &mut AnnotationBuilder,
-                                entities: &mut Vec<SectionEntity>,
-                                offset,
-                                external_id,
-                                suffix: String,
-                                geometry: SectionGeometry,
-                                note,
-                                exactness,
-                                construction: Option<bool>,
-                                endpoint_refs: Vec<String>|
+    let emit_segment_row = |ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                            annotations: &mut AnnotationBuilder,
+                            entities: &mut Vec<SectionEntity>,
+                            offset,
+                            external_id,
+                            suffix: String,
+                            geometry: SectionGeometry,
+                            note,
+                            exactness,
+                            construction: Option<bool>,
+                            endpoint_refs: Vec<String>|
      -> Result<(), cadmpeg_core::CodecError> {
         let unique = unique_segment_ids.contains(&external_id);
         let Some(id) = section_row_id(
