@@ -14,7 +14,7 @@ mod own_rings;
 mod placed_profile;
 mod ring_before_cap;
 mod transition_rings;
-mod union_groups;
+pub(super) mod union_groups;
 use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
 };

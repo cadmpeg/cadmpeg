@@ -46,7 +46,7 @@ fn stored_region(outer: u64, holes: &[u64]) -> Vec<DesignProfileCurveLoop> {
         .collect()
 }
 
-fn grouped_selection(
+pub(in crate::design::profile_select) fn grouped_selection(
     record_index: u32,
     ordinal: u32,
     groups: Vec<DesignProfileRegionGroup>,
