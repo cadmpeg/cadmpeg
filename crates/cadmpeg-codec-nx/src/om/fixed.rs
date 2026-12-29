@@ -47,15 +47,19 @@ impl Q155 {
 }
 
 pub(crate) trait Fixed7Scalar: Copy {
+    #[cfg(test)]
     fn raw(self) -> [u8; 7];
+    #[cfg(test)]
     fn value(self) -> f64;
     fn from_wire(value: f64, raw: [u8; 7]) -> Result<Self, &'static str>;
 }
 
 impl Fixed7Scalar for Q155 {
+    #[cfg(test)]
     fn raw(self) -> [u8; 7] {
         self.raw()
     }
+    #[cfg(test)]
     fn value(self) -> f64 {
         self.value()
     }
@@ -66,14 +70,18 @@ impl Fixed7Scalar for Q155 {
 
 pub(crate) mod pair_wire {
     use super::Fixed7Scalar;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use serde::{Deserialize, Deserializer};
+    #[cfg(test)]
+    use serde::{Serialize, Serializer};
 
-    #[derive(Serialize, Deserialize)]
+    #[derive(Deserialize)]
+    #[cfg_attr(test, derive(Serialize))]
     struct Wire {
         values: [f64; 2],
         raw_values: [cadmpeg_ir::native::bytes::NativeBytes<[u8; 7]>; 2],
     }
 
+    #[cfg(test)]
     pub(crate) fn serialize<T: Fixed7Scalar, S: Serializer>(
         values: &[T; 2],
         serializer: S,

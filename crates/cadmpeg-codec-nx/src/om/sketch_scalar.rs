@@ -38,10 +38,12 @@ impl SketchScaledAtom {
 }
 
 impl super::fixed::Fixed7Scalar for SketchScaledAtom {
+    #[cfg(test)]
     fn raw(self) -> [u8; 7] {
         self.raw()
     }
 
+    #[cfg(test)]
     fn value(self) -> f64 {
         self.value()
     }
