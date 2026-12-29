@@ -435,6 +435,14 @@ pub enum FeatureOperation {
             deserialize_with = "deserialize_marker"
         )]
         marker: Option<TimelineMarker>,
+        /// What the source states about the feature's geometry, including
+        /// bodies, faces, edges, and sketches. An absent field means unknown.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_geometry"
+        )]
+        geometry: Option<NativeGeometry>,
         /// Options whose meaning is not established.
         #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
         native_options: NativeOptions,
@@ -442,6 +450,18 @@ pub enum FeatureOperation {
         #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
         source_settings: NativeOptions,
     },
+}
+
+/// What the source states about a native feature's geometric result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
+pub enum NativeGeometry {
+    /// The source states no geometry for the feature.
+    None,
+    /// The source states geometry for the feature that the decoder did not read.
+    Unread,
 }
 
 /// The effect of a timeline item that does not construct or change bodies.
@@ -467,13 +487,14 @@ pub enum TimelineMarker {
 }
 
 impl FeatureOperation {
-    /// An operation kept as its source names it, with no marker and no
-    /// retained option or setting.
+    /// An operation kept as its source names it, with no marker, geometry
+    /// statement, retained option, or setting.
     #[must_use]
     pub const fn native(kind: CodecName) -> Self {
         Self::Native {
             kind,
             marker: None,
+            geometry: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         }
@@ -829,6 +850,7 @@ cadmpeg_core::named_optional_field!(deserialize_document<T>, T, "document");
 cadmpeg_core::named_optional_field!(deserialize_driven_by<T>, T, "driven_by");
 cadmpeg_core::named_optional_field!(deserialize_fuzzy_tolerance<T>, T, "fuzzy_tolerance");
 cadmpeg_core::named_optional_field!(deserialize_marker<T>, T, "marker");
+cadmpeg_core::named_optional_field!(deserialize_geometry<T>, T, "geometry");
 cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_placement<T>, T, "placement");
@@ -1030,3 +1052,6 @@ pub fn builds_tool_body(operation: &FeatureOperation) -> Option<bool> {
         },
     }
 }
+
+#[cfg(test)]
+mod tests;

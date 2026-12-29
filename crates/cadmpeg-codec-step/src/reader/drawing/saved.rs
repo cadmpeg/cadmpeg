@@ -24,6 +24,7 @@ use super::super::pmi::{is_supported_invisibility_target as is_annotation, pmi_i
 use super::super::product::{mapped_item_definition, mapped_item_transform};
 use super::{
     area, drawing_id, named_parameter, representation, Projection, Reader, RecordExt, ValueExt,
+    ORIGIN_ASSUMED,
 };
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
@@ -34,7 +35,6 @@ const DEFAULT_VIEW: &str = "DEFAULT_MODEL_GEOMETRIC_VIEW";
 
 pub(super) const TYPES: [&str; 3] = [MODEL, VIEW, DEFAULT_VIEW];
 
-const ORIGIN_ASSUMED: &str = "origin assumed";
 const VIEW_COUNT: &str = "number of views";
 
 const PLACEMENT_LENGTH_TOLERANCE: f64 = 1.0e-6;
@@ -181,7 +181,9 @@ impl<'a> Reader<'a> {
         if model.is_none() {
             unstated.push("a draughting model".to_owned());
         }
-        let unit = self.length_unit(model.as_ref().and_then(|(_, area)| area.context))?;
+        let unit = self
+            .context_units(model.as_ref().and_then(|(_, area)| area.context))?
+            .0;
         let values = model.as_ref().and_then(|(_, area)| area.items);
         if let Some((id, _)) = model.as_ref().filter(|_| values.is_none()) {
             unstated.push(format!("the items of draughting model #{id}"));

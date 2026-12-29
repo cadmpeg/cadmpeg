@@ -563,7 +563,7 @@ fn reslotted(placement: FiniteFrame, from: FiniteFrame, to: FiniteFrame) -> Fini
         .unwrap_or(placement)
 }
 
-const CONFUSION: f64 = 1e-7;
+use crate::native::CONFUSION_MM as CONFUSION;
 
 fn key(name: &str) -> Option<CodecName> {
     CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), name)
