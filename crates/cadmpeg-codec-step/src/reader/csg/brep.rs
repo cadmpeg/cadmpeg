@@ -405,8 +405,8 @@ fn loop_vertices(
         .collect()
 }
 
-fn assign_components(groups: &[Vec<usize>], loop_count: usize) -> Vec<usize> {
-    let mut component_of_loop = vec![0; loop_count];
+fn assign_components<T>(groups: &[Vec<usize>], loops: &[T]) -> Vec<usize> {
+    let mut component_of_loop = vec![0; loops.len()];
     for (group_index, group) in groups.iter().enumerate() {
         for &loop_index in group {
             component_of_loop[loop_index] = group_index;
@@ -463,7 +463,7 @@ pub(super) fn extrude(
         .collect();
     let bottom = loop_edges(builder, &profile.loops)?;
     let top = loop_edges(builder, &top_loops)?;
-    let component_of_loop = assign_components(&groups, profile.loops.len());
+    let component_of_loop = assign_components(&groups, &profile.loops);
     for (group_index, group) in groups.iter().enumerate() {
         builder.set_component(group_index);
         builder.face(
@@ -641,7 +641,7 @@ pub(super) fn revolve(
         }
         end
     };
-    let component_of_loop = assign_components(&groups, profile.loops.len());
+    let component_of_loop = assign_components(&groups, &profile.loops);
     if !full {
         for (group_index, group) in groups.iter().enumerate() {
             builder.set_component(group_index);
