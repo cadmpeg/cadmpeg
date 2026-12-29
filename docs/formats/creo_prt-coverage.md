@@ -787,6 +787,10 @@ that gate.
 - A positional `MdlRefInfo` ellipse with an unresolved flip prefix keeps its
   complete source section opaque and emits
   `creo/reference.conic-prefix-unresolved`.
+- Any other `MdlRefInfo` line, arc or conic row whose fields state no curve,
+  including a line with equal end points, keeps its source section opaque and
+  emits `creo/reference.row-unread`. A conic row that reads and gives no ellipse
+  emits `creo/reference.conic-without-curve`.
 - Type-zero and type-three coincidence incidences add point-coordinate
   equalities when their selected point or endpoint-bearing section entities are
   unique, including endpoints from unique ordinary line or arc rows in an

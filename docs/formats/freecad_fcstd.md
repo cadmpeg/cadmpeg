@@ -1507,7 +1507,8 @@ the number of copies. The array states its copies in one of two carriers:
   or holds the full placement of each copy of the `Shape`, in the same order, as in
   `corpus/freecad_fcstd/fixtures/polar_arrays.FCStd`. A list that places other copies than the
   `Shape` leaves the copies unstated. The `Shape`
-  is a forward compound whose children are forward uses of one shape. The location of each child
+  is a forward compound whose children are uses of one shape with the same root orientation as
+  the base shape (forward when the base stores no shape). The location of each child
   is a factor chain that starts with the placement of the base and the inverse of that placement,
   and the remaining factors move the copy. The chain proves that the shape is in the frame of the
   base, and the composed location is the full placement of the copy. For a base at the identity, a
@@ -1555,9 +1556,22 @@ interval along one axis. A bound number that the layout does not name emits
 `feature.operand-not-transferred`.
 
 An array of two or more copies that is no such pattern emits `feature.array-layout-unstated`, which
-names the reason: its `ArrayType` is absent or another type, as for a point array or a path array; a number does not
+names the reason: its `ArrayType` is absent or another type, as for a point array or a path array
+outside the line-path rule below; a number does not
 read; an interval, the axis, or the angle is zero; `AxisReference` names an object; `IntervalAxis` is
 not zero; its copies are scaled; or its numbers do not give a stored placement.
+
+A `PathArray` without `ArrayType` is a `PatternLayout::Path` `ComponentPattern` when
+`PathObject` is a local link to a `Sketcher::SketchObject` holding one non-construction
+`Part::GeomLineSegment`, `PathSubelements` is empty or names only `Edge1` of `PathObject`, `Align`
+is absent or false, `Count` is at
+least 2, and `StartOffset` and `EndOffset` are nonnegative lengths leaving a positive span
+`length − StartOffset − EndOffset`. The sketch's `Placement` (identity when absent with no
+`AttachmentSupport`) rotates the segment vector into the array frame. Each copy must agree with
+copy 0 translated by `i · (span / (Count − 1))` along that direction within the same position and
+axis tolerances. The layout names the path sketch, `Spacing::Span` with `Count` and the net span,
+and `InstanceOrientation::Fixed`. Any other `PathArray` keeps its placed copies and emits
+`feature.array-layout-unstated` with the reason.
 
 An array whose copies the file does not prove emits `feature.array-copies-unstated`, which names
 the reason. Its stored shape stays where it has one. The reasons are: `Fuse` or `ExpandArray` is
@@ -1829,7 +1843,12 @@ An unread class, including
 `PartDesign::FeaturePython`, has a native operation whose kind is the FreeCAD runtime type.
 The decoder charges `feature.native-kind-retained` with the object identity and runtime type.
 The Python Proxy `class` and `module` attributes, when present, are native options
-`fcstd:Proxy.class` and `fcstd:Proxy.module`. The decoder does not execute the Proxy.
+`fcstd:Proxy.class` and `fcstd:Proxy.module`. When a `Proxy` also carries a non-empty `value`
+other than `bnVsbA==` (JSON `null`), the stored `value` and optional `encoded` attributes are
+retained verbatim as `fcstd:Proxy.value` and `fcstd:Proxy.encoded`. An empty `App::PropertyMap`
+(`count="0"` with no `Item` children) is retained as an empty list native option, and a valid
+side-entry `App::PropertyVectorList` on a native operation or native-parameter sketch is retained
+as a list of vector native options. The decoder does not execute the Proxy.
 A base wall or a fold of the sheet metal add-on (§8, "Sheet metal base walls and folds") whose
 properties are read has a sheet metal operation, or `feature.sheet-metal-not-transferred` in place of
 `feature.native-kind-retained`.
@@ -1897,6 +1916,16 @@ Draft B-spline are of the second class) whose Proxy module is in the package `dr
 sketch, and `design.draft-outline-as-curves` reports that the curves do not follow them. Where the
 stored shape makes no such sketch, for example of a closed Draft B-spline, which is periodic, the
 object keeps its native kind and `design.draft-outline-unstated` names the condition.
+
+A `Part::Part2DObjectPython` whose Proxy module is `SprocketFeature` and class is `Sprocket`, whose
+stored shape consists only of closed planar wire loops in the XY plane of its `Placement` (no faces,
+free vertices, or subdivision cages, with every vertex of degree 2 and every edge meeting the curve
+and placement rules above), and that precedes a `PartDesign::` extrusion or revolution in one Body
+taking it as `Profile`, is likewise stated as a `Sketch` feature of its stored curves. With more
+than one loop in a shape, exactly one loop must contain all others. Its stored scalar properties
+and Proxy class/module are native options of the sketch, and `design.sprocket-outline-as-curves`
+reports that the curves do not follow them; where any condition fails, the object keeps its native
+kind and `design.sprocket-outline-unstated` names the condition.
 
 A `Part::FeaturePython` or a `Part::Part2DObjectPython` that stores a `Shape`, and whose Proxy
 module is in the package `draftobjects`, or a `Part::FeaturePython` with a stored `Shape` whose

@@ -16,8 +16,9 @@ use super::{
     model_sum_surface_jet, offset, placed_jet, placed_reach, refusal_of,
     revision_surface_tail_has_current_cache, rolling_ball_jet_point, surface_first_order_solved,
     surface_jet_solved, sweep_has_current_cache, unit_cross_direction,
-    variable_blend_has_current_cache, vector_sum, EvaluationFailure, ModelEvaluationDepthGuard,
-    ModelEvaluationIdentity, SurfaceFirstOrder, SurfaceJet, UNREACHED_POINT,
+    variable_blend_has_current_cache, vector_sum, vertex_blend, EvaluationFailure,
+    ModelEvaluationDepthGuard, ModelEvaluationIdentity, SurfaceFirstOrder, SurfaceJet,
+    UNREACHED_POINT,
 };
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::surface_payloads::SubsetSurfaceConstruction;
@@ -463,6 +464,20 @@ fn construction_mapping(
                 construction,
                 revision_surface_tail_has_current_cache(&native.cache),
             )
+        }
+        ProceduralSurfaceDefinition::VertexBlend(payload)
+            if matches!(
+                geometry.solved(),
+                None | Some(SolvedSurfaceGeometry::Unknown { .. })
+            ) =>
+        {
+            let jet = if point_alone {
+                vertex_blend::surface_point(admission, index, payload, u, v).map(SurfaceJet::at)
+            } else {
+                vertex_blend::surface_first_order(admission, index, payload, u, v)
+                    .map(SurfaceFirstOrder::without_second)
+            };
+            jet.map(SurfaceMapping::direct)
         }
         definition @ ProceduralSurfaceDefinition::RollingBallJet(_) if point_alone => {
             at(rolling_ball_jet_point(definition, u, v))

@@ -45,10 +45,10 @@ pub(crate) struct AssemblyDesignRecords {
     pub(crate) feature_item_records: usize,
 }
 
-const OCCURRENCE_TYPE: [u8; 16] = [
+pub(crate) const OCCURRENCE_TYPE: [u8; 16] = [
     0x60, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
 ];
-const PLACEMENT_TYPE_CA: [u8; 16] = [
+pub(crate) const PLACEMENT_TYPE_CA: [u8; 16] = [
     0xa2, 0x63, 0x71, 0xca, 0xd0, 0x11, 0xb2, 0xd3, 0x00, 0x08, 0xbf, 0xbb, 0x21, 0xed, 0xdc, 0x09,
 ];
 const PLACEMENT_TYPE_B9: [u8; 16] = [
@@ -63,7 +63,7 @@ const DESIGN_VIEW_REPRESENTATION_TYPE: [u8; 16] = [
 const VISIBILITY_OFF_TYPE: [u8; 16] = [
     0x21, 0x23, 0xc2, 0x71, 0xd2, 0x11, 0x87, 0xa9, 0xa0, 0x00, 0x2e, 0xa9, 0x76, 0xd4, 0x56, 0xc9,
 ];
-const OCCURRENCE_GROUNDING_TYPE: [u8; 16] = [
+pub(crate) const OCCURRENCE_GROUNDING_TYPE: [u8; 16] = [
     0x61, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
 ];
 const COMPONENT_INSTANCE_TYPE: [u8; 16] = [
@@ -111,6 +111,9 @@ pub(crate) struct AssemblyInventory<'a> {
     pub(crate) groundings: Vec<OccurrenceGrounding<'a>>,
     pub(crate) instances: Vec<ComponentInstance>,
     pub(crate) issues: Vec<RecordIssue>,
+    /// Whether the document has `AmDc` and `AmGraphics` segments, the records of
+    /// each are framed, and every occurrence and placement record parses.
+    pub(crate) every_occurrence_record_read: bool,
 }
 
 #[derive(Debug)]
@@ -182,6 +185,7 @@ pub(crate) enum UnresolvedCause {
     DuplicateOccurrence,
     InvalidTransform,
     Placement,
+    NoStoredPlacement,
 }
 
 impl UnresolvedCause {
@@ -192,6 +196,9 @@ impl UnresolvedCause {
             Self::DuplicateOccurrence => "occurrence ID is duplicated",
             Self::InvalidTransform => "placement transform is not affine after unit conversion",
             Self::Placement => "AmGraphics placement is missing or ambiguous",
+            Self::NoStoredPlacement => {
+                "no AmGraphics placement names the occurrence and no AmDc occurrence links it to a state"
+            }
         }
     }
 }
@@ -202,6 +209,10 @@ pub(crate) enum DropCause {
     OccurrenceRecord,
     InvalidTransform,
     Placement,
+    /// Every occurrence and placement record was read. None places the
+    /// occurrence or links it to a state, and its external reference sets
+    /// state bit `0x2000`.
+    NoStoredPlacement,
 }
 
 impl DropCause {
@@ -211,15 +222,17 @@ impl DropCause {
             Self::OccurrenceRecord => UnresolvedCause::OccurrenceRecord,
             Self::InvalidTransform => UnresolvedCause::InvalidTransform,
             Self::Placement => UnresolvedCause::Placement,
+            Self::NoStoredPlacement => UnresolvedCause::NoStoredPlacement,
         }
     }
 
     pub(crate) const fn give_up_cause(self) -> cadmpeg_ir::unknown::part::Cause {
         match self {
             Self::InvalidTransform => cadmpeg_ir::unknown::part::Cause::Unreadable,
-            Self::ExternalReference | Self::OccurrenceRecord | Self::Placement => {
-                cadmpeg_ir::unknown::part::Cause::Undecoded
-            }
+            Self::ExternalReference
+            | Self::OccurrenceRecord
+            | Self::Placement
+            | Self::NoStoredPlacement => cadmpeg_ir::unknown::part::Cause::Undecoded,
         }
     }
 }
@@ -231,6 +244,8 @@ pub(crate) struct OccurrenceStates<'a> {
     pub(crate) visibility_off: &'a [DesignViewVisibilityOffRecord],
     pub(crate) groundings: &'a [AssemblyGroundingRecord],
     pub(crate) record_ordinals: Option<&'a RecordReferenceTargets>,
+    /// Whether every occurrence and placement record of the document was read.
+    pub(crate) every_record_read: bool,
 }
 
 #[derive(Debug)]
@@ -417,10 +432,18 @@ pub(crate) fn project_occurrences(
             projection.give_up(occurrence_id, DropCause::ExternalReference)?;
             continue;
         };
-        let Some(occurrence_record) = occurrence_records
-            .get(&occurrence_id)
-            .and_then(Option::as_ref)
-        else {
+        let identity = occurrence_records.get(&occurrence_id);
+        if states.every_record_read
+            && reference.sets_state_2000()
+            && !placements.contains_key(&occurrence_id)
+            && identity.is_none_or(|record| {
+                record.is_some_and(|record| record.related_references.is_empty())
+            })
+        {
+            projection.give_up(occurrence_id, DropCause::NoStoredPlacement)?;
+            continue;
+        }
+        let Some(occurrence_record) = identity.and_then(Option::as_ref) else {
             projection.give_up(occurrence_id, DropCause::OccurrenceRecord)?;
             continue;
         };
@@ -660,6 +683,17 @@ fn linked_state_records<'b>(
         .collect()
 }
 
+/// Whether the document has segments of `kind`, and the records of each are
+/// framed.
+fn frames_every_segment(document: &RseInventory<'_>, kind: &SegmentKind) -> bool {
+    let mut segments = document
+        .segments
+        .iter()
+        .filter(|segment| segment.kind == *kind)
+        .peekable();
+    segments.peek().is_some() && segments.all(|segment| segment.record_table().is_some())
+}
+
 pub(crate) fn inventory<'a>(
     ctx: &DecodeContext<'a>,
     document: &RseInventory<'a>,
@@ -672,6 +706,8 @@ pub(crate) fn inventory<'a>(
     let mut groundings = Vec::new();
     let mut instances = Vec::new();
     let mut issues = Vec::new();
+    let mut every_occurrence_record_read = frames_every_segment(document, &SegmentKind::AmDc)
+        && frames_every_segment(document, &SegmentKind::AmGraphics);
     let mut paths = HashMap::new();
     let mut positions = None;
     for (segment, version, table) in document.record_tables(&[
@@ -771,6 +807,11 @@ pub(crate) fn inventory<'a>(
                 continue;
             };
             if let Err(error) = result {
+                every_occurrence_record_read &= match &segment.kind {
+                    SegmentKind::AmDc => record.type_id != OCCURRENCE_TYPE,
+                    SegmentKind::AmGraphics => false,
+                    _ => true,
+                };
                 RecordIssue::admit(
                     ctx,
                     &mut issues,
@@ -792,6 +833,7 @@ pub(crate) fn inventory<'a>(
         groundings,
         instances,
         issues,
+        every_occurrence_record_read,
     })
 }
 
@@ -1515,6 +1557,72 @@ mod tests {
             inventory_with_record(SegmentKind::AmDc, OCCURRENCE_TYPE, &[], policy)
                 .map(|found| found.issues.len())
         });
+    }
+
+    #[test]
+    fn an_occurrence_that_no_record_places_or_states_is_told_apart() {
+        use super::DropCause;
+        let plain = assembly_occurrence(8);
+        let mut stated = assembly_occurrence(8);
+        stated.related_references = vec![0x8000_0009];
+        for (records, state, every_record_read, expected) in [
+            (vec![], 0x2000, true, DropCause::NoStoredPlacement),
+            (
+                vec![plain.clone()],
+                0x2000,
+                true,
+                DropCause::NoStoredPlacement,
+            ),
+            // The reference state, a record that did not parse, a linked state
+            // and an ambiguous record each keep the cause of the record.
+            (vec![], 0, true, DropCause::OccurrenceRecord),
+            (vec![plain.clone()], 0, true, DropCause::Placement),
+            (vec![], 0x2000, false, DropCause::OccurrenceRecord),
+            (vec![plain.clone()], 0x2000, false, DropCause::Placement),
+            (vec![stated], 0x2000, true, DropCause::Placement),
+            (
+                vec![plain.clone(), plain],
+                0x2000,
+                true,
+                DropCause::OccurrenceRecord,
+            ),
+        ] {
+            let projection = project_under_service_full(
+                &[ufrx_occurrence(4, 7, 0), ufrx_occurrence(5, 8, 1)],
+                &[
+                    external_reference(4, "part.ipt", [0, 0]),
+                    external_reference(5, "parameters.ipt", [state, 0]),
+                ],
+                &[vec![assembly_occurrence(7)], records].concat(),
+                &[assembly_placement(7)],
+                super::OccurrenceStates {
+                    every_record_read,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(projection.occurrences.len(), 1);
+            assert_eq!(
+                projection.unbuilt_placements,
+                [("inventor:assembly:instance#8".into(), expected)]
+            );
+            assert_eq!(
+                projection.unresolved_placements,
+                BTreeMap::from([(expected.unresolved(), NonZeroUsize::MIN)])
+            );
+        }
+        // Two placements of one id are ambiguous, not absent.
+        let twice = [assembly_placement(8), assembly_placement(8)];
+        let projection = project_under_service_full(
+            &[ufrx_occurrence(5, 8, 0)],
+            &[external_reference(5, "parameters.ipt", [0x2000, 0])],
+            &[assembly_occurrence(8)],
+            &twice,
+            super::OccurrenceStates {
+                every_record_read: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(projection.unbuilt_placements[0].1, DropCause::Placement);
     }
 
     #[test]
