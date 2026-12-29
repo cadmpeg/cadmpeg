@@ -298,7 +298,7 @@ impl Outline {
         }
     }
 
-    fn shift_inside(&self, probe: Uv, periods: [Option<f64>; 2]) -> Option<Uv> {
+    fn shift_inside(&self, probe: Uv, periods: [Option<f64>; 2]) -> Result<Option<Uv>, Refusal> {
         let span = [
             cadmpeg_ir::math::Point2::new(self.extent[0][0], self.extent[1][0]),
             cadmpeg_ir::math::Point2::new(self.extent[0][1], self.extent[1][1]),
@@ -309,7 +309,8 @@ impl Outline {
             periods,
             |moved| encloses(self.corners.iter().copied(), moved),
         )
-        .map(|moved| [moved.u - probe[0], moved.v - probe[1]])
+        .map(|found| found.map(|moved| [moved.u - probe[0], moved.v - probe[1]]))
+        .map_err(|err| Refusal::resource(format!("periodic lift limit: {err:?}")))
     }
 }
 
@@ -338,9 +339,14 @@ fn assign(
         let Some(probe) = hole.first().map(|node| node.uv) else {
             continue;
         };
-        let Some((region, [du, dv])) = outlines.iter().find_map(|outline| {
-            Some((outline.region, outline.shift_inside(probe, frame.periods)?))
-        }) else {
+        let mut found = None;
+        for outline in &outlines {
+            if let Some(shift) = outline.shift_inside(probe, frame.periods)? {
+                found = Some((outline.region, shift));
+                break;
+            }
+        }
+        let Some((region, [du, dv])) = found else {
             return Err(Refusal::misoriented(
                 "an inner loop lies outside every outer loop",
             ));

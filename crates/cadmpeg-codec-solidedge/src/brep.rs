@@ -2359,12 +2359,48 @@ fn trim_edges(
                 place(positions[0], start_admitted)
                     .and_then(|start| Some([start, place(positions[1], end_admitted)?]))
             } else {
-                vertex_parameters(
+                let primary = vertex_parameters(
                     ctx,
                     &index,
                     curve,
                     [(positions[0], start_admitted), (positions[1], end_admitted)],
-                )?
+                )?;
+                if primary.is_some() {
+                    primary
+                } else {
+                    let solved = index
+                        .curves(curve.as_str(), StandardIndex)
+                        .and_then(|c| c.geometry.solved());
+                    let allow = solved.is_some_and(|solved| {
+                        !matches!(solved.unplaced(), SolvedCurveGeometry::Line(_))
+                            && cadmpeg_ir::eval::edge_range::analytic_fallback_allowed(
+                                solved,
+                                positions[0],
+                                start_admitted,
+                            )
+                            && cadmpeg_ir::eval::edge_range::analytic_fallback_allowed(
+                                solved,
+                                positions[1],
+                                end_admitted,
+                            )
+                    });
+                    if allow {
+                        let found = vertex_parameters(
+                            ctx,
+                            &index,
+                            curve,
+                            [(positions[0], f64::MAX), (positions[1], f64::MAX)],
+                        )?;
+                        if found.is_some() {
+                            losses.push(SolidEdgeLossCode::EdgeToleranceWidened.note(
+                                "edge endpoints lie beyond stated tolerance on an analytic conic carrier; parameter range was derived from unconstrained endpoint inversion",
+                            ));
+                        }
+                        found
+                    } else {
+                        None
+                    }
+                }
             }
         } else {
             None
@@ -2757,6 +2793,35 @@ mod tests {
                 assert!(start.abs() <= 1.0e-6 && (end - 2.0).abs() <= 1.0e-6);
             }
         }
+    }
+
+    #[test]
+    fn an_off_carrier_circle_recovers_its_range_with_a_loss() {
+        let circle = SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                2.0,
+            )
+            .expect("circle"),
+        );
+        let (ir, losses) = trimmed(one_edge_document(
+            &[
+                (Point3::new(2.0, 0.0, 0.0), None),
+                (Point3::new(0.0, 2.0, 0.01), None),
+            ],
+            circle,
+            None,
+        ));
+        let range = ir.geometry.edges[0]
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
+            .expect("off-carrier circle recovers range");
+        assert!((range[1] - range[0] - std::f64::consts::FRAC_PI_2).abs() < 1.0e-6);
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == SolidEdgeLossCode::EdgeToleranceWidened.note("").code));
     }
 
     #[test]

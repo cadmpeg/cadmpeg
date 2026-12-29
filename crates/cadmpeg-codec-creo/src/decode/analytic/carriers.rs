@@ -1237,29 +1237,31 @@ pub(in crate::decode) fn place_on_containing_turn(
     };
     let mut order: Vec<_> = (0..polygons.len()).collect();
     order.sort_by(|first, second| extent(&polygons[*second]).total_cmp(&extent(&polygons[*first])));
+    let mut scratch = Vec::new();
     for (rank, &index) in order.iter().enumerate().skip(1) {
         let first = polygons[index][0];
-        let moved = order[..rank].iter().find_map(|&outer| {
+        let mut accepted = false;
+        for &outer in &order[..rank] {
             let [low, high] = bounds(&polygons[outer]);
             let span = [Point2::from(low), Point2::from(high)];
-            find_periodic_lift(span, Point2::from(first), periods, |lifted| {
+            let candidate = &polygons[index];
+            let target = &polygons[outer];
+            match find_periodic_lift(span, Point2::from(first), periods, |lifted| {
                 let shift = [lifted.u - first[0], lifted.v - first[1]];
-                let shifted: Vec<_> = polygons[index]
-                    .iter()
-                    .map(|p| [p[0] + shift[0], p[1] + shift[1]])
-                    .collect();
-                polygon_strictly_contains_polygon(&polygons[outer], &shifted)
-            })
-            .map(|lifted| {
-                let shift = [lifted.u - first[0], lifted.v - first[1]];
-                polygons[index]
-                    .iter()
-                    .map(|p| [p[0] + shift[0], p[1] + shift[1]])
-                    .collect()
-            })
-        });
-        if let Some(moved) = moved {
-            polygons[index] = moved;
+                scratch.clear();
+                scratch.extend(candidate.iter().map(|p| [p[0] + shift[0], p[1] + shift[1]]));
+                polygon_strictly_contains_polygon(target, &scratch)
+            }) {
+                Ok(Some(_)) => {
+                    accepted = true;
+                    break;
+                }
+                Ok(None) => {}
+                Err(_) => return,
+            }
+        }
+        if accepted {
+            std::mem::swap(&mut polygons[index], &mut scratch);
         }
     }
 }

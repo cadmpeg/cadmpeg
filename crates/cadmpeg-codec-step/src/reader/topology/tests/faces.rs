@@ -850,3 +850,28 @@ fn nested_hole_and_island_among_multiple_outer_bounds_stay_unspecified() {
     );
     assert_eq!(face.loops.stated().count(), 3);
 }
+
+#[test]
+fn duplicate_consecutive_vertex_keeps_multiple_outer_bounds_unspecified() {
+    let source = include_str!("data/tp10_duplicate_outer_first.p21")
+        .replace(
+            "#6=POLY_LOOP('outer loop one',(#3,#4,#5));",
+            "#6=POLY_LOOP('outer loop one',(#3,#3,#4,#5));",
+        )
+        .replace(
+            "#8=POLY_LOOP('outer loop two',(#3,#4,#5));",
+            "#20=CARTESIAN_POINT('',(1.,1.,0.));\n#21=CARTESIAN_POINT('',(3.,1.,0.));\n#22=CARTESIAN_POINT('',(1.,3.,0.));\n#8=POLY_LOOP('outer loop two',(#20,#21,#22));",
+        );
+    let decoded = decode_source(source);
+    let [face] = decoded.ir().geometry.faces.as_slice() else {
+        panic!("one face")
+    };
+    assert!(
+        matches!(
+            face.loops,
+            cadmpeg_ir::topology::FaceLoops::Unspecified { .. }
+        ),
+        "zero-length edge should prevent classification, got {:?}",
+        face.loops
+    );
+}

@@ -528,7 +528,7 @@ pub(crate) fn face_regions(
                             .copied()
                             .map(cadmpeg_ir::math::Point2::from),
                     ) {
-                        if planar::find_periodic_lift(
+                        match planar::find_periodic_lift(
                             span,
                             cadmpeg_ir::math::Point2::from(point),
                             periods,
@@ -537,11 +537,13 @@ pub(crate) fn face_regions(
                                 !on_polygon_boundary(&outer_poly.points, lifted)
                                     && planar::encloses(outer_poly.points.iter().copied(), lifted)
                             },
-                        )
-                        .is_some()
-                        {
-                            inside = true;
-                            break;
+                        ) {
+                            Ok(Some(_)) => {
+                                inside = true;
+                                break;
+                            }
+                            Ok(None) => {}
+                            Err(_) => return None,
                         }
                     }
                 }
@@ -577,7 +579,11 @@ fn on_polygon_boundary(polygon: &[Vec2], point: Vec2) -> bool {
     })
 }
 
-pub(crate) fn encloses(polygon: &[Vec2], point: Vec2, periods: [Option<f64>; 2]) -> bool {
+pub(crate) fn encloses(
+    polygon: &[Vec2],
+    point: Vec2,
+    periods: [Option<f64>; 2],
+) -> Result<bool, cadmpeg_ir::math::period::LiftError> {
     planar::encloses_periodic(polygon, point, periods)
 }
 

@@ -633,4 +633,84 @@ fn infer_edge_parameter_ranges_honors_vertex_tolerance_and_off_carrier_ellipse()
         .param_range()
         .expect("off-carrier ellipse range is inferred");
     assert!((erange[1] - erange[0] - std::f64::consts::FRAC_PI_2).abs() < 1.0e-9);
+
+    // Off-carrier Line also uses the shared analytic fallback.
+    let mut lir = CadIr::empty();
+    lir.tolerances.linear =
+        cadmpeg_ir::scalar::PositiveLength::new(1.0e-5).expect("positive tolerance");
+    lir.geometry.curves.push(Curve::new(
+        CurveId::mint("step:test:curve#ol0").expect("id"),
+        CurveGeometry::Solved(cadmpeg_ir::geometry::SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::new(
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("p"),
+                cadmpeg_ir::scalar::UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("d"),
+            ),
+        )),
+    ));
+    for (id, position) in [
+        ("olp0", Point3::new(0.0, 2.5e-3, 0.0)),
+        ("olp1", Point3::new(1.0, 2.5e-3, 0.0)),
+    ] {
+        lir.geometry.points.push(Point::new(
+            PointId::mint(format!("step:test:point#{id}")).expect("id"),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).expect("p"),
+            None,
+        ));
+    }
+    for (v, p) in [("olv0", "olp0"), ("olv1", "olp1")] {
+        lir.geometry.vertices.push(Vertex::new(
+            VertexId::mint(format!("step:test:vertex#{v}")).expect("id"),
+            PointId::mint(format!("step:test:point#{p}")).expect("id"),
+        ));
+    }
+    lir.geometry.edges.push(Edge {
+        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
+            VertexId::mint("step:test:vertex#olv0").expect("id"),
+            VertexId::mint("step:test:vertex#olv1").expect("id"),
+        )),
+        ..Edge::new(
+            EdgeId::mint("step:test:edge#ole0").expect("id"),
+            EdgeCarrier::unbounded(Some(CurveId::mint("step:test:curve#ol0").expect("id"))),
+        )
+    });
+    let mut llosses = Vec::new();
+    crate::test_support::with_service_context(b"", |_, ctx| {
+        infer_edge_parameter_ranges(&mut lir, ctx, &mut llosses).expect("inference");
+    });
+    let lrange = lir.geometry.edges[0]
+        .param_range()
+        .expect("off-carrier line range is inferred");
+    assert!((lrange[1] - lrange[0] - 1.0).abs() < 1.0e-9);
+    assert!(!llosses.is_empty());
+
+    // World-space axis proximity under a scaled Transformed(Circle).
+    let scale = cadmpeg_ir::transform::Transform::affine([
+        [100.0, 0.0, 0.0, 0.0],
+        [0.0, 100.0, 0.0, 0.0],
+        [0.0, 0.0, 100.0, 0.0],
+    ])
+    .expect("scale");
+    let placed_circle = SolvedCurveGeometry::Transformed(
+        cadmpeg_ir::geometry::PlacedCurve::try_new(
+            solved_circle(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+            ),
+            scale,
+        )
+        .expect("placed circle"),
+    );
+    // World distance 0.005 > 0.001, even though local distance is 0.00005 < 0.001.
+    assert!(cadmpeg_ir::eval::edge_range::analytic_fallback_allowed(
+        &placed_circle,
+        Point3::new(0.005, 0.0, 0.0),
+        0.001,
+    ));
+    assert!(!cadmpeg_ir::eval::edge_range::analytic_fallback_allowed(
+        &placed_circle,
+        Point3::new(0.0005, 0.0, 0.0),
+        0.001,
+    ));
 }

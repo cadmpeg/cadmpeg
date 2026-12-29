@@ -269,6 +269,12 @@ pub(super) fn infer_edge_parameter_ranges(
         let start_offset = conic_irreducible_offset(solved, start, allowance);
         let end_offset = conic_irreducible_offset(solved, end, allowance);
         let closed = ends.start == ends.end;
+        let drop_range = |losses: &mut Vec<LossNote>, reason: &str| {
+            losses.push(StepLossCode::EdgeVertexOffCarrier.note(format!(
+                "edge {}: parameter range could not be inferred ({reason}); leaving param_range unstated",
+                edge.id
+            )));
+        };
         let range = match directed_curve_range(
             ctx,
             &model_index,
@@ -280,8 +286,11 @@ pub(super) fn infer_edge_parameter_ranges(
             closed,
         )? {
             Some(range) => (range, start_offset, end_offset),
-            None if is_off_axis_conic(solved, start, allowance)
-                && is_off_axis_conic(solved, end, allowance) =>
+            None if cadmpeg_ir::eval::edge_range::analytic_fallback_allowed(
+                solved, start, allowance,
+            ) && cadmpeg_ir::eval::edge_range::analytic_fallback_allowed(
+                solved, end, allowance,
+            ) =>
             {
                 let Some(params) = vertex_parameters(
                     ctx,
@@ -290,11 +299,13 @@ pub(super) fn infer_edge_parameter_ranges(
                     [(start, f64::MAX), (end, f64::MAX)],
                 )?
                 else {
+                    drop_range(losses, "analytic endpoint inversion failed");
                     continue;
                 };
                 let Some(range) =
                     edge_parameter_range(model_curve_period(&model_index, curve), params, closed)
                 else {
+                    drop_range(losses, "analytic endpoints gave an empty parameter range");
                     continue;
                 };
                 let gap = |point: Point3, parameter: f64| -> Result<Option<f64>, CodecError> {
@@ -310,7 +321,13 @@ pub(super) fn infer_edge_parameter_ranges(
                 };
                 (range, gap(start, params[0])?, gap(end, params[1])?)
             }
-            None => continue,
+            None => {
+                drop_range(
+                    losses,
+                    "endpoints outside tolerance without analytic fallback",
+                );
+                continue;
+            }
         };
         let (range, start_offset, end_offset) = range;
         let worst = start_offset
@@ -383,49 +400,8 @@ fn conic_irreducible_offset(
     point: Point3,
     tolerance: f64,
 ) -> Option<f64> {
-    let SolvedCurveGeometry::Circle(circle) = geometry else {
-        return None;
-    };
-    let frame = circle.frame();
-    let radius = circle.radius().get();
-    let axis = *frame.axis().as_raw();
-    let reference = *frame.reference().as_raw();
-    let transverse = axis.cross(reference);
-    let delta = point.vector_from(circle.center().get());
-    let along_reference = delta.dot(reference);
-    let along_transverse = delta.dot(transverse);
-    let along_axis = delta.dot(axis);
-    let in_plane = along_reference.hypot(along_transverse);
-    if !in_plane.is_finite() || in_plane <= tolerance {
-        return None;
-    }
-    let offset = (in_plane - radius).hypot(along_axis);
-    offset.is_finite().then_some(offset)
-}
-
-fn is_off_axis_conic(geometry: &SolvedCurveGeometry, mut point: Point3, tolerance: f64) -> bool {
-    let mut current = geometry;
-    while let SolvedCurveGeometry::Transformed(placed) = current {
-        let Ok(inverse) = placed.transform().try_inverse_affine() else {
-            return false;
-        };
-        let Some(local) = inverse.apply_point(point) else {
-            return false;
-        };
-        point = local.get();
-        current = placed.basis();
-    }
-    let (center, frame) = match current {
-        SolvedCurveGeometry::Circle(circle) => (circle.center().get(), circle.frame()),
-        SolvedCurveGeometry::Ellipse(ellipse) => (ellipse.center().get(), ellipse.frame()),
-        _ => return false,
-    };
-    let axis = *frame.axis().as_raw();
-    let reference = *frame.reference().as_raw();
-    let transverse = axis.cross(reference);
-    let delta = point.vector_from(center);
-    let in_plane = delta.dot(reference).hypot(delta.dot(transverse));
-    in_plane.is_finite() && in_plane > tolerance
+    let (in_plane, offset) = cadmpeg_ir::eval::edge_range::conic_frame_projection(geometry, point)?;
+    (in_plane > tolerance).then_some(offset?)
 }
 
 pub(super) fn directed_curve_range(

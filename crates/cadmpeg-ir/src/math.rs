@@ -336,7 +336,9 @@ impl Aabb3 {
     pub fn from_finite_points(points: impl IntoIterator<Item = Point3>) -> Self {
         let mut box_ = Self::EMPTY;
         for point in points {
-            box_.include_finite(point);
+            if point.is_finite() {
+                box_.include(point);
+            }
         }
         box_
     }
@@ -352,13 +354,6 @@ impl Aabb3 {
         for (axis, coord) in [point.x, point.y, point.z].into_iter().enumerate() {
             self.min[axis] = self.min[axis].min(coord);
             self.max[axis] = self.max[axis].max(coord);
-        }
-    }
-
-    /// Expands the box to include `point` if all coordinates are finite.
-    pub fn include_finite(&mut self, point: Point3) {
-        if point.is_finite() {
-            self.include(point);
         }
     }
 

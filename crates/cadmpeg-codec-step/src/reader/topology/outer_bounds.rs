@@ -133,6 +133,7 @@ fn enclosing_loop(
         let area = polygon_area_twice(&points)?.get().abs();
         if !area.is_finite()
             || area <= 0.0
+            || (0..points.len()).any(|i| points[i] == points[(i + 1) % points.len()])
             || !work.charge_by(points.len().checked_mul(points.len())?)
         {
             return None;

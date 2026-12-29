@@ -370,8 +370,8 @@ fn curve_cache_fit_tolerance_admits_edge_range_inversion() {
     use cadmpeg_ir::ids::ProceduralCurveId;
 
     let mut builder = Builder::new();
-    let start = builder.vertex([0.0, 0.005, 0.0]);
-    let end = builder.vertex([1.0, 0.005, 0.0]);
+    let start = builder.vertex([0.0, 0.025, 0.0]);
+    let end = builder.vertex([1.0, 0.025, 0.0]);
     let line = builder.line(&start, &end);
     let mut ir = builder.finish(BodyKind::Wire);
     let curve_id = ir
@@ -393,7 +393,7 @@ fn curve_cache_fit_tolerance_admits_edge_range_inversion() {
     ir.geometry.procedural_curves.push(ProceduralCurve::new(
         proc_id.clone(),
         ProceduralCurveDefinition::Exact {
-            cache: Some(LegacyCache::try_new(0.01).unwrap()),
+            cache: Some(LegacyCache::try_new(0.05).unwrap()),
         },
     ));
     let curve = ir
@@ -414,7 +414,7 @@ fn curve_cache_fit_tolerance_admits_edge_range_inversion() {
         .unwrap();
     edge.carrier = cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id));
     let [(interval, _)] = edges(&ir).try_into().ok().unwrap();
-    let [t0, t1] = interval.expect("cache_fit_tolerance 0.01 admits 0.005 offset");
+    let [t0, t1] = interval.expect("cache_fit_tolerance 0.05 admits 0.025 offset");
     assert!(t0.abs() < 1.0e-9, "{t0}");
     assert!((t1 - 1.0).abs() < 1.0e-9, "{t1}");
 }

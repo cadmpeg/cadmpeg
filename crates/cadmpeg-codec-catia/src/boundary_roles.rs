@@ -117,10 +117,13 @@ fn outer_polygon(mut polygons: Vec<Vec<Point2>>, periodic_u: bool) -> OuterBound
     if points > MAX_PLANAR_BOUNDARY_POINTS {
         return OuterBoundary::Bounded(points);
     }
-    if periodic_u {
-        if let Some(outer) = largest_abs(&areas) {
-            align_polygons_periodic(&mut polygons, outer, [Some(std::f64::consts::TAU), None]);
-        }
+    if periodic_u
+        && largest_abs(&areas).is_some_and(|outer| {
+            align_polygons_periodic(&mut polygons, outer, [Some(std::f64::consts::TAU), None])
+                .is_err()
+        })
+    {
+        return OuterBoundary::Unstated;
     }
     match unique_largest(&areas, area_tolerance) {
         Some(outer)
@@ -177,7 +180,9 @@ fn unique_largest(areas: &[f64], area_tolerance: f64) -> Option<usize> {
 /// Whether the holes `polygons[1..]` lie inside the outer boundary
 /// `polygons[0]`, apart from one another.
 pub(crate) fn holes_lie_inside(mut polygons: Vec<Vec<Point2>>, periods: [Option<f64>; 2]) -> bool {
-    align_polygons_periodic(&mut polygons, 0, periods);
+    if align_polygons_periodic(&mut polygons, 0, periods).is_err() {
+        return false;
+    }
     let (tolerance, _, _) = polygon_metrics(&polygons);
     holes_nest_once(&polygons, 0, tolerance)
 }

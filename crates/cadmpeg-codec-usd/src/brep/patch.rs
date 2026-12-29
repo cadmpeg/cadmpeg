@@ -237,8 +237,11 @@ pub(crate) fn reversed_loop(curves: &[Nurbs<2>]) -> Option<Vec<Nurbs<2>>> {
 
 /// The nesting of closed `polygons`, none of them empty, in a parameter
 /// plane that repeats with `periods`.
-pub(crate) fn nesting(polygons: &[Vec<Uv>], periods: [Option<f64>; 2]) -> Nesting {
-    Nesting::new(polygons.len(), |outer, inner| {
+pub(crate) fn nesting(
+    polygons: &[Vec<Uv>],
+    periods: [Option<f64>; 2],
+) -> Result<Nesting, cadmpeg_ir::math::period::LiftError> {
+    Nesting::try_new(polygons.len(), |outer, inner| {
         let probe = polygons[inner][SPAN_SAMPLES / 2 % polygons[inner].len()];
         cadmpeg_ir::numeric::planar::encloses_periodic(&polygons[outer], probe, periods)
     })
@@ -263,7 +266,8 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
     {
         return Err(format!("trim loop {index} encloses no area"));
     }
-    let nesting = nesting(&polygons, [None; 2]);
+    let nesting = nesting(&polygons, [None; 2])
+        .map_err(|_| "trim loop nesting exceeded periodic lift limits".to_owned())?;
     let depth = |index: usize| nesting.around(index).len();
     let mut assumed = false;
     let mut oriented = Vec::with_capacity(loops.len());
