@@ -79,7 +79,9 @@ fn attachment_edges<'a>(
     let mut sources = HashSet::new();
     let mut owners = HashSet::new();
     for collection in operands::attachment_list(property(selection)?, &property)? {
-        for (item, source) in historical::selection_sources(collection, &property)? {
+        for (item, source) in
+            historical::sources(collection, &property, historical::EmptyItems::Reject)?
+        {
             let owner = resolve(item, source)?;
             if source == 0 || owner < 0 || !sources.insert((item, source)) || !owners.insert(owner)
             {
@@ -433,8 +435,7 @@ fn project<'a>(
         .and_then(|sketch| index.sketch_ids.get(sketch.id().as_str()))
         .and_then(|id| index.sketches_by_id.get(id.as_str()))
         .refuse(PlateRefusal::ProfileSketch)?;
-    let normal = UnitVector3::normalized(*sketch.axes.normal.as_raw())
-        .refuse(PlateRefusal::ProfileSketch)?;
+    let normal = sketch.axes.normal;
     let direction = |reference: PmDcReference| {
         index
             .directions

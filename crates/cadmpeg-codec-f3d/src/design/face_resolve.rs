@@ -37,7 +37,7 @@ pub(crate) fn effective_faces(
 }
 
 #[inline]
-fn trailing_hash_slot(id: &str) -> Option<i64> {
+pub(super) fn trailing_hash_slot(id: &str) -> Option<i64> {
     let bytes = id.as_bytes();
     let mut i = bytes.len();
     while i > 0 {
@@ -244,13 +244,11 @@ pub(crate) fn extrude_profile_group_roots<'a>(
     scope: &DesignParameterScope,
     groups: &ScopeGroups<'a>,
 ) -> Result<Option<Vec<&'a DesignConstructionOperandGroup>>, CodecError> {
-    use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeOperandRole;
-
-    if native_stream(&scope.id).is_none() {
+    let Some((mut profile_groups, groups_by_record)) =
+        extrude_profile_groups(native_stream(&scope.id), scope.record_index, groups)
+    else {
         return Ok(None);
-    }
-    let mut profile_groups = groups.of_scope(scope).to_vec();
-    profile_groups.retain(|group| group.extrude_role() == Some(DesignExtrudeOperandRole::Profile));
+    };
     profile_groups.sort_by(|left, right| {
         left.scope_reference_ordinal
             .cmp(&right.scope_reference_ordinal)
@@ -259,15 +257,6 @@ pub(crate) fn extrude_profile_group_roots<'a>(
         groups[0].scope_reference_ordinal == groups[1].scope_reference_ordinal
             || groups[0].record_index == groups[1].record_index
     }) {
-        return Ok(None);
-    }
-
-    let mut groups_by_record = HashMap::new();
-    for group in &profile_groups {
-        // discarded-value: duplicate record indices are rejected by the length check below.
-        let _ = groups_by_record.insert(group.record_index, *group);
-    }
-    if groups_by_record.len() != profile_groups.len() {
         return Ok(None);
     }
     let mut parent_by_child = HashMap::new();
@@ -331,27 +320,39 @@ fn visit_extrude_profile_group(
     Ok(true)
 }
 
-pub(crate) fn extrude_profile_group_operand_indices(
-    ctx: &DecodeContext<'_>,
-    root: &DesignConstructionOperandGroup,
-    groups: &ScopeGroups<'_>,
-    operands: &Operands<'_, DesignFaceOperand>,
-) -> Result<Option<Vec<usize>>, CodecError> {
+fn extrude_profile_groups<'a>(
+    stream: Option<&str>,
+    scope_record_index: u32,
+    groups: &ScopeGroups<'a>,
+) -> Option<(
+    Vec<&'a DesignConstructionOperandGroup>,
+    HashMap<u32, &'a DesignConstructionOperandGroup>,
+)> {
     use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeOperandRole;
 
-    let Some(stream) = native_stream(&root.id) else {
-        return Ok(None);
-    };
-    let mut profile_groups = groups.at(Some(stream), root.scope_record_index).to_vec();
+    let stream = stream?;
+    let mut profile_groups = groups.at(Some(stream), scope_record_index).to_vec();
     profile_groups.retain(|group| group.extrude_role() == Some(DesignExtrudeOperandRole::Profile));
     let mut groups_by_record = HashMap::new();
     for group in &profile_groups {
         // discarded-value: duplicate record indices are rejected by the length check below.
         let _ = groups_by_record.insert(group.record_index, *group);
     }
-    if groups_by_record.len() != profile_groups.len()
-        || groups_by_record.get(&root.record_index).copied() != Some(root)
-    {
+    (groups_by_record.len() == profile_groups.len()).then_some((profile_groups, groups_by_record))
+}
+
+pub(crate) fn extrude_profile_group_operand_indices(
+    ctx: &DecodeContext<'_>,
+    root: &DesignConstructionOperandGroup,
+    groups: &ScopeGroups<'_>,
+    operands: &Operands<'_, DesignFaceOperand>,
+) -> Result<Option<Vec<usize>>, CodecError> {
+    let Some((_, groups_by_record)) =
+        extrude_profile_groups(native_stream(&root.id), root.scope_record_index, groups)
+    else {
+        return Ok(None);
+    };
+    if groups_by_record.get(&root.record_index).copied() != Some(root) {
         return Ok(None);
     }
 
@@ -625,27 +626,7 @@ pub(crate) fn resolved_historical_split_face_target_group_with_updated_faces(
     }
     let faces = split_face_updated_target_slots(scope, group, operands, updated_face_slots)?;
     let previous_state_id = previous_state_id?;
-    if faces.is_empty() {
-        return None;
-    }
-    let feature = crate::record_ids::neutral_feature_id(scope);
-    let prefix = cadmpeg_f3d_native::ids::feature_input_prefix(&feature, previous_state_id);
-    let mut historical_faces = Vec::new();
-    for face in faces {
-        historical_faces.push(cadmpeg_f3d_native::ids::history_input_face_id(
-            &prefix, face,
-        ));
-    }
-    let native = group.id.clone();
-    let fallback_native = native.clone();
-    Some(
-        FaceSelection::historical(
-            cadmpeg_f3d_native::ids::feature_input_topology_id(&feature, previous_state_id),
-            historical_faces,
-            native,
-        )
-        .unwrap_or(FaceSelection::Native(fallback_native)),
-    )
+    historical_face_selection_in_state(scope, group, previous_state_id, faces)
 }
 
 fn split_face_updated_target_slots(
@@ -793,14 +774,7 @@ fn every_node_has_valid_operand_ordinals(operand: &DesignFaceOperand) -> bool {
 }
 
 fn is_split_face_context_member(operand: &DesignFaceOperand) -> bool {
-    operand.recipe_kind == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
-        && crate::design::decode::operands::face_recipe_program_kind(&operand.recipe_program)
-            .is_some_and(|kind| {
-                matches!(
-                    kind,
-                    crate::design::decode::operands::FaceRecipeProgramKind::Counted { .. }
-                )
-            })
+    counted_face_recipe_header(operand).is_some()
         && every_node_has_valid_operand_ordinals(operand)
         && face_operand_candidates(operand).is_empty()
         && operand.alternate_selector_candidate_faces.is_empty()
@@ -867,7 +841,7 @@ fn resolved_face_operand(
     Ok(Some(vec![face.clone()]))
 }
 
-fn complete_counted_face_recipe(operand: &DesignFaceOperand) -> Option<usize> {
+fn counted_face_recipe_header(operand: &DesignFaceOperand) -> Option<usize> {
     if operand.recipe_kind
         != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
     {
@@ -878,6 +852,11 @@ fn complete_counted_face_recipe(operand: &DesignFaceOperand) -> Option<usize> {
     else {
         return None;
     };
+    Some(header_value)
+}
+
+fn complete_counted_face_recipe(operand: &DesignFaceOperand) -> Option<usize> {
+    let header_value = counted_face_recipe_header(operand)?;
     if !every_node_has_valid_operand_ordinals(operand) {
         return None;
     }
@@ -892,12 +871,7 @@ pub(crate) fn legacy_face_recipe_reference_candidates(
     operand: &DesignFaceOperand,
     recipe_record_index: i32,
 ) -> Option<Vec<cadmpeg_ir::ids::FaceId>> {
-    if operand.recipe_kind
-        != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
-        || !matches!(
-            crate::design::decode::operands::face_recipe_program_kind(&operand.recipe_program),
-            Some(crate::design::decode::operands::FaceRecipeProgramKind::Counted { .. })
-        )
+    if counted_face_recipe_header(operand).is_none()
         || operand.recipe_nodes.is_empty()
         || !operand.unreferenced_candidate_faces.is_empty()
         || !operand.alternate_selector_candidate_faces.is_empty()
@@ -1118,16 +1092,7 @@ fn unique_stable_face_slots(faces: &[cadmpeg_ir::ids::FaceId]) -> Option<Vec<i64
 }
 
 fn counted_face_recipe_frame(operand: &DesignFaceOperand) -> Option<usize> {
-    if operand.recipe_kind
-        != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
-    {
-        return None;
-    }
-    let Some(crate::design::decode::operands::FaceRecipeProgramKind::Counted { header_value }) =
-        crate::design::decode::operands::face_recipe_program_kind(&operand.recipe_program)
-    else {
-        return None;
-    };
+    let header_value = counted_face_recipe_header(operand)?;
     if operand.recipe_nodes.len() != header_value
         || operand.recipe_nodes.is_empty()
         || operand
@@ -1265,18 +1230,12 @@ fn bounded_face_candidate_by_boundary_cardinality(
         selected.get_or_insert(slots);
     }
     if let Some(boundaries) = unique_preceding_face_boundaries(contexts) {
-        let mut slots = Vec::new();
-        let mut edge_count = Some(0usize);
-        for boundary in boundaries {
-            edge_count = edge_count.and_then(|count| {
-                boundary.loops.iter().try_fold(count, |total, loop_| {
-                    let edges = loop_.boundary.coedges().count();
-                    (edges != 0).then(|| total.checked_add(edges)).flatten()
-                })
-            });
-            slots.push(boundary.face_slot);
-        }
-        if edge_count == Some(header_value) {
+        let boundaries = boundaries.collect::<Vec<_>>();
+        if boundary_edge_count(boundaries.iter().copied()) == Some(header_value) {
+            let mut slots = boundaries
+                .into_iter()
+                .map(|boundary| boundary.face_slot)
+                .collect::<Vec<_>>();
             slots.sort_unstable_by(Ord::cmp);
             if selected.as_ref().is_some_and(|first| first != &slots) {
                 return None;
@@ -1866,12 +1825,12 @@ pub(crate) fn placement_point(
     foot_origin: bool,
     point: &Point3,
 ) -> Point3 {
-    let matrix = placement.transform();
+    let rotated = placement_vector(placement, &Vector3::new(point.x, point.y, point.z));
     let origin = placement_origin(placement, foot_origin);
     Point3::new(
-        matrix[0][0] * point.x + matrix[0][1] * point.y + matrix[0][2] * point.z + origin.x,
-        matrix[1][0] * point.x + matrix[1][1] * point.y + matrix[1][2] * point.z + origin.y,
-        matrix[2][0] * point.x + matrix[2][1] * point.y + matrix[2][2] * point.z + origin.z,
+        rotated.x + origin.x,
+        rotated.y + origin.y,
+        rotated.z + origin.z,
     )
 }
 

@@ -15,7 +15,7 @@ use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, Members, PickContext, PickTarget, Picked, Picks, SetSelection,
 };
-use cadmpeg_ir::ids::{Identity, IdentityKey, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, Identity, IdentityKey, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
@@ -35,7 +35,7 @@ use cadmpeg_f3d_native::records::feature::derived_context::{
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 /// The operand that every link of a derive record leaves unread, except where
-/// a history holds the derived body.
+/// a history holds the derived body and where the derive has no result body.
 pub(super) const UNREAD_FRAME: &str = "the frame of the derived bodies";
 
 /// The operand that the decoder reads from no field of a derive record.
@@ -347,9 +347,17 @@ pub(super) fn linked(
     }
 }
 
+/// The bodies that the item of `context`, a record without a derived base
+/// scope, adds: none where the file states an empty list of them, and otherwise
+/// unstated.
+fn item_bodies(context: &DesignDerivedContext) -> Option<Vec<BodyId>> {
+    context.empty_body_container.then(Vec::new)
+}
+
 /// State the timeline item of each derive record without a derived base scope
-/// as a link that stores no bodies, and add it to `incomplete`. The item of a record
-/// that a derived base scope of `scopes` names as its owner stays native.
+/// as a link with the bodies of [`item_bodies`], and add it to `incomplete`. The
+/// item of a record that a derived base scope of `scopes` names as its owner
+/// stays native.
 pub(super) fn link_items(
     documents: &mut BTreeMap<String, Projected>,
     contexts: &Contexts<'_>,
@@ -380,8 +388,10 @@ pub(super) fn link_items(
                 continue;
             };
             let link = linked(context.record, &[]);
+            let bodies = item_bodies(context.record);
+            let frame = bodies.is_none().then_some(UNREAD_FRAME);
             feature.definition.operation = FeatureOperation::Stored {
-                bodies: None,
+                bodies,
                 tessellations: Vec::new(),
                 origin: link.origin,
                 native_options: native_options.clone(),
@@ -393,14 +403,20 @@ pub(super) fn link_items(
                 feature.id,
                 link.unread
                     .into_iter()
-                    .chain([UNREAD_FRAME, UNREAD_ASSOCIATIVITY])
+                    .chain(frame)
+                    .chain([UNREAD_ASSOCIATIVITY])
                     .collect::<Vec<_>>()
                     .join(", ")
             )));
-            losses.push(
-                F3dLossCode::FeatureDerivedSourceAssumed
-                    .note(format!("feature {}: {}.", feature.id, link.assumed)),
-            );
+            let no_body = if frame.is_none() {
+                " Its empty Body container is read as a derive without a result body (DR-4509)."
+            } else {
+                ""
+            };
+            losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
+                "feature {}: {}.{no_body}",
+                feature.id, link.assumed
+            )));
             marks.push(Mark {
                 owner: MarkOwner::Feature(feature.id.clone()),
                 field: link.field.to_owned(),

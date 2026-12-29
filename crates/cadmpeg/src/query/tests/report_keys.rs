@@ -30,7 +30,9 @@ use crate::query::lowering::LoweringProbe;
 use crate::query::{
     CadirProbe, ExportReportProbe, KindProbe, LoadReportProbe, ReportProbe, SidecarProbe,
 };
-use crate::reporting::{write_command_report, CommandReportBody, Outputs, WrittenOutput};
+use crate::reporting::{
+    write_payload_report, CommandReportBody, Outputs, ReportCommand, WrittenOutput,
+};
 
 /// Each key of each probe that was read, and whether some object held it.
 type Keys = RefCell<BTreeMap<(&'static str, &'static str), bool>>;
@@ -144,11 +146,11 @@ fn written(write: impl FnOnce(&ReportDestination)) -> Value {
 
 fn command(body: CommandReportBody<'_>) -> Value {
     written(|report| {
-        write_command_report(
+        write_payload_report(
             Path::new("part.source"),
             Some(report),
-            "convert",
-            body,
+            ReportCommand::Convert,
+            &body.payload(),
             None,
         )
         .unwrap();
@@ -372,6 +374,7 @@ fn own_reports(cadir: &str) -> [(Value, &'static [&'static str]); 3] {
                     angle: None,
                     reject_empty: false,
                     history: &defaults(),
+                    verbose: false,
                 };
                 crate::measure::measure(&inputs, &command).unwrap();
             }),

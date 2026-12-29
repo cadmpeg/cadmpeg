@@ -1977,19 +1977,76 @@ Unstated regions:
 
 ## `assembly_copy_links`
 
-Spec §9.16 · layout: byte offsets · size: 12 B
+Spec §9.16 · layout: byte offsets · size: 32 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/features.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `kind` | `u32` | little | spec | The `u32` at `T` + 0 is the copy kind |
 | 4 | 4 | `reference` | `u32` | little | spec | The `u32` at `T` + 4 names a |
 | 8 | 4 | `plane` | `u32` | little | spec | For a mirror copy, the `u32` at `T` + 8 |
+| 28 | 4 | `excluded_count` | `u32` | little | spec | at `T` + 28. It names the excluded seeds. |
 
 Unstated regions:
 
-- `0..4` (4 B): Word before the reference link.
+- `12..28` (16 B): 16 zero bytes follow the plane identifier.
+
+## `assembly_copy_external`
+
+Spec §9.16 · layout: byte offsets · size: 251 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/mirror.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 56 | 4 | `flags` | `u32` | little | spec | \| 56 \| `u32` flags; bit `0x4` is set for a rotated part and clear for a mirrored part \| |
+| 68 | 72 | `rotation` | `f64[9]` | little | spec | \| 68 \| nine `f64`: the rotation of the seed, row-major as in §9.2 \| |
+| 140 | 24 | `translation` | `f64[3]` | little | spec | \| 140 \| three `f64`: the translation of the seed, in metres \| |
+| 164 | 8 | `unit` | `f64` | little | spec | \| 164 \| `f64` `1` \| |
+| 172 | 1 | `copy_flag` | `u8` | little | spec | \| 172 \| copy-mode byte `1` \| |
+| 175 | 4 | `part_plane_kind` | `u32` | little | spec | \| 175 \| `u32` kind of the part plane \| |
+| 179 | 24 | `part_plane_point` | `f64[3]` | little | spec | \| 179 \| three `f64`: a point on the part plane, in metres \| |
+| 203 | 24 | `part_plane_normal` | `f64[3]` | little | spec | \| 203 \| three `f64`: the unit normal of the part plane \| |
+| 227 | 24 | `part_plane_x_axis` | `f64[3]` | little | spec | \| 227 \| three `f64`: a unit direction of the part plane \| |
+
+Unstated regions:
+
+- `0..56` (56 B): Object frame and unread header.
+- `60..68` (8 B): Unread words.
+- `173..175` (2 B): Unread copy controls.
+
+## `assembly_plane_header`
+
+Spec §9.16 · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/mirror.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `tag` | `u32` | little | spec | `u32 0x4101` at offset 8 · value `16641` |
+| 12 | 4 | `name_units` | `u32` | little | spec | name code-unit count at offset 12. |
+
+Unstated regions:
+
+- `0..8` (8 B): Object frame.
+
+## `assembly_plane_tail`
+
+Spec §9.16 · layout: byte offsets · size: 80 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/mirror.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `header` | `bytes[8]` | little | spec | \| 0 \| header bytes `01 19 00 07 00 00 00 0E` \| · value `[1, 25, 0, 7, 0, 0, 0, 14]` |
+| 8 | 24 | `point` | `f64[3]` | little | spec | \| 8 \| three `f64`: a point on the assembly plane, in metres \| |
+| 32 | 24 | `normal` | `f64[3]` | little | spec | \| 32 \| three `f64`: the unit normal of the assembly plane \| |
+| 56 | 24 | `x_axis` | `f64[3]` | little | spec | \| 56 \| three `f64`: an orthogonal unit X-axis of the assembly plane \| |
 
 ## `drawing_dimension_header`
 
@@ -3940,6 +3997,44 @@ Unstated regions:
 
 - `0..104` (104 B): Fields before the marker are not read.
 - `112..158` (46 B): Fields between the target references are not read.
+
+## `dimension_older_348`
+
+Spec §7.1 · layout: byte offsets · size: 166 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 100 | 4 | `marker` | `u32` | little | spec | The 348-byte dimension form · value `1` |
+| 104 | 4 | `target` | `u32` | little | spec | The 348-byte dimension form |
+| 154 | 4 | `target_repeat` | `u32` | little | spec | The 348-byte dimension form |
+| 158 | 8 | `value` | `f64` | little | spec | The 348-byte dimension form |
+
+Unstated regions:
+
+- `0..100` (100 B): Fields before the marker are not read.
+- `108..154` (46 B): Fields between the target references are not read.
+
+## `dimension_legacy_317`
+
+Spec §7.1 · layout: byte offsets · size: 142 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 92 | 4 | `marker` | `u32` | little | spec | The 317-byte dimension form · value `1` |
+| 96 | 4 | `target` | `u32` | little | spec | The 317-byte dimension form |
+| 130 | 4 | `target_repeat` | `u32` | little | spec | The 317-byte dimension form |
+| 134 | 8 | `value` | `f64` | little | spec | The 317-byte dimension form |
+
+Unstated regions:
+
+- `0..92` (92 B): Fields before the marker are not read.
+- `100..130` (30 B): Fields between the target references are not read.
 
 ## `dimension_legacy_325`
 

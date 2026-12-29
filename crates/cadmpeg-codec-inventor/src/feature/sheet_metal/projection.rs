@@ -30,7 +30,7 @@ use crate::feature::{
 };
 use crate::label::PmDcFeatureLabel;
 use crate::record_identity::records_by_id;
-use crate::sketch::read::SketchAxes;
+use crate::sketch::read::PlaneFrame;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Members {
@@ -193,9 +193,11 @@ fn historical_attachment(
     let mut body = None::<&historical::StoredSelector>;
     let mut edges = Vec::new();
     for collection in collections {
-        let selected = historical::selection_sources(collection, |reference| {
-            resolve_property(token, reference.index(), index)
-        })?;
+        let selected = historical::sources(
+            collection,
+            |reference| resolve_property(token, reference.index(), index),
+            historical::EmptyItems::Reject,
+        )?;
         for (item, source) in selected {
             let selected =
                 EdgeKey::new(item, source).filter(|selected| selectors.insert(*selected))?;
@@ -550,7 +552,7 @@ pub(in crate::feature) fn project_bend_with_unread_line(
 
 fn plate_values(
     source: &PmDcFeature,
-    axes: &SketchAxes,
+    axes: &PlaneFrame,
     index: &ProjectionIndex<'_>,
     inventory: &FeatureInventory,
 ) -> Result<operands::PlateOperands, PlateRefusal> {
@@ -567,10 +569,8 @@ fn plate_values(
                 .as_ref()?
                 .unit()
         },
-        cadmpeg_ir::scalar::UnitVector3::normalized(*axes.normal.as_raw())
-            .refuse(PlateRefusal::Profile)?,
-        cadmpeg_ir::scalar::UnitVector3::normalized(*axes.u_axis.as_raw())
-            .refuse(PlateRefusal::Profile)?,
+        axes.normal,
+        axes.u_axis,
     )
 }
 
