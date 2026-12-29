@@ -71,7 +71,10 @@ pub(super) fn run(args: &FeaturesArgs) -> Result<()> {
         };
         println!(
             "{}",
-            crate::reporting::command_report_json("inspect", &payload)?
+            crate::reporting::command_report_json(
+                crate::reporting::ReportCommand::Inspect,
+                &payload
+            )?
         );
         return Ok(());
     }

@@ -23,9 +23,9 @@ use crate::fast_hash::{FastMap, FastSet};
 use crate::sab::Record;
 
 /// Fewest affected faces that Subphase 0 walks on worker threads.
-const PARALLEL_FACE_WALKS: usize = 64;
+const PARALLEL_FACE_WALKS: usize = 256;
 /// Faces one worker claims at a time.
-const FACE_WALK_CHUNK: usize = 32;
+const FACE_WALK_CHUNK: usize = 64;
 /// Fewest initial sorted upserts that parallelize reverse-edge extraction.
 const PARALLEL_SEED_SLOTS: usize = 4_096;
 
@@ -335,6 +335,7 @@ impl LiveSlotGraph {
         &mut self,
         changes: &[AsmSlotChange],
         saved_entity_limit: Option<i64>,
+        workers: usize,
     ) -> Subphase0Delta {
         let mut delta = Subphase0Builder::default();
         if changes.is_empty() {
@@ -375,9 +376,12 @@ impl LiveSlotGraph {
             for change in changes {
                 delta.changed_slots.push(change.slot());
             }
-            let workers = cadmpeg_core::parallelism();
-            if changes.len() >= PARALLEL_SEED_SLOTS && workers >= 2 {
-                self.link_sorted_upserts_parallel(changes, workers);
+            if changes.len() >= PARALLEL_SEED_SLOTS
+                && workers >= 2
+                && cadmpeg_core::parallelism::available_helpers() >= 1
+            {
+                let seed_workers = workers.min(cadmpeg_core::parallelism::available_helpers() + 1);
+                self.link_sorted_upserts_parallel(changes, seed_workers);
             } else {
                 for change in changes {
                     if let AsmSlotChange::Upsert { slot, record } = change {
@@ -474,7 +478,7 @@ impl LiveSlotGraph {
         let mut accum = FaceWalkAccum::default();
         let mut surface_count_before = FastMap::<i64, u32>::default();
         let affected_faces = into_sorted_vec(affected_faces);
-        let mut ready_walks = self.walk_faces_in_parallel(&affected_faces);
+        let mut ready_walks = self.walk_faces_in_parallel(&affected_faces, workers);
 
         for &face_slot in &affected_faces {
             let ready_walk = ready_walks.as_mut().and_then(Iterator::next).flatten();
@@ -521,6 +525,9 @@ impl LiveSlotGraph {
                         for &e in new_walk.edges.iter() {
                             accum.touched_edges_for_saved.insert(e);
                             delta.dirty_edges.insert(e);
+                        }
+                        for &(pc, _) in new_walk.pcurve_uses.iter() {
+                            delta.dirty_pcurves.insert(pc);
                         }
                         for &v in new_walk.vertices.iter() {
                             delta.dirty_vertices.insert(v);
@@ -1664,12 +1671,16 @@ impl LiveSlotGraph {
     fn walk_faces_in_parallel(
         &self,
         faces: &[i64],
+        workers: usize,
     ) -> Option<std::vec::IntoIter<Option<FaceWalkSummary>>> {
-        let workers = cadmpeg_core::parallelism();
-        if faces.len() < PARALLEL_FACE_WALKS || workers < 2 {
+        if faces.len() < PARALLEL_FACE_WALKS
+            || workers < 2
+            || cadmpeg_core::parallelism::available_helpers() < 1
+        {
             return None;
         }
-        let walks: Vec<Option<FaceWalkSummary>> = Schedule::at_once(workers)
+        let walk_workers = workers.min(cadmpeg_core::parallelism::available_helpers() + 1);
+        let walks: Vec<Option<FaceWalkSummary>> = Schedule::at_once(walk_workers)
             .map_chunks(faces, FACE_WALK_CHUNK, |&face_slot| {
                 (self.kind(face_slot) == Some(RecordKind::Face))
                     .then(|| self.walk_face_structure(face_slot))
