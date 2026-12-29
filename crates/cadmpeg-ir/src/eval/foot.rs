@@ -1188,11 +1188,12 @@ fn scale_finite_vec(vector: FiniteVector3, exp: i32) -> FiniteVector3 {
     if exp == 0 {
         vector
     } else {
-        FiniteVector3::from_coordinates(
-            FiniteReal::new(power_of_two_product(vector.x, exp)).unwrap_or(FiniteReal::ZERO),
-            FiniteReal::new(power_of_two_product(vector.y, exp)).unwrap_or(FiniteReal::ZERO),
-            FiniteReal::new(power_of_two_product(vector.z, exp)).unwrap_or(FiniteReal::ZERO),
-        )
+        FiniteVector3::new(Vector3::new(
+            power_of_two_product(vector.x, exp),
+            power_of_two_product(vector.y, exp),
+            power_of_two_product(vector.z, exp),
+        ))
+        .unwrap_or(FiniteVector3::ZERO)
     }
 }
 
