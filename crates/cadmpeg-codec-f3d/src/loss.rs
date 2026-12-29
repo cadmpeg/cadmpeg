@@ -652,7 +652,8 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeSketchTextSkipped,
     FeatureExtrudeProfileGroupUnionAssumed,
     /// The profile of an Extrude whose Sketch is absent is read from its end
-    /// faces, or from an Extrude whose selection stores the same rings.
+    /// faces, from the loops of its walls in the body, or from an Extrude whose
+    /// selection stores the same rings.
     FeatureExtrudeProfileCapAssumed,
     FeatureExtrudeProfileSketchAbsent,
     FeatureExtrudeSurfaceProfileAssumed,
