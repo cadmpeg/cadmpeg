@@ -53,7 +53,10 @@ fn a_body_is_the_last_result_with_all_its_tags() {
         (42, &[1, 2]),
         (43, &[7, 8]),
     ])];
-    assert_eq!(results(&reports, &bodies), [Some(41), Some(43), None, None]);
+    assert_eq!(
+        results(&reports, &bodies),
+        (vec![Some(41), Some(43), None, None], false)
+    );
 }
 
 #[test]
@@ -87,13 +90,15 @@ fn shared_members_have_a_common_bound() {
         report
     };
     let whole = [(1..=TAGS).collect::<HashSet<_>>()];
-    let (found, work) = work_charged(|| results(&[shared(2, 1 << 12)], &whole));
+    let ((found, bounded), work) = work_charged(|| results(&[shared(2, 1 << 12)], &whole));
     assert_eq!(found, [Some(41)]);
+    assert!(!bounded);
     assert_eq!(work, u64::from(TAGS));
 
     let more = [(1..=TAGS + 1).collect::<HashSet<_>>()];
-    let (found, work) = work_charged(|| results(&[shared(1 << 12, 1)], &more));
+    let ((found, bounded), work) = work_charged(|| results(&[shared(1 << 12, 1)], &more));
     assert_eq!(found, [None]);
+    assert!(bounded);
     let items = usize::try_from(TAGS).expect("few tags") + (1 << 12);
     let limit = u64::try_from(items * MAX_TAG_READS_PER_LISTED_ITEM).expect("a small limit");
     assert!(work <= limit, "{work} tag reads");

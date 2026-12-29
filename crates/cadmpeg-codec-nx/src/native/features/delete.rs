@@ -5,9 +5,7 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::payload_content::blocks_share_one_store;
 use super::payload_content::{FeaturePayloadBlock, FeaturePayloadContent};
-use super::{
-    format_feature_history_id, offset_data_block_bytes, try_visit_feature_history_operation_records,
-};
+use super::{collect_operation_lanes, offset_data_block_bytes};
 use crate::container::Container;
 use crate::om::branch_items::BranchItems;
 use crate::om::delete_references::DeleteReferences;
@@ -199,35 +197,20 @@ pub(in crate::native) fn feature_delete_reference_fields(
     container: &Container,
 ) -> Result<Vec<FeatureDeleteReferenceField>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut fields = Vec::new();
-    try_visit_feature_history_operation_records(
+    collect_operation_lanes(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let Some(field) = DeleteReferences::read(record.payload_view()) else {
-                return Ok(());
-            };
-            let Some(references) = field.resolve(entry_offset, |token| {
+        "delete-reference-field",
+        |payload, entry_offset| {
+            DeleteReferences::read(payload)?.resolve(entry_offset, |token| {
                 unique_offset_data_block_id(&indexed, token.value())
-            }) else {
-                return Ok(());
-            };
-            let id = format_feature_history_id(
-                "delete-reference-field",
-                section_key,
-                operation_ordinal,
-                None,
-            );
-            let operation_label =
-                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
-            fields.push(FeatureDeleteReferenceField {
-                id,
-                operation_label,
-                references,
-            });
-            Ok(())
+            })
         },
-    )?;
-    Ok(fields)
+        |id, operation_label, _, references| FeatureDeleteReferenceField {
+            id,
+            operation_label,
+            references,
+        },
+    )
 }
 
 pub(in crate::native) fn feature_delete_construction_payloads(

@@ -58,3 +58,12 @@ pub(crate) fn loopless_nodes(kind: u16) -> Vec<(u16, u16, Vec<F>)> {
     ];
     nodes
 }
+
+/// A partition stream with one body, whose only face names a surface that the
+/// stream does not hold. No geometry is read from it.
+pub(crate) fn body_without_a_stored_surface() -> Vec<u8> {
+    const SPHERE: u16 = 53;
+    let mut nodes = loopless_nodes(SPHERE);
+    nodes.retain(|(kind, _, _)| *kind != SPHERE);
+    cadmpeg_parasolid::test_support::sequence::sequence_of(&nodes).0
+}

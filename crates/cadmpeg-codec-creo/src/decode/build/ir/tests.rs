@@ -304,3 +304,24 @@ fn a_small_circle_with_uneven_stored_ends_is_transferred() {
     .expect("one circle does not stop the decode");
     assert_eq!(ir.geometry.curves.len(), 1);
 }
+
+#[test]
+fn stored_hole_places_leave_the_converted_geometry_unchanged() {
+    use cadmpeg_ir::codec::Codec;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/nist-pmi/creo/nist_ctc_01_asme1_rd_cr10030.prt.5");
+    let mut scan = scan_bytes_ok(std::fs::read(path).expect("read corpus part"));
+    let classification = crate::dialect::classify(&scan).expect("classify corpus part");
+    let token = crate::CreoCodec.native_token();
+    assert!(!scan.features.hole_places.is_empty());
+    let placed = crate::decode::with_service_context(|ctx| {
+        super::build_ir(ctx, token, &scan, &classification)
+    })
+    .expect("build with stored placements");
+    scan.features.hole_places.clear();
+    let original = crate::decode::with_service_context(|ctx| {
+        super::build_ir(ctx, token, &scan, &classification)
+    })
+    .expect("build without stored placements");
+    assert_eq!(placed.ir.geometry, original.ir.geometry);
+}

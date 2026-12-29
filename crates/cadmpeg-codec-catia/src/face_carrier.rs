@@ -223,6 +223,21 @@ impl<'a> FaceCarrier<'a> {
         !matches!(self.0, Shape::Unknown)
     }
 
+    pub(crate) fn bounds(&self) -> Option<([[f64; 2]; 3], f64)> {
+        let (sampled, extra) = match &self.0 {
+            Shape::Nurbs(sampled) => (sampled, 0.0),
+            Shape::Offset {
+                support, distance, ..
+            } => (support, distance.abs()),
+            Shape::Analytic(_) | Shape::Swept(_) | Shape::Unknown => return None,
+        };
+        let box_ = sampled
+            .bounds
+            .get_or_init(|| PoleBox::of_surface(sampled.surface))
+            .as_ref()?;
+        Some((box_.bounds(), extra))
+    }
+
     pub(crate) fn can_hold(&self, point: Point3, allowance: f64) -> bool {
         match &self.0 {
             Shape::Nurbs(nurbs) => nurbs.reaches(point, allowance),
