@@ -250,8 +250,7 @@ fn zone_form_of(
 /// admits (ISO 10303-47 `tolerance_zone_target`): a geometric tolerance, a
 /// dimensional location or size, or a general datum reference.
 fn is_zone_target(record: &RawRecord) -> bool {
-    record.partials.iter().any(|partial| {
-        let name = partial.name.as_str();
+    record.any_partial(|name| {
         name.starts_with("GEOMETRIC_TOLERANCE")
             || (name.ends_with("_TOLERANCE") && name != "PLUS_MINUS_TOLERANCE")
             || super::is_dimension_name(name)
@@ -285,12 +284,11 @@ fn settle_zone(
 
 fn projection_aspect(exchange: &Exchange, aspect: u64) -> Result<(), Untransferred> {
     needs_lost(exchange, aspect)?;
-    if exchange.records().get(aspect).is_some_and(|record| {
-        record
-            .partials
-            .iter()
-            .any(|partial| super::is_shape_aspect_name(&partial.name))
-    }) {
+    if exchange
+        .records()
+        .get(aspect)
+        .is_some_and(|record| record.any_partial(super::is_shape_aspect_name))
+    {
         Ok(())
     } else {
         Err(Untransferred::GiveUp(

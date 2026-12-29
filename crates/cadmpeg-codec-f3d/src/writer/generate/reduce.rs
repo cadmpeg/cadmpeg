@@ -27,8 +27,8 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::{
-    leave_out, output_empty, partial_topology_omitted, record_invalid, MissingStateForm,
-    NativeDisposition, NativeDispositions,
+    leave_out, output_empty, partial_topology_omitted, record_invalid, sorted_unique_ids,
+    MissingStateForm, NativeDisposition, NativeDispositions,
 };
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -2495,11 +2495,7 @@ pub(super) fn named_loss<I: IntoIterator<Item = String>>(
     reason: &str,
     ids: I,
 ) -> Option<LossNote> {
-    let mut ids = ids.into_iter().collect::<Vec<_>>();
-    if ids.is_empty() {
-        return None;
-    }
-    ids.sort_unstable();
+    let ids = sorted_unique_ids(ids)?;
     Some(code.note(format!(
         "{} {family} record(s) were not written, because {reason}: {}",
         ids.len(),
@@ -3009,5 +3005,20 @@ mod tests {
                 "unwritten sketch wire should be restored: {remaining:?}"
             );
         });
+    }
+
+    #[test]
+    fn named_loss_deduplicates_repeated_ids() {
+        let note = super::named_loss(
+            crate::loss::F3dLossCode::WriterDesignRecordOmitted,
+            "test",
+            "repeated",
+            ["b".to_owned(), "a".to_owned(), "b".to_owned()],
+        )
+        .expect("nonempty loss");
+        assert_eq!(
+            note.message,
+            "2 test record(s) were not written, because repeated: a, b"
+        );
     }
 }
