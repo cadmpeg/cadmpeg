@@ -204,6 +204,35 @@ fn shared_local_system_token_refuses_truncated_zero_unit_y_pair() {
 }
 
 #[test]
+fn contour_chain_keeps_prior_contours_and_reports_truncation() {
+    // First contour: curve_header_id 0x80 0x07 (7), trv 0x01, 4 scalar slots (0x18 each), close e3.
+    // Second contour: truncated (0xff invalid header).
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0, 0x18, 0xe3, 0x18, 0xe3]);
+    payload.extend_from_slice(&[0x80, 0x07, 0x01, 0x18, 0x18, 0x18, 0x18, 0xe3, 0xff]);
+    let parsed_rows = rows(&payload);
+    assert_eq!(parsed_rows.len(), 1);
+    let mut losses = Vec::new();
+    let mut contours = Vec::new();
+    super::with_decode_ctx(&payload, |ctx| {
+        crate::surface::parameter_records_for_rows_cached(
+            ctx,
+            &crate::scalar::ScalarCache::from_section(&payload),
+            &payload,
+            &parsed_rows,
+            &[],
+            Some(&mut contours),
+            &mut losses,
+        )
+    });
+    assert_eq!(contours.len(), 1);
+    assert_eq!(contours[0].curve_header_id, 7);
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CreoLossCode::SurfaceContourChainUnresolved.kind()));
+}
+
+#[test]
 fn tabulated_cylinder_curve_replay_reports_a_loss_when_damaged() {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
     payload.extend_from_slice(&[7, 0x2c, 4, 0x01, 0, 0, 0x18, 0xe3]);

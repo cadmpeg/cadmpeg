@@ -5787,12 +5787,22 @@ pub(crate) fn parameter_records_for_rows_cached(
                     )? {
                         ContourChainParse::Complete(chain) => contour_records.extend(chain),
                         ContourChainParse::Absent => {}
-                        ContourChainParse::Damaged(reason) => losses.push(
-                            crate::loss::CreoLossCode::SurfaceContourChainUnresolved.note(format!(
-                                "Surface {} at byte {} has a damaged contour chain at byte {contour_start}: {reason}",
-                                row.id, row.offset
-                            )),
-                        ),
+                        ContourChainParse::Damaged {
+                            kept,
+                            stopped_at,
+                            reason,
+                        } => {
+                            let kept_count = kept.len();
+                            contour_records.extend(kept);
+                            losses.push(
+                                crate::loss::CreoLossCode::SurfaceContourChainUnresolved.note(
+                                    format!(
+                                        "Surface {} at byte {} contour chain stopped at byte {stopped_at} (kept {kept_count}): {reason}",
+                                        row.id, row.offset
+                                    ),
+                                ),
+                            );
+                        }
                     }
                 }
             }
@@ -5955,7 +5965,11 @@ pub(crate) fn parameter_records_for_rows_cached(
 enum ContourChainParse {
     Absent,
     Complete(Vec<SurfaceContourRecord>),
-    Damaged(&'static str),
+    Damaged {
+        kept: Vec<SurfaceContourRecord>,
+        stopped_at: usize,
+        reason: &'static str,
+    },
 }
 
 fn parse_surface_contour_chain(
@@ -5967,31 +5981,47 @@ fn parse_surface_contour_chain(
 ) -> Result<ContourChainParse, CodecError> {
     let mut cursor = start;
     let mut chain = Vec::new();
-    let fail = |started: bool, reason: &'static str| {
-        if started {
-            ContourChainParse::Damaged(reason)
-        } else {
-            ContourChainParse::Absent
+    let damaged = |kept: Vec<SurfaceContourRecord>, stopped_at: usize, reason: &'static str| {
+        ContourChainParse::Damaged {
+            kept,
+            stopped_at,
+            reason,
         }
     };
     loop {
         let contour_start = cursor;
         if cursor >= end {
-            return Ok(fail(!chain.is_empty(), "missing terminal contour marker"));
+            return Ok(if chain.is_empty() {
+                ContourChainParse::Absent
+            } else {
+                damaged(chain, cursor, "missing terminal contour marker")
+            });
         }
         if cursor.checked_add(2).is_none_or(|next| next > end) {
-            return Ok(fail(!chain.is_empty(), "truncated curve header reference"));
+            return Ok(if chain.is_empty() {
+                ContourChainParse::Absent
+            } else {
+                damaged(chain, cursor, "truncated curve header reference")
+            });
         }
         let Some((curve_header_id, after_head)) =
             compact_int(payload, cursor).filter(|&(id, after)| after == cursor + 2 && id != 0)
         else {
-            return Ok(fail(!chain.is_empty(), "invalid curve header reference"));
+            return Ok(if chain.is_empty() {
+                ContourChainParse::Absent
+            } else {
+                damaged(chain, cursor, "invalid curve header reference")
+            });
         };
         let Some(&trv) = payload.get(after_head) else {
-            return Ok(ContourChainParse::Damaged("missing contour role byte"));
+            return Ok(damaged(chain, after_head, "missing contour role byte"));
         };
         if !matches!(trv, 0x00..=0x03 | 0xf6) {
-            return Ok(fail(!chain.is_empty(), "invalid contour role byte"));
+            return Ok(if chain.is_empty() {
+                ContourChainParse::Absent
+            } else {
+                damaged(chain, after_head, "invalid contour role byte")
+            });
         }
         let envelope_offset = after_head + 1;
         let mut parameter_envelope = [None; 4];
@@ -6000,12 +6030,16 @@ fn parse_surface_contour_chain(
             let Some((decoded, next)) =
                 decode_surface_contour_envelope_scalar(payload, cursor, cache)
             else {
-                return Ok(ContourChainParse::Damaged(
+                return Ok(damaged(
+                    chain,
+                    cursor,
                     "truncated or invalid parameter envelope scalar",
                 ));
             };
             if next > end || decoded.is_some_and(|value| !value.is_finite()) {
-                return Ok(ContourChainParse::Damaged(
+                return Ok(damaged(
+                    chain,
+                    cursor,
                     "parameter envelope scalar out of bounds or non-finite",
                 ));
             }
@@ -6013,10 +6047,10 @@ fn parse_surface_contour_chain(
             cursor = next;
         }
         let Some(&close) = payload.get(cursor) else {
-            return Ok(ContourChainParse::Damaged("missing contour close marker"));
+            return Ok(damaged(chain, cursor, "missing contour close marker"));
         };
         if !matches!(close, psb::token::COMPOUND_CLOSE | 0xe1) {
-            return Ok(ContourChainParse::Damaged("invalid contour close marker"));
+            return Ok(damaged(chain, cursor, "invalid contour close marker"));
         }
         cursor += 1;
         let contour_end = cursor;
@@ -6024,12 +6058,10 @@ fn parse_surface_contour_chain(
         let separator_reference =
             if !terminal && payload.get(cursor) == Some(&psb::token::ENTITY_REF) {
                 let Ok((reference, next)) = psb::reference_id(payload, cursor + 1) else {
-                    return Ok(ContourChainParse::Damaged("invalid separator reference"));
+                    return Ok(damaged(chain, cursor, "invalid separator reference"));
                 };
                 if next > end {
-                    return Ok(ContourChainParse::Damaged(
-                        "separator reference past row end",
-                    ));
+                    return Ok(damaged(chain, cursor, "separator reference past row end"));
                 }
                 cursor = next;
                 Some(reference)
@@ -6053,9 +6085,7 @@ fn parse_surface_contour_chain(
             return Ok(ContourChainParse::Complete(chain));
         }
         if cursor >= end {
-            return Ok(ContourChainParse::Damaged(
-                "missing terminal contour marker",
-            ));
+            return Ok(damaged(chain, cursor, "missing terminal contour marker"));
         }
     }
 }
