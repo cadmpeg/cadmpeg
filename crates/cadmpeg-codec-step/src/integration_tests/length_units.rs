@@ -323,7 +323,7 @@ fn an_exchange_without_instances_has_no_unit_to_assume() {
         let result = decode_exchange(records);
         [
             StepLossCode::DocumentLengthUnitAssumed,
-            StepLossCode::DocumentAngleUnitUnresolved,
+            StepLossCode::DocumentAngleUnitAssumed,
         ]
         .map(|code| {
             result

@@ -90,10 +90,14 @@ The `model` records hold `features` (each with `id`, `skipped`, and the
 index of its `state`), `states` (each with its model bodies as runs of
 `[first, count]`), and `model_bodies` (each with its `body` entry, its
 persistent `key`, its `name`, and its `component`). The final state is the
-state of the last feature whose `skipped` is false. At design depth, earlier
-states of non-stateless features decode as evaluations chained back from the
-final state up to the session state-chain depth limit; states beyond that
-limit, or states at model depth, stay in the retained cache
+state of the last feature whose `skipped` is false. Persistent face names
+from each model body's `names.faces` list (when its length matches the
+body's face count) that parse as neutral topological names enter
+`design.names` for the final state and evaluation `delta.names` for earlier
+states, provided every referenced feature exists in that state. At design
+depth, earlier states of non-stateless features decode as evaluations chained
+back from the final state up to the session state-chain depth limit; states
+beyond that limit, or states at model depth, stay in the retained cache
 (`solidcraft/cache.model-undecoded`). A manifest whose `document` is not the
 digest of the `document.json` that the container holds belongs to another
 document.

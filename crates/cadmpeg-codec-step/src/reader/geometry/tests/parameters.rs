@@ -714,3 +714,20 @@ fn infer_edge_parameter_ranges_honors_vertex_tolerance_and_off_carrier_ellipse()
         0.001,
     ));
 }
+
+#[test]
+fn infer_edge_parameter_ranges_reports_reversed_nonperiodic_edge() {
+    let mut ir = parameter_inference_ir();
+    let ends = ir.geometry.edges[0].ends.take().expect("ends");
+    ir.geometry.edges[0].ends = Some(cadmpeg_ir::topology::EdgeEnds::new(ends.end, ends.start));
+    let mut losses = Vec::new();
+    crate::test_support::with_service_context(b"", |_, ctx| {
+        infer_edge_parameter_ranges(&mut ir, ctx, &mut losses).expect("inference");
+    });
+    assert!(ir.geometry.edges[0].param_range().is_none());
+    assert!(crate::test_support::has_loss(
+        &losses,
+        crate::loss::StepLossCode::DecodeWarning.kind(),
+        &["non-periodic curve"],
+    ));
+}

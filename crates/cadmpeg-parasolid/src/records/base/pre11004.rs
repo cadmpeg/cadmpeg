@@ -72,7 +72,7 @@ pub(super) fn fields_5059(kind: u16) -> Option<&'static [BorrowedField<'static>]
         18 => &VERTEX_5059,
         40 => &CHART_PRE,
         70 => &LIST_9003,
-        80 => &ATTRIB_DEF,
+        80 => &ATTRIB_DEF_3000,
         _ => return super::fields(BaseVersion::V11004, kind),
     })
 }

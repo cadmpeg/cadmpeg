@@ -98,12 +98,14 @@ impl PackedRowKey {
     }
 }
 
-/// Inline small `(EdgeId, NodeId)` list eliminating heap `Vec` allocations for rows with `<= 2` edges.
+/// Inline small `(EdgeId, NodeId)` list eliminating heap `Vec` allocations for rows with `<= 4` edges.
 #[derive(Clone, Debug)]
 enum SmallEdgeList {
     Empty,
     One((ReachEdgeId, NodeId)),
     Two([(ReachEdgeId, NodeId); 2]),
+    Three([(ReachEdgeId, NodeId); 3]),
+    Four([(ReachEdgeId, NodeId); 4]),
     Many(Box<[(ReachEdgeId, NodeId)]>),
 }
 
@@ -114,6 +116,8 @@ impl SmallEdgeList {
             [] => Self::Empty,
             [a] => Self::One(*a),
             [a, b] => Self::Two([*a, *b]),
+            [a, b, c] => Self::Three([*a, *b, *c]),
+            [a, b, c, d] => Self::Four([*a, *b, *c, *d]),
             more => Self::Many(more.into()),
         }
     }
@@ -124,6 +128,8 @@ impl SmallEdgeList {
             Self::Empty => &[],
             Self::One(a) => std::slice::from_ref(a),
             Self::Two(a) => a,
+            Self::Three(a) => a,
+            Self::Four(a) => a,
             Self::Many(b) => b,
         }
     }

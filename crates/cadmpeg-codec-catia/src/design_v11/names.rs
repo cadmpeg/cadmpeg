@@ -1816,6 +1816,7 @@ fn generates(class: &str) -> bool {
                 | Operation::Stiffener
                 | Operation::Loft
                 | Operation::Fill
+                | Operation::Shell
                 | Operation::OffsetSurface
                 | Operation::ThickSurface
                 | Operation::Wall

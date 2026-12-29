@@ -648,7 +648,11 @@ impl Reader<'_, '_> {
             .flat_map(|id| self.planes.get(id).into_iter().flatten())
             .collect::<Vec<_>>();
         let first = planes.first().map(|plane| plane.transform);
-        let plane = first.filter(|first| planes.iter().all(|plane| plane.transform == *first));
+        let plane = first.filter(|first| {
+            planes
+                .iter()
+                .all(|plane| frames::transforms_agree(plane.transform, *first))
+        });
         let held = planes
             .iter()
             .filter(|plane| plane.name.is_none() || plane.name.as_deref() == name)
