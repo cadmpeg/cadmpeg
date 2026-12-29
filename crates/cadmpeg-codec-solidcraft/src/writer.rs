@@ -39,16 +39,22 @@ mod builder;
 mod dressup;
 mod expr;
 mod extrude;
+mod fabrication;
 pub(crate) mod import;
 mod lower;
+mod motion;
 mod planes;
+mod records;
 mod references;
 mod revolve;
+mod routes;
+mod rules;
 mod semantic;
 mod sketch;
 mod split;
 mod stored;
 mod swept;
+mod welds;
 
 fn zip_error(error: &zip::result::ZipError) -> CodecError {
     CodecError::malformed(format_args!("SolidCraft container: {error}"))
