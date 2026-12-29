@@ -3,8 +3,8 @@
 use crate::eval::admission::EvaluationAdmission;
 use crate::eval::{model_surface_partials_by_id, model_surface_point_by_id, EvaluationFailure};
 use crate::geometry::helix::{
-    HelixCircleProfile, HelixFrame, HelixLineProfile, HelixPathConstruction,
-    HelixSurfaceConstruction, HelixSurfaceProfile,
+    HelixCircleProfile, HelixLineProfile, HelixPathConstruction, HelixSurfaceConstruction,
+    HelixSurfaceProfile,
 };
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::surface_payloads::OffsetSurfaceConstruction;
@@ -29,13 +29,7 @@ fn construction(
 ) -> HelixSurfaceConstruction {
     let path = HelixPathConstruction::try_new(
         PATH,
-        HelixFrame {
-            center: Point3::new(1.0, -2.0, 3.0),
-            major: Vector3::new(2.0, 0.0, 0.0),
-            minor: Vector3::new(0.0, 2.0 * handedness, 0.0),
-            pitch: Vector3::new(0.0, 0.0, 3.0),
-            axis: Vector3::new(0.0, 0.0, 1.0),
-        },
+        crate::test_support::z_helix_frame(Point3::new(1.0, -2.0, 3.0), 2.0, 3.0, handedness),
         apex_factor,
     )
     .expect("admitted path");
