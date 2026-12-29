@@ -1359,10 +1359,8 @@ impl NativeModel {
             &feature_input_blocks,
             &feature_sketch_references,
         );
-        let feature_sketch_construction_inputs = feature_sketch_construction_inputs(
-            &feature_sketch_records,
-            &feature_sketch_references,
-        )?;
+        let feature_sketch_construction_inputs =
+            feature_sketch_construction_inputs(&feature_sketch_records, &feature_sketch_references);
         let feature_sketch_construction_payloads =
             feature_sketch_construction_payloads(container, &feature_sketch_construction_inputs)?;
         let feature_sketch_payload_coordinate_pairs = feature_sketch_payload_coordinate_pairs(

@@ -237,7 +237,7 @@ fn nx_sketch_record_joins_exact_operation_and_ordered_input_lanes() {
         &references,
     )
     .is_empty());
-    let construction = feature_sketch_construction_inputs(&sketches, &references).unwrap();
+    let construction = feature_sketch_construction_inputs(&sketches, &references);
     assert_eq!(construction.len(), 1);
     assert_eq!(
         construction[0]
@@ -270,9 +270,7 @@ fn nx_sketch_record_joins_exact_operation_and_ordered_input_lanes() {
         2,
     )
     .unwrap();
-    assert!(feature_sketch_construction_inputs(&sketches, &malformed)
-        .unwrap()
-        .is_empty());
+    assert!(feature_sketch_construction_inputs(&sketches, &malformed).is_empty());
 }
 
 #[test]

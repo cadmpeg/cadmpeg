@@ -6307,7 +6307,7 @@ pub(super) fn feature_sketch_records(
 pub(super) fn feature_sketch_construction_inputs(
     sketches: &[FeatureSketchRecord],
     references: &[FeatureSketchReference],
-) -> Result<Vec<FeatureSketchConstructionInputs>, CodecError> {
+) -> Vec<FeatureSketchConstructionInputs> {
     let mut inputs = Vec::new();
     for sketch in sketches {
         let Some(field) = ordered_by_ordinal(
@@ -6365,7 +6365,7 @@ pub(super) fn feature_sketch_construction_inputs(
             terminal_data_block,
         });
     }
-    Ok(inputs)
+    inputs
 }
 
 pub(super) fn feature_sketch_construction_payloads(
