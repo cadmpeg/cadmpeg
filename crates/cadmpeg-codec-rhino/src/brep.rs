@@ -369,7 +369,6 @@ impl RawSolidFlag {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RawBrep {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    pub(crate) minor: u8,
     pub(crate) c2: Vec<Option<RawBrepCarrier>>,
     pub(crate) c3: Vec<Option<RawBrepCarrier>>,
     pub(crate) surfaces: Vec<Option<RawBrepCarrier>>,
@@ -919,7 +918,6 @@ pub(crate) fn parse(
     BrepParse::validated(
         RawBrep {
             losses,
-            minor,
             c2,
             c3,
             surfaces,
@@ -1220,7 +1218,6 @@ fn parse_legacy_major2(
         ));
     }
     let mut raw = RawBrep {
-        minor,
         c2,
         c3,
         surfaces,
@@ -3289,7 +3286,6 @@ mod tests {
         ));
 
         let mut raw = one_face_raw();
-        raw.minor = 2;
         raw.is_solid = RawSolidFlag::Known(SolidState::OutwardNormals);
         let validated = ValidatedRawBrep::try_new(raw).expect("valid Brep");
         let (kind, substituted) = validated.body_kind(None);
@@ -3722,7 +3718,6 @@ mod tests {
 
     fn two_region_raw(first_side: i32, second_side: i32) -> RawBrep {
         let mut raw = one_face_raw();
-        raw.minor = 3;
         raw.face_sides = vec![
             RawBrepFaceSide {
                 index: 0,

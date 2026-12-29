@@ -271,7 +271,6 @@ fn region_raw(
     regions: Vec<crate::brep::RawBrepRegion>,
 ) -> crate::brep::RawBrep {
     crate::brep::RawBrep {
-        minor: 3,
         faces: vec![crate::brep::RawBrepFace {
             index: 0,
             loops: Vec::new(),
@@ -439,7 +438,6 @@ fn source_shaped_plane_brep() -> (Vec<u8>, crate::brep::RawBrep) {
     (
         data,
         crate::brep::RawBrep {
-            minor: 2,
             c2: c2_ranges
                 .into_iter()
                 .map(|range| Some(child(line_uuid, range)))
@@ -1443,7 +1441,6 @@ fn invalid_pcurve_key_charges_trim_pcurve_dropped() {
 #[test]
 fn minor_2_userdata_region_topology_is_validated_and_grouped() {
     let (_, mut raw) = source_shaped_plane_brep();
-    raw.minor = 2;
     raw.face_sides = vec![
         crate::brep::RawBrepFaceSide {
             index: 0,
