@@ -83,7 +83,7 @@ pub(super) fn project<'a>(
     let positive = |key| {
         source
             .quantity(key, PositiveLength::new)
-            .map(|v| bound(role(key).and_then(|role| context.owned(source, role)), v))
+            .map(|v| bound(role(key).and_then(|role| source.owned_parameter(role)), v))
     };
     match source.kind() {
         Some("sheetMetalStart") => {
@@ -130,7 +130,7 @@ pub(super) fn project<'a>(
                             cadmpeg_ir::design::ops::shared::Limit::Amount(super::signed_length(
                                 source,
                                 "depth",
-                                context.owned(source, "AlongDistance"),
+                                source.owned_parameter("AlongDistance"),
                                 false,
                             )?)
                         }
@@ -141,7 +141,7 @@ pub(super) fn project<'a>(
                     let second = (!symmetric && source.flag("hasSecondDirection")?).then(|| {
                         super::second_end(
                             source,
-                            context.owned(source, "AgainstDistance"),
+                            source.owned_parameter("AgainstDistance"),
                             reversed,
                         )?
                         .filter(|limit| {
@@ -202,7 +202,12 @@ pub(super) fn project<'a>(
                 picks::WitnessKind::Edge,
             )?)?;
             let reverse = source.required_flag("oppositeDirection")?;
-            let angle = signed_angle(source, "bendAngle", context.owned(source, "Angle"), reverse)?;
+            let angle = signed_angle(
+                source,
+                "bendAngle",
+                source.owned_parameter("Angle"),
+                reverse,
+            )?;
 
             let bend = source.quantity("bendAngle", Some)?;
             let height_datum = ((bend - std::f64::consts::FRAC_PI_2).abs()
@@ -210,17 +215,16 @@ pub(super) fn project<'a>(
                 .then_some(HeightDatum::OuterSharp);
             let radius = if source.required_flag("useDefaultRadius")? {
                 Some(bound(
-                    context.owned(
-                        shared.ok_or("shared sheet-metal radius is unresolved")?,
-                        "Radius",
-                    ),
+                    shared
+                        .ok_or("shared sheet-metal radius is unresolved")?
+                        .owned_parameter("Radius"),
                     shared
                         .ok_or("shared sheet-metal radius is unresolved")?
                         .quantity_value("radius", NonNegativeLength::new)?,
                 ))
             } else {
                 Some(bound(
-                    context.owned(source, "Radius"),
+                    source.owned_parameter("Radius"),
                     source.quantity("bendRadius", NonNegativeLength::new)?,
                 ))
             };
@@ -250,7 +254,7 @@ pub(super) fn project<'a>(
                 input.as_deref(),
                 picks::WitnessKind::Edge,
             )?)?;
-            let form = hem_form(source, shared, context)?;
+            let form = hem_form(source, shared)?;
             let position = hem_position(source.tag("hemAlignment"))?;
             SheetMetalKind::Hem(Hem {
                 position: Some(position),
@@ -386,21 +390,17 @@ fn hem_position(value: Option<&str>) -> Reading<BendPosition> {
     }
 }
 
-fn hem_form(
-    source: &Source<'_>,
-    shared: Option<&Source<'_>>,
-    context: &Context<'_, '_>,
-) -> Reading<HemForm> {
+fn hem_form(source: &Source<'_>, shared: Option<&Source<'_>>) -> Reading<HemForm> {
     let positive = |key| {
         source
             .quantity(key, PositiveLength::new)
-            .map(|v| bound(role(key).and_then(|role| context.owned(source, role)), v))
+            .map(|v| bound(role(key).and_then(|role| source.owned_parameter(role)), v))
     };
     let form = match source.tag("hemType") {
         Some("ROLLED") => HemForm::Rolled {
             radius: Some(positive("innerRadius")?),
             angle: Some(bound(
-                context.owned(source, "Angle"),
+                source.owned_parameter("Angle"),
                 source.quantity("angle", Angle::new)?,
             )),
         },
@@ -408,7 +408,7 @@ fn hem_form(
             radius: Some(positive("innerRadius")?),
             length: Some(positive("length")?),
             gap: Some(if source.required_flag("useMinimalGapForTipGap")? {
-                minimal_gap(shared, context)?
+                minimal_gap(shared)?
             } else {
                 positive("tipGap")?
             }),
@@ -418,10 +418,10 @@ fn hem_form(
                 return Ok(HemForm::Open {
                     length: Some(positive("length")?),
                     length_basis: None,
-                    gap: Some(minimal_gap(shared, context)?),
+                    gap: Some(minimal_gap(shared)?),
                 });
             }
-            if context.owned(source, "Radius").is_some() {
+            if source.owned_parameter("Radius").is_some() {
                 return Err("explicit straight hem radius requires a scaled gap expression".into());
             }
             let radius = source.quantity("innerRadius", PositiveLength::new)?;
@@ -519,11 +519,10 @@ pub(in crate::reader::design) fn rule(
 
 fn minimal_gap(
     shared: Option<&Source<'_>>,
-    context: &Context<'_, '_>,
 ) -> Reading<cadmpeg_ir::design::dimension::Dimension<PositiveLength>> {
     let shared = shared.ok_or("shared minimal clearance is unresolved")?;
     Ok(bound(
-        context.owned(shared, "MinimalClearance"),
+        shared.owned_parameter("MinimalClearance"),
         shared.quantity_value("minimalClearance", PositiveLength::new)?,
     ))
 }
@@ -535,7 +534,7 @@ fn conversion(
 ) -> Reading<Convert> {
     Ok(Convert {
         thickness: Some(bound(
-            context.owned(source, "Thickness"),
+            source.owned_parameter("Thickness"),
             source.quantity("thickness", PositiveLength::new)?,
         )),
         rule,

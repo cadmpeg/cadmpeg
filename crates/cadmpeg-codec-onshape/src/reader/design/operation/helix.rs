@@ -58,11 +58,11 @@ pub(super) fn standalone(
     ]);
     let length = |role, value| {
         let value = PositiveLength::new(value).ok_or("a helix length is not positive")?;
-        Ok::<_, &str>(Some(bound(context.owned(source, role), value)))
+        Ok::<_, &str>(Some(bound(source.owned_parameter(role), value)))
     };
     let turns = |value| {
         let value = PositiveReal::new(value).ok_or("the helix turns are not positive")?;
-        Ok::<_, &str>(Some(bound(context.owned(source, "Turns"), value)))
+        Ok::<_, &str>(Some(bound(source.owned_parameter("Turns"), value)))
     };
     let law = match read.law {
         Law::PitchTurns { pitch, turns: n } => HelixLaw::PitchTurns {

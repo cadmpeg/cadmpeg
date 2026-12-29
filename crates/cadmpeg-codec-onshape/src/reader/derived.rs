@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use cadmpeg_core::decode::LimitScope;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use serde_json::Value;
 
 use super::history::History;
@@ -556,7 +557,6 @@ pub(super) fn map(
             .entries()
             .get(&cadmpeg_ir::design::refs::EntityRef::Body(body.id.clone()))
             .cloned();
-        use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
         let mut map =
             IdentityMap::new(|id: &str| Ok(rehome.identity(id).unwrap_or_else(|| id.to_owned())));
         let ref_body_id = body

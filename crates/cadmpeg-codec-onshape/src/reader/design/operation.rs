@@ -96,10 +96,6 @@ impl Context<'_, '_> {
             _ => Err("the picked plane feature has no mapped plane".into()),
         }
     }
-
-    fn owned(&self, source: &Source<'_>, role: &str) -> Option<ParameterId> {
-        source.owned_parameter(role)
-    }
 }
 
 pub(super) struct Fallback {
@@ -514,7 +510,6 @@ fn signed_value<Q>(
 
 fn positive_length(
     source: &Source<'_>,
-    context: &Context<'_, '_>,
     key: &'static str,
     role: &str,
 ) -> Reading<Dimension<PositiveLength>> {
@@ -524,7 +519,7 @@ fn positive_length(
     signed_value(
         source,
         key,
-        context.owned(source, role),
+        source.owned_parameter(role),
         PositiveLength::new,
         false,
     )
@@ -615,7 +610,7 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         context,
     )?;
     let distance =
-        |key, role, reverse| signed_length(source, key, context.owned(source, role), reverse);
+        |key, role, reverse| signed_length(source, key, source.owned_parameter(role), reverse);
     features::check_symmetric_bound(source.record)?;
     let symmetric = source.symmetric_extrude()?;
     let bound = source.tag("endBound");
@@ -742,7 +737,7 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         end,
         symmetric,
         second.then(|| {
-            second_end(source, context.owned(source, "AgainstDistance"), reversed)?.ok_or_else(
+            second_end(source, source.owned_parameter("AgainstDistance"), reversed)?.ok_or_else(
                 || Refusal::from("secondDirectionBound is outside the admitted extrusion limits"),
             )
         }),
@@ -792,7 +787,7 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         boolean(source)?
     };
     let draft_angle =
-        |key, role, inward: bool| signed_angle(source, key, context.owned(source, role), !inward);
+        |key, role, inward: bool| signed_angle(source, key, source.owned_parameter(role), !inward);
     let end_draft = source
         .flag("hasDraft")?
         .then(|| {
@@ -909,7 +904,7 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
     source.usage.account(&["axis"]);
     let reverse = source.peek_flag("oppositeDirection")?;
     let angle =
-        |key, role, reverse| signed_angle(source, key, context.owned(source, role), reverse);
+        |key, role, reverse| signed_angle(source, key, source.owned_parameter(role), reverse);
     let revolve_type = source.peek_tag("revolveType");
     let full = revolve_type == Some("FULL") || source.flag("fullRevolve")?;
     let end_bound = source.peek_tag("endBound");
@@ -1047,7 +1042,7 @@ fn offset_plane(
     context: &Context<'_, '_>,
 ) -> Reading<FeatureOperation> {
     let resolved = support.offset(distance.get()).plane()?;
-    let parameter = context.owned(source, "OffsetDistance");
+    let parameter = source.owned_parameter("OffsetDistance");
     let reversed = source.flag("oppositeDirection")?;
     let distance = signed_length(source, "offset", parameter, reversed)?;
     let support = Construction::<kinds::Plane>::new(
@@ -1167,7 +1162,7 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
                 end: Some(signed_value(
                     source,
                     "scaleFactor",
-                    context.owned(source, "ScaleFactor"),
+                    source.owned_parameter("ScaleFactor"),
                     FiniteReal::new,
                     false,
                 )?),
@@ -1455,21 +1450,9 @@ fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperat
             };
         sections.push(Section {
             condition: if index == 0 {
-                loft_condition(
-                    source,
-                    context,
-                    "startCondition",
-                    "startMagnitude",
-                    "StartMagnitude",
-                )?
+                loft_condition(source, "startCondition", "startMagnitude", "StartMagnitude")?
             } else if index + 1 == items.len() {
-                loft_condition(
-                    source,
-                    context,
-                    "endCondition",
-                    "endMagnitude",
-                    "EndMagnitude",
-                )?
+                loft_condition(source, "endCondition", "endMagnitude", "EndMagnitude")?
             } else {
                 None
             },
@@ -1561,7 +1544,6 @@ fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperat
 
 fn loft_condition(
     source: &Source<'_>,
-    context: &Context<'_, '_>,
     key: &'static str,
     magnitude: &'static str,
     role: &str,
@@ -1583,7 +1565,7 @@ fn loft_condition(
             let weight = signed_value(
                 source,
                 magnitude,
-                context.owned(source, role),
+                source.owned_parameter(role),
                 PositiveReal::new,
                 false,
             )

@@ -94,8 +94,8 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                 "centered pattern count and extent are unresolved",
             ));
         }
-        let count = Some(bound(context.owned(source, "Count"), count));
-        let angle = Some(bound(context.owned(source, "Angle"), angle));
+        let count = Some(bound(source.owned_parameter("Count"), count));
+        let angle = Some(bound(source.owned_parameter("Angle"), angle));
         let spacing = if equal {
             Spacing::Span { count, span: angle }
         } else {
@@ -187,11 +187,11 @@ fn linear(source: &Source<'_>, context: &Context<'_, '_>, second: bool) -> Readi
         run: PatternRun::new(
             Spacing::Pitch {
                 count: Some(bound(
-                    context.owned(source, if second { "SecondCount" } else { "Count" }),
+                    source.owned_parameter(if second { "SecondCount" } else { "Count" }),
                     count,
                 )),
                 pitch: Some(bound(
-                    context.owned(source, if second { "SecondDistance" } else { "Distance" }),
+                    source.owned_parameter(if second { "SecondDistance" } else { "Distance" }),
                     pitch,
                 )),
             },
