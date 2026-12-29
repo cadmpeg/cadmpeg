@@ -87,6 +87,8 @@ pub(crate) struct Walk {
     pub(crate) sweeps: Vec<reader::WalkedSweep>,
     /// The lofts read whose guide curves are contours of sketches.
     pub(crate) guides: Vec<reader::WalkedGuides>,
+    /// The parts of its sketch that each profile feature takes.
+    pub(crate) selections: Vec<reader::WalkedSelection>,
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
     pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
     /// What each sketch record projected from outside its sketch names, in stream order.
@@ -483,6 +485,7 @@ fn finish(
         texts: r.texts,
         sweeps: r.sweeps,
         guides: r.guides,
+        selections: r.selections,
         face_refs: r.face_refs,
         end_specs: r.end_specs,
         edge_refs: r.edge_refs.into_iter().collect(),
