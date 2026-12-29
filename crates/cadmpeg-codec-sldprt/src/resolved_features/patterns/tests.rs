@@ -284,7 +284,9 @@ fn settled_pattern(
     Option<cadmpeg_ir::report::loss::LossNote>,
 ) {
     let mut pattern = feature(PATTERN, "moLPattern_c");
-    pattern.parameters.insert("D3".into(), "10".into());
+    pattern
+        .parameters
+        .insert(cadmpeg_core::nonblank_literal!("D3"), "10mm".into());
     let history = FeatureHistory {
         id: "history".into(),
         part_name: None,
