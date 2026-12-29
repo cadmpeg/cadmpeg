@@ -378,7 +378,7 @@
         }
       ],
       "notes": [
-        "SPLMSSTR container: file tag 0, footer offset 354, 1 HEADER and 0 FOOTER directory entry/ies, fingerprint 00000000",
+        "SPLMSSTR container: part offset 76, footer offset 354, 1 HEADER and 0 FOOTER directory entry/ies, checksum 8c58c52a",
         "embedded streams: 1 partition, 0 deltas, 0 plain (cached body), 0 preview/non-Parasolid"
       ],
       "transfer": {
@@ -539,7 +539,7 @@
       },
       "codec_digests": {},
       "content_digest": "<elided: digest over tolerantly compared geometry>",
-      "decode_digest": "4cfd1a9595bfb6f67ead10eec9f8ea4c1d4f025ed28d6ff64f76e671dc5d79a3",
+      "decode_digest": "1ac83cd14048af79969e37f48dab713984f40959b7217458b9e9a8de77c6e053",
       "file_digests": {},
       "retained_records": {
         "nx:container:parasolid#0": {
@@ -644,7 +644,7 @@
       }
     ],
     "notes": [
-      "SPLMSSTR container: file tag 0, footer offset 354, 1 HEADER and 0 FOOTER directory entry/ies, fingerprint 00000000",
+      "SPLMSSTR container: part offset 76, footer offset 354, 1 HEADER and 0 FOOTER directory entry/ies, checksum 8c58c52a",
       "embedded streams: 1 partition, 0 deltas, 0 plain (cached body), 0 preview/non-Parasolid"
     ]
   }

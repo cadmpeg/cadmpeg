@@ -37,6 +37,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) angular_tolerance: f64,
 }
 
+pub(crate) mod absent_sketch;
 pub(crate) mod across_travel;
 
 pub(crate) type Targets = HashMap<String, Target>;

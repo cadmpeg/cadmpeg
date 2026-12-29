@@ -422,7 +422,10 @@ fn append_tessellation_losses(ir: &CadIr, report: &mut DecodeBody) {
         .model
         .tessellations
         .iter()
-        .filter(|mesh| mesh.of.faces().is_empty())
+        .filter(|mesh| {
+            mesh.of.faces().is_empty()
+                && !matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Definition { .. })
+        })
         .count();
     if unresolved > 0 {
         report.losses.push(
@@ -3395,6 +3398,15 @@ fn build_ir(
         .append(&mut brep.procedural_curves);
     ir.geometry.pcurves = brep.pcurves;
     ir.model.tessellations.append(&mut brep.tessellations);
+    ir.model
+        .tessellations
+        .extend(crate::resolved_features::macro_meshes::meshes(
+            ctx,
+            &all_lanes,
+            &exact_profiles,
+            container::active_configuration_index(scan),
+            &mut pmi_losses,
+        )?);
     *admitted_entities = brep_entities;
     if modeling {
         read.sweep_paths = crate::resolved_features::sweeps::sweeps(
