@@ -563,8 +563,8 @@ pub(crate) fn result_body_option(
     ))
 }
 
-/// State the bodies that each active offset made, from the construction body
-/// records `records` (§12.3).
+/// State the bodies that each offset made, from the construction body
+/// records `records` (§12.3). An offset that is stated as suppressed made none.
 pub(crate) fn state_result_bodies(
     listed: &[Listed],
     records: &[RecordedBody],
@@ -572,10 +572,7 @@ pub(crate) fn state_result_bodies(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    for entry in listed
-        .iter()
-        .filter(|entry| entry.suppressed == Some(false))
-    {
+    for entry in listed.iter().filter(|entry| entry.suppressed != Some(true)) {
         let (named, by_list): (Vec<_>, Vec<_>) = records
             .iter()
             .filter(|record| {
