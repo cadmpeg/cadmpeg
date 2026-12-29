@@ -43,7 +43,7 @@ fn controlled_thicken_transfers_direction_boolean_and_selection_distance() {
                 panic!("thicken")
             };
             assert_eq!(thickness.get(), 4.0);
-            assert_eq!(controls, Some((direction, op)));
+            assert_eq!(controls, Some((Some(direction), op)));
         }
     }
 }
@@ -106,7 +106,7 @@ fn slot_six_form_admits_part_operation_two_as_cut() {
         panic!("thicken")
     };
     assert_eq!(thickness.get(), 2.5);
-    assert_eq!(controls, Some((0, 2)));
+    assert_eq!(controls, Some((None, 2)));
 }
 
 #[test]

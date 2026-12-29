@@ -6,7 +6,7 @@ use cadmpeg_core::CodecError;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
 
-use crate::record_identity::{write_record_id, RecordTypeId};
+use crate::record_identity::RecordTypeId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RecordIssueFamily {
@@ -31,29 +31,16 @@ struct RecordIssueId<'a>(&'a RecordIssue);
 impl std::fmt::Display for RecordIssueId<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let kind = match self.0.family {
-            RecordIssueFamily::Assembly => {
-                return write!(
-                    formatter,
-                    "inventor:assembly:record-issue#{}-{}",
-                    self.0.segment_token, self.0.record_ordinal
-                );
-            }
-            RecordIssueFamily::Presentation => {
-                return write!(
-                    formatter,
-                    "inventor:presentation:record-issue#{}-{}",
-                    self.0.segment_token, self.0.record_ordinal
-                );
-            }
-            RecordIssueFamily::Design { .. } => "record-issue",
-            RecordIssueFamily::Sketch { .. } => "sketch-record-issue",
-            RecordIssueFamily::Feature { .. } => "feature-record-issue",
+            RecordIssueFamily::Assembly => "assembly:record-issue",
+            RecordIssueFamily::Presentation => "presentation:record-issue",
+            RecordIssueFamily::Design { .. } => "pmdc:record-issue",
+            RecordIssueFamily::Sketch { .. } => "pmdc:sketch-record-issue",
+            RecordIssueFamily::Feature { .. } => "pmdc:feature-record-issue",
         };
-        write_record_id(
+        write!(
             formatter,
-            kind,
-            &self.0.segment_token,
-            self.0.record_ordinal,
+            "inventor:{kind}#{}-{}",
+            self.0.segment_token, self.0.record_ordinal
         )
     }
 }

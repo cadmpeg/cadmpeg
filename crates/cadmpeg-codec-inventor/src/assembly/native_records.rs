@@ -16,12 +16,15 @@ impl AssemblyOccurrenceRecord {
         ctx: &DecodeContext<'_>,
         occurrence: &crate::native::AssemblyOccurrence,
     ) -> Result<Self, CodecError> {
-        ctx.charge_entities(1, "admit Inventor native assembly occurrence")?;
+        let id = admit_record_id(
+            ctx,
+            "admit Inventor native assembly occurrence",
+            "inventor:assembly:occurrence",
+            &occurrence.segment_token,
+            occurrence.record_ordinal,
+        )?;
         Ok(Self {
-            id: format!(
-                "inventor:assembly:occurrence#{}-{}",
-                occurrence.segment_token, occurrence.record_ordinal
-            ),
+            id,
             occurrence: occurrence.clone(),
         })
     }
@@ -32,12 +35,15 @@ impl ComponentInstanceRecord {
         ctx: &DecodeContext<'_>,
         instance: &super::ComponentInstance,
     ) -> Result<Self, CodecError> {
-        ctx.charge_entities(1, "admit Inventor native component instance")?;
+        let id = admit_record_id(
+            ctx,
+            "admit Inventor native component instance",
+            "inventor:assembly:component-instance",
+            &instance.segment_token,
+            instance.record_ordinal,
+        )?;
         Ok(Self {
-            id: format!(
-                "inventor:assembly:component-instance#{}-{}",
-                instance.segment_token, instance.record_ordinal
-            ),
+            id,
             segment_token: instance.segment_token.clone(),
             record_ordinal: instance.record_ordinal,
             header_id: instance.header_id,
@@ -56,12 +62,16 @@ impl AssemblyConstraintRecord {
         ctx: &DecodeContext<'_>,
         node: &super::constraints::ConstraintNode<'_>,
     ) -> Result<Self, CodecError> {
-        ctx.charge_entities(1, "admit Inventor native assembly constraint")?;
+        let id = admit_record_id(
+            ctx,
+            "admit Inventor native assembly constraint",
+            "inventor:assembly:constraint",
+            &node.segment_token,
+            node.record_ordinal,
+        )?;
+        let (suffix_len, suffix_sha256) = digest_view(node.suffix);
         Ok(Self {
-            id: format!(
-                "inventor:assembly:constraint#{}-{}",
-                node.segment_token, node.record_ordinal
-            ),
+            id,
             segment_token: node.segment_token.clone(),
             record_ordinal: node.record_ordinal,
             type_id: cadmpeg_core::text::lower_hex(&node.type_id),
@@ -80,8 +90,8 @@ impl AssemblyConstraintRecord {
             number: node.number,
             bits: node.bits,
             suppressed: node.suppressed(),
-            suffix_len: cadmpeg_core::decode::u64_from_index(node.suffix.window().len()),
-            suffix_sha256: cadmpeg_ir::hash::sha256_hex(node.suffix.window()),
+            suffix_len,
+            suffix_sha256: suffix_sha256.into(),
         })
     }
 
@@ -120,6 +130,7 @@ impl AssemblyConstraintRecord {
 
 impl AssemblyPlacementRecordWire {
     pub(crate) fn from_placement(placement: &super::AssemblyPlacement<'_>) -> Self {
+        let (suffix_len, suffix_sha256) = digest_view(placement.suffix);
         Self {
             id: format!(
                 "inventor:assembly:placement#{}-{}",
@@ -138,8 +149,8 @@ impl AssemblyPlacementRecordWire {
             occurrence_id: placement.occurrence_id,
             graphics_index: placement.graphics_index,
             object_reference: placement.object_reference,
-            suffix_len: cadmpeg_core::decode::u64_from_index(placement.suffix.window().len()),
-            suffix_sha256: cadmpeg_ir::hash::sha256_hex(placement.suffix.window()),
+            suffix_len,
+            suffix_sha256: suffix_sha256.into(),
         }
     }
 }

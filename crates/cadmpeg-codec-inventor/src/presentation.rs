@@ -1603,6 +1603,62 @@ mod tests {
         assert!(projection.appearances.is_empty());
     }
 
+    #[test]
+    fn default_binding_reports_every_remaining_unresolved_cause() {
+        let arena = DecodeArena::new();
+        let default_bytes = default_style_fixture();
+        let style_bytes = rendering_style_fixture_with("", &color_suffix([-1.0, 0.0, 0.0, 1.0]));
+        let inventory = parse_default_and_style(&arena, &default_bytes, &style_bytes);
+        let ctx_arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &ctx_arena, &DecodePolicy::service())
+            .expect("projection context");
+        let body = mint::<BodyId>("inventor:test:body#1");
+
+        // ColorInvalid
+        let projection =
+            project_default_bindings(&ctx, &inventory, &[], std::slice::from_ref(&body))
+                .expect("invalid color projection");
+        assert_eq!(
+            projection.unresolved_default,
+            Some(super::DefaultUnresolvedCause::ColorInvalid)
+        );
+
+        // MultipleDefaultStyles
+        let mut multiple = parse_default_and_style(&arena, &default_bytes, &style_bytes);
+        multiple
+            .default_styles
+            .push(multiple.default_styles[0].clone());
+        let projection =
+            project_default_bindings(&ctx, &multiple, &[], std::slice::from_ref(&body))
+                .expect("multiple default styles projection");
+        assert_eq!(
+            projection.unresolved_default,
+            Some(super::DefaultUnresolvedCause::MultipleDefaultStyles)
+        );
+
+        // RenderingStyleMissing
+        let mut missing = parse_default_and_style(&arena, &default_bytes, &style_bytes);
+        missing.rendering_styles.clear();
+        let projection = project_default_bindings(&ctx, &missing, &[], std::slice::from_ref(&body))
+            .expect("missing style projection");
+        assert_eq!(
+            projection.unresolved_default,
+            Some(super::DefaultUnresolvedCause::RenderingStyleMissing)
+        );
+
+        let descriptions = [
+            super::DefaultUnresolvedCause::MultipleDefaultStyles,
+            super::DefaultUnresolvedCause::RenderingStyleMissing,
+            super::DefaultUnresolvedCause::CatalogJoinAmbiguous,
+            super::DefaultUnresolvedCause::FallbackColorsAbsent,
+            super::DefaultUnresolvedCause::ColorInvalid,
+        ]
+        .map(super::DefaultUnresolvedCause::description);
+        let unique: std::collections::BTreeSet<_> = descriptions.into_iter().collect();
+        assert_eq!(unique.len(), 5);
+        assert!(unique.iter().all(|text| !text.is_empty()));
+    }
+
     fn default_style_fixture() -> Vec<u8> {
         let mut bytes = Vec::new();
         bytes.extend(0_u32.to_le_bytes());

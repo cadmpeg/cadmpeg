@@ -106,13 +106,13 @@ pub(crate) fn utf16_text(
         .ok_or_else(|| CodecError::malformed("Inventor UTF-16 byte length overflow"))?;
     let mut candidate = *source;
     let bytes = take(&mut candidate, len, field)?;
-    let value = cadmpeg_core::decode::utf16le_text(bytes, count, false)?;
+    let value = cadmpeg_core::decode::utf16le_text(bytes, count, true)?;
     *source = candidate;
     Ok(value)
 }
 
-/// A u32-counted UTF-16LE text. The count is the number of code units, and a
-/// trailing NUL unit stays in the text.
+/// A u32-counted UTF-16LE text. The count is the number of code units, and
+/// trailing NUL units are stripped.
 pub(crate) fn counted_utf16_text(
     ctx: &DecodeContext<'_>,
     view: &mut View<'_>,
@@ -560,7 +560,7 @@ mod tests {
         let mut view = View::over_retained(&bytes);
         assert_eq!(
             super::counted_utf16_text(&ctx, &mut view, "name", "retain Inventor text").unwrap(),
-            "A\0"
+            "A"
         );
         assert!(view.is_empty());
     }

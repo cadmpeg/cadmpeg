@@ -231,7 +231,7 @@ pub(crate) fn operation<'a>(
         });
     }
     Ok(Operation::Thicken {
-        controls: (part_operation == 2).then_some((0, part_operation)),
+        controls: (part_operation == 2).then_some((None, part_operation)),
         faces: FaceRead::Native(selections.id()),
         thickness,
     })

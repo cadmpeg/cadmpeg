@@ -5176,6 +5176,59 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn project_joins_a_host_arc_and_placed_block_line_into_one_profile() {
+        let mut inventory = half_disc_inventory();
+        inventory
+            .entities
+            .retain(|entity| !matches!(entity.kind, PmDcSketchEntityKind::Line { .. }));
+        inventory.constraints.clear();
+        let mut sketch = PmDcSketchPayload::clone(&inventory.sketches[0]);
+        let (marker, metadata, mut references) = sketch.entities.clone().into_parts();
+        references.retain(|reference| reference.index() != 6);
+        references.push(PmDcReference::new(10, false).expect("instance reference"));
+        sketch.entities =
+            PmDcReferenceList::new(marker, metadata, references).expect("sketch entity list");
+        inventory.sketches[0] = Located::new(
+            sketch,
+            crate::record_identity::RecordTypeId::from_bytes(SKETCH_TYPE),
+            cadmpeg_ir::identity_key!("segment"),
+            2,
+        );
+        inventory
+            .entities
+            .push(block_instance(9, [0x010a, 0x00d3], &[0.0, 0.0]));
+        let point = |ordinal, position| {
+            let parsed = parse(&point_bytes(ordinal, 41, position), |_, source| {
+                parse_entity(SketchEntityTag::Point, source, 22).expect("point")
+            });
+            located(parsed, POINT_TYPE, ordinal)
+        };
+        let mut line = parse(&line_bytes(22, 41, &[21, 22]), |_, source| {
+            parse_entity(SketchEntityTag::Line, source, 22).expect("line")
+        });
+        let PmDcSketchEntityKind::Line {
+            origin, direction, ..
+        } = &mut line.kind
+        else {
+            panic!("generated line")
+        };
+        *origin = [real(-1.0), real(0.0)];
+        *direction = [real(2.0), real(0.0)];
+        inventory.entities.extend([
+            point(20, [-1.0, 0.0]),
+            point(21, [1.0, 0.0]),
+            located(line, LINE_TYPE, 22),
+        ]);
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let projected = project(&ctx, &inventory, &[]).expect("sketch projection");
+        assert_eq!(projected.reads.sketches.len(), 1);
+        assert_eq!(projected.reads.sketches[0].profiles.len(), 1);
+        assert_eq!(projected.reads.sketches[0].profiles[0].len(), 2);
+    }
+
+    #[test]
     fn a_block_instance_places_its_definition_curves_in_its_sketch() {
         let inventory = block_inventory();
         let arena = DecodeArena::new();

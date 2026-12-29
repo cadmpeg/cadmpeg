@@ -67,6 +67,6 @@ pub(super) fn operation<'a>(
     Ok(Operation::Thicken {
         faces,
         thickness,
-        controls: Some((if symmetric { 2 } else { u16::from(negative) }, op)),
+        controls: Some((Some(if symmetric { 2 } else { u16::from(negative) }), op)),
     })
 }

@@ -165,17 +165,6 @@ fn charge_rejections(
     rejected: &[(crate::record_identity::RecordIdentity, Rejection)],
     losses: &mut Vec<LossNote>,
 ) {
-    struct ItemId<'a>(&'a crate::record_identity::RecordIdentity);
-    impl std::fmt::Display for ItemId<'_> {
-        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            crate::record_identity::write_record_id(
-                formatter,
-                "assembly-feature-item",
-                &self.0.segment_token,
-                self.0.record_ordinal,
-            )
-        }
-    }
     if rejected.is_empty() {
         return;
     }
@@ -191,7 +180,11 @@ fn charge_rejections(
             Rejection::Participants => participants += 1,
             Rejection::Occurrence => occurrence += 1,
         }
-        items.push(ItemId(identity));
+        items.push(crate::record_identity::record_id(
+            "assembly-feature-item",
+            &identity.segment_token,
+            identity.record_ordinal,
+        ));
     }
     losses.push(InventorLossCode::AssemblyFeatureNative.note(format!(
         "Retained {} Inventor assembly feature item record(s) as native records: {holder} \

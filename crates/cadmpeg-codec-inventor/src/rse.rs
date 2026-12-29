@@ -624,12 +624,15 @@ impl<'a> RseInventory<'a> {
                 let error = CodecError::malformed(
                     "RSe databases declare disagreeing schemas; assuming schema 31",
                 );
-                streams.inventory(
-                    snapshot,
-                    target,
-                    stream_part(target, "rse-table"),
-                    Some(&error),
-                )?;
+                let part = Part::at(
+                    "inventor",
+                    "rse-schema-conflict",
+                    0,
+                    &[],
+                    [ArenaClass::Model, ArenaClass::Design],
+                )
+                .in_stream(cadmpeg_ir::stream_name!("inventor:").with_suffix(target.path()));
+                streams.add([PartOutcome::damaged(part, &error)]);
             }
         }
         let registry = match snapshot.stream("RSeStorage/RSeSegInfo") {
@@ -1742,15 +1745,44 @@ mod tests {
     }
 
     #[test]
-    fn registry_schema_flags_disagreeing_database_schemas() {
-        use crate::database::RseSchema;
-        assert_eq!(
-            super::registry_schema([RseSchema::SCHEMA_29, RseSchema::SCHEMA_29]),
-            (RseSchema::SCHEMA_29.grammar(), false)
+    fn rse_inventory_reports_disagreeing_database_schemas_when_registry_parses() {
+        let dummy = ([0x71; 16], vec![0_u8; 8]);
+        let mut streams_vec = crate::test_support::test_fixtures::companion_rse_streams(
+            29,
+            &[crate::test_support::test_fixtures::CompanionSegmentSpec {
+                display_name: "DlDocDcSegment",
+                segment_id: [0x61; 16],
+                type_name: "DlDocDcSegmentType",
+                version: 19,
+                records: std::slice::from_ref(&dummy),
+            }],
         );
-        assert_eq!(
-            super::registry_schema([RseSchema::SCHEMA_29, RseSchema::SCHEMA_30]),
-            (RseSchema::SCHEMA_31, true)
+        streams_vec.push((
+            "RSeStorage/V2/RSeDb".to_owned(),
+            crate::test_support::test_fixtures::database_fixture_bytes(31),
+        ));
+        let refs: Vec<(&str, &[u8])> = streams_vec
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_slice()))
+            .collect();
+        let file = crate::test_support::test_fixtures::build_cfb(
+            crate::container::INVENTOR_PART_CLASS,
+            &refs,
+        );
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&file, &arena, &DecodePolicy::service())
+            .expect("fixture context");
+        let snapshot = CompoundSnapshot::new(&ctx, root).expect("compound snapshot");
+        let mut ledger = StreamLedger::default();
+        let inventory = RseInventory::build(&ctx, &snapshot, &mut ledger).expect("rse inventory");
+        assert!(matches!(inventory.registry, super::ParsedState::Parsed(_)));
+        let give_ups = ledger.give_ups(&ctx, true).expect("give ups");
+        assert!(
+            give_ups.iter().any(|entry| {
+                format!("{entry:?}").contains("rse-schema-conflict")
+                    && format!("{entry:?}").contains("disagreeing schemas")
+            }),
+            "expected rse-schema-conflict give-up, got {give_ups:#?}"
         );
     }
 
