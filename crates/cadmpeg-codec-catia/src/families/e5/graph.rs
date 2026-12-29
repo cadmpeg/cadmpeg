@@ -1847,6 +1847,26 @@ fn parse_bodies(records: &[Record<'_>], by_id: &HashMap<u32, Record<'_>>) -> Opt
     Some(bodies)
 }
 
+/// Maps each class-`0x01` body record ID to the `cgm_allocation_end` immediately
+/// preceding its unique class-`0x0d` body-allocation bundle (`0x81 <body_ref> 01 00 00 00 03 00`).
+pub(super) fn body_allocations(bytes: &[u8]) -> HashMap<u32, u32> {
+    const TAIL: [u8; 6] = [1, 0, 0, 0, 3, 0];
+    let pairs = records(bytes)
+        .filter(|record| record.class == 0x0d)
+        .filter_map(|record| {
+            let payload = record.payload.strip_prefix(&[0x81])?.strip_suffix(&TAIL)?;
+            let mut position = 0;
+            let body_id = e5_object_ref(payload, &mut position)?;
+            (position == payload.len()).then_some(())?;
+            let allocation_end = record.id.checked_sub(1)?;
+            (record.id.checked_add(1) == Some(body_id)).then_some((body_id, allocation_end))
+        });
+    cadmpeg_core::decode::unique_index(pairs)
+        .into_iter()
+        .filter_map(|(body_id, allocation_end)| Some((body_id, allocation_end?)))
+        .collect()
+}
+
 fn parse_unbound_roots(records: &[Record<'_>], by_id: &HashMap<u32, Record<'_>>) -> Vec<E5Body> {
     records
         .iter()
