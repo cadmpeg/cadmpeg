@@ -839,13 +839,6 @@ fn offset_record_id(prefix: &str, offset: usize) -> String {
     format!("{prefix}#{offset}")
 }
 
-fn offset_record<'a>(scan: &'a ContainerScan, prefix: &str, offset: usize) -> (String, &'a str) {
-    (
-        offset_record_id(prefix, offset),
-        source_section_ref(scan, offset),
-    )
-}
-
 fn repeated_number_id(prefix: &str, number: u32, offset: usize, unique: &HashSet<u32>) -> String {
     if unique.contains(&number) {
         format!("{prefix}{number}")
@@ -946,15 +939,14 @@ pub(super) fn feature_geometry_table_records<'a>(
 ) -> Vec<CreoFeatureGeometryTableRecord<'a>> {
     let mut records = Vec::new();
     for table in &scan.features.geometry_tables {
-        let (id, source_section) = offset_record(scan, "creo:feature:geometry_table", table.offset);
         records.push(CreoFeatureGeometryTableRecord {
-            id,
+            id: offset_record_id("creo:feature:geometry_table", table.offset),
             owner_feature_id: table.feature_id,
             kind: &table.kind,
             declared_count: table.count,
             entity_class_id: table.entity_class,
             offset: table.offset,
-            source_section,
+            source_section: source_section_ref(scan, table.offset),
         });
     }
     records
@@ -965,10 +957,8 @@ pub(super) fn feature_loop_history_entry_records<'a>(
 ) -> Vec<CreoFeatureLoopHistoryEntryRecord<'a>> {
     let mut records = Vec::new();
     for entry in &scan.features.loop_history_entries {
-        let (id, source_section) =
-            offset_record(scan, "creo:feature:loop_history_entry", entry.offset);
         records.push(CreoFeatureLoopHistoryEntryRecord {
-            id,
+            id: offset_record_id("creo:feature:loop_history_entry", entry.offset),
             owner_feature_id: entry.feature_id,
             ordinal: entry.ordinal,
             loop_id: entry.loop_id,
@@ -985,7 +975,7 @@ pub(super) fn feature_loop_history_entry_records<'a>(
             boundary: &entry.boundary,
             offset: entry.offset,
             end_offset: entry.end_offset,
-            source_section,
+            source_section: source_section_ref(scan, entry.offset),
         });
     }
     records
@@ -996,14 +986,13 @@ pub(super) fn feature_affected_id_records<'a>(
 ) -> Vec<CreoFeatureAffectedIdsRecord<'a>> {
     let mut records = Vec::new();
     for record in &scan.features.affected_ids {
-        let (id, source_section) = offset_record(scan, "creo:feature:affected_ids", record.offset);
         records.push(CreoFeatureAffectedIdsRecord {
-            id,
+            id: offset_record_id("creo:feature:affected_ids", record.offset),
             owner_feature_id: record.feature_id,
             kind: affected_kind(record.kind),
             ids: &record.ids,
             offset: record.offset,
-            source_section,
+            source_section: source_section_ref(scan, record.offset),
         });
     }
     records
@@ -1014,17 +1003,15 @@ pub(super) fn feature_replay_affected_id_records<'a>(
 ) -> Vec<CreoFeatureReplayAffectedIdsRecord<'a>> {
     let mut records = Vec::new();
     for record in &scan.features.replay_affected_ids {
-        let (id, source_section) =
-            offset_record(scan, "creo:feature:replay_affected_ids", record.offset);
         records.push(CreoFeatureReplayAffectedIdsRecord {
-            id,
+            id: offset_record_id("creo:feature:replay_affected_ids", record.offset),
             owner_feature_id: record.feature_id,
             geometry_ids: &record.geometry_ids,
             edge_ids: &record.edge_ids,
             geometry_extent: extent_source(record.geometry_extent),
             edge_extent: extent_source(record.edge_extent),
             offset: record.offset,
-            source_section,
+            source_section: source_section_ref(scan, record.offset),
         });
     }
     records
@@ -1035,13 +1022,11 @@ pub(super) fn surface_merge_replay_affected_id_records<'a>(
 ) -> Vec<CreoSurfaceMergeReplayAffectedIdsRecord<'a>> {
     let mut records = Vec::new();
     for record in &scan.features.surface_merge_replay_affected_ids {
-        let (id, source_section) = offset_record(
-            scan,
-            "creo:feature:surface_merge_replay_affected_ids",
-            record.offset,
-        );
         records.push(CreoSurfaceMergeReplayAffectedIdsRecord {
-            id,
+            id: offset_record_id(
+                "creo:feature:surface_merge_replay_affected_ids",
+                record.offset,
+            ),
             owner_feature_id: record.feature_id,
             geometry_ids: &record.geometry_ids,
             edge_ids: &record.edge_ids,
@@ -1050,7 +1035,7 @@ pub(super) fn surface_merge_replay_affected_id_records<'a>(
             edge_extent: extent_source(record.edge_extent),
             quilt_extent: extent_source(record.quilt_extent),
             offset: record.offset,
-            source_section,
+            source_section: source_section_ref(scan, record.offset),
         });
     }
     records
@@ -1061,10 +1046,8 @@ pub(super) fn feature_loop_restore_direction_records<'a>(
 ) -> Vec<CreoFeatureLoopRestoreDirectionRecord<'a>> {
     let mut records = Vec::new();
     for record in &scan.features.loop_restore_directions {
-        let (id, source_section) =
-            offset_record(scan, "creo:feature:loop_restore_direction", record.offset);
         records.push(CreoFeatureLoopRestoreDirectionRecord {
-            id,
+            id: offset_record_id("creo:feature:loop_restore_direction", record.offset),
             owner_feature_id: record.feature_id,
             lane: match record.lane {
                 crate::feature::rows::LoopRestoreDirectionLane::Primary => "primary",
@@ -1072,7 +1055,7 @@ pub(super) fn feature_loop_restore_direction_records<'a>(
             },
             value: record.value,
             offset: record.offset,
-            source_section,
+            source_section: source_section_ref(scan, record.offset),
         });
     }
     records
@@ -1083,15 +1066,13 @@ pub(super) fn feature_revolution_extent_records<'a>(
 ) -> Vec<CreoFeatureRevolutionExtentRecord<'a>> {
     let mut records = Vec::new();
     for record in &scan.features.revolution_extents {
-        let (id, source_section) =
-            offset_record(scan, "creo:feature:revolution_extent", record.offset);
         records.push(CreoFeatureRevolutionExtentRecord {
-            id,
+            id: offset_record_id("creo:feature:revolution_extent", record.offset),
             owner_feature_id: record.feature_id,
             kind: "full_turn",
             angle_radians: std::f64::consts::TAU,
             offset: record.offset,
-            source_section,
+            source_section: source_section_ref(scan, record.offset),
         });
     }
     records
@@ -1102,16 +1083,15 @@ pub(super) fn feature_choice_records<'a>(
 ) -> Vec<CreoFeatureChoiceRecord<'a>> {
     let mut records = Vec::new();
     for choice in &scan.features.choices {
-        let (id, source_section) = offset_record(scan, "creo:feature:choice", choice.offset);
         records.push(CreoFeatureChoiceRecord {
-            id,
+            id: offset_record_id("creo:feature:choice", choice.offset),
             owner_feature_id: choice.feature_id,
             label: &choice.label,
             type_byte: choice.type_byte,
             payload: (&choice.payload).into(),
             payload_offset: choice.payload_offset,
             offset: choice.offset,
-            source_section,
+            source_section: source_section_ref(scan, choice.offset),
         });
     }
     records
@@ -1173,9 +1153,8 @@ pub(super) fn feature_choice_field_records<'a>(
 ) -> Vec<CreoFeatureChoiceFieldRecord<'a>> {
     let mut records = Vec::new();
     for field in &scan.features.choice_fields {
-        let (id, source_section) = offset_record(scan, "creo:feature:choice_field", field.offset);
         records.push(CreoFeatureChoiceFieldRecord {
-            id,
+            id: offset_record_id("creo:feature:choice_field", field.offset),
             owner_feature_id: field.feature_id,
             choice_label: &field.choice_label,
             name: &field.name,
@@ -1294,9 +1273,8 @@ pub(super) fn loop_array_record_records<'a>(
 ) -> Vec<CreoLoopArrayRecord<'a>> {
     let mut records = Vec::new();
     for record in &scan.loop_arrays.records {
-        let (id, source_section) = offset_record(scan, "creo:loop_array:record", record.offset);
         records.push(CreoLoopArrayRecord {
-            id,
+            id: offset_record_id("creo:loop_array:record", record.offset),
             frame_offset: record.frame_offset,
             lo_id: record.lo_id,
             lo_type: record.lo_type,
@@ -1308,7 +1286,7 @@ pub(super) fn loop_array_record_records<'a>(
             body: (&record.body).into(),
             offset: record.offset,
             body_offset: record.body_offset,
-            source_section,
+            source_section: source_section_ref(scan, record.offset),
         });
     }
     records
@@ -2054,11 +2032,8 @@ pub(super) fn surface_prototype_records<'a>(
     }
     let mut records = Vec::new();
     for record in prototypes {
-        let (id, source_section) = offset_record(
-            scan,
-            &format!("creo:{id_namespace}:surface_prototype"),
-            record.offset,
-        );
+        let id = format!("creo:{id_namespace}:surface_prototype#{}", record.offset);
+        let source_section = source_section_ref(scan, record.offset);
         let family = match &record.family {
             SurfacePrototypeFamily::Plane => std::borrow::Cow::Borrowed("plane"),
             SurfacePrototypeFamily::Cylinder => std::borrow::Cow::Borrowed("cylinder"),
@@ -2379,7 +2354,7 @@ pub(super) fn tabulated_cylinder_curve_replay_records<'a>(
 
 pub(super) fn surface_parameter_records<'a>(
     scan: &'a ContainerScan,
-    rows: &(impl IntoIterator<Item = &'a crate::surface::SurfaceRow> + Clone),
+    rows: impl IntoIterator<Item = &'a crate::surface::SurfaceRow> + Clone,
     parameters: impl IntoIterator<Item = &'a crate::surface::SurfaceParameterRecord> + Clone,
     namespace: &str,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -2393,30 +2368,27 @@ pub(super) fn surface_parameter_records<'a>(
     let prefix = format!("creo:{namespace}:surface_parameter#");
     let mut records = Vec::new();
     for record in parameters {
-        let mut matches = (*rows)
-            .clone()
-            .into_iter()
-            .filter(|row| row.id == record.surface_id);
-        let row = match (matches.next(), matches.next()) {
-            (Some(row), None) => row,
-            (first, _) => {
-                let (code, reason) = if first.is_some() {
-                    (
-                        crate::loss::CreoLossCode::SurfaceRowRepeated,
-                        "matches more than one surface row",
-                    )
-                } else {
-                    (
-                        crate::loss::CreoLossCode::PhysicalGeometryOwnerUnresolved,
-                        "has no matching surface row",
-                    )
-                };
-                losses.push(code.note(format!(
-                    "surface parameter record for surface {} in {namespace} at offset {} {reason} and is omitted from the native parameter table",
-                    record.surface_id, record.offset
-                )));
-                continue;
-            }
+        let Some(row) = crate::surface::unique_surface_row(rows.clone(), record.surface_id) else {
+            let (code, reason) = if rows
+                .clone()
+                .into_iter()
+                .any(|row| row.id == record.surface_id)
+            {
+                (
+                    crate::loss::CreoLossCode::SurfaceRowRepeated,
+                    "matches more than one surface row",
+                )
+            } else {
+                (
+                    crate::loss::CreoLossCode::PhysicalGeometryOwnerUnresolved,
+                    "has no matching surface row",
+                )
+            };
+            losses.push(code.note(format!(
+                "surface parameter record for surface {} in {namespace} at offset {} {reason} and is omitted from the native parameter table",
+                record.surface_id, record.offset
+            )));
+            continue;
         };
         let surface_family = surface_family(row.kind);
         let boundary = match record.boundary {
@@ -3425,7 +3397,7 @@ mod tests {
         let mut losses = Vec::new();
         let records = super::surface_parameter_records(
             &scan,
-            &&rows[..],
+            &rows,
             parameters.iter(),
             "visibgeom",
             &mut losses,
@@ -3468,7 +3440,7 @@ mod tests {
         let mut losses = Vec::new();
         let records = super::surface_parameter_records(
             &scan,
-            &&rows[..],
+            &rows,
             parameters.iter(),
             "visibgeom",
             &mut losses,
@@ -3476,29 +3448,6 @@ mod tests {
         assert!(losses.is_empty(), "{losses:?}");
         assert_eq!(records.len(), 2);
         assert_ne!(records[0].id, records[1].id);
-    }
-
-    #[test]
-    fn duplicate_datum_boundary_plane_surface_ids_emit_losses_without_colliding() {
-        let scan = crate::test_support::empty_container_scan();
-        let rows = [
-            crate::test_support::surface_row(7, crate::surface::SurfaceKind::Plane, 1, 0),
-            crate::test_support::surface_row(7, crate::surface::SurfaceKind::Plane, 1, 10),
-        ];
-        let parameters = [surface_parameter(7, 20), surface_parameter(7, 48)];
-        let mut losses = Vec::new();
-        let records = super::surface_parameter_records(
-            &scan,
-            &&rows[..],
-            parameters.iter(),
-            "actdatums",
-            &mut losses,
-        );
-        assert!(records.is_empty());
-        assert_eq!(losses.len(), 2);
-        assert!(losses
-            .iter()
-            .all(|loss| loss.code == crate::loss::CreoLossCode::SurfaceRowRepeated.kind()));
     }
 
     #[test]

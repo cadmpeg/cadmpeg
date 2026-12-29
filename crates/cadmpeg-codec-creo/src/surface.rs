@@ -160,8 +160,11 @@ pub(crate) struct SurfaceRow {
     pub(crate) offset: usize,
 }
 
-pub(crate) fn unique_surface_row(rows: &[SurfaceRow], id: u32) -> Option<&SurfaceRow> {
-    let mut matches = rows.iter().filter(|row| row.id == id);
+pub(crate) fn unique_surface_row<'a>(
+    rows: impl IntoIterator<Item = &'a SurfaceRow>,
+    id: u32,
+) -> Option<&'a SurfaceRow> {
+    let mut matches = rows.into_iter().filter(|row| row.id == id);
     let row = matches.next()?;
     matches.next().is_none().then_some(row)
 }
