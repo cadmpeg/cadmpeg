@@ -342,7 +342,11 @@ mod tests {
                 id: sketch.clone(),
                 owner: owner.clone(),
                 name: Some("profile".into()),
-                frame: FrameValue::from_normal_and_u_axis(axes.origin, axes.normal, axes.u_axis),
+                frame: FrameValue::from_normal_and_u_axis(
+                    axes.origin,
+                    axes.normal.into(),
+                    axes.u_axis.into(),
+                ),
                 axes,
                 profiles: Vec::new(),
                 native_ref: Some("inventor:pmdc:sketch#profile".into()),

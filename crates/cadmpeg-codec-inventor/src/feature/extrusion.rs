@@ -427,7 +427,7 @@ pub(super) fn indexed_operands(
             return None;
         }
         let axes = profile_axes(source, label, index)?;
-        let normal = UnitVector3::normalized(axes.normal.get())?;
+        let normal = axes.normal;
         ExtrudeDirection::reversal_against_normal(direction, normal)
     })();
     Some(Operands {
@@ -479,7 +479,8 @@ fn profile_curves<'a>(
     }
     let neutral = index.sketch_ids.get(sketch.id().as_str())?;
     let axes = profile_axes(source, label, index)?;
-    let frame = FrameValue::from_normal_and_u_axis(axes.origin, axes.normal, axes.u_axis)?;
+    let frame =
+        FrameValue::from_normal_and_u_axis(axes.origin, axes.normal.into(), axes.u_axis.into())?;
     let curves = index
         .neutral_entities
         .values()

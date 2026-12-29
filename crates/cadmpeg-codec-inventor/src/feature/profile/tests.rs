@@ -115,8 +115,8 @@ fn square_with_hole() -> (ReadSketch, Vec<ReadEntity>) {
         name: None,
         frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
             axes.origin,
-            axes.normal,
-            axes.u_axis,
+            axes.normal.into(),
+            axes.u_axis.into(),
         ),
         axes,
         profiles: vec![uses(0..4), uses(4..5)],

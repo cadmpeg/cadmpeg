@@ -90,8 +90,8 @@ fn fixture() -> Fixture {
             name: Some("Profile".into()),
             frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
                 axes.origin,
-                axes.normal,
-                axes.u_axis,
+                axes.normal.into(),
+                axes.u_axis.into(),
             ),
             axes,
             profiles: Vec::new(),
