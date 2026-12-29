@@ -38,6 +38,12 @@ impl SketchScaledAtom {
 }
 
 impl super::fixed::Fixed7Scalar for SketchScaledAtom {
+    fn raw(self) -> [u8; 7] {
+        self.raw()
+    }
+    fn value(self) -> f64 {
+        self.value()
+    }
     fn from_wire(value: f64, raw: [u8; 7]) -> Result<Self, &'static str> {
         Self::from_wire(value, raw)
     }

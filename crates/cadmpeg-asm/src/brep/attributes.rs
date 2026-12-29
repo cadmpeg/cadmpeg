@@ -116,10 +116,32 @@ pub(super) fn scoped_source_attribute(
     record: &Record,
     id: AttributeId,
     target: AttributeTarget,
+    reference: impl FnMut(i64) -> String,
+) -> Result<SourceAttribute, cadmpeg_core::CodecError> {
+    scoped_source_attribute_tokens(record, record.chunks(), id, target, reference)
+}
+
+/// Like [`scoped_source_attribute`], but retains `Token::Ident` / `SubIdent`
+/// tokens from `record.tokens` (for records whose text form carries unprefixed
+/// counted strings that lex as `(integer length, identifier)` pairs).
+pub(super) fn scoped_source_attribute_all_tokens(
+    record: &Record,
+    id: AttributeId,
+    target: AttributeTarget,
+    reference: impl FnMut(i64) -> String,
+) -> Result<SourceAttribute, cadmpeg_core::CodecError> {
+    scoped_source_attribute_tokens(record, record.tokens.iter(), id, target, reference)
+}
+
+fn scoped_source_attribute_tokens<'a>(
+    record: &Record,
+    tokens: impl Iterator<Item = &'a Token>,
+    id: AttributeId,
+    target: AttributeTarget,
     mut reference: impl FnMut(i64) -> String,
 ) -> Result<SourceAttribute, cadmpeg_core::CodecError> {
     let mut values = Vec::with_capacity(record.tokens.len());
-    for token in record.chunks() {
+    for token in tokens {
         let value = attribute_value(token, &mut reference).ok_or_else(|| {
             cadmpeg_core::CodecError::malformed(format_args!(
                 "attribute record {} ({}) holds a non-finite number",

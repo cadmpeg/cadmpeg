@@ -356,7 +356,7 @@ struct Group<'a> {
 
 impl StoredResults {
     fn read(file: &[u8], meshes: bool, stored_node_positions: StoredNodePositions) -> Option<Self> {
-        let tables = crate::container::counted_vertex_tables(file);
+        let (tables, _truncated) = crate::container::counted_vertex_tables(file);
         if !tables.is_empty() {
             return Some(Self::new(&tables, true));
         }

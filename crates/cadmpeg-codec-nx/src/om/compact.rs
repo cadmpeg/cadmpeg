@@ -209,6 +209,20 @@ pub(crate) struct LocatedCompactIndex<O = usize, T = CompactIndexAtom> {
     pub(crate) offset: O,
 }
 
+impl LocatedCompactIndex<u64> {
+    pub(crate) fn from_wire(
+        index: u32,
+        raw: &[u8],
+        offset: u64,
+        label: &str,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            atom: atom(index, raw, label)?,
+            offset,
+        })
+    }
+}
+
 impl LocatedCompactIndex {
     pub(super) fn read(bytes: &[u8], offset: usize) -> Option<Self> {
         Some(Self {

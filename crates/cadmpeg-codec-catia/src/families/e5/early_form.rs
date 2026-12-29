@@ -13,6 +13,7 @@ use super::limit_program::CurveLimits;
 use super::records::read_nurbs_axis;
 use crate::layout::{early_geometry_header as stream_header, early_geometry_record as wide_record};
 use crate::wire::cursor::object_ref;
+use crate::wire::tokens::ByteOrder;
 
 const HEADER_TEXTS: [&[u8]; 3] = [b"CGA-", b"CGM-", b"CXR"];
 /// Record kinds of the wide form and the `e5 0d` kind of each.
@@ -23,12 +24,6 @@ const WIDE_MARK: u16 = 0x00b3;
 const FIRST_IDENTITY: u32 = 1;
 const MODEL_TOLERANCE: f64 = 0.001;
 pub(crate) const HEAD: usize = stream_header::LEN + HEADER_TEXTS[0].len();
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ByteOrder {
-    Little,
-    Big,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Integers {
@@ -124,10 +119,7 @@ fn header(head: &[u8], stream_length: usize) -> Option<Header> {
         1 => ByteOrder::Little,
         _ => return None,
     };
-    let word = |at| match order {
-        ByteOrder::Little => View::u32_le_at(head, at),
-        ByteOrder::Big => View::u32_be_at(head, at),
-    };
+    let word = |at| order.u32_at(head, at);
     let end = usize::try_from(word(stream_header::BYTE_LENGTH)?)
         .ok()?
         .checked_add(stream_header::TEXT_LENGTH)?;

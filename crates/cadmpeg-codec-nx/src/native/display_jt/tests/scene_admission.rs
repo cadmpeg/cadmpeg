@@ -73,10 +73,9 @@ fn tessellate_scene(
     leading_mesh_header: Option<&str>,
 ) -> (usize, Vec<cadmpeg_ir::report::loss::LossNote>) {
     use super::super::{
-        DisplayJtCompressedElement, DisplayJtCompressedElementWire,
-        DisplayJtCompressedVertexRecordsHeader, DisplayJtGroupNodeData, DisplayJtPolygonMesh,
-        DisplayJtPolygonMeshWire, DisplayJtShapeLodBinding, DisplayJtShapeLodElement,
-        DisplayJtTriStripShapeNode, DisplayJtVertexCoordinateArrayHeader,
+        DisplayJtCompressedElement, DisplayJtCompressedVertexRecordsHeader, DisplayJtGroupNodeData,
+        DisplayJtPolygonMesh, DisplayJtPolygonMeshWire, DisplayJtShapeLodBinding,
+        DisplayJtShapeLodElement, DisplayJtTriStripShapeNode, DisplayJtVertexCoordinateArrayHeader,
         DisplayJtVertexCoordinates,
     };
     use cadmpeg_jt::elements::{JtArea, JtBounds, JtVertexVersion};
@@ -129,6 +128,7 @@ fn tessellate_scene(
         ordinal: 0,
         object_type_id: [0; 16].into(),
         object_id: 7,
+        object_base_type: crate::native::ConstU8,
         body_byte_len: 0,
         body_sha256: "00".repeat(32).try_into().expect("valid digest"),
         source_offset: 0,
@@ -168,7 +168,7 @@ fn tessellate_scene(
         color_quantization_bits: 0,
         source_offset: 0,
     };
-    let compressed: DisplayJtCompressedElement = DisplayJtCompressedElementWire {
+    let compressed = DisplayJtCompressedElement {
         id: "scene-element".into(),
         segment: "scene-segment".into(),
         segment_type: 1,
@@ -176,13 +176,11 @@ fn tessellate_scene(
         object_type_id: [0; 16].into(),
         object_base_type: 2,
         object_id: 9,
-        body_byte_len: 0,
+        body_byte_len: 0.try_into().expect("valid len"),
         body_sha256: "00".repeat(32).try_into().expect("valid digest"),
         inflated_offset: 0,
         source_offset: 0,
-    }
-    .try_into()
-    .expect("valid element");
+    };
     let mut base_nodes = vec![base_node("base-9".into(), "scene-element", 9)];
     let mut group_nodes = Vec::new();
     let mut children = vec![9];
@@ -308,8 +306,8 @@ fn jt_tessellations_skip_only_the_unresolved_mesh() {
 #[test]
 fn jt_scene_graph_deduplicates_repeated_child_edges_in_one_group() {
     use super::super::{
-        DisplayJtCompressedElement, DisplayJtCompressedElementWire, DisplayJtGroupNodeData,
-        DisplayJtTessellationInputs, JtSceneGraph,
+        DisplayJtCompressedElement, DisplayJtGroupNodeData, DisplayJtTessellationInputs,
+        JtSceneGraph,
     };
     use std::collections::{BTreeSet, HashMap};
 
@@ -326,21 +324,18 @@ fn jt_scene_graph_deduplicates_repeated_child_edges_in_one_group() {
         family_data_sha256: "00".repeat(32).try_into().expect("valid digest"),
         source_offset: 0,
     };
-    let elem = |id: &str, object_id: u32| {
-        DisplayJtCompressedElement::try_from(DisplayJtCompressedElementWire {
-            id: id.into(),
-            segment: "scene".into(),
-            segment_type: 1,
-            ordinal: object_id,
-            object_type_id: [0; 16].into(),
-            object_base_type: 1,
-            object_id,
-            body_byte_len: 0,
-            body_sha256: "00".repeat(32).try_into().expect("valid digest"),
-            inflated_offset: 0,
-            source_offset: 0,
-        })
-        .expect("valid element")
+    let elem = |id: &str, object_id: u32| DisplayJtCompressedElement {
+        id: id.into(),
+        segment: "scene".into(),
+        segment_type: 1,
+        ordinal: object_id,
+        object_type_id: [0; 16].into(),
+        object_base_type: 1,
+        object_id,
+        body_byte_len: 0.try_into().expect("valid len"),
+        body_sha256: "00".repeat(32).try_into().expect("valid digest"),
+        inflated_offset: 0,
+        source_offset: 0,
     };
     let compressed = [elem("elem-group", 1), elem("elem-shape", 2)];
     let elements: HashMap<&str, &DisplayJtCompressedElement> =
