@@ -1706,7 +1706,7 @@ fn face_meets_plane(
                     };
                     match super::states::between::edge_samples(topology, edge)? {
                         Some(points) if !points.is_empty() => {
-                            points.into_iter().for_each(&mut visit_point)
+                            points.into_iter().for_each(&mut visit_point);
                         }
                         _ => incomplete = true,
                     }

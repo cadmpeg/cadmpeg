@@ -564,42 +564,39 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
         }
         Some(FeatureClass::SplitFace) => split_line(&mut reader, &mut native_options),
         Some(FeatureClass::CutWithSurface) => surface_cut(&mut reader),
-        _ if read
-            .listed(reader.record, ExactProfiles::reference_lists)
-            .len()
-            == 1 =>
-        {
-            mutual_trim(&mut reader)
-        }
         _ => {
-            let [tools, targets] = match read.listed(reader.record, ExactProfiles::reference_lists)
-            {
-                [tools, targets] => [tools, targets]
-                    .map(|list| list.items.as_deref().and_then(|items| reader.listed(items))),
-                _ => [None, None],
-            };
-            let kept = targets
-                .as_deref()
-                .and_then(|targets| reader.piece_boxes(targets, PieceNumbers::OfABody));
-            if kept.is_none() {
-                reader.unread("the kept side of a trim or a cut");
-            }
-            let tools = tools
-                .and_then(|tools| reader.split_tool(tools))
-                .unwrap_or_else(|| SplitTool::Geometry {
-                    tools: reader.stored_faces("the tools of a trim"),
-                    extend: None,
-                });
-            let targets = targets.and_then(|targets| named(targets.into_iter().map(Some)));
-            let targets = match targets {
-                Some(picks) => reader.selection(picks),
-                None => reader.unread_picks("the trimmed or cut bodies"),
-            };
-            SplitMode::ByTools {
-                targets: Some(targets),
-                tools,
-                method: None,
-                kept,
+            let lists = read.listed(reader.record, ExactProfiles::reference_lists);
+            if lists.len() == 1 {
+                mutual_trim(&mut reader)
+            } else {
+                let [tools, targets] = match lists {
+                    [tools, targets] => [tools, targets]
+                        .map(|list| list.items.as_deref().and_then(|items| reader.listed(items))),
+                    _ => [None, None],
+                };
+                let kept = targets
+                    .as_deref()
+                    .and_then(|targets| reader.piece_boxes(targets, PieceNumbers::OfABody));
+                if kept.is_none() {
+                    reader.unread("the kept side of a trim or a cut");
+                }
+                let tools = tools
+                    .and_then(|tools| reader.split_tool(tools))
+                    .unwrap_or_else(|| SplitTool::Geometry {
+                        tools: reader.stored_faces("the tools of a trim"),
+                        extend: None,
+                    });
+                let targets = targets.and_then(|targets| named(targets.into_iter().map(Some)));
+                let targets = match targets {
+                    Some(picks) => reader.selection(picks),
+                    None => reader.unread_picks("the trimmed or cut bodies"),
+                };
+                SplitMode::ByTools {
+                    targets: Some(targets),
+                    tools,
+                    method: None,
+                    kept,
+                }
             }
         }
     };

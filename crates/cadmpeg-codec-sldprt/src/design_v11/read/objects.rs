@@ -231,29 +231,28 @@ impl<'a> Objects<'a> {
     }
 
     pub(in crate::design_v11) fn inherit(&mut self, base: &Self) {
-        fill_map(&mut self.hole_bodies, &base.hole_bodies);
-        fill_map(&mut self.hole_makers, &base.hole_makers);
-        fill_map(&mut self.hole_targets, &base.hole_targets);
-        fill_map(&mut self.hole_positions, &base.hole_positions);
-        fill_map(&mut self.hole_profiles, &base.hole_profiles);
-        fill_map(&mut self.plane_frames, &base.plane_frames);
-        fill_map(&mut self.helix_fits, &base.helix_fits);
-        fill_map(&mut self.patterns, &base.patterns);
-        fill_map(&mut self.split_lines, &base.split_lines);
-        fill_map(&mut self.lofts, &base.lofts);
-        fill_map(&mut self.sweep_paths, &base.sweep_paths);
-        for record in &base.joined_sweeps {
-            if !self.held.contains(record) {
-                self.joined_sweeps.insert(record.clone());
-            }
-        }
-        for (record, base) in &base.body_moves {
+        let held = &self.held;
+        fill_absent(&mut self.hole_bodies, &base.hole_bodies, held);
+        fill_absent(&mut self.hole_makers, &base.hole_makers, held);
+        fill_absent(&mut self.hole_targets, &base.hole_targets, held);
+        fill_absent(&mut self.hole_positions, &base.hole_positions, held);
+        fill_absent(&mut self.hole_profiles, &base.hole_profiles, held);
+        fill_absent(&mut self.plane_frames, &base.plane_frames, held);
+        fill_absent(&mut self.helix_fits, &base.helix_fits, held);
+        fill_absent(&mut self.patterns, &base.patterns, held);
+        fill_absent(&mut self.split_lines, &base.split_lines, held);
+        fill_absent(&mut self.lofts, &base.lofts, held);
+        fill_absent(&mut self.sweep_paths, &base.sweep_paths, held);
+        fill_absent(&mut self.drafts, &base.drafts, held);
+        let absent = |record: &String| !held.contains(record);
+        let joined = base.joined_sweeps.iter().filter(|record| absent(record));
+        self.joined_sweeps.extend(joined.cloned());
+        for (record, base) in base.body_moves.iter().filter(|(record, _)| absent(record)) {
             self.body_moves.entry(record.clone()).or_insert(*base);
         }
-        for (record, base) in &base.face_moves {
+        for (record, base) in base.face_moves.iter().filter(|(record, _)| absent(record)) {
             self.face_moves.entry(record.clone()).or_insert(*base);
         }
-        fill_map(&mut self.drafts, &base.drafts);
         for (record, base) in &base.end_specs {
             match self.end_specs.get_mut(record) {
                 Some(own) => {
@@ -360,12 +359,17 @@ impl<'a> Objects<'a> {
     }
 }
 
-fn fill_map<K: Eq + std::hash::Hash + Clone, V: Clone>(
-    dst: &mut HashMap<K, V>,
-    src: &HashMap<K, V>,
+/// Takes what `base` holds for the records that the lanes of `own` do not hold:
+/// a record that they hold without a value has none.
+fn fill_absent<V: Clone>(
+    own: &mut HashMap<String, V>,
+    base: &HashMap<String, V>,
+    held: &HashSet<String>,
 ) {
-    for (key, value) in src {
-        dst.entry(key.clone()).or_insert_with(|| value.clone());
+    for (record, value) in base {
+        if !held.contains(record) {
+            own.entry(record.clone()).or_insert_with(|| value.clone());
+        }
     }
 }
 
@@ -431,6 +435,32 @@ mod tests {
             sweep_paths: HashMap::default(),
             joined_sweeps: HashSet::default(),
         }
+    }
+
+    #[test]
+    fn inherit_leaves_a_record_that_the_configuration_holds_without_a_value() {
+        let exact = crate::resolved_features::profiles::ExactProfiles::default();
+        let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
+        let mut base = empty_objects(&exact, &patterns);
+        let one_mm = [
+            Length::new(1.0).unwrap(),
+            Length::new(0.0).unwrap(),
+            Length::new(0.0).unwrap(),
+        ];
+        for record in ["held", "absent"] {
+            base.hole_bodies.insert(record.to_owned(), vec![7]);
+            base.body_moves.insert(record.to_owned(), one_mm);
+            base.face_moves
+                .insert(record.to_owned(), cadmpeg_ir::scalar::UnitVector3::Z_AXIS);
+            base.joined_sweeps.insert(record.to_owned());
+        }
+        let mut own = empty_objects(&exact, &patterns);
+        own.held.insert("held".to_owned());
+        own.inherit(&base);
+        assert_eq!(own.hole_bodies.keys().collect::<Vec<_>>(), ["absent"]);
+        assert_eq!(own.body_moves.keys().collect::<Vec<_>>(), ["absent"]);
+        assert_eq!(own.face_moves.keys().collect::<Vec<_>>(), ["absent"]);
+        assert_eq!(own.joined_sweeps.iter().collect::<Vec<_>>(), ["absent"]);
     }
 
     #[test]
