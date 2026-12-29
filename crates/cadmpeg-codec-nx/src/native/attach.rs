@@ -304,7 +304,7 @@ fn retain_unreadable_asset(
     unknowns: &mut Vec<UnknownRecord>,
     losses: &mut Vec<LossNote>,
     stream: &StreamHandle,
-    (id, note, label): (String, &str, &str),
+    (id, note, label): (UnknownId, &str, &str),
     (source_offset, bytes): (u64, &[u8]),
     message: String,
 ) -> Result<(), CodecError> {
@@ -1132,7 +1132,10 @@ fn attach_material_texture_assets(
         retain_unreadable_asset(
             ctx, annotations, unknowns, losses, &stream,
             (
-                format!("nx:container:unreadable-material-texture#{ordinal}"),
+                IdScope::container().id(
+                    &cadmpeg_ir::identity_component!("unreadable-material-texture"),
+                    ordinal,
+                ),
                 "INVALID_MATERIAL_TEXTURE_ASSET",
                 "retain unreadable NX TIFF material texture",
             ),
