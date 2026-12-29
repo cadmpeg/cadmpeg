@@ -2290,6 +2290,15 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &design.design_record_headers,
         &extrusions,
     )?;
+    sketchless.extend(
+        crate::design::decode::operands::sketch_profiles::unregistered_sketch_profiles(
+            scan,
+            &design.design_construction_operand_groups,
+            &design.design_profile_curve_selections,
+            &prereqs.design_entity_headers,
+            &extrusions,
+        )?,
+    );
     crate::history::extrude_target::absent_sketch::component_turn::drop_turned(
         scan,
         &mut sketchless,
