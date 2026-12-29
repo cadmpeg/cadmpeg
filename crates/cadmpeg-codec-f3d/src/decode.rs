@@ -320,20 +320,19 @@ fn dimension_typed_companions<'a>(
 
 fn retain_native_arenas(
     token: NativeToken,
-    ir: &mut CadIr,
+    native: &mut cadmpeg_ir::native::Native,
     mut keep: impl FnMut(&str, &mut Vec<cadmpeg_ir::native::NativeRecord>) -> bool,
 ) {
-    if let Some(namespace) = ir.native.own_get_mut(token) {
+    if let Some(namespace) = native.own_get_mut(token) {
         namespace
             .arenas_mut()
             .retain(|name, records| keep(name.as_str(), records) && !records.is_empty());
     }
-    if ir
-        .native
+    if native
         .own(token)
         .is_some_and(|namespace| namespace.arenas().is_empty())
     {
-        ir.native.own_remove(token);
+        native.own_remove(token);
     }
 }
 
@@ -5416,7 +5415,7 @@ pub(crate) fn compact_root_source_backed_except(
     mut annotations: Option<&mut cadmpeg_ir::annotations::Annotations>,
 ) {
     let linked = cadmpeg_ir::native_refs::targets(&ir.model, &ir.design, &ir.process);
-    retain_native_arenas(token, ir, |arena_name, records| {
+    retain_native_arenas(token, &mut ir.native, |arena_name, records| {
         if !F3dNative::is_source_backed_arena(arena_name) || except.contains(&arena_name) {
             return true;
         }
@@ -5487,7 +5486,7 @@ fn compact_source_backed_native_with_streams(
     let linked = cadmpeg_ir::native_refs::targets(&ir.model, &ir.design, &ir.process);
     let mut dropped_ids: Vec<String> = Vec::new();
     let mut deferred_survivors: Vec<(String, &'static str)> = Vec::new();
-    retain_native_arenas(token, ir, |arena_name, records| {
+    retain_native_arenas(token, &mut ir.native, |arena_name, records| {
         if !F3dNative::is_source_backed_arena(arena_name) {
             return true;
         }
@@ -5547,7 +5546,7 @@ pub(crate) fn compact_root_source_backed(token: NativeToken, ir: &mut CadIr, ref
                 .collect()
         })
         .unwrap_or_default();
-    retain_native_arenas(token, ir, |arena_name, records| {
+    retain_native_arenas(token, &mut ir.native, |arena_name, records| {
         if !F3dNative::is_source_backed_arena(arena_name) {
             return true;
         }
@@ -5580,7 +5579,7 @@ pub(crate) fn release_projection_inputs(
     }
     let linked = cadmpeg_ir::native_refs::targets(&ir.model, &ir.design, &ir.process);
     let history = ctx.wants(Product::ModelingHistory);
-    retain_native_arenas(token, ir, |arena_name, records| {
+    retain_native_arenas(token, &mut ir.native, |arena_name, records| {
         if arena_name == DELTA_STATES || (!history && arena_name != "unknowns") {
             records.retain(|record| {
                 let id = record.id();
