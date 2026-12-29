@@ -69,7 +69,7 @@ mod tests {
         check(accepted);
     }
 
-    fn decoded_with_loss(message: impl Into<String>) -> Result<Decoded, CodecError> {
+    fn decoded_with_loss(message: impl Into<String>) -> Decoded {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::default();
         let (_, root) = DecodeContext::from_root_bytes(&[0; 16], &arena, &policy).unwrap();
@@ -80,23 +80,21 @@ mod tests {
             ));
         body.losses
             .push(F3dLossCode::FeatureScopeUnprojected.note(message.into()));
-        Ok(Decoded {
+        Decoded {
             ir: CadIr::empty(),
             body,
             source_fidelity: cadmpeg_ir::SourceFidelity::for_root(root),
-        })
+        }
     }
 
     #[test]
     fn rebind_member_allows_prose_space_digits_in_losses_and_notes() {
         let mut decoded = decoded_with_loss("sketch 'Work space 1' has an open loop");
         decoded
-            .as_mut()
-            .unwrap()
             .body
             .notes
             .push("component 'Floor space 2' was read".to_owned());
-        with_non_identity_rebind(&mut decoded, |accepted| {
+        with_non_identity_rebind(&mut Ok(decoded), |accepted| {
             assert!(
                 accepted,
                 "prose mentioning 'space 1' must not block rebinding"
@@ -113,7 +111,9 @@ mod tests {
             .register_slice(root, ByteRange { start: 0, end: 4 })
             .unwrap();
         let truncated = CodecError::truncated(child.location_at(8), "parse header");
-        let mut in_loss = decoded_with_loss(format!("CAM document \"a\": {truncated}"));
+        let mut in_loss = Ok(decoded_with_loss(format!(
+            "CAM document \"a\": {truncated}"
+        )));
         with_non_identity_rebind(&mut in_loss, |accepted| {
             assert!(
                 !accepted,
@@ -122,7 +122,7 @@ mod tests {
         });
 
         let wrapped = "design.xml: stored slice [0, 8) escapes parent space 1";
-        let mut in_wrapped_loss = decoded_with_loss(wrapped);
+        let mut in_wrapped_loss = Ok(decoded_with_loss(wrapped));
         with_non_identity_rebind(&mut in_wrapped_loss, |accepted| {
             assert!(
                 !accepted,
