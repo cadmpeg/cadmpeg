@@ -268,8 +268,8 @@ fn plane_on_line_refusals_keep_both_native_operands() {
 #[test]
 fn plane_on_line_proof_uses_planar_distance_and_angle_tolerances() {
     for (shift, angle, typed) in [
-        (0.0000005, 0.0_f64, true),
-        (0.000002, 0.0, false),
+        (0.000_000_5, 0.0_f64, true),
+        (0.000_002, 0.0, false),
         (0.0, 0.005, true),
         (0.0, 0.03, false),
     ] {
