@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source E5 edge operands and the tails of their records.
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
 use crate::families::e5::graph::{self, E5EdgeTail};
-use crate::layout::e5_record_frame as header;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -19,29 +18,30 @@ pub(crate) struct CatiaE5EdgeRecord {
     tail: E5EdgeTail,
 }
 
-fn records(bytes: &[u8]) -> impl Iterator<Item = CatiaE5EdgeRecord> + '_ {
-    crate::container::all_e5_record_spans(bytes).filter_map(|span| {
-        let frame = bytes.get(span.clone())?;
-        if frame.get(header::CLASS) != Some(&0xff) {
-            return None;
-        }
-        let edge = graph::parse_edge_record(frame.get(header::LEN..)?)?;
-        Some(CatiaE5EdgeRecord {
-            id: format!("catia:e5:edge-use#{}", span.start),
-            byte_offset: u64_from_index(span.start),
-            byte_len: u64_from_index(span.len()),
-            record_id: View::u32_le_at(frame, header::RECORD_ID)?,
-            object_references: edge.references,
-            tail: edge.tail,
-        })
-    })
-}
-
 pub(super) fn derive(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Vec<CatiaE5EdgeRecord>, CodecError> {
-    super::admit_records(ctx, records(bytes).map(Ok), "admit CATIA E5 edge records")
+    super::derive_e5_records(
+        ctx,
+        bytes,
+        "edge-use",
+        "admit CATIA E5 edge records",
+        |header, payload| {
+            if header.class_word.to_le_bytes()[0] != 0xff {
+                return None;
+            }
+            let edge = graph::parse_edge_record(payload)?;
+            Some(CatiaE5EdgeRecord {
+                id: header.id,
+                byte_offset: header.byte_offset,
+                byte_len: header.byte_len,
+                record_id: header.record_id,
+                object_references: edge.references,
+                tail: edge.tail,
+            })
+        },
+    )
 }
 
 #[cfg(test)]
