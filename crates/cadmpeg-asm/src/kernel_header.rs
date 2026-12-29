@@ -154,6 +154,9 @@ pub const EXTENDED_ACIS_SAVE_FORMATS: std::ops::Range<u32> = 1100..10_000;
 /// Flag bits 1 to 7, which hold the save format's revision number.
 pub const FORMAT_REVISION_FLAGS: u64 = 0xfe;
 
+/// Tolerance for comparing a declared header scale against [`crate::units::LEN_TO_MM`].
+const HEADER_SCALE_TOLERANCE: f64 = 1e-9;
+
 impl KernelHeader {
     /// Product fields whose independently framed payload could not be decoded.
     pub fn unreadable_product_fields(&self) -> impl Iterator<Item = &'static str> + '_ {
@@ -194,7 +197,8 @@ impl KernelHeader {
     #[must_use]
     pub fn unverified_scale(&self) -> Option<f64> {
         let scale = self.scale?;
-        (!scale.is_finite() || (scale - crate::units::LEN_TO_MM).abs() > 1e-9).then_some(scale)
+        (!scale.is_finite() || (scale - crate::units::LEN_TO_MM).abs() > HEADER_SCALE_TOLERANCE)
+            .then_some(scale)
     }
 
     /// States the two tolerances of the header in `tolerances`. One that the
