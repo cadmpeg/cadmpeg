@@ -17,7 +17,7 @@ mod wire_body;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{View, WorkBudget};
+use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::CadIr;
