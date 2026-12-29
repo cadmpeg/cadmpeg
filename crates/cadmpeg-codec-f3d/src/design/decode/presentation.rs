@@ -1124,7 +1124,7 @@ mod tests {
 
     fn named_frame(body_tag: u32, entity: u64) -> Vec<u8> {
         let mut bytes = Vec::new();
-        push_lp(&mut bytes, &body_tag.to_string());
+        push_lp(&mut bytes, body_tag.to_string());
         bytes.extend_from_slice(&entity.to_le_bytes());
         bytes.extend_from_slice(&[0; 6]);
         lp_utf16(&mut bytes, &format!("0_{entity}"));
@@ -1400,7 +1400,7 @@ mod tests {
         ]);
 
         let mut bytes = Vec::new();
-        push_lp(&mut bytes, &body_tag.to_string());
+        push_lp(&mut bytes, body_tag.to_string());
         bytes.extend_from_slice(&entity.to_le_bytes());
         bytes.extend_from_slice(&[0; 16]);
         push_lp(&mut bytes, "299");

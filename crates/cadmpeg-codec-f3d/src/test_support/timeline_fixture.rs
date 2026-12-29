@@ -29,7 +29,7 @@ pub(crate) fn append_timeline_of(
 ) {
     let offset = u64::try_from(out.len()).expect("synthetic timeline offset");
     records.push((35, offset));
-    push_lp(out, &(256 + type_ordinal).to_string());
+    push_lp(out, (256 + type_ordinal).to_string());
     out.extend_from_slice(&35_u64.to_le_bytes());
     push_lp(out, "Timeline");
     out.extend_from_slice(&[0, 0]);

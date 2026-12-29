@@ -214,7 +214,7 @@ fn validate_loaded(
         }
     }
     for (lane, expected_lane) in
-        crate::native::lanes::expected_lanes(ctx, &native, ir.tolerances.linear)?
+        crate::native::lanes::expected_lanes(ctx, native, ir.tolerances.linear)?
     {
         for (entity, expected_entity) in lane
             .sketch_entities

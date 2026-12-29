@@ -191,7 +191,7 @@ fn nested_local_component_design_form(
         if let Some((_, _, _, bytes)) = pin_records.first() {
             bulk.extend_from_slice(&occurrence_pin::tagged(tag, bytes));
         } else {
-            push_lp(&mut bulk, &tag.to_string());
+            push_lp(&mut bulk, tag.to_string());
             bulk.extend_from_slice(&900_u64.to_le_bytes());
             bulk.extend_from_slice(&[0; 4]);
         }

@@ -114,7 +114,7 @@ fn push_body_operand(out: &mut Vec<u8>, operand: u32) -> Vec<(u64, u64)> {
         records.push((u64::from(record_index), offset(out)));
         header(out, class_tag, record_index);
         if record_index == operand + 3 {
-            push_lp(out, &record_index.to_string());
+            push_lp(out, record_index.to_string());
             out.extend_from_slice(&(operand + 4).to_le_bytes());
             out.extend_from_slice(&[0; 12]);
             push_lp(out, "body_recipe_data");

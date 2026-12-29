@@ -1095,7 +1095,7 @@ fn malformed_timeline_problem_is_refused_by_design_plan() {
         &ir,
         MissingStateForm::GeometryTrue,
         &limits,
-        &Default::default(),
+        &super::super::Fallback::default(),
     ) else {
         panic!("missing container in scope.roots must be refused");
     };

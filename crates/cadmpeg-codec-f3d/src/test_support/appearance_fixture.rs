@@ -82,7 +82,7 @@ impl Design {
 
     fn register(&mut self, of: RecordType, entity: u64, entities: &'static [u64]) -> Vec<u8> {
         let mut header = Vec::new();
-        push_lp(&mut header, &(256 + self.types.len()).to_string());
+        push_lp(&mut header, (256 + self.types.len()).to_string());
         header.extend_from_slice(&entity.to_le_bytes());
         self.types
             .push((of.guid, of.base, of.version, "Body", entities));

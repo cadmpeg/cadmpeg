@@ -333,7 +333,7 @@ fn synthetic_body_presentation_payloads(entity: u64, body_name: &str) -> (Vec<u8
     let node_guid = "11111111-2222-8333-A444-555555555555";
     let visual_guid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE_Post2015";
     let mut bulk = Vec::new();
-    push_lp(&mut bulk, &body_tag.to_string());
+    push_lp(&mut bulk, body_tag.to_string());
     bulk.extend_from_slice(&entity.to_le_bytes());
     bulk.extend_from_slice(&[0; 6]);
     lp_utf16(&mut bulk, &format!("0_{entity}"));

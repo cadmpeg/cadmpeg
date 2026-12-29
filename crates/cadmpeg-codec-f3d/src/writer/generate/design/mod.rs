@@ -1099,8 +1099,8 @@ pub(in crate::writer::generate) fn state_at_marker(
         .map(|body| body.id.clone())
         .collect();
     let poses = state.poses().clone();
-    staged.geometry = Default::default();
-    staged.design.names = Default::default();
+    staged.geometry = cadmpeg_ir::brep::Topology::default();
+    staged.design.names = cadmpeg_ir::design::names::NameTable::default();
     for definition in &mut staged.model.product_definitions {
         definition.bodies.clear();
         definition.instance_bodies.clear();

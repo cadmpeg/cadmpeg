@@ -421,7 +421,7 @@ fn contained_path(form: ContainedPath, class: u32, entity: u64, pose: [[f64; 4];
         typed_cross_document_reference(RECORD, super::super::OCCURRENCE_PLACEMENT_TYPE_GUID, ROLE),
     ];
     let mut bytes = Vec::new();
-    push_lp(&mut bytes, &class.to_string());
+    push_lp(&mut bytes, class.to_string());
     bytes.extend_from_slice(&entity.to_le_bytes());
     push_lp(&mut bytes, "");
     bytes.push(1);

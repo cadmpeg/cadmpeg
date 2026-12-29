@@ -358,7 +358,7 @@ fn push_state(stream: &mut Stream, guid: u32) {
     lp_utf16(&mut payload, &entry_name(guid));
     stream.push(ENTRY, entry, &payload);
     let mut payload = vec![0; 21];
-    push_lp(&mut payload, &state_guid(guid));
+    push_lp(&mut payload, state_guid(guid));
     push_marked_reference(&mut payload, entry);
     payload.extend_from_slice(&[0; 4]);
     stream.push(GUID, guid, &payload);
@@ -524,12 +524,12 @@ fn archive(
     let textures = u32::from(texture.is_some()).to_le_bytes();
     payload.extend_from_slice(&textures);
     if texture.is_some() {
-        push_lp(&mut payload, &state_guid(0));
+        push_lp(&mut payload, state_guid(0));
         payload.extend_from_slice(&[0; 4]);
     }
     payload.extend_from_slice(&textures);
     if let Some((filename, _)) = texture {
-        push_lp(&mut payload, &state_guid(0));
+        push_lp(&mut payload, state_guid(0));
         push_marked_reference(&mut payload, TEXTURE_FILENAME_RECORD);
         let mut name = vec![0; 10];
         lp_utf16(&mut name, filename);

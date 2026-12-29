@@ -487,9 +487,9 @@ pub(crate) mod tests {
             header(&mut out, 10 + u32::try_from(slot).unwrap());
             out.extend_from_slice(&[0u8; 10]);
             push_lp(&mut out, key);
-            push_lp(&mut out, &format!("{key} label"));
+            push_lp(&mut out, format!("{key} label"));
             out.push(1);
-            push_lp(&mut out, &format!("{key}UnitSystemName"));
+            push_lp(&mut out, format!("{key}UnitSystemName"));
             push_lp(&mut out, SYSTEM_NAMESPACE);
             out.extend_from_slice(&[0u8; 4]);
             out.extend_from_slice(&UNIT_ENTRY_COUNT.to_le_bytes());
@@ -502,9 +502,9 @@ pub(crate) mod tests {
                 header(&mut out, entry_base(slot) + u32::try_from(offset).unwrap());
                 out.extend_from_slice(&[0u8; 10]);
                 push_lp(&mut out, entry);
-                push_lp(&mut out, &format!("{entry} label"));
+                push_lp(&mut out, format!("{entry} label"));
                 out.push(1);
-                push_lp(&mut out, &format!("{}Name", lower_camel(entry)));
+                push_lp(&mut out, format!("{}Name", lower_camel(entry)));
                 push_lp(&mut out, ENTRY_NAMESPACE);
                 out.extend_from_slice(&[0u8; 4]);
                 lp_utf16(
@@ -554,9 +554,9 @@ pub(crate) mod tests {
         header(out, system);
         out.extend_from_slice(&[0u8; 10]);
         push_lp(out, key);
-        push_lp(out, &format!("{key} label"));
+        push_lp(out, format!("{key} label"));
         out.push(1);
-        push_lp(out, &format!("{key}UnitSystemName"));
+        push_lp(out, format!("{key}UnitSystemName"));
         push_lp(out, SYSTEM_NAMESPACE);
         settings_at
     }

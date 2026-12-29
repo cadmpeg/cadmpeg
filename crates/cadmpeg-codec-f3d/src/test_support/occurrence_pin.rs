@@ -164,7 +164,7 @@ pub(crate) fn records(pin: Pin, extension: Extension, locator_version: u32) -> V
 
 pub(crate) fn tagged(tag: usize, bytes: &[u8]) -> Vec<u8> {
     let mut record = Vec::new();
-    push_lp(&mut record, &tag.to_string());
+    push_lp(&mut record, tag.to_string());
     record.extend_from_slice(bytes);
     record
 }
