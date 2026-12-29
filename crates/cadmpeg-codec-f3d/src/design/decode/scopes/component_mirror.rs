@@ -6,13 +6,12 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use super::assembly_operand_paths::{POSITION_PATH_WRAPPER_TYPE_GUID, WIDE_PATH_LOCATOR_TYPE_GUID};
-use super::shared_frames::rigid_transform_at;
 use crate::design::decode::meta::StreamTypes;
+use crate::design::decode::placement_construction::frame_and_base;
 use crate::layout::{
     assembly_operand_path_wrapper as wrapper, component_mirror_item_prefix as item,
     derived_instance_reference as plain_reference, indexed_design_record_header as header,
-    sketch_item_placement_base as base, sketch_item_placement_identity as identity_form,
-    sketch_item_placement_matrix as matrix_form, sketch_item_placement_path as selection,
+    sketch_item_placement_base as base, sketch_item_placement_path as selection,
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
@@ -34,8 +33,6 @@ const REFERENCE_WIDTHS: [usize; 2] = [plain_reference::LEN, TYPED_LOCAL_REFERENC
 /// The u32 discriminator and the two zero bytes that close an operand-path
 /// locator after its wrapper reference.
 const LOCATOR_TAIL: usize = 6;
-/// References in the base level of a placement.
-const BASE_REFERENCES: usize = 5;
 
 /// The step that `scope` is of a component-mirror item, where the prologue
 /// reference of `construction` names one.
@@ -130,11 +127,11 @@ impl<'a> Reader<'a> {
 
     fn plane(&self, mirror: u64) -> Option<DesignComponentMirrorPlane> {
         let placement = self.read(mirror, ITEM_TYPE_GUID, |frame| {
-            zero_run(frame)?;
-            reference(frame, &mut { item::PLACEMENT })
+            reference(frame, &mut item_members(frame)?)
         })?;
+        let (_, version) = self.types.get(placement)?;
         let (selected, placement) = self.read(placement, PLACEMENT_TYPE_GUID, |frame| {
-            plane_placement(frame, mirror)
+            plane_placement(frame, version, mirror)
         })?;
         let identity = self
             .read(selected, PLANE_SELECTION_TYPE_GUID, |frame| {
@@ -147,6 +144,26 @@ impl<'a> Reader<'a> {
             identity,
             placement,
         })
+    }
+}
+
+/// The offset of the first member of an item. A property block, which is empty,
+/// stands in front of it where the presence byte is set.
+fn item_members(frame: &[u8]) -> Option<usize> {
+    let presence = item::PLACEMENT.checked_sub(1)?;
+    if frame
+        .get(header::LEN..presence)?
+        .iter()
+        .any(|byte| *byte != 0)
+    {
+        return None;
+    }
+    match frame.get(presence)? {
+        0 => Some(item::PLACEMENT),
+        1 if View::u32_le_at(frame, item::PLACEMENT)? == 0 => {
+            item::PLACEMENT.checked_add(size_of::<u32>())
+        }
+        _ => None,
     }
 }
 
@@ -202,48 +219,25 @@ fn path_keys(frame: &[u8]) -> Option<Vec<DesignOccurrenceKey>> {
     Some(keys)
 }
 
-/// The plane selection and the frame of the placement of the item `mirror`.
-/// The base level closes the placement, so that its offsets count from the
-/// end of the frame.
-fn plane_placement(frame: &[u8], mirror: u64) -> Option<(u64, SketchPlacementMatrix)> {
-    REFERENCE_WIDTHS.into_iter().find_map(|width| {
-        let widened = width
-            .checked_sub(plain_reference::LEN)?
-            .checked_mul(BASE_REFERENCES)?;
-        let start = frame
-            .len()
-            .checked_sub(base::PAIRED_HEADER.checked_add(widened)?)?;
-        if View::u32_le_at(frame, start)? != base::BASE_MARKER_VALUE {
-            return None;
-        }
-        let mut at = start.checked_add(base::PLACEMENT_PATH)?;
-        let end = at.checked_add(width)?;
-        let selected = reference(frame, &mut at)?;
-        let mut owner_at = frame.len().checked_sub(width)?;
-        if at != end || reference(frame, &mut owner_at)? != mirror || owner_at != frame.len() {
-            return None;
-        }
-        let marker = |length: usize, offset: usize| {
-            start
-                .checked_sub(length.checked_sub(offset)?)
-                .and_then(|at| frame.get(at).copied())
-        };
-        let placement = if marker(identity_form::LEN, identity_form::IDENTITY_MARKER)
-            == Some(identity_form::IDENTITY_MARKER_VALUE)
-        {
-            SketchPlacementMatrix::IDENTITY
-        } else if marker(matrix_form::LEN, matrix_form::IDENTITY_MARKER)
-            == Some(matrix_form::IDENTITY_MARKER_VALUE)
-        {
-            rigid_transform_at(
-                frame,
-                start.checked_sub(matrix_form::LEN.checked_sub(matrix_form::MATRIX)?)?,
-            )?
-        } else {
-            return None;
-        };
-        Some((selected, placement))
-    })
+/// The plane selection and the frame of `frame`, the placement of the item
+/// `mirror` in type version `version`.
+fn plane_placement(
+    frame: &[u8],
+    version: u32,
+    mirror: u64,
+) -> Option<(u64, SketchPlacementMatrix)> {
+    let (placement, base) = frame_and_base(View::over_retained(frame), version)?;
+    let base = base.unread();
+    if View::u32_le_at(base, base::BASE_MARKER)? != base::BASE_MARKER_VALUE {
+        return None;
+    }
+    let selected = reference(base, &mut { base::PLACEMENT_PATH })?;
+    let owned = REFERENCE_WIDTHS.into_iter().any(|width| {
+        base.len()
+            .checked_sub(width)
+            .is_some_and(|mut at| reference(base, &mut at) == Some(mirror) && at == base.len())
+    });
+    owned.then_some((selected, placement))
 }
 
 /// The identity of the 29-byte tracked entity identity, which stores no

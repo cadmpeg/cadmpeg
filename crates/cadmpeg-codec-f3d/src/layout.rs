@@ -11908,40 +11908,6 @@ pub(crate) mod sketch_item_geometry_member_run_head {
     pub(crate) const MEMBER_COUNT: usize = 1;
 }
 
-/// Byte offsets for the `sketch_item_placement_identity` record.
-///
-/// Spec §Records of a Sketch item. Record length 110 B.
-///
-/// ```text
-/// Offsets are relative to the placement's indexed header, for a sketch on `XY`. The base level `sketch_item_placement_base` follows.
-/// ```
-pub(crate) mod sketch_item_placement_identity {
-    /// Record length in bytes. Spec §Records of a Sketch item.
-    pub(crate) const LEN: usize = 110;
-    /// Offset of `identity_marker` (`u8`). Spec §Records of a Sketch item.
-    pub(crate) const IDENTITY_MARKER: usize = 65;
-    /// Stated value of `identity_marker` (`u8`). Spec §Records of a Sketch item.
-    pub(crate) const IDENTITY_MARKER_VALUE: u8 = 1;
-}
-
-/// Byte offsets for the `sketch_item_placement_matrix` record.
-///
-/// Spec §Records of a Sketch item. Record length 238 B.
-///
-/// ```text
-/// Offsets are relative to the placement's indexed header, for a sketch on `XZ` or `YZ`. The base level `sketch_item_placement_base` follows.
-/// ```
-pub(crate) mod sketch_item_placement_matrix {
-    /// Record length in bytes. Spec §Records of a Sketch item.
-    pub(crate) const LEN: usize = 238;
-    /// Offset of `identity_marker` (`u8`). Spec §Records of a Sketch item.
-    pub(crate) const IDENTITY_MARKER: usize = 65;
-    /// Stated value of `identity_marker` (`u8`). Spec §Records of a Sketch item.
-    pub(crate) const IDENTITY_MARKER_VALUE: u8 = 0;
-    /// Offset of `matrix` (`f64[16]`, little-endian). Spec §Records of a Sketch item.
-    pub(crate) const MATRIX: usize = 66;
-}
-
 /// Byte offsets for the `sketch_item_placement_base` record.
 ///
 /// Spec §Records of a Sketch item. Record length 133 B.
@@ -11950,12 +11916,12 @@ pub(crate) mod sketch_item_placement_matrix {
 /// Offsets are relative to the end of the `values` list: placement offset 110 in the identity form and 238 in the matrix form. The offsets hold when every reference is the eleven-byte same-segment form or the one-byte null reference; a fifteen-byte cross-segment reference moves every later offset by four bytes.
 /// ```
 pub(crate) mod sketch_item_placement_base {
+    /// Offset of `base_marker` (`u32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const BASE_MARKER: usize = 0;
     /// Stated value of `base_marker` (`u32`). Spec §Records of a Sketch item.
     pub(crate) const BASE_MARKER_VALUE: u32 = 0x0000_0001;
     /// Offset of `placement_path` (`bytes[11]`). Spec §Records of a Sketch item.
     pub(crate) const PLACEMENT_PATH: usize = 4;
-    /// Offset of `paired_header` (`bytes[11]`). Spec §Records of a Sketch item.
-    pub(crate) const PAIRED_HEADER: usize = 103;
 }
 
 /// Byte offsets for the `sketch_item_placement_path` record.

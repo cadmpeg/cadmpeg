@@ -13,7 +13,7 @@ use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::placement_construction::{
-    DesignPlacementConstruction, PlacementConstructionWire,
+    supported_version, DesignPlacementConstruction, PlacementConstructionWire, PlacementFields,
 };
 use cadmpeg_f3d_native::records::references::DesignClassTag;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
@@ -79,7 +79,12 @@ pub(crate) fn support_frame(
 }
 
 fn stored_frame(placement: &DesignPlacementConstruction) -> Option<Located<SketchPlacementMatrix>> {
-    let fields = &placement.fields;
+    stored_matrix(&placement.fields)
+}
+
+fn stored_matrix<Ref, List>(
+    fields: &PlacementFields<Ref, List>,
+) -> Option<Located<SketchPlacementMatrix>> {
     fields.matrix.or_else(|| {
         fields
             .identity
@@ -142,13 +147,43 @@ fn prefix(mut view: View<'_>, length: usize) -> Option<View<'_>> {
     Some(view)
 }
 
+/// The members of `frame`, a placement of type version `version`, and its base
+/// level.
+fn scan(frame: View<'_>, version: u32) -> Option<(fields::BorrowedFields<'_>, View<'_>)> {
+    let members = prefix(frame, long::LEN)?;
+    let marked = fields::scan(members, version, true);
+    let unmarked = if version == 4 {
+        fields::scan(members, version, false)
+    } else {
+        None
+    };
+    match (marked, unmarked) {
+        (Some(read), None) | (None, Some(read)) => Some(read),
+        _ => None,
+    }
+}
+
+/// The right-handed frame of `frame`, a placement of type version `version`,
+/// and its base level.
+pub(in crate::design::decode) fn frame_and_base(
+    frame: View<'_>,
+    version: u32,
+) -> Option<(SketchPlacementMatrix, View<'_>)> {
+    if !supported_version(version) {
+        return None;
+    }
+    let (fields, base) = scan(frame, version)?;
+    let stored = stored_matrix(&fields)?.value;
+    stored.is_right_handed().then_some((stored, base))
+}
+
 pub(crate) fn decode_frame(
     ctx: &DecodeContext<'_>,
     id: String,
     mut frame: View<'_>,
     version: u32,
 ) -> Result<Option<DesignPlacementConstruction>, CodecError> {
-    if !cadmpeg_f3d_native::records::placement_construction::supported_version(version) {
+    if !supported_version(version) {
         return Ok(None);
     }
     let byte_offset = u64_from_index(frame.start());
@@ -171,16 +206,7 @@ pub(crate) fn decode_frame(
     let Some(record_index) = frame.u32_le().map(u64::from) else {
         return Ok(None);
     };
-    let Some(members) = prefix(frame, long::LEN) else {
-        return Ok(None);
-    };
-    let marked = fields::scan(members, version, true);
-    let unmarked = if version == 4 {
-        fields::scan(members, version, false)
-    } else {
-        None
-    };
-    let ((Some((raw, base)), None) | (None, Some((raw, base)))) = (marked, unmarked) else {
+    let Some((raw, base)) = scan(frame, version) else {
         return Ok(None);
     };
     let Some(member_offset) = byte_offset.checked_add(u64_from_index(long::LEN)) else {
