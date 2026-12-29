@@ -17,7 +17,6 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
-use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize};
 
 use crate::container::Container;
@@ -1402,17 +1401,7 @@ pub(super) struct DisplayJtStringPropertyAtom {
     pub(super) source_offset: u64,
 }
 
-struct Utf16CodeUnits<'a>(&'a str);
-
-impl Serialize for Utf16CodeUnits<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.0.encode_utf16().count()))?;
-        for unit in self.0.encode_utf16() {
-            sequence.serialize_element(&unit)?;
-        }
-        sequence.end()
-    }
-}
+use super::Utf16CodeUnits;
 
 #[derive(Serialize)]
 struct DisplayJtStringPropertyAtomRef<'a> {
