@@ -235,8 +235,8 @@ fn rounded_patch_midpoints_keep_their_control_bounds() {
         .map(|i| {
             let x: f64 = (0..=i)
                 .map(|k| {
-                    power[k] * crate::eval::bezier::binomial_coefficient(i, k).unwrap()
-                        / crate::eval::bezier::binomial_coefficient(4, k).unwrap()
+                    power[k] * crate::geometry::nurbs::bezier::binomial(i, k).unwrap()
+                        / crate::geometry::nurbs::bezier::binomial(4, k).unwrap()
                 })
                 .sum();
             vec![Point3::new(x, 0.0, 0.0), Point3::new(x, 1.0, 0.0)]

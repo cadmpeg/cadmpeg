@@ -22,6 +22,7 @@ use super::parameters::Entries;
 use super::profile_check::{self, Difference, Unchecked};
 use super::read::Read;
 use super::sketch::{selection, Stored};
+use crate::design_read::relations::ArrayKind;
 use crate::history::extrude_direction::Evidence;
 
 pub(super) struct Context<'a> {
@@ -44,6 +45,10 @@ pub(super) struct Context<'a> {
     pub(super) point_records:
         &'a HashMap<SketchEntityId, Option<crate::design_read::sketches::Helper>>,
     pub(super) helper_curves: &'a HashSet<SketchEntityId>,
+    /// The entities that their sketch deleted.
+    pub(super) deleted: &'a HashSet<SketchEntityId>,
+    /// The entity of the record that each handle of a sketch selects.
+    pub(super) slots: &'a HashMap<(SketchId, ArrayKind, u16), SketchEntityId>,
     pub(super) stored: &'a HashMap<SketchId, Stored>,
     pub(super) surfaces: &'a [Surface],
     pub(super) faces: &'a [Face],
@@ -179,7 +184,8 @@ fn check(sketch: &SketchId, context: &Context<'_>, solid: bool) -> Profiled {
     let loops = stored.map_or(&[][..], |stored| &stored.loops[..]);
     let inspection = (|| {
         let mut curves = profile_check::curves(sketch, context.entities)?;
-        curves.retain(|id, _| !context.helper_curves.contains(*id));
+        curves
+            .retain(|id, _| !context.helper_curves.contains(*id) && !context.deleted.contains(*id));
         let differences = profile_check::check(sketch, loops, &curves)?;
         if !solid || differences.is_empty() || context.outside_profile.is_empty() {
             return Ok((differences, None));

@@ -49,13 +49,12 @@ its direction is at offset 288. The decoder reads the vertex position and
 keeps a point limit with a native proxy pick (§6.2). Need the persistent
 reference from that proxy to the upstream vertex under parameter edits
 and feature suppression, and the role of the plane reference.
-The limiting-object slot can name `CLSID_JExtRefObject` instead of a
-topology proxy. That object can carry the same vertex record, which gives the
-point limit. Its target and reference scope are unresolved. Without the record,
-the decoder keeps `feature.extent-unread`. Save a key-point extent to a local
-vertex and a separate copy to an external vertex. Change the referenced vertex,
-then suppress its owner. Compare the external-reference objects and the rebuilt
-limits.
+An external limiting object stores a point and three counted texts (§6.2).
+The decoder keeps the point with `feature.external-vertex-assumed`.
+The persistent reference to the source vertex and its update rule remain open.
+Save a linked limit, change the source vertex, then suppress its owner.
+Compare the link objects and rebuilt limits to establish the vertex selector
+and update rule.
 Extent kind `15` uses a start reference plane at +268 and an end reference
 plane at +296, or zero at +296 and an end-face topology proxy at +240.
 The side slot holds `1` or `2`, or names no object. The end reference plane
@@ -832,7 +831,7 @@ bytes, operand entries and trailing value block.
 
 **Question.** Which state-word bit marks a listed `CLSID_JProfile`, `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, or `ReferencePlaneObject` as suppressed?
 
-**Known.** Section 4.2 defines bit `0x10` of the offset-8 state word on `CLSID_JMPart`. The offset-12 word on `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, and `CLSID_SERegionProfile` shares the `0x0500xxxx` shape, but no object sets bit `0x10`. Listed `ReferencePlaneObject` entries never set bit `0x10` at offset 8; an unlisted plane referenced by the local plane owner and a sketch sets `0x10` inconclusively. For `CLSID_JProfile`, comparing listed profiles with suppressed `CLSID_JMPart` features finds no suppression flag in the feature navigator (pre-name lists hold owner objects; entry link words are `0` for both suppressed parts and listed profiles), `CLSID_JMPartOwner`, `PartsLiteData`, `Part Graphic Support Object`, `Name Manager object`, or `CLSID_JProfileSet`. `CLSID_JProfile` stores zero at offset 8 with no `JM*` header marker or `0x0500xxxx` state word, and carries an unexplained `u32` flags word at offset 22 (varying bits include `0x1`, `0x20`, and `0x200000`), so its suppression state remains unconfirmed and it keeps `feature.suppression-unread`.
+**Known.** Section 4.2 defines bit `0x10` of the offset-8 state word on `CLSID_JMPart`. The offset-12 word on `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, and `CLSID_SERegionProfile` shares the `0x0500xxxx` shape, but no object sets bit `0x10`. The decoder reads that bit of a construction as its suppressed state with `feature.construction-state-assumed` (§12.1). Listed `ReferencePlaneObject` entries never set bit `0x10` at offset 8; an unlisted plane referenced by the local plane owner and a sketch sets `0x10` inconclusively. For `CLSID_JProfile`, comparing listed profiles with suppressed `CLSID_JMPart` features finds no suppression flag in the feature navigator (pre-name lists hold owner objects; entry link words are `0` for both suppressed parts and listed profiles), `CLSID_JMPartOwner`, `PartsLiteData`, `Part Graphic Support Object`, `Name Manager object`, or `CLSID_JProfileSet`. `CLSID_JProfile` stores zero at offset 8 with no `JM*` header marker or `0x0500xxxx` state word, and carries an unexplained `u32` flags word at offset 22 (varying bits include `0x1`, `0x20`, and `0x200000`), so its suppression state remains unconfirmed and it keeps `feature.suppression-unread`.
 
 **Need.** Save paired documents toggling suppression (where supported) and visibility on a listed sketch, a listed construction surface, a listed user coordinate system, and a listed reference plane. Compare the offset-8 and offset-12 state words, `CLSID_JProfile` offset 22, and `CLSID_JProfileSet` against the baseline.
 

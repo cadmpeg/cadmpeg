@@ -371,6 +371,28 @@ fn is_step_frame(x: &FinitePoint2, y: &FinitePoint2) -> bool {
     Transform2::affine([[x.u, y.u, 0.0], [x.v, y.v, 0.0]]).is_some_and(Transform2::is_proper_rigid)
 }
 
+/// Emit a `TRIMMED_CURVE` whose trims are typed `PARAMETER_VALUE` selects.
+pub(crate) fn trimmed_parameter_curve(
+    e: &mut impl StepEmit,
+    basis: Ref,
+    start: f64,
+    end: f64,
+    same_sense: bool,
+) -> Ref {
+    let sense = if same_sense { ".T." } else { ".F." };
+    e.emit_entity("TRIMMED_CURVE", |out| {
+        out.push_str("'',");
+        push_ref(out, basis);
+        out.push_str(",(PARAMETER_VALUE(");
+        Emitter::push_real(out, start);
+        out.push_str(")),(PARAMETER_VALUE(");
+        Emitter::push_real(out, end);
+        out.push_str(")),");
+        out.push_str(sense);
+        out.push_str(",.PARAMETER.");
+    })
+}
+
 pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option<Ref> {
     Some(match geometry {
         PcurveGeometry::Line(line_pcurve) => {
@@ -500,18 +522,7 @@ pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option
             let [start, end] = trims;
             let same_sense = trimmed_pcurve.same_sense() != reversed;
             let basis = pcurve(e, basis)?;
-            let sense = if same_sense { ".T." } else { ".F." };
-            e.emit_entity("TRIMMED_CURVE", |out| {
-                out.push_str("'',");
-                push_ref(out, basis);
-                out.push_str(",(");
-                Emitter::push_real(out, start);
-                out.push_str("),(");
-                Emitter::push_real(out, end);
-                out.push_str("),");
-                out.push_str(sense);
-                out.push_str(",.PARAMETER.");
-            })
+            trimmed_parameter_curve(e, basis, start, end, same_sense)
         }
         PcurveGeometry::Offset(offset_pcurve) => {
             let distance = offset_pcurve.distance().get();
@@ -1135,6 +1146,8 @@ mod elliptical_cone_tests;
 #[cfg(test)]
 mod joined_spline_tests;
 mod parabola;
+#[cfg(test)]
+mod pcurve_record_tests;
 #[cfg(test)]
 mod replica_tests;
 #[cfg(test)]

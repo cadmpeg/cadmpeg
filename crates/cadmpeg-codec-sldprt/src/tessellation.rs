@@ -2305,11 +2305,8 @@ fn planar_boundary_samples_with_range(
         return None;
     }
     let endpoint_tolerance = tolerance.max(sampling_tolerance);
-    let (start_parameter, span) = if let Some([lower, upper]) = param_range {
-        let (t_start, t_end) = match sense {
-            Sense::Forward => (lower, upper),
-            Sense::Reversed => (upper, lower),
-        };
+    let (start_parameter, span) = if let Some(range) = param_range {
+        let [t_start, t_end] = sense.along(range);
         let span = t_end - t_start;
         if !span.is_finite()
             || span.abs() <= EPS_CYLINDER_ANGLE

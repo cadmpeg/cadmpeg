@@ -160,3 +160,15 @@ fn iges_torus_admits_spindle_and_horn_radii_and_refuses_non_positive_radii() {
             .contains("torus radii are not positive and finite")));
     }
 }
+
+#[test]
+fn a_reference_direction_close_to_the_axis_gives_a_perpendicular_frame() {
+    let unit = |x: f64| {
+        cadmpeg_ir::scalar::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(x, 1.0, 1.0))
+            .expect("a direction")
+    };
+    let frame = super::reference_frame(unit(1.0), Some(unit(1.0 + 1.0e-12)), "parallel", "frame")
+        .expect("the directions differ");
+    let [axis, reference] = [frame.axis(), frame.reference()].map(|unit| *unit.as_raw());
+    assert!(axis.dot(reference).abs() < 1.0e-12);
+}

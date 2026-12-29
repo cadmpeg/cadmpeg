@@ -116,13 +116,12 @@ impl FeatureSymbolicThread {
     }
 
     pub(in crate::native) fn mode(&self) -> Option<&str> {
-        let mut modes = self
-            .text_frames
-            .iter()
-            .map(|frame| frame.value.as_str())
-            .filter(|value| super::symbolic_thread::is_mode(value));
-        let mode = modes.next()?;
-        modes.next().is_none().then_some(mode)
+        crate::om::unique_candidate(
+            self.text_frames
+                .iter()
+                .map(|frame| frame.value.as_str())
+                .filter(|value| super::symbolic_thread::is_mode(value)),
+        )
     }
 }
 
@@ -1218,10 +1217,11 @@ pub(in crate::native) fn feature_hole_package_construction_group_uses(
         {
             continue;
         }
-        let mut matching_lanes = lanes
-            .iter()
-            .filter(|lane| hole_package_lane_key(lane) == key);
-        let (Some(lane), None) = (matching_lanes.next(), matching_lanes.next()) else {
+        let Some(lane) = crate::om::unique_candidate(
+            lanes
+                .iter()
+                .filter(|lane| hole_package_lane_key(lane) == key),
+        ) else {
             continue;
         };
         matches.push((group, lane));

@@ -38,6 +38,13 @@ pub(super) fn is_sketch_carrier(name: &str) -> bool {
     SKETCH_CARRIERS.contains(&name)
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum ReadExtent<S> {
+    OneSided(S),
+    TwoSided { first: S, second: S },
+    Symmetric(S),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadProfile {
     Sketch(SketchId),
