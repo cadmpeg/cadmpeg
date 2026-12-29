@@ -2,7 +2,7 @@
 //! End-to-end contract for the edges that blends and chamfers pick.
 
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::names::{NameKind, TopoName};
+use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, TopoName};
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks};
 
@@ -33,13 +33,19 @@ fn edges<O: MemberOrder>(picks: &Picks<O>, features: &[Feature]) -> Edges {
                 let TopoName::Generated {
                     kind: NameKind::Face,
                     feature,
-                    role: None,
-                    generator: None,
+                    role,
+                    generator,
                     index: Some(label),
                 } = face
                 else {
                     panic!("a face by its feature and label: {face:?}");
                 };
+                // A cap has neither a role nor a curve.
+                match (role, generator) {
+                    (None, None) => {}
+                    (Some(GenerationRole::Side), Some(Generator::SketchEntity(_))) => {}
+                    other => panic!("a side with its curve, or neither: {other:?}"),
+                }
                 let feature = features.iter().find(|other| other.id == *feature);
                 let name = feature.and_then(|feature| feature.name.clone());
                 (name.expect("a labeled feature"), *label)

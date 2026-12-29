@@ -102,7 +102,7 @@ fn bend(plate_key: &str, attachment: EdgeRead) -> Operation {
     Operation::Bend(Box::new(Bend {
         plate: feature_id(plate_key),
         attachment,
-        inside_radius: positive(1.0),
+        inside_radius: nonnegative(1.0),
         relief: BendRelief {
             width: positive(2.0),
             depth: positive(3.0),
@@ -163,7 +163,7 @@ fn attached_history_preserves_order_states_and_distinct_lengths() {
     else {
         panic!("bend")
     };
-    assert_eq!(inside_radius, Dimension::Literal(positive(1.0)));
+    assert_eq!(inside_radius, Dimension::Literal(nonnegative(1.0)));
     assert_eq!(relief.width, Dimension::Literal(positive(2.0)));
     assert_eq!(relief.depth, Dimension::Literal(positive(3.0)));
     assert_eq!(relief.minimum_remnant, Dimension::Literal(nonnegative(4.0)));

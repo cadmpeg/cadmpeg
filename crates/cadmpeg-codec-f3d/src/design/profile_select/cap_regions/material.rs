@@ -549,7 +549,7 @@ impl<'a> State<'a> {
         {
             return None;
         }
-        if distance(start, end) > self.tolerance {
+        if !super::edge_is_closed(&self.index, edge)? {
             return super::arc_through(center, radius, start, middle, end);
         }
         // An ellipse can hold its two sampled points at one distance from its
@@ -1823,6 +1823,9 @@ pub(in crate::design::profile_select) struct ChangedRegions {
     pub(in crate::design::profile_select) ruled_out: usize,
     /// How many regions without work for the step the stored rings run around.
     pub(in crate::design::profile_select) taken: usize,
+    /// Whether curves that no stored ring names join curves of a stored ring
+    /// that no longer meet.
+    pub(in crate::design::profile_select) rejoined: bool,
 }
 
 impl ChangedRegions {
@@ -1916,6 +1919,7 @@ pub(in crate::design::profile_select) fn changed_regions(
             profile,
             ruled_out: idle.len() - taken,
             taken,
+            rejoined: false,
         }))
 }
 
