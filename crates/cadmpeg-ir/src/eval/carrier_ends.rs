@@ -1272,6 +1272,7 @@ fn pcurve_parameter_seeds(
 }
 
 fn push_knot_span_midpoints(knots: &[f64], domain: Option<[f64; 2]>, seeds: &mut Vec<f64>) {
+    // resource-cap: MAX_SPAN_SEEDS = N
     const MAX_SPAN_SEEDS: usize = 128;
     let Some(last) = knots.len().checked_sub(1) else {
         return;
