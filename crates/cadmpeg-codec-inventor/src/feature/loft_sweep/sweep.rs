@@ -416,7 +416,7 @@ pub(super) fn project(
                 })
                 .collect::<Vec<_>>();
             let [(section_ordinal, section_sketch, profile)] = regions.as_slice() else {
-                return Err(NativeReason::Section);
+                return Err(NativeReason::Section.into());
             };
             let section = index
                 .profiles
