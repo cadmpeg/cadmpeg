@@ -7,7 +7,7 @@ use cadmpeg_core::CodecError;
 
 use super::assembly_operand_paths::{POSITION_PATH_WRAPPER_TYPE_GUID, WIDE_PATH_LOCATOR_TYPE_GUID};
 use crate::design::decode::meta::StreamTypes;
-use crate::design::decode::placement_construction::frame_and_base;
+use crate::design::decode::placement_construction::{behind_properties, frame_and_base};
 use crate::layout::{
     assembly_operand_path_wrapper as wrapper, component_mirror_item_prefix as item,
     derived_instance_reference as plain_reference, indexed_design_record_header as header,
@@ -127,7 +127,8 @@ impl<'a> Reader<'a> {
 
     fn plane(&self, mirror: u64) -> Option<DesignComponentMirrorPlane> {
         let placement = self.read(mirror, ITEM_TYPE_GUID, |frame| {
-            reference(frame, &mut item_members(frame)?)
+            let members = behind_properties(View::over_retained(frame))?;
+            reference(members.unread(), &mut 0)
         })?;
         let (_, version) = self.types.get(placement)?;
         let (selected, placement) = self.read(placement, PLACEMENT_TYPE_GUID, |frame| {
@@ -144,26 +145,6 @@ impl<'a> Reader<'a> {
             identity,
             placement,
         })
-    }
-}
-
-/// The offset of the first member of an item. A property block, which is empty,
-/// stands in front of it where the presence byte is set.
-fn item_members(frame: &[u8]) -> Option<usize> {
-    let presence = item::PLACEMENT.checked_sub(1)?;
-    if frame
-        .get(header::LEN..presence)?
-        .iter()
-        .any(|byte| *byte != 0)
-    {
-        return None;
-    }
-    match frame.get(presence)? {
-        0 => Some(item::PLACEMENT),
-        1 if View::u32_le_at(frame, item::PLACEMENT)? == 0 => {
-            item::PLACEMENT.checked_add(size_of::<u32>())
-        }
-        _ => None,
     }
 }
 

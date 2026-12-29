@@ -40,7 +40,8 @@ struct Mirror {
     keys: &'static [&'static str],
     owner: u64,
     item_type: &'static str,
-    /// The property blocks in front of the members of the item.
+    /// The count of the property block in front of the members of the item and
+    /// of its placement.
     properties: Option<u32>,
     placement_version: u32,
 }
@@ -69,13 +70,17 @@ impl Mirror {
         optional_reference(bytes, target, self.typed.then_some(guid));
     }
 
+    fn property_block(&self, bytes: &mut Vec<u8>) {
+        if let Some(count) = self.properties {
+            *bytes.last_mut().unwrap() = 1;
+            word(bytes, count);
+        }
+    }
+
     fn bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::new();
         record(&mut bytes, ITEM);
-        if let Some(count) = self.properties {
-            *bytes.last_mut().unwrap() = 1;
-            word(&mut bytes, count);
-        }
+        self.property_block(&mut bytes);
         self.reference(&mut bytes, PLACEMENT, PLACEMENT_TYPE_GUID);
         bytes.extend_from_slice(&[0, 0, 1]);
         word(&mut bytes, 1);
@@ -119,8 +124,13 @@ impl Mirror {
     /// the marker and the matrix, and the base level.
     fn placement(&self, bytes: &mut Vec<u8>) {
         record(bytes, PLACEMENT);
+        self.property_block(bytes);
         let older = self.placement_version == 4;
-        let (before, after) = if older { (27, 23) } else { (37, 35) };
+        let (before, after) = match self.placement_version {
+            4 => (27, 23),
+            13 => (43, 35),
+            _ => (37, 35),
+        };
         bytes.extend(std::iter::repeat_n(0, before));
         match self.matrix {
             None => bytes.push(1),
@@ -214,12 +224,13 @@ fn a_step_names_its_seed_and_the_plane_of_its_item_in_both_reference_forms() {
 }
 
 #[test]
-fn an_item_with_an_empty_property_block_and_an_older_placement_names_its_plane() {
+fn an_empty_property_block_and_an_older_placement_name_the_plane() {
     for (properties, placement_version, read) in [
         (Some(0), 16, true),
         (None, 4, true),
         (Some(0), 4, true),
         (Some(1), 4, false),
+        (None, 13, true),
         (None, 3, false),
     ] {
         let step = Mirror {

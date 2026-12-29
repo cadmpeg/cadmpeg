@@ -26,6 +26,8 @@ pub(crate) mod spheres;
 pub(crate) mod work_planes;
 
 pub(in crate::design::decode) const TYPE_GUID: &str = "7B6C3C2D-4096-4E6D-B225-699E8C2D9355";
+/// The oldest type version whose members are known.
+const OLDEST_VERSION: u32 = 4;
 const BASE_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 
 /// Whether `scope` references the record of `placement`, in the same stream.
@@ -147,10 +149,22 @@ fn prefix(mut view: View<'_>, length: usize) -> Option<View<'_>> {
     Some(view)
 }
 
-/// The members of `frame`, a placement of type version `version`, and its base
-/// level.
-fn scan(frame: View<'_>, version: u32) -> Option<(fields::BorrowedFields<'_>, View<'_>)> {
-    let members = prefix(frame, long::LEN)?;
+/// The view of the record `frame` behind its zero prefix. A property block,
+/// which is empty, ends the prefix where the presence byte is set.
+pub(in crate::design::decode) fn behind_properties(mut frame: View<'_>) -> Option<View<'_>> {
+    frame.seek(frame.start().checked_add(long::ZERO_PREFIX)?)?;
+    let presence = long::LEN.checked_sub(1)?;
+    zeros(&mut frame, presence.checked_sub(long::ZERO_PREFIX)?)?;
+    let present = match frame.u8()? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    (!present || frame.u32_le()? == 0).then_some(frame)
+}
+
+/// The members of a placement of type version `version`, and its base level.
+fn scan(members: View<'_>, version: u32) -> Option<(fields::BorrowedFields<'_>, View<'_>)> {
     let marked = fields::scan(members, version, true);
     let unmarked = if version == 4 {
         fields::scan(members, version, false)
@@ -163,18 +177,17 @@ fn scan(frame: View<'_>, version: u32) -> Option<(fields::BorrowedFields<'_>, Vi
     }
 }
 
-/// The right-handed frame of `frame`, a placement of type version `version`,
-/// and its base level.
+/// The matrix of `frame`, a placement of type version `version`, and its base
+/// level.
 pub(in crate::design::decode) fn frame_and_base(
     frame: View<'_>,
     version: u32,
 ) -> Option<(SketchPlacementMatrix, View<'_>)> {
-    if !supported_version(version) {
+    if version < OLDEST_VERSION {
         return None;
     }
-    let (fields, base) = scan(frame, version)?;
-    let stored = stored_matrix(&fields)?.value;
-    stored.is_right_handed().then_some((stored, base))
+    let (fields, base) = scan(behind_properties(frame)?, version)?;
+    Some((stored_matrix(&fields)?.value, base))
 }
 
 pub(crate) fn decode_frame(
@@ -206,7 +219,7 @@ pub(crate) fn decode_frame(
     let Some(record_index) = frame.u32_le().map(u64::from) else {
         return Ok(None);
     };
-    let Some((raw, base)) = scan(frame, version) else {
+    let Some((raw, base)) = prefix(frame, long::LEN).and_then(|view| scan(view, version)) else {
         return Ok(None);
     };
     let Some(member_offset) = byte_offset.checked_add(u64_from_index(long::LEN)) else {
