@@ -5696,11 +5696,15 @@ A relation whose output is an emitted sketch dimension follows §5.5:
   (relative above a magnitude of 1). If they do not, the dimension keeps its
   literal value and `parameters.expression-unread` is added.
 - Any other relation gives a driving output dimension its own parameter, and
-  the dimension refers to it. A `0E` arithmetic formula with inputs that all
-  have parameters becomes a neutral expression with no loss. This includes a
-  constant such as `0E10` and an alias of an unnamed sketch dimension.
+  the dimension refers to it. A `0E` arithmetic formula becomes a neutral
+  expression with no loss when all its inputs have parameters and the quantity
+  of its result is that of the dimension. An example is an alias of an unnamed
+  sketch dimension of the same quantity. A number in a formula text has no
+  unit, so its quantity is a real number.
 - A `1E` relation, and a `0E` relation without a neutral expression, keeps its
   text and references as a native expression when all inputs have parameters.
+  For a length or angle dimension, this includes a constant such as `0E10`, and
+  `0E$1+1` and `0E$1*$1` when `$1` is a length or an angle.
   A relation with an input that has no parameter, and a `0M` relation, keeps
   the stored value as a literal expression. Each of these cases keeps the
   stored value of the parameter and adds `sketch.dimension-formula-unread`.

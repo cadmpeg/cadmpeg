@@ -277,6 +277,55 @@ fn unread_formula_inputs_keep_the_measured_value_and_charge_the_sketch_loss() {
 }
 
 #[test]
+fn formulas_of_another_quantity_stay_native_and_charge_the_sketch_loss() {
+    for (inputs, text) in [
+        (vec![], "0E10"),
+        (vec![301], "0E$1+1"),
+        (vec![301], "0E$1*$1"),
+    ] {
+        let result = dimension_doc(
+            dim_body(1, 144, &[(200, 1), (200, 2)], 0.01, 466),
+            false,
+            vec![
+                (
+                    301,
+                    "CLSID_JDim",
+                    dim_body(1, 144, &[(201, 1), (201, 2)], 0.01, 466),
+                ),
+                (
+                    400,
+                    "Assoc subsystem Standard Relation implementation",
+                    sketch_formula(300, &inputs, text),
+                ),
+            ],
+        );
+        assert!(charges(
+            &result,
+            SolidEdgeLossCode::SketchDimensionFormulaUnread
+        ));
+        let id = cadmpeg_ir::design::ids::ParameterId::compose(
+            &cadmpeg_ir::identity_namespace!("solidedge", "design", "parameter"),
+            300_u32,
+        );
+        let output = result
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| parameter.id == id)
+            .unwrap();
+        assert!(matches!(
+            output.definition,
+            ParameterDefinition::Expression(cadmpeg_ir::design::expr::Expression::Source { .. })
+        ));
+        assert!(
+            matches!(output.value, Some(ParameterValue::Number(value)) if (value.get() - 10.0).abs() < 1e-9)
+        );
+        assert_checks(&result);
+    }
+}
+
+#[test]
 fn additional_operand_layouts_keep_lengths_and_charge_only_unknown_state() {
     for (base, width) in [(112, 38), (92, 30), (88, 22)] {
         let mut dimension = vec![0; 250 - 8];
