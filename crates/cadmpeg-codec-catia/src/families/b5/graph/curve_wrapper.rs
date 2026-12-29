@@ -7,12 +7,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 
 use super::{
-    pcurve_parameter, B5Edge, B5IncidenceLane, B5ParameterIncidence, B5Pcurve,
-    B5PcurveParameterization, B5Record,
+    chart_curve_payload, parse_circle_pcurve_fields, pcurve_parameter, B5Edge, B5IncidenceLane,
+    B5ParameterIncidence, B5Pcurve, B5PcurveParameterization, B5Record, B5Surface,
 };
 use crate::families::b5::parameter_map::{self, SampledParameterMap};
+use crate::families::chart_curve::{ChartCurve, ChartShape};
 use crate::families::parameter_map::{
-    constant_shift, interpolated_image, is_identity_map, site_image, AffineMap,
+    constant_shift, constant_speed_affine, interpolated_image, is_identity_map, site_image,
+    AffineMap,
 };
 use crate::nurbs::LaneRefusals;
 use crate::wire::bytes::read_f64_array;
@@ -102,8 +104,9 @@ impl SecondParameter {
     }
 
     /// The second parameter at `parameter`, and whether it lies between two
-    /// stored sites.
-    fn at(&self, parameter: f64) -> Option<(f64, bool)> {
+    /// stored sites without an exact identity, constant-shift, or
+    /// constant-speed affine proof.
+    fn at(&self, parameter: f64, speeds: Option<[f64; 2]>) -> Option<(f64, bool)> {
         let (value, interpolated) = match &self.map {
             ParameterMap::Affine(map) => (map.preimage(parameter), false),
             ParameterMap::Sampled(pairs) => {
@@ -119,6 +122,14 @@ impl SecondParameter {
                         (parameter, false)
                     } else if let Some(shift) = constant_shift(pairs_iter(), self.tolerance) {
                         (parameter + shift, false)
+                    } else if let (Some([s1, s2]), [p0, p1]) = (speeds, pairs.as_slice()) {
+                        if let Some(affine) =
+                            constant_speed_affine([*p0, *p1], self.tolerance, s1, s2)
+                        {
+                            (affine.image(parameter), false)
+                        } else {
+                            (interpolated_image(pairs_iter(), parameter)?, true)
+                        }
                     } else {
                         (interpolated_image(pairs_iter(), parameter)?, true)
                     }
@@ -134,6 +145,96 @@ impl SecondParameter {
         };
         Some((value, interpolated))
     }
+}
+
+/// The constant 3D arc-length speed of an analytic `0x18` line or `0x19`
+/// circle pcurve on its resolved support surface, or `None` when the speed
+/// varies along the curve or the surface is unsupported.
+fn constant_speed_pcurve(record: &B5Record, surfaces: &BTreeMap<u32, B5Surface>) -> Option<f64> {
+    let (surface_id, line) = match record.class {
+        0x18 => {
+            let (surface_id, tail) = chart_curve_payload(record, 0x18)?;
+            let line = ChartCurve::object_line(tail)?;
+            let ChartShape::Line { origin, direction } = line.shape else {
+                return None;
+            };
+            (surface_id, Some((origin, direction)))
+        }
+        0x19 => (parse_circle_pcurve_fields(record)?.surface, None),
+        _ => return None,
+    };
+    let speed = match (surfaces.get(&surface_id)?, line) {
+        (B5Surface::Plane { chart_scale, .. }, Some((_, [du, dv]))) => {
+            chart_scale.get() * du.hypot(dv)
+        }
+        (B5Surface::Plane { chart_scale, .. }, None) => chart_scale.get(),
+        (
+            B5Surface::Cylinder {
+                radius,
+                angular_scale,
+                chart_scale,
+                ..
+            },
+            Some((_, [du, dv])),
+        ) => {
+            let u_speed = du * radius.get() / angular_scale.get();
+            let v_speed = dv * chart_scale.get();
+            u_speed.hypot(v_speed)
+        }
+        (
+            B5Surface::Cone {
+                radial_angle,
+                reference_radius,
+                angular_scale,
+                slant_shift,
+                chart_scale,
+                ..
+            },
+            Some(([_, v], [du, dv])),
+        ) if du == 0.0 || dv == 0.0 => {
+            if du == 0.0 {
+                dv.abs() * chart_scale.get()
+            } else {
+                let r = reference_radius.get()
+                    + (v - slant_shift.get()) * chart_scale.get() * radial_angle.get().cos();
+                (du * r / angular_scale.get()).abs()
+            }
+        }
+        (
+            B5Surface::Sphere {
+                radius,
+                construction_radius,
+                ..
+            },
+            Some(([_, v], [du, dv])),
+        ) if du == 0.0 || dv == 0.0 => {
+            let scale = radius.get() / construction_radius.get();
+            if du == 0.0 {
+                (dv * scale).abs()
+            } else {
+                (du * scale * (v / construction_radius.get()).cos()).abs()
+            }
+        }
+        (
+            B5Surface::Torus {
+                major_radius,
+                minor_radius,
+                major_scale,
+                minor_scale,
+                ..
+            },
+            Some(([_, v], [du, dv])),
+        ) if du == 0.0 || dv == 0.0 => {
+            if du == 0.0 {
+                (dv * minor_radius.get() / minor_scale.get()).abs()
+            } else {
+                let r = major_radius.get() + minor_radius.get() * (v / minor_scale.get()).cos();
+                (du * r / major_scale.get()).abs()
+            }
+        }
+        _ => return None,
+    };
+    (speed.is_finite() && speed > 0.0).then_some(speed)
 }
 
 pub(super) fn referenced_pcurves(
@@ -162,6 +263,7 @@ pub(super) fn referenced_pcurves(
 pub(super) fn complete_incidences(
     edges: &BTreeMap<u32, B5Edge>,
     by_id: &HashMap<u32, &B5Record>,
+    surfaces: &BTreeMap<u32, B5Surface>,
     pcurves: &BTreeMap<u32, B5Pcurve>,
     incidences: &mut BTreeMap<u32, B5ParameterIncidence>,
     refusal: &mut LaneRefusals,
@@ -215,7 +317,15 @@ pub(super) fn complete_incidences(
                         wrapper.first,
                         (station.parameter, station.control),
                     )?;
-                    let (image, interpolated) = map.at(parameter.get())?;
+                    let speeds = by_id.get(&wrapper.first).zip(by_id.get(second)).and_then(
+                        |(first, second)| {
+                            Some([
+                                constant_speed_pcurve(first, surfaces)?,
+                                constant_speed_pcurve(second, surfaces)?,
+                            ])
+                        },
+                    );
+                    let (image, interpolated) = map.at(parameter.get(), speeds)?;
                     let lane =
                         first_arc_lane(*second, pcurves.get(second), FiniteReal::new(image)?)?;
                     if interpolated {
@@ -254,7 +364,8 @@ fn first_arc_lane(
 #[cfg(test)]
 mod tests {
     use super::{
-        complete_incidences, B5Edge, B5IncidenceLane, B5ParameterIncidence, B5Record, CurveWrapper,
+        complete_incidences, B5Edge, B5IncidenceLane, B5ParameterIncidence, B5Record, B5Surface,
+        CurveWrapper,
     };
     use crate::families::b5::graph::B5EdgeTerminalControl;
     use crate::nurbs::LaneRefusals;
@@ -341,6 +452,7 @@ mod tests {
             complete_incidences(
                 &edges,
                 &by_id,
+                &BTreeMap::new(),
                 &BTreeMap::new(),
                 &mut incidences,
                 &mut refusal,
@@ -436,6 +548,7 @@ mod tests {
                 &edges,
                 &by_id,
                 &BTreeMap::new(),
+                &BTreeMap::new(),
                 &mut incidences,
                 &mut refusal,
             );
@@ -482,8 +595,121 @@ mod tests {
         })
         .expect("valid wrapper");
         let (_, map) = wrapper.second.expect("second parameter");
-        assert_eq!(map.at(6.0), Some((6.0, false)));
-        assert_eq!(map.at(1.5), None);
-        assert_eq!(map.at(10.5), None);
+        assert_eq!(map.at(6.0, None), Some((6.0, false)));
+        assert_eq!(map.at(1.5, None), None);
+        assert_eq!(map.at(10.5, None), None);
+    }
+
+    #[test]
+    fn two_site_constant_speed_analytic_pcurves_settle_only_when_exact() {
+        use crate::checked::ExactUnitVector3;
+        use cadmpeg_ir::scalar::{
+            FinitePoint3, IncreasingParameterInterval, OrthonormalFrame3, PositiveLength,
+            PositiveReal,
+        };
+
+        let fr = |v: f64| FiniteReal::new(v).expect("finite");
+        let unit = |v: [f64; 3]| ExactUnitVector3::new(v).expect("unit");
+        let plane = B5Surface::Plane {
+            origin: FinitePoint3::new([0.0, 0.0, 0.0].into()).expect("origin"),
+            frame: OrthonormalFrame3::IDENTITY,
+            direction_v: unit([0.0, 1.0, 0.0]),
+            u_range: IncreasingParameterInterval::between(fr(-10.0), fr(10.0)).expect("u"),
+            v_range: IncreasingParameterInterval::between(fr(-10.0), fr(10.0)).expect("v"),
+            chart_scale: PositiveReal::ONE,
+        };
+        let cylinder = B5Surface::Cylinder {
+            origin: FinitePoint3::new([0.0, 0.0, 0.0].into()).expect("origin"),
+            frame: OrthonormalFrame3::IDENTITY,
+            radius: PositiveLength::new(5.0).expect("radius"),
+            u_range: IncreasingParameterInterval::between(fr(-10.0), fr(10.0)).expect("u"),
+            v_range: IncreasingParameterInterval::between(fr(-10.0), fr(10.0)).expect("v"),
+            angular_scale: fr(2.5), // u speed = 5.0 / 2.5 = 2.0
+            chart_origin: fr(0.0),
+            chart_scale: PositiveReal::ONE,
+        };
+        let mut line_payload = vec![0x81, 0x8a, 0x01]; // surface id 10, compact control 0
+        for value in [0.0_f64, 0.0, 1.0, 0.0, 0.0, 4.0] {
+            line_payload.extend(value.to_le_bytes());
+        }
+        let line_rec = B5Record {
+            offset: 0,
+            family: 0xb5,
+            class: 0x18,
+            object_id: 1,
+            payload: line_payload,
+        };
+        let mut circle_payload = vec![0x81, 0x8b]; // surface id 11
+        for value in [0.0_f64, 0.0] {
+            circle_payload.extend(value.to_le_bytes());
+        }
+        circle_payload.extend([0x05, 0x05]);
+        for value in [3.0_f64, 0.0, 8.0, 1.0, 0.0] {
+            circle_payload.extend(value.to_le_bytes());
+        }
+        let circle_rec = B5Record {
+            offset: 0,
+            family: 0xb5,
+            class: 0x19,
+            object_id: 2,
+            payload: circle_payload,
+        };
+        let surfaces = BTreeMap::from([(10, cylinder), (11, plane)]);
+        let wrapper = B5Record {
+            offset: 0,
+            family: 0xb5,
+            class: 0x25,
+            object_id: 40,
+            payload: sampled_with_refs(&[0.0, 4.0], &[8.0, 0.0], [0.0, 4.0], 1.0e-13),
+        };
+        let edge = B5Edge {
+            object_id: 30,
+            support: 40,
+            vertices: [60, 61],
+            parameter_incidences: [50, 51],
+            terminal_control: B5EdgeTerminalControl::Control01,
+        };
+        let run = |surfaces: &BTreeMap<u32, B5Surface>, fit: f64| {
+            let mut wrapper = wrapper.clone();
+            wrapper.payload = sampled_with_refs(&[0.0, 4.0], &[8.0, 0.0], [0.0, 4.0], fit);
+            let mut incidences: BTreeMap<_, _> = [(50, 1.5), (51, 4.0)]
+                .map(|(object_id, parameter)| {
+                    (
+                        object_id,
+                        B5ParameterIncidence {
+                            object_id,
+                            lanes: vec![B5IncidenceLane {
+                                curve: 40,
+                                parameter: fr(parameter),
+                                control: 1,
+                            }],
+                        },
+                    )
+                })
+                .into();
+            let edges = BTreeMap::from([(30, edge)]);
+            let by_id = HashMap::from([(1, &line_rec), (2, &circle_rec), (40, &wrapper)]);
+            let mut refusal = LaneRefusals::new();
+            complete_incidences(
+                &edges,
+                &by_id,
+                surfaces,
+                &BTreeMap::new(),
+                &mut incidences,
+                &mut refusal,
+            );
+            let mapped = incidences[&50]
+                .lanes
+                .iter()
+                .find(|lane| lane.curve == 2)
+                .map(|lane| lane.parameter.get());
+            (mapped, refusal.take_notes().len())
+        };
+        // Exact speed ratio 2:1 (cylinder line speed 2.0 vs plane circle speed 1.0) settles cleanly.
+        assert_eq!(run(&surfaces, 1.0e-13), (Some(5.0), 0));
+        // Loose fit tolerance still reports interpolation loss.
+        assert_eq!(run(&surfaces, 1.0e-3), (Some(5.0), 1));
+        // Missing surface metadata still reports interpolation loss.
+        assert_eq!(run(&BTreeMap::new(), 1.0e-13), (Some(5.0), 1));
     }
 }
