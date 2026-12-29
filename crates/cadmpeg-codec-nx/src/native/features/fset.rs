@@ -3,8 +3,6 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::payload_content::blocks_share_one_store;
-use super::payload_content::FeaturePayloadContent;
 use super::{
     offset_data_block_bytes, unique_offset_data_block_id, FeatureConstructionOwner,
     FeatureConstructionPayload,
@@ -253,31 +251,17 @@ fn fset_construction_payload_from_group(
     source_blocks: &[(u16, Option<String>)],
     blocks: &BTreeMap<String, (&[u8], u64)>,
 ) -> Result<Option<FeatureConstructionPayload>, cadmpeg_core::CodecError> {
-    if source_blocks.iter().any(|(_, target)| target.is_none()) {
-        return Ok(None);
-    }
-    let mut data_blocks = Vec::new();
-    for (_, target) in source_blocks {
-        let Some(block) = target else {
-            return Ok(None);
-        };
-        data_blocks.push(block.clone());
-    }
-    if !blocks_share_one_store(&data_blocks) {
-        return Ok(None);
-    }
-    let Some(content) = FeaturePayloadContent::from_source(data_blocks, blocks)? else {
+    let Some((operation_key, content)) = super::single_store_payload_content(
+        &graph.operation_label,
+        source_blocks.iter().map(|(_, target)| target.as_deref()),
+        blocks,
+    )?
+    else {
         return Ok(None);
     };
     let group_name = match group {
         FeatureFsetReferenceGroup::First => "first",
         FeatureFsetReferenceGroup::Second => "second",
-    };
-    let Some(operation_key) = graph
-        .operation_label
-        .strip_prefix("nx:feature-history:operation-label#")
-    else {
-        return Ok(None);
     };
     Ok(Some(FeatureConstructionPayload {
         id: format!("nx:feature-history:fset-construction-payload#{operation_key}-{group_name}"),

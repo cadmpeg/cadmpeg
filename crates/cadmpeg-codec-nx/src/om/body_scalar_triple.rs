@@ -36,6 +36,25 @@ impl ScalarTriple {
     }
 }
 
+impl serde::Serialize for ScalarTriple {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(serde::Serialize)]
+        struct Ref<'a> {
+            values: [f64; 3],
+            encodings: [super::scalar::PayloadScalarEncoding; 3],
+            raw_values: [cadmpeg_ir::native::bytes::NativeBytes<&'a [u8]>; 3],
+            source_offsets: [u64; 3],
+        }
+        Ref {
+            values: self.atoms.map(|atom| atom.value().get()),
+            encodings: self.atoms.map(PayloadScalarAtom::encoding),
+            raw_values: self.atoms.each_ref().map(|a| a.raw().into()),
+            source_offsets: self.source_offsets(),
+        }
+        .serialize(serializer)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct OperationBodyScalarTriple {
     pub(crate) body_reference_ordinal: u32,

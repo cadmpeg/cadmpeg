@@ -3,7 +3,9 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::super::borrowed_wires::serialize_scalar_lane;
+use super::super::borrowed_wires::{
+    serialize_feature_header, serialize_located_tokens, serialize_payload_scalar_lane,
+};
 use super::{
     FeatureIdenticalInstanceOutputLane, FeaturePatternConstructionBinary64Lane,
     FeaturePatternCountedReferenceLane,
@@ -12,42 +14,25 @@ use cadmpeg_core::iter_wire::IterWire;
 use serde::ser::SerializeMap;
 use serde::Serialize;
 
-struct RawPatternIndex(crate::om::reference_index::PayloadIndexToken);
-
-impl Serialize for RawPatternIndex {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        NativeBytes::from(self.0.raw()).serialize(serializer)
-    }
-}
-
 impl Serialize for FeaturePatternCountedReferenceLane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry(
             "declared_count",
             &usize::from(self.references.declared_count()),
         )?;
-        wire.serialize_entry(
-            "object_indices",
-            &IterWire(self.references.iter().map(|(_, token, _)| token.value())),
-        )?;
-        wire.serialize_entry(
-            "raw_object_indices",
-            &IterWire(
-                self.references
-                    .iter()
-                    .map(|(_, token, _)| RawPatternIndex(token)),
+        serialize_located_tokens(
+            &mut wire,
+            (
+                "object_indices",
+                "raw_object_indices",
+                Some("data_blocks"),
+                None,
             ),
-        )?;
-        wire.serialize_entry(
-            "data_blocks",
-            &IterWire(
-                self.references
-                    .iter()
-                    .map(|(_, _, target)| target.as_deref()),
-            ),
+            self.references.iter().map(|(offset, token, target)| {
+                (token.value(), token.raw(), target.as_deref(), offset)
+            }),
         )?;
         wire.serialize_entry("source_offset", &self.references.offset())?;
         wire.serialize_entry(
@@ -61,14 +46,17 @@ impl Serialize for FeaturePatternCountedReferenceLane {
 impl Serialize for FeaturePatternConstructionBinary64Lane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
-        wire.serialize_entry("construction_payload", &self.construction_payload)?;
-        wire.serialize_entry("ordinal", &self.ordinal)?;
-        serialize_scalar_lane(
+        serialize_payload_scalar_lane(
             &mut wire,
-            &self.lane,
-            self.source_offset,
+            (
+                &self.id,
+                &self.operation_label,
+                "construction_payload",
+                &self.construction_payload,
+                self.ordinal,
+            ),
+            |_| Ok(()),
+            (&self.lane, self.source_offset),
             |atom| atom.value().get(),
             |atom| NativeBytes::from(atom.raw()),
         )?;
@@ -79,8 +67,7 @@ impl Serialize for FeaturePatternConstructionBinary64Lane {
 impl Serialize for FeatureIdenticalInstanceOutputLane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("leading_schema_index", &self.leading_schema_index)?;
         wire.serialize_entry("count_schema_index", &self.count_schema_index.value())?;
         wire.serialize_entry(
@@ -91,23 +78,13 @@ impl Serialize for FeatureIdenticalInstanceOutputLane {
             "declared_count",
             &(usize::from(self.selectors.declared_count()) - 1),
         )?;
-        wire.serialize_entry(
-            "selectors",
-            &IterWire(
-                self.selectors
-                    .as_slice()
-                    .iter()
-                    .map(|token| token.atom.value()),
-            ),
-        )?;
-        wire.serialize_entry(
-            "raw_selectors",
-            &IterWire(
-                self.selectors
-                    .as_slice()
-                    .iter()
-                    .map(|token| cadmpeg_ir::native::bytes::NativeBytes::from(token.atom.raw())),
-            ),
+        serialize_located_tokens(
+            &mut wire,
+            ("selectors", "raw_selectors", None, None),
+            self.selectors
+                .as_slice()
+                .iter()
+                .map(|token| (token.atom.value(), token.atom.raw(), None, token.offset)),
         )?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
         wire.serialize_entry(

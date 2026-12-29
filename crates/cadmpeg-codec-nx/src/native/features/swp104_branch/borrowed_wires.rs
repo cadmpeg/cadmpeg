@@ -3,28 +3,10 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::super::borrowed_wires::{serialize_references, ReferenceView};
+use super::super::borrowed_wires::{ReferenceMembersView, ReferenceView};
 use super::FeatureSwp104LeadingBranch;
 use serde::ser::SerializeMap;
 use serde::Serialize;
-
-struct MembersView<'a>(&'a FeatureSwp104LeadingBranch);
-
-impl Serialize for MembersView<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let branch = self.0;
-        serialize_references(
-            serializer,
-            branch.members.len(),
-            branch
-                .members
-                .as_slice()
-                .iter()
-                .zip(branch.member_offsets())
-                .map(|((token, data_block), offset)| (token, data_block.as_deref(), offset)),
-        )
-    }
-}
 
 impl Serialize for FeatureSwp104LeadingBranch {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -44,7 +26,13 @@ impl Serialize for FeatureSwp104LeadingBranch {
             wire.serialize_entry("witnessed_count", &count)?;
         }
         wire.serialize_entry("state_lane", &NativeBytes::from(self.state_lane.bytes()))?;
-        wire.serialize_entry("members", &MembersView(self))?;
+        wire.serialize_entry(
+            "members",
+            &ReferenceMembersView {
+                members: self.members.as_slice(),
+                offsets: self.member_offsets(),
+            },
+        )?;
         wire.serialize_entry(
             "successor",
             &ReferenceView {

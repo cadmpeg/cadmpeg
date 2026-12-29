@@ -906,7 +906,7 @@ impl NativeModel {
             feature_unlabeled_operation_records(ctx, container)?;
         let feature_unlabeled_operation_body_writes =
             feature_unlabeled_operation_body_writes(ctx, container)?;
-        let feature_operation_body_writes = feature_operation_body_writes(container)?;
+        let feature_operation_body_writes = feature_operation_body_writes(ctx, container)?;
         let feature_operation_body_image_segment_uses = feature_operation_body_image_segment_uses(
             &feature_operation_body_writes,
             &segment_body_bindings,
@@ -1256,7 +1256,6 @@ impl NativeModel {
             &feature_draft_construction_references,
         )?;
         let feature_draft_construction_binary64_lanes = feature_draft_construction_binary64_lanes(
-            ctx,
             container,
             &feature_draft_construction_graph_payloads,
         )?;

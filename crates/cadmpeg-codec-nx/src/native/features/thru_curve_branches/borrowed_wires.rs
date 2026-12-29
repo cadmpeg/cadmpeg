@@ -34,26 +34,6 @@ impl Serialize for StateLaneView<'_> {
     }
 }
 
-struct MembersView<'a> {
-    branch: &'a ThruCurveBranch<Option<String>>,
-    offset: u64,
-}
-
-impl Serialize for MembersView<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let members = self.branch.members.as_slice();
-        serialize_references(
-            serializer,
-            members.len(),
-            members.iter().zip(self.branch.member_positions()).map(
-                |((token, data_block), position)| {
-                    (token, data_block.as_deref(), self.offset + position)
-                },
-            ),
-        )
-    }
-}
-
 struct BranchView<'a> {
     ordinal: u32,
     branch: &'a ThruCurveBranch<Option<String>>,
@@ -69,9 +49,12 @@ impl Serialize for BranchView<'_> {
         wire.serialize_entry("state_lane", &StateLaneView(&self.branch.members))?;
         wire.serialize_entry(
             "members",
-            &MembersView {
-                branch: self.branch,
-                offset: self.offset,
+            &super::super::borrowed_wires::ReferenceMembersView {
+                members: self.branch.members.as_slice(),
+                offsets: self
+                    .branch
+                    .member_positions()
+                    .map(|position| self.offset + position),
             },
         )?;
         wire.serialize_entry(
