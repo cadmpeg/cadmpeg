@@ -1640,8 +1640,12 @@ or reverses in that margin; the FACE span includes its edge stations, and a
 contact fixed inside that span keeps its section.
 The cache runs along the spine in `u`, which is the spine parameter `t`, and across
 each section in `v`, from the contact on the first serialized support at
-`v = 0` to the contact on the second at `v = 1`. At each `t`, its rails are the two contacts of the
-section at that `t`. Where `∂u × ∂v` points toward the ball centre, the cache states a
+`v = 0` to the contact on the second at `v = 1`. The `v` of a stored pcurve on the blend is the `s` of
+the canal law, which can start at the contact on the second serialized support. A FIN that states an
+interval on its pcurve (§6.4) gives the direction: where at least one such interval runs from the start
+to the end of its FIN only on the section taken the other way, and none only on the section as solved,
+the cache is reflected in `v`, and the construction lists its supports in the other order. At each `t`,
+its rails are the two contacts of the section at that `t`. Where `∂u × ∂v` points toward the ball centre, the cache states a
 reversed normal, so that its oriented normal points away from the centre. Its fit
 tolerance covers its largest distance from the FACE vertices, and a cache fitted
 at the linear resolution `1e-8` m states the solved surface at that resolution. A cache

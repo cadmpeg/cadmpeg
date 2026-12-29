@@ -1849,6 +1849,7 @@ pub(crate) fn derive_nurbs_isoparametric_pcurves_with_lookup(
 pub(crate) mod nurbs;
 mod sampled_minima;
 pub mod seams;
+mod section_order;
 pub mod site;
 
 #[cfg(test)]
