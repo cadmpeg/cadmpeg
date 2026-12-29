@@ -1649,7 +1649,6 @@ enum SessionPath {
 }
 
 fn store_bodyless_design(
-    ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     mut design: design_intent::DesignNative,
     native: &mut F3dNative,
@@ -1669,7 +1668,6 @@ fn store_bodyless_design(
     let inactive_outputs = std::mem::take(&mut design.inactive_outputs);
     design.store(native);
     attach_design(
-        ctx,
         scan,
         native,
         &crate::history::owners::AttachInputs {
@@ -1690,7 +1688,6 @@ fn store_bodyless_design(
 }
 
 pub(crate) fn attach_design(
-    ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     native: &mut F3dNative,
     inputs: &crate::history::owners::AttachInputs<'_>,
@@ -1698,7 +1695,7 @@ pub(crate) fn attach_design(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     let producers = crate::design::stored_results::body_producers(native);
-    crate::history::owners::attach(ctx, scan, native, inputs, ir, losses)?;
+    crate::history::owners::attach(scan, native, inputs, ir, losses)?;
     crate::design::configurations::configure(native, &producers);
     Ok(())
 }
@@ -2875,7 +2872,6 @@ impl<'a> F3dDecodeSession<'a> {
                     let roots_unbound = std::mem::take(&mut design.configuration_roots_unbound);
                     design.store(&mut self.native);
                     attach_design(
-                        ctx,
                         scan,
                         &mut self.native,
                         &crate::history::owners::AttachInputs {
@@ -2923,7 +2919,6 @@ impl<'a> F3dDecodeSession<'a> {
                     DesignState::Projected(design) => {
                         let roots_unbound = design.configuration_roots_unbound.clone();
                         (self.scope_histories, self.parameters) = store_bodyless_design(
-                            ctx,
                             scan,
                             *design,
                             &mut self.native,

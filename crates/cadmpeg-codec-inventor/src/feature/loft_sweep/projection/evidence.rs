@@ -37,7 +37,7 @@ const EPS_SWEEP_APEX_MM: f64 = 1.0e-5;
 const EPS_SWEEP_RATIO: f64 = 1.0e-6;
 
 #[derive(Clone, Copy)]
-struct ResultGeometry<'a> {
+pub(in crate::feature::loft_sweep) struct ResultGeometry<'a> {
     geometry: &'a Topology,
     attributes: &'a [SourceAttribute],
 }
@@ -176,8 +176,8 @@ enum Swept<'a> {
     },
 }
 
-fn sweep_faces(ir: &CadIr, generator: u32, joined: bool) -> Option<Vec<Swept<'_>>> {
-    owned_faces_in(ir.into(), generator, joined)?
+fn sweep_faces(ir: ResultGeometry<'_>, generator: u32, joined: bool) -> Option<Vec<Swept<'_>>> {
+    owned_faces_in(ir, generator, joined)?
         .into_iter()
         .map(|named| {
             if named.family != "INV_NMX_SWEEPGENERATED_TAG" {
@@ -214,8 +214,29 @@ fn sweep_faces(ir: &CadIr, generator: u32, joined: bool) -> Option<Vec<Swept<'_>
         .collect()
 }
 
+#[cfg(test)]
 pub(in crate::feature::loft_sweep) fn sweep(
     ir: &CadIr,
+    generator: u32,
+    joined_body: bool,
+    radius: f64,
+    profile: i64,
+    path: &[(i64, Option<SweepCurve>)],
+    endpoints: [Point3; 2],
+) -> Option<()> {
+    sweep_in(
+        ir.into(),
+        generator,
+        joined_body,
+        radius,
+        profile,
+        path,
+        endpoints,
+    )
+}
+
+pub(in crate::feature::loft_sweep) fn sweep_in(
+    ir: ResultGeometry<'_>,
     generator: u32,
     joined_body: bool,
     radius: f64,
@@ -231,7 +252,7 @@ pub(in crate::feature::loft_sweep) fn sweep(
         match swept {
             Swept::Cap { face, role, .. } => {
                 if caps
-                    .insert(role, cap_center(&ir.geometry, face, radius)?)
+                    .insert(role, cap_center(ir.geometry, face, radius)?)
                     .is_some()
                 {
                     return None;
@@ -339,8 +360,20 @@ fn section_motion(
     Some((motions, pose))
 }
 
+#[cfg(test)]
 pub(in crate::feature::loft_sweep) fn sweep_partition(
     ir: &CadIr,
+    generator: u32,
+    op: BodyBoolean,
+    section: &[(i64, SweepCurve)],
+    plane: (Point3, Vector3),
+    path: &[PathSpan],
+) -> Option<()> {
+    sweep_partition_in(ir.into(), generator, op, section, plane, path)
+}
+
+pub(in crate::feature::loft_sweep) fn sweep_partition_in(
+    ir: ResultGeometry<'_>,
     generator: u32,
     op: BodyBoolean,
     section: &[(i64, SweepCurve)],
@@ -386,7 +419,7 @@ struct Section<'a> {
 }
 
 fn partition_from(
-    ir: &CadIr,
+    ir: ResultGeometry<'_>,
     generator: u32,
     op: BodyBoolean,
     Section {
@@ -569,27 +602,67 @@ fn coplanar_with_axis(start: Point3, end: Point3, pivot: Point3, axis: Vector3) 
         <= EPS_SWEEP_PATH_MM * axis.norm() * along.norm()
 }
 
-fn on_cone_about(cone: &ConeSurface, pivot: Point3, axis: Vector3, ends: [Point3; 2]) -> bool {
-    let cone_axis = *cone.frame().axis().as_raw();
-    if !is_parallel(cone_axis, axis)
-        || distance_to_line(cone.origin().get(), pivot, axis) > EPS_SWEEP_PATH_MM
+pub(in crate::feature::loft_sweep) fn prove_sweep_with_fallback(
+    ctx: &DecodeContext<'_>,
+    final_model: Option<&CadIr>,
+    states: Option<&dyn ResultStates>,
+    generator: u32,
+    check: impl Fn(ResultGeometry<'_>) -> bool,
+) -> Result<(), Unproved> {
+    if final_model.is_some_and(|model| check(model.into())) {
+        return Ok(());
+    }
+    let Some(states) = states else {
+        return Err(Unproved::Result);
+    };
+    match &*states.after(ctx, generator).map_err(Unproved::Codec)? {
+        StateModel::Model(model) if check(model.as_ref().into()) => Ok(()),
+        StateModel::Model(_) | StateModel::Unavailable => Err(Unproved::Result),
+        StateModel::Failed => Err(Unproved::StateFailed),
+        StateModel::Bounded(limit) => Err(Unproved::Bounded(*limit)),
+    }
+}
+
+fn circular_cone_slope(cone: &ConeSurface) -> Option<(Vector3, f64)> {
+    let axis = *cone.frame().axis().as_raw();
+    let norm = axis.norm();
+    let slope = cone.half_angle().get().tan();
+    if norm <= EPS_SWEEP_RATIO
         || (cone.ratio().get() - 1.0).abs() > EPS_SWEEP_RATIO
+        || !slope.is_finite()
+        || slope.abs() < EPS_SWEEP_RATIO
+    {
+        return None;
+    }
+    Some((axis.scale(1.0 / norm), slope))
+}
+
+fn point_on_cone(
+    cone: &ConeSurface,
+    origin: Point3,
+    unit_axis: Vector3,
+    slope: f64,
+    point: Point3,
+) -> Option<f64> {
+    let height = point.vector_from(origin).dot(unit_axis);
+    let radial = distance_to_line(point, origin, unit_axis);
+    ((radial - (cone.radius().get() + height * slope)).abs() <= EPS_SWEEP_PATH_MM).then_some(height)
+}
+
+fn on_cone_about(cone: &ConeSurface, pivot: Point3, axis: Vector3, ends: [Point3; 2]) -> bool {
+    let origin = cone.origin().get();
+    if !is_parallel(*cone.frame().axis().as_raw(), axis)
+        || distance_to_line(origin, pivot, axis) > EPS_SWEEP_PATH_MM
     {
         return false;
     }
-    let slope = cone.half_angle().get().tan();
-    if !slope.is_finite() || slope.abs() < EPS_SWEEP_RATIO {
+    let Some((unit_axis, slope)) = circular_cone_slope(cone) else {
         return false;
-    }
-    let on_cone = ends.iter().all(|end| {
-        let height = end.vector_from(cone.origin().get()).dot(cone_axis);
-        let radial = distance_to_line(*end, pivot, axis);
-        (radial - (cone.radius().get() + height * slope)).abs() <= EPS_SWEEP_PATH_MM
-    });
-    let apex = cone.origin().get().translated(
-        cone_axis.scale(1.0 / cone_axis.norm()),
-        -cone.radius().get() / slope,
-    );
+    };
+    let on_cone = ends
+        .iter()
+        .all(|end| point_on_cone(cone, origin, unit_axis, slope, *end).is_some());
+    let apex = origin.translated(unit_axis, -cone.radius().get() / slope);
     let along = ends[1].vector_from(ends[0]);
     on_cone && along.norm() > 0.0 && distance_to_line(apex, ends[0], along) <= EPS_SWEEP_APEX_MM
 }
@@ -718,6 +791,79 @@ fn loft(
     )
 }
 
+struct LoftState {
+    sections: [u32; 2],
+    joined: bool,
+    caps: HashSet<i64>,
+    sides: HashSet<usize>,
+    analytic_first: HashSet<i64>,
+    analytic_last: HashSet<i64>,
+    analytic_kind: Option<LegacySideSurface>,
+}
+
+impl LoftState {
+    fn new(sections: [u32; 2], joined: bool) -> Self {
+        Self {
+            sections,
+            joined,
+            caps: HashSet::new(),
+            sides: HashSet::new(),
+            analytic_first: HashSet::new(),
+            analytic_last: HashSet::new(),
+            analytic_kind: None,
+        }
+    }
+
+    fn cap(&mut self, surface: &SurfaceGeometry, section: i64) -> bool {
+        matches!(
+            surface,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
+        ) && self
+            .sections
+            .iter()
+            .any(|source| i64::from(*source) == section)
+            && (self.caps.insert(section) || self.joined)
+    }
+
+    fn analytic_kind(&mut self, kind: LegacySideSurface) -> bool {
+        if self.analytic_kind.is_some_and(|existing| existing != kind) {
+            return false;
+        }
+        self.analytic_kind = Some(kind);
+        true
+    }
+
+    fn caps_named(&self) -> bool {
+        if self.joined {
+            !self.caps.is_empty()
+        } else {
+            self.caps.len() == 2
+        }
+    }
+}
+
+fn prove_loft<'a, T>(
+    geometry: &'a Topology,
+    sections: [u32; 2],
+    joined: bool,
+    faces: impl IntoIterator<Item = (&'a Face, T)>,
+    mut check_face: impl FnMut(&'a Topology, &'a SurfaceGeometry, T, &mut LoftState) -> Option<()>,
+    finish: impl FnOnce(&LoftState) -> bool,
+) -> Option<()> {
+    if sections[0] == sections[1] {
+        return None;
+    }
+    let mut state = LoftState::new(sections, joined);
+    for (face, entry) in faces {
+        let surface = geometry
+            .surfaces
+            .iter()
+            .find(|surface| surface.id == face.surface)?;
+        check_face(geometry, &surface.geometry, entry, &mut state)?;
+    }
+    (state.caps_named() && finish(&state)).then_some(())
+}
+
 fn loft_in(
     ir: ResultGeometry<'_>,
     generator: u32,
@@ -727,80 +873,60 @@ fn loft_in(
     analytic_complete: impl Fn(&HashSet<i64>, &HashSet<i64>) -> bool,
     joined: bool,
 ) -> Option<()> {
-    let geometry = ir.geometry;
-    let faces = owned_faces_in(ir, generator, joined)?;
-    let mut caps = HashSet::new();
-    let mut sides = HashSet::new();
-    let mut analytic_first = HashSet::new();
-    let mut analytic_last = HashSet::new();
-    for named in faces {
-        let surface = geometry
-            .surfaces
+    let selected = owned_faces_in(ir, generator, joined)?;
+    prove_loft(
+        ir.geometry,
+        sections,
+        joined,
+        selected
             .iter()
-            .find(|surface| surface.id == named.face.surface)?;
-        match (named.family, named.values.as_slice()) {
-            ("INV_NMX_GEN_TAG", [0, section, 260])
-                if matches!(
-                    &surface.geometry,
-                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
-                ) =>
-            {
-                if !sections.iter().any(|source| i64::from(*source) == *section)
-                    || !caps.insert(*section)
+            .map(|named| (named.face, (named.family, named.values.as_slice()))),
+        |geometry, surface, (family, values), state| match (family, values) {
+            ("INV_NMX_GEN_TAG", [0, section, 260]) => state.cap(surface, *section).then_some(()),
+            ("INV_NMX_ORDERED_GEN_TAG", values) => {
+                let tag = side_tag(values)?;
+                if tag.first_section != i64::from(sections[0])
+                    || tag.last_section != i64::from(sections[1])
+                    || !curve_member(0, tag.first_curve)
+                    || !curve_member(1, tag.last_curve)
                 {
                     return None;
                 }
-            }
-            ("INV_NMX_ORDERED_GEN_TAG", values)
-                if side_tag(values).is_some_and(|tag| {
-                    tag.first_section == i64::from(sections[0])
-                        && tag.last_section == i64::from(sections[1])
-                        && curve_member(0, tag.first_curve)
-                        && curve_member(1, tag.last_curve)
-                }) =>
-            {
-                let tag = side_tag(values)?;
                 match tag.member {
                     Some(member) => {
-                        if !analytic_first.is_empty() || !analytic_last.is_empty() {
+                        if state.analytic_kind.is_some() {
                             return None;
                         }
-                        side_surface_is_loft(geometry, &surface.geometry)?;
-                        if !sides.insert(usize::try_from(member).ok()?) {
-                            return None;
-                        }
+                        side_surface_is_loft(geometry, surface)?;
+                        let member = usize::try_from(member).ok()?;
+                        state.sides.insert(member).then_some(())
                     }
                     None => {
-                        if !sides.is_empty() {
+                        if !state.sides.is_empty() {
                             return None;
                         }
                         side_surface_is_cone(
-                            &surface.geometry,
+                            surface,
                             &curve_points(0, tag.first_curve),
                             &curve_points(1, tag.last_curve),
                         )?;
-                        if !analytic_first.insert(tag.first_curve)
-                            || !analytic_last.insert(tag.last_curve)
-                        {
-                            return None;
-                        }
+                        (state.analytic_kind(LegacySideSurface::Cone)
+                            && state.analytic_first.insert(tag.first_curve)
+                            && state.analytic_last.insert(tag.last_curve))
+                        .then_some(())
                     }
                 }
             }
-            _ => return None,
-        }
-    }
-    let caps_named = if joined {
-        !caps.is_empty()
-    } else {
-        caps.len() == 2
-    };
-    let sides_ok = if sides.is_empty() {
-        analytic_complete(&analytic_first, &analytic_last)
-    } else {
-        (1..=sides.len()).all(|member| sides.contains(&member))
-    };
-    (sections[0] != sections[1] && caps_named && sides_ok).then_some(())
+            _ => None,
+        },
+        |state| {
+            if state.sides.is_empty() {
+                analytic_complete(&state.analytic_first, &state.analytic_last)
+            } else {
+                (1..=state.sides.len()).all(|member| state.sides.contains(&member))
+            }
+        },
+    )
 }
 
 fn side_surface_is_cone(
@@ -814,26 +940,12 @@ fn side_surface_is_cone(
     if first_points.is_empty() || last_points.is_empty() {
         return None;
     }
-    let axis = *cone.frame().axis().as_raw();
-    let axis_norm = axis.norm();
-    let slope = cone.half_angle().get().tan();
-    if axis_norm <= EPS_SWEEP_RATIO
-        || (cone.ratio().get() - 1.0).abs() > EPS_SWEEP_RATIO
-        || !slope.is_finite()
-        || slope.abs() < EPS_SWEEP_RATIO
-    {
-        return None;
-    }
-    let unit_axis = axis.scale(1.0 / axis_norm);
+    let (unit_axis, slope) = circular_cone_slope(cone)?;
     let origin = cone.origin().get();
     let section_height = |points: &[Point3]| -> Option<f64> {
         let mut first_height = None;
         for point in points {
-            let height = point.vector_from(origin).dot(unit_axis);
-            let radial = distance_to_line(*point, origin, unit_axis);
-            if (radial - (cone.radius().get() + height * slope)).abs() > EPS_SWEEP_PATH_MM {
-                return None;
-            }
+            let height = point_on_cone(cone, origin, unit_axis, slope, *point)?;
             match first_height {
                 None => first_height = Some(height),
                 Some(h) if (height - h).abs() > EPS_SWEEP_PATH_MM => return None,
@@ -1285,75 +1397,60 @@ fn legacy_loft_in(
     curve_points: impl Fn(usize, i64) -> Vec<Point3>,
     joined: bool,
 ) -> Option<()> {
-    let geometry = ir.geometry;
-    if sections[0] == sections[1] {
-        return None;
-    }
-    let mut caps = HashSet::new();
-    let mut first_curves = HashSet::new();
-    let mut last_curves = HashSet::new();
-    let mut side_surface = None;
-    for named in legacy_owned_faces(ir, generator)? {
-        let surface = geometry
-            .surfaces
+    let owned = legacy_owned_faces(ir, generator)?;
+    let expected = [section_curves(0), section_curves(1)];
+    prove_loft(
+        ir.geometry,
+        sections,
+        joined,
+        owned
             .iter()
-            .find(|surface| surface.id == named.face.surface)?;
-        let is_plane = matches!(
-            &surface.geometry,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
-        );
-        if named.cap {
-            if !is_plane {
-                return None;
+            .map(|named| (named.face, (named.cap, named.tail.as_slice()))),
+        |_, surface, (cap, tail), state| {
+            if cap {
+                let [0, section, 260] = *tail else {
+                    return None;
+                };
+                return state.cap(surface, section).then_some(());
             }
-            let [0, section, 260] = named.tail[..] else {
-                return None;
-            };
-            if !sections.iter().any(|source| i64::from(*source) == section)
-                || (!caps.insert(section) && !joined)
-            {
-                return None;
-            }
-        } else {
-            let (first, last) = legacy_side_groups(&named.tail, sections)?;
-            let kind = if is_plane {
+            let (first_curves, last_curves) = legacy_side_groups(tail, sections)?;
+            let kind = if matches!(
+                surface,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
+            ) {
                 LegacySideSurface::Plane
             } else {
-                let ([first_curve], [last_curve]) = (first.as_slice(), last.as_slice()) else {
+                let ([first_curve], [last_curve]) =
+                    (first_curves.as_slice(), last_curves.as_slice())
+                else {
                     return None;
                 };
                 side_surface_is_cone(
-                    &surface.geometry,
+                    surface,
                     &curve_points(0, *first_curve),
                     &curve_points(1, *last_curve),
                 )?;
                 LegacySideSurface::Cone
             };
-            if side_surface.is_some_and(|existing| existing != kind) {
-                return None;
-            }
-            side_surface = Some(kind);
-            if !first.into_iter().all(|curve| first_curves.insert(curve))
-                || !last.into_iter().all(|curve| last_curves.insert(curve))
-            {
-                return None;
-            }
-        }
-    }
-    let max_unnamed = match side_surface {
-        Some(LegacySideSurface::Cone) => 0,
-        _ if joined => JOINED_UNNAMED_CURVES_PER_SECTION,
-        _ => 0,
-    };
-    let caps_named = if joined {
-        !caps.is_empty()
-    } else {
-        caps.len() == 2
-    };
-    (caps_named
-        && curves_complete(&first_curves, &section_curves(0), max_unnamed)
-        && curves_complete(&last_curves, &section_curves(1), max_unnamed))
-    .then_some(())
+            (state.analytic_kind(kind)
+                && first_curves.into_iter().all(|curve| {
+                    expected[0].contains(&curve) && state.analytic_first.insert(curve)
+                })
+                && last_curves
+                    .into_iter()
+                    .all(|curve| expected[1].contains(&curve) && state.analytic_last.insert(curve)))
+            .then_some(())
+        },
+        |state| {
+            let max_unnamed = match state.analytic_kind {
+                Some(LegacySideSurface::Cone) => 0,
+                _ if joined => JOINED_UNNAMED_CURVES_PER_SECTION,
+                _ => 0,
+            };
+            curves_complete(&state.analytic_first, &expected[0], max_unnamed)
+                && curves_complete(&state.analytic_last, &expected[1], max_unnamed)
+        },
+    )
 }
 
 const LEGACY_GROUP_LEN: usize = 5;
