@@ -1954,6 +1954,44 @@ fn main_data_stream(
     Ok(Some(bytes.map(Cow::into_owned).unwrap_or_default()))
 }
 
+const PER_CONTAINER_METADATA_STREAMS: [&str; 2] = ["CATPropertySets", "CATStorageProperty"];
+
+fn outer_stream_ambiguities(data: &[u8], outer: Option<&InnerDir>) -> usize {
+    let Some(outer) = outer else {
+        return 0;
+    };
+    let mut by_name = std::collections::BTreeMap::<&str, Vec<&Descriptor>>::new();
+    for descriptor in &outer.descriptors {
+        if !descriptor.name.is_empty()
+            && !PER_CONTAINER_METADATA_STREAMS.contains(&descriptor.name.as_str())
+        {
+            by_name
+                .entry(descriptor.name.as_str())
+                .or_default()
+                .push(descriptor);
+        }
+    }
+    by_name
+        .into_values()
+        .filter(|descriptors| {
+            descriptors.len() > 1 && descriptors_differ(data, outer.inner, descriptors)
+        })
+        .count()
+}
+
+fn descriptors_differ(data: &[u8], inner: usize, descriptors: &[&Descriptor]) -> bool {
+    let Some((first, rest)) = descriptors.split_first() else {
+        return false;
+    };
+    let first_len = first.logical_length();
+    if rest.iter().any(|desc| desc.logical_length() != first_len) {
+        return true;
+    }
+    let first_bytes = descriptor_bytes(data, first, inner).map(|(bytes, _)| bytes);
+    rest.iter()
+        .any(|desc| descriptor_bytes(data, desc, inner).map(|(bytes, _)| bytes) != first_bytes)
+}
+
 fn unique_largest_descriptor<'a>(
     descriptors: impl IntoIterator<Item = &'a Descriptor>,
 ) -> Option<&'a Descriptor> {
@@ -2010,13 +2048,7 @@ pub(crate) fn scan_bytes<'a>(
     };
     let (preview, preview_unreadable) = preview_image_status(&data, outer.as_ref());
     let (summary, summary_ambiguous) = summary_information_status(&data, outer.as_ref());
-    let outer_stream_ambiguities = outer.as_ref().map_or(0, |outer| {
-        let mut counts = std::collections::BTreeMap::<&str, usize>::new();
-        for descriptor in &outer.descriptors {
-            *counts.entry(descriptor.name.as_str()).or_default() += 1;
-        }
-        counts.values().filter(|&&count| count > 1).count()
-    });
+    let outer_stream_ambiguities = outer_stream_ambiguities(&data, outer.as_ref());
     let outer_container_inventory = container_inventory(&data, outer.as_ref());
 
     let mut census = Census {
