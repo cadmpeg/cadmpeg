@@ -41,6 +41,7 @@ use crate::resolved_features::axes::{
     profile_axis, AxisSource, PlacedProfile, RevolutionInput, EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9,
 };
 use crate::resolved_features::component_paths::is_profile_feature_object;
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::sole::{same_ends, sole};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
@@ -379,7 +380,10 @@ impl<'a> Reader<'a> {
         let revolve = (self.feature.id.clone(), self.feature.name.clone());
         self.out.revolves.sense.push(revolve);
         self.inferred("definition.operation.value.span");
-        let face = self.context.read.turn_face(self.record);
+        let face = self
+            .context
+            .read
+            .held(self.record, ExactProfiles::turn_face);
         let plane = face.filter(|face| match face {
             WalkedEntity::Datum(source) => self
                 .preceding(*source)
