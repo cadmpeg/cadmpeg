@@ -1537,6 +1537,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             ..
         } = representation
         {
+            // discarded-value: validate the secondary seam polygon bounds without emitting an unreferenced curve.
             let _ = self.indexed_polygon(polygons[1], *triangulation)?;
         }
         Ok(id)
