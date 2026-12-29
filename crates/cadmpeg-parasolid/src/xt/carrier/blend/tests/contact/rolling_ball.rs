@@ -1492,7 +1492,11 @@ fn curved_spline_spine_blend_converges_from_every_grid_start() {
 
 #[test]
 fn degree_1_spine_with_valid_contacts_skips_recentering() {
-    use crate::xt::carrier::blend::blend_section_frame_with_index_and_budget_and_options;
+    use crate::xt::carrier::blend::{
+        blend_section_frame_with_index_and_budget_and_options,
+        model_curve_point_with_index_and_budget, model_curve_tangent_with_index_and_budget,
+        parameter_on_spine,
+    };
     use crate::xt::carrier::geometry_work::GeometryWorkBudget;
 
     const LIMIT: usize = 1 << 20;
@@ -1517,6 +1521,20 @@ fn degree_1_spine_with_valid_contacts_skips_recentering() {
     let frame_work = |ir: &cadmpeg_ir::document::CadIr| {
         crate::test_support::with_decode_context(|ctx| {
             let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+            let spine_id = &ir
+                .geometry
+                .curves
+                .iter()
+                .find(|curve| curve.id.as_str() == "test:model:entity#synthetic:spine")
+                .unwrap()
+                .id;
+            let spine_budget = GeometryWorkBudget::from_context(ctx, LIMIT);
+            let u = parameter_on_spine(&index, spine_id, 5.0, &spine_budget).unwrap();
+            let _ = model_curve_point_with_index_and_budget(&index, spine_id, u, &spine_budget)
+                .unwrap();
+            let _ = model_curve_tangent_with_index_and_budget(&index, spine_id, u, &spine_budget)
+                .unwrap();
+            let spine_work = LIMIT - spine_budget.remaining();
             let budget = GeometryWorkBudget::from_context(ctx, LIMIT);
             let mut seeds = Default::default();
             let frame = blend_section_frame_with_index_and_budget_and_options(
@@ -1524,7 +1542,7 @@ fn degree_1_spine_with_valid_contacts_skips_recentering() {
             )
             .unwrap()
             .expect("valid contacts yield a section frame");
-            (frame, LIMIT - budget.remaining())
+            (frame, (LIMIT - budget.remaining()) - spine_work)
         })
     };
     let (line_frame, line_work) = frame_work(&line_ir);
