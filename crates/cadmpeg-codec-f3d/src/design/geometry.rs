@@ -2046,12 +2046,12 @@ fn ring_matches_split_spec(
     if !spec.concrete.iter().all(|use_| {
         let same = |candidate: &&SketchEntityUse| {
             if match_traversal {
-                **candidate == use_
+                *candidate == use_
             } else {
                 candidate.entity == use_.entity
             }
         };
-        let present = ring_uses.iter().filter(same).count();
+        let present = ring_uses.iter().copied().filter(same).count();
         if split_set.contains(&use_.entity) {
             present > 0
         } else {
