@@ -440,3 +440,140 @@ fn affine_surface_copy_accepts_unequal_orthogonal_scales_and_reflections_and_rej
     ))
     .is_none());
 }
+
+#[test]
+fn ring_tail_accepts_u16_count_token_above_255() {
+    let mut tail = vec![0x18, 0x2c, 0x01, 0x41];
+    tail.resize(tail.len() + (3 * 300usize).div_ceil(8), 0);
+    tail.push(0x01);
+    assert_eq!(ring_tail(&tail, 300, false), Some(RingTail::Unbounded));
+}
+
+#[test]
+fn moved_preserves_fitted_extrusion_and_revolution_markers() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurfaceAxis};
+    let surface = NurbsSurface::new(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsPoleGrid::from_lanes(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+            ],
+            None,
+        )
+        .expect("grid"),
+        false,
+    )
+    .expect("surface");
+    let identity = cadmpeg_ir::transform::Transform::identity();
+    for carrier in [
+        Carrier::Extrusion(Box::new(surface.clone())),
+        Carrier::Revolution {
+            surface: Box::new(surface),
+            turn: crate::nurbs::bounded_arc([0.0, 1.0], [0.0, 1.0]).expect("arc"),
+            fitted: true,
+        },
+    ] {
+        let moved = carrier.moved(&identity).expect("moved carrier");
+        assert_eq!(moved.surface_fit(), Some(SheetSurfaceFit::Extrusion));
+        assert!(moved.roster_sense_inferred());
+    }
+}
+
+#[test]
+fn affine_surface_copy_of_a_copy_composes_both_transforms() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurfaceAxis};
+    let base_surface = NurbsSurface::new(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsPoleGrid::from_lanes(
+            vec![
+                vec![Point3::new(0.0, 0.0, 1.0), Point3::new(0.0, 1.0, 2.0)],
+                vec![Point3::new(1.0, 0.0, 3.0), Point3::new(1.0, 1.0, 4.0)],
+            ],
+            None,
+        )
+        .expect("grid"),
+        false,
+    )
+    .expect("surface");
+    let mut bytes = vec![0xa5, 0x03, 0x34, 0, 0, 0, 0, 5];
+    for dz in [5.0_f64, 3.0] {
+        let mut copy = vec![0x05];
+        for value in [0.0_f64, 0.0, 1.0, 1.0] {
+            copy.extend(value.to_le_bytes());
+        }
+        for ord in [1_u32; 4] {
+            copy.extend(ord.to_le_bytes());
+        }
+        for value in [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, dz] {
+            copy.extend(value.to_le_bytes());
+        }
+        frame(&mut bytes, 0x3d, &copy);
+    }
+    let tensors = BTreeMap::from([(0usize, base_surface)]);
+    let moved = with_carrier(&bytes, 2, &tensors, |carrier, _, _| match carrier {
+        Some(Carrier::OwnedTensor(surface)) => *surface,
+        _ => panic!("expected composed affine surface copy"),
+    });
+    assert_eq!(
+        moved.pole(1, 1).expect("pole").get(),
+        Point3::new(1.0, 1.0, 12.0)
+    );
+}
+
+#[test]
+fn axial_directrix_on_a_plane_reports_assumed_sign() {
+    let mut bytes = Vec::new();
+    let mut extrusion = vec![0x03];
+    extrusion.extend(numbers(&[0.0, 0.0, 1.0, 0.0, 3.0, 1.0, 0.0, 0.0, 2.0]));
+    extrusion.extend([0x05, 0x05]);
+    frame(&mut bytes, 0x2c, &extrusion);
+    let wrapper = vec![0x81, 0x03, 0x0f, 0x87];
+    frame(&mut bytes, 0x24, &wrapper);
+    let mut line = vec![0x03, 0x40];
+    line.extend(numbers(&[2.0, 6.0, 0.0, 0.0]));
+    frame(&mut bytes, 0x18, &line);
+    let mut plane = vec![0x84, 0x00];
+    plane.extend(numbers(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]));
+    frame(&mut bytes, 0x27, &plane);
+
+    let notes = with_carrier(&bytes, 0, &BTreeMap::new(), |carrier, refusal, _| {
+        assert!(carrier.is_some(), "expected plane extrusion carrier");
+        refusal.take_notes()
+    });
+    assert!(
+        !notes.is_empty(),
+        "axial line on an unbounded plane silently assumed a sign"
+    );
+}
+
+#[test]
+fn compact_class_18_directrix_without_wrapper_range_uses_stored_limits() {
+    let mut bytes = Vec::new();
+    let mut extrusion = vec![0x03];
+    extrusion.extend(numbers(&[0.0, 0.0, 1.0, 0.0, 3.0, 1.0, 0.0, 0.0, 2.0]));
+    extrusion.extend([0x05, 0x05]);
+    frame(&mut bytes, 0x2c, &extrusion);
+    let wrapper = vec![0x81, 0x03, 0x0f, 0x87];
+    frame(&mut bytes, 0x24, &wrapper);
+    let mut line = vec![0x03, 0x02, 0x00];
+    line.extend(numbers(&[1.0, 1.0, 3.0]));
+    frame(&mut bytes, 0x18, &line);
+    frame(&mut bytes, 0x28, &cylinder_payload());
+
+    let start = carrier_point(&bytes, 0, [1.0, 0.5]).expect("start point of the sweep");
+    let end = carrier_point(&bytes, 0, [3.0, 0.5]).expect("end point of the sweep");
+
+    let expected_start = Point3::new(2.0 * 0.5_f64.cos(), 2.0 * 0.5_f64.sin(), 1.5);
+    let expected_end = Point3::new(2.0 * 1.5_f64.cos(), 2.0 * 1.5_f64.sin(), 1.5);
+    assert!(
+        start.distance(expected_start) < 1e-3,
+        "{start:?}, not {expected_start:?}"
+    );
+    assert!(
+        end.distance(expected_end) < 1e-3,
+        "{end:?}, not {expected_end:?}"
+    );
+}

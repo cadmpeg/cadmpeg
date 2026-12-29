@@ -562,3 +562,61 @@ fn source_endpoint_allowance_uses_the_exact_f32_rounding_cell() {
         SOURCE_MODEL_FIT_MM,
     ));
 }
+
+#[test]
+fn source_fit_tolerance_is_recorded_on_pcurve_metadata() {
+    let data = source_with_fit(0.001, 10);
+    let mut ir = fixture();
+    let mut annotations = AnnotationBuilder::new();
+    let result = attach_source(&mut ir, &mut annotations, &data);
+    assert_eq!(result.pcurves, 1);
+    assert_eq!(
+        ir.geometry.pcurves[0]
+            .metadata
+            .fit_tolerance()
+            .map(cadmpeg_ir::geometry::pcurve::FitTolerance::get),
+        Some(0.001)
+    );
+}
+
+#[test]
+fn analytic_cylinder_source_jet_is_transferred_or_reported() {
+    let mut data = source_with_fit(0.0, 10);
+    let mut cyl = Vec::new();
+    for value in [0.0_f64, 0.0, 0.0] {
+        cyl.extend(value.to_le_bytes());
+    }
+    cyl.push(0);
+    for value in [
+        1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, RADIUS, 0.0, 12.0, -3.0, 3.0,
+    ] {
+        cyl.extend(value.to_le_bytes());
+    }
+    cyl.push(7);
+    let cyl_frame = b2_frame(0x28, 5, &cyl);
+    let first_end = consolidated_records(&data)[0].range().expect("first").end;
+    let rest = data.split_off(first_end);
+    data = cyl_frame;
+    data.extend(rest);
+
+    let mut ir = fixture();
+    ir.geometry.surfaces[0].geometry = cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cylinder(
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                RADIUS,
+            )
+            .expect("cylinder"),
+        ),
+    );
+    let mut annotations = AnnotationBuilder::new();
+    let result = attach_source(&mut ir, &mut annotations, &data);
+    assert!(
+        result.pcurves == 1 || result.unresolved_source_uses == 1,
+        "cylinder jet was silently dropped: pcurves={}, unresolved={}",
+        result.pcurves,
+        result.unresolved_source_uses
+    );
+}
