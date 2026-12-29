@@ -695,27 +695,23 @@ pub(in crate::native) fn feature_surface_construction_strings(
     )
 }
 
-fn collect_operation_indexed_references<F, I, Item, R>(
+fn collect_operation_indexed_references<Item, R>(
     container: &Container,
     id_kind: &'static str,
-    read: impl Fn(crate::om::operation_record::OperationPayload<'_>, u64) -> Option<F>,
-    mut items: impl FnMut(F) -> I,
+    mut extract: impl FnMut(
+        crate::om::operation_record::OperationPayload<'_>,
+        u64,
+        &mut dyn FnMut(usize, Item) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError>,
     token_of: impl Fn(&Item) -> u32,
     mut build: impl FnMut(String, String, usize, Item, Option<String>) -> Result<R, CodecError>,
-) -> Result<Vec<R>, CodecError>
-where
-    I: IntoIterator<Item = Result<(usize, Item), CodecError>>,
-{
+) -> Result<Vec<R>, CodecError> {
     let indexed = container.indexed_om_sections();
     let mut references = Vec::new();
     try_visit_feature_history_operation_records(
         container,
         |_section, section_key, entry_offset, operation_ordinal, record| {
-            let Some(field) = read(record.payload_view(), entry_offset) else {
-                return Ok(());
-            };
-            for item in items(field) {
-                let (ordinal, item) = item?;
+            let mut push = |ordinal, item| {
                 let id = format_feature_history_id(
                     id_kind,
                     section_key,
@@ -730,8 +726,9 @@ where
                 );
                 let data_block = unique_offset_data_block_id(&indexed, token_of(&item));
                 references.push(build(id, operation_label, ordinal, item, data_block)?);
-            }
-            Ok(())
+                Ok(())
+            };
+            extract(record.payload_view(), entry_offset, &mut push)
         },
     )?;
     Ok(references)
@@ -743,17 +740,19 @@ pub(in crate::native) fn feature_extrude_profile_references(
     collect_operation_indexed_references(
         container,
         "extrude-profile-reference",
-        |payload, entry_offset| {
-            crate::om::extrude_profile::extrude_profile_references(payload)
+        |payload, entry_offset, push| {
+            let Some(decoded) = crate::om::extrude_profile::extrude_profile_references(payload)
                 .and_then(|field| field.relocate(entry_offset))
-        },
-        |decoded| {
+            else {
+                return Ok(());
+            };
             let tag = decoded.field_tag();
-            decoded.references().enumerate().map(
-                |(ordinal, (token, source_offset, witness_source_offset))| {
-                    Ok((ordinal, (tag, token, source_offset, witness_source_offset)))
-                },
-            )
+            for (ordinal, (token, source_offset, witness_source_offset)) in
+                decoded.references().enumerate()
+            {
+                push(ordinal, (tag, token, source_offset, witness_source_offset))?;
+            }
+            Ok(())
         },
         |(_, token, _, _)| token.value(),
         |id,
@@ -1252,20 +1251,22 @@ pub(in crate::native) fn feature_block_construction_references(
     collect_operation_indexed_references(
         container,
         "block-construction-reference",
-        |payload, entry_offset| {
-            crate::om::block_construction::block_construction_references(payload)
+        |payload, entry_offset, push| {
+            let Some(field) = crate::om::block_construction::block_construction_references(payload)
                 .and_then(|field| field.relocate(entry_offset))
-        },
-        |field| {
+            else {
+                return Ok(());
+            };
             let control = field.control();
-            BlockReferencePosition::enumerate(field.references()).map(
-                |(position, (token, source_offset))| {
-                    let ordinal = usize::try_from(position.ordinal()).map_err(|_| {
-                        CodecError::malformed("NX block reference ordinal exceeds usize")
-                    })?;
-                    Ok((ordinal, (control, position, token, source_offset)))
-                },
-            )
+            for (position, (token, source_offset)) in
+                BlockReferencePosition::enumerate(field.references())
+            {
+                let ordinal = usize::try_from(position.ordinal()).map_err(|_| {
+                    CodecError::malformed("NX block reference ordinal exceeds usize")
+                })?;
+                push(ordinal, (control, position, token, source_offset))?;
+            }
+            Ok(())
         },
         |(_, _, token, _)| token.value(),
         |id, operation_label, _ordinal, (control, position, token, source_offset), data_block| {
