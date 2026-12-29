@@ -151,7 +151,7 @@ impl CatiaEntityRecord {
         }
     }
 
-    pub(crate) fn definition_class_and_keys(&self) -> Option<(u32, [Option<u32>; 2])> {
+    pub(crate) fn definition_class_and_key(&self) -> Option<(u32, u32)> {
         let CatiaEntityRecordBody::Nested {
             definition_suffix, ..
         } = &self.body
@@ -175,7 +175,10 @@ impl CatiaEntityRecord {
                 _ => matches!(words.u8()?, 0x81 | 0x82).then_some(key),
             }
         };
-        Some((class, [key(15), key(11)]))
+        match [key(15), key(11)] {
+            [Some(key), None] | [None, Some(key)] => Some((class, key)),
+            _ => None,
+        }
     }
 
     /// Whether the compact `7C06` definition prefix sets

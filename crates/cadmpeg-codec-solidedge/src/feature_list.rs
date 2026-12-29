@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::refs::Member;
@@ -251,6 +251,13 @@ pub(crate) fn feature_id(object: u32) -> FeatureId {
     FeatureId::compose(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "feature"),
         object,
+    )
+}
+
+pub(crate) fn sketch_id(profile: u32) -> SketchId {
+    SketchId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch"),
+        profile,
     )
 }
 

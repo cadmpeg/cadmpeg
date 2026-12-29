@@ -19,8 +19,8 @@ use super::{
 use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
 use crate::native::{
-    malformed, parse_finite, EntryRecord, LinkArray, LinkOccurrence, LinkTarget, ObjectRecord,
-    ProductNode, ProductNodeRecord, PropertyRecord,
+    malformed, EntryRecord, LinkArray, LinkOccurrence, LinkTarget, ObjectRecord, ProductNode,
+    ProductNodeRecord, PropertyRecord,
 };
 
 pub(crate) struct ComponentMirror {
@@ -288,31 +288,39 @@ fn record(object: &ObjectRecord, link: LinkOccurrence) -> ProductNodeRecord {
 }
 
 pub(crate) fn is_draft_path_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
-    object.type_name == "Part::FeaturePython"
-        && properties
-            .iter()
-            .filter(|property| property.name == "Proxy")
-            .any(|proxy| proxy.is_python_class("draftobjects.patharray", "PathArray"))
+    crate::native::is_python_proxy(
+        object,
+        properties,
+        &["Part::FeaturePython"],
+        "draftobjects.patharray",
+        "PathArray",
+    )
 }
 
 fn is_arch_section_plane(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
-    object.type_name == "App::FeaturePython"
-        && properties
-            .iter()
-            .filter(|property| property.name == "Proxy")
-            .any(|proxy| proxy.is_python_class("ArchSectionPlane", "_SectionPlane"))
+    crate::native::is_python_proxy(
+        object,
+        properties,
+        &["App::FeaturePython"],
+        "ArchSectionPlane",
+        "_SectionPlane",
+    )
 }
 
 pub(crate) fn is_draft_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
-    (object.type_name == "Part::FeaturePython"
-        && properties
-            .iter()
-            .filter(|property| property.name == "Proxy")
-            .any(|proxy| {
-                proxy.is_python_class("draftobjects.array", "Array")
-                    || proxy.is_python_class("draftobjects.pointarray", "PointArray")
-            }))
-        || is_draft_path_array(object, properties)
+    crate::native::is_python_proxy(
+        object,
+        properties,
+        &["Part::FeaturePython"],
+        "draftobjects.array",
+        "Array",
+    ) || crate::native::is_python_proxy(
+        object,
+        properties,
+        &["Part::FeaturePython"],
+        "draftobjects.pointarray",
+        "PointArray",
+    ) || is_draft_path_array(object, properties)
 }
 
 fn array(
@@ -687,10 +695,9 @@ pub(super) fn vector(property: &PropertyRecord) -> Option<Vector3> {
     let [value] = property.values() else {
         return None;
     };
-    let component = |name: &str| parse_finite(value.attributes.get(name)?);
-    (value.tag == "PropertyVector").then_some(Vector3::new(
-        component("valueX")?,
-        component("valueY")?,
-        component("valueZ")?,
-    ))
+    let [x, y, z] = (value.tag == "PropertyVector")
+        .then(|| crate::facts::vector_value(value))
+        .flatten()?
+        .get();
+    Some(Vector3::new(x, y, z))
 }
