@@ -1816,12 +1816,12 @@ mod tests {
     fn a_nearly_straight_arc_does_not_become_a_full_turn() {
         assert_eq!(
             arc_of(
-                ["-1.,0.", "0.,1.E-17", "1.,0."],
+                ["-1.,1.", "1.E-17,1.E-17", "1.,-1."],
                 "1.,0.9999999999999999,1.",
                 "CIRCULAR_ARC",
                 "3,3",
             ),
-            Err("its sweep cannot be resolved from its control points".to_owned())
+            Err("its control points are degenerate".to_owned())
         );
         assert!(arc_of(
             ["-1.,0.", "0.,0.001", "1.,0."],

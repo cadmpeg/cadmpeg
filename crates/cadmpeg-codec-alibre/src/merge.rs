@@ -183,7 +183,9 @@ pub(crate) fn merge_component(
         })?
         .append_to(parent, fidelity, Some(&definition))?;
     for loss in &mut body.losses {
-        loss.message = rescope_text(keyed, &loss.message);
+        if loss.give_up.is_none() {
+            loss.message = rescope_text(keyed, &loss.message);
+        }
     }
     Ok(Merged {
         definition,
