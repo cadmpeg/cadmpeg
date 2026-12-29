@@ -2308,17 +2308,6 @@ fn append_feature_definitions(
     definitions.extend(additions);
 }
 
-fn claimed_definition_owners(definitions: &[FeatureDefinition]) -> BTreeSet<u32> {
-    let mut owners = BTreeSet::new();
-    for id in definitions
-        .iter()
-        .filter_map(|definition| definition.identity.owner_feature_id())
-    {
-        owners.insert(id);
-    }
-    owners
-}
-
 fn feature_geometry_tables(
     rows: &[FeatureRow],
     depdb_rows: &[FeatureRow],
@@ -3425,16 +3414,11 @@ pub(crate) fn scan_bytes<'a>(
     feature_definitions
         .as_mut_slice()
         .sort_by_key(|left| left.offset);
-    let claimed_definition_owners = claimed_definition_owners(&feature_definitions);
-    let replay_definitions = feature::definitions::bind_replay_definition_owners(
+    let replay_definitions = feature::definitions::bind_replay_sections(
         raw_replay_definitions,
+        &feature_definitions,
         &feature_entity_tables,
-        &claimed_definition_owners,
-    );
-    let replay_definitions = feature::definitions::bind_definition_owners(
-        replay_definitions,
         &feature_geometry_tables,
-        &feature::definitions::section_claims(&feature_definitions, &feature_geometry_tables),
     );
     append_feature_definitions(&mut feature_definitions, replay_definitions);
     feature_definitions
