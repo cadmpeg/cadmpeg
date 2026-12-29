@@ -5,7 +5,7 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::FiniteVector;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::owner_chart::CatiaOwnerChartRelation;
 use super::{
@@ -170,14 +170,31 @@ impl Serialize for CatiaConsolidatedParameterPoint {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+pub(super) struct ConsolidatedFrameHeaderWire {
+    pub(super) byte_offset: u64,
+    pub(super) width: ConsolidatedFrameWidth,
+    pub(super) flag: ConsolidatedFrameFlag,
+    pub(super) header_token: u32,
+}
+
+impl ConsolidatedFrameHeaderWire {
+    pub(super) fn from_frame(frame: &crate::wire::records::ConsolidatedRawFrame<u64>) -> Self {
+        Self {
+            byte_offset: frame.pos,
+            width: frame.width(),
+            flag: frame.flag,
+            header_token: frame.header_token(),
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct CatiaConsolidatedPlaneCarrierWireRef<'a> {
     id: &'a str,
-    byte_offset: u64,
+    #[serde(flatten)]
+    header: ConsolidatedFrameHeaderWire,
     byte_len: u64,
-    width: ConsolidatedFrameWidth,
-    flag: ConsolidatedFrameFlag,
-    header_token: u32,
     selector: u8,
     payload: &'a crate::families::b2::records::B2PlaneCarrierPayload,
 }
@@ -189,11 +206,13 @@ impl Serialize for CatiaConsolidatedPlaneCarrier {
     {
         CatiaConsolidatedPlaneCarrierWireRef {
             id: &self.id,
-            byte_offset: self.byte_offset,
+            header: ConsolidatedFrameHeaderWire {
+                byte_offset: self.byte_offset,
+                width: self.width,
+                flag: self.flag,
+                header_token: self.header_token,
+            },
             byte_len: self.byte_len,
-            width: self.width,
-            flag: self.flag,
-            header_token: self.header_token,
             selector: self.payload.selector(),
             payload: &self.payload,
         }

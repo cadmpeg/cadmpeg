@@ -2473,12 +2473,10 @@ fn edge_curve_id_reported(
     let carrier = curve_carrier_record(curve_step, exchange);
     if carrier.is_none()
         && curve.is_some_and(|record| {
-            record.partials.iter().any(|partial| {
-                matches!(
-                    partial.name.as_str(),
-                    "SURFACE_CURVE" | "SEAM_CURVE" | "INTERSECTION_CURVE"
-                )
-            })
+            record
+                .partials
+                .iter()
+                .any(|partial| super::SURFACE_CURVE_NAMES.contains(&partial.name.as_str()))
         })
     {
         losses.push(StepLossCode::DecodeWarning.note(format!(
@@ -4387,12 +4385,11 @@ fn associated_pcurves(
     let Some(curve) = exchange.records().get(curve_step) else {
         return Vec::new();
     };
-    if !curve.partials.iter().any(|partial| {
-        matches!(
-            partial.name.as_str(),
-            "SURFACE_CURVE" | "SEAM_CURVE" | "INTERSECTION_CURVE"
-        )
-    }) {
+    if !curve
+        .partials
+        .iter()
+        .any(|partial| super::SURFACE_CURVE_NAMES.contains(&partial.name.as_str()))
+    {
         return Vec::new();
     }
     let mut associated = Vec::new();

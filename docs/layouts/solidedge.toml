@@ -9666,6 +9666,100 @@ source = "spec"
 anchor = "The 358-byte dimension form"
 
 [[record]]
+name = "dimension_older_348"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dimension.rs"
+section = "7.1"
+anchor = "The 348-byte dimension form"
+size = 166
+
+[[record.gap]]
+offset = 0
+size = 100
+note = "Fields before the marker are not read."
+
+[[record.field]]
+name = "marker"
+offset = 100
+type = "u32"
+value = 1
+source = "spec"
+anchor = "The 348-byte dimension form"
+
+[[record.field]]
+name = "target"
+offset = 104
+type = "u32"
+source = "spec"
+anchor = "The 348-byte dimension form"
+
+[[record.gap]]
+offset = 108
+size = 46
+note = "Fields between the target references are not read."
+
+[[record.field]]
+name = "target_repeat"
+offset = 154
+type = "u32"
+source = "spec"
+anchor = "The 348-byte dimension form"
+
+[[record.field]]
+name = "value"
+offset = 158
+type = "f64"
+source = "spec"
+anchor = "The 348-byte dimension form"
+
+[[record]]
+name = "dimension_legacy_317"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dimension.rs"
+section = "7.1"
+anchor = "The 317-byte dimension form"
+size = 142
+
+[[record.gap]]
+offset = 0
+size = 92
+note = "Fields before the marker are not read."
+
+[[record.field]]
+name = "marker"
+offset = 92
+type = "u32"
+value = 1
+source = "spec"
+anchor = "The 317-byte dimension form"
+
+[[record.field]]
+name = "target"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "The 317-byte dimension form"
+
+[[record.gap]]
+offset = 100
+size = 30
+note = "Fields between the target references are not read."
+
+[[record.field]]
+name = "target_repeat"
+offset = 130
+type = "u32"
+source = "spec"
+anchor = "The 317-byte dimension form"
+
+[[record.field]]
+name = "value"
+offset = 134
+type = "f64"
+source = "spec"
+anchor = "The 317-byte dimension form"
+
+[[record]]
 name = "dimension_legacy_325"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/dimension.rs"
@@ -12057,3 +12151,108 @@ offset = 968
 type = "u32"
 source = "spec"
 anchor = "| 968 | `Double Value Object` bend allowance |"
+
+[[record]]
+name = "reference_plane_parent_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/reference_planes/parents.rs"
+section = "8.2"
+anchor = "The function-name position can vary."
+size = 268
+note = "Offsets are relative to the end of the counted construction function name."
+
+[[record.gap]]
+offset = 0
+size = 40
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "kind"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "| 40 | identifier of a `Double Value Object`, the construction type |"
+
+[[record.gap]]
+offset = 44
+size = 24
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "first_parent"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| 68 | first parent |"
+
+[[record.gap]]
+offset = 72
+size = 24
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "second_parent"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "| 96 | second parent |"
+
+[[record.gap]]
+offset = 100
+size = 24
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "edge"
+offset = 124
+type = "u32"
+source = "spec"
+anchor = "| 124 | edge or third point |"
+
+[[record.gap]]
+offset = 128
+size = 24
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "measure"
+offset = 152
+type = "u32"
+source = "spec"
+anchor = "| 152 | distance or angle scalar, or curve-end scalar |"
+
+[[record.gap]]
+offset = 156
+size = 24
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "side"
+offset = 180
+type = "u32"
+source = "spec"
+anchor = "| 180 | identifier of a `Double Value Object`, the side |"
+
+[[record.gap]]
+offset = 184
+size = 24
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "edge_sense"
+offset = 208
+type = "u32"
+source = "spec"
+anchor = "| 208 | identifier of a `Double Value Object`, the edge sense |"
+
+[[record.gap]]
+offset = 212
+size = 52
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "key_point"
+offset = 264
+type = "u32"
+source = "spec"
+anchor = "| 264 | key point |"

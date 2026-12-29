@@ -66,8 +66,24 @@ impl<'a> ObjectTree<'a> {
         }
     }
 
-    pub(crate) fn has_shared_offset(&self) -> bool {
-        self.by_offset.values().any(Option::is_none)
+    pub(crate) fn shared_offsets(&self) -> impl Iterator<Item = usize> + '_ {
+        self.by_offset
+            .iter()
+            .filter_map(|(&offset, record)| record.is_none().then_some(offset))
+    }
+
+    pub(crate) fn sole_complete_child(
+        &self,
+        parent: Option<usize>,
+        name: &str,
+    ) -> Option<&'a ObjectRecord> {
+        let mut arrays = self
+            .children(parent, name)
+            .iter()
+            .copied()
+            .filter(|array| array.payload.is_complete());
+        let array = arrays.next()?;
+        arrays.next().is_none().then_some(array)
     }
 
     pub(crate) fn object(&self, offset: usize) -> Option<&'a ObjectRecord> {
@@ -131,7 +147,7 @@ impl<'a> ObjectTree<'a> {
         parent: Option<usize>,
         name: &str,
     ) -> Option<Vec<&'a ObjectRecord>> {
-        let array = self.child(parent, name)?;
+        let array = self.sole_complete_child(parent, name)?;
         let ObjectPayload::Array { dimensions, .. } = &array.payload else {
             return None;
         };
@@ -742,6 +758,14 @@ impl Persistence {
             .collect()
     }
 
+    fn agreed_name(names: &[(&StringRecord, &str)]) -> Option<(String, usize)> {
+        let (record, text) = names.first()?;
+        names
+            .iter()
+            .all(|(_, other)| other == text)
+            .then(|| ((*text).to_owned(), record.offset))
+    }
+
     pub(crate) fn model_name(&self) -> Option<(String, usize)> {
         let model_roots = self
             .objects
@@ -763,11 +787,7 @@ impl Persistence {
             .copied()
             .collect::<Vec<_>>();
         let candidates = if owned.is_empty() { names } else { owned };
-        let (record, text) = candidates.first()?;
-        candidates
-            .iter()
-            .all(|(_, other)| other == text)
-            .then(|| ((*text).to_owned(), record.offset))
+        Self::agreed_name(&candidates)
     }
 
     pub(crate) fn first_source_model_name(&self) -> Option<(String, usize)> {
@@ -778,12 +798,7 @@ impl Persistence {
     }
 
     pub(crate) fn sole_dependency_name(&self) -> Option<(String, usize)> {
-        let names = self.model_names(true);
-        let (record, text) = names.first()?;
-        names
-            .iter()
-            .all(|(_, other)| other == text)
-            .then(|| ((*text).to_owned(), record.offset))
+        Self::agreed_name(&self.model_names(true))
     }
 
     pub(crate) fn declaration_count(&self) -> usize {

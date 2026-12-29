@@ -820,11 +820,11 @@ pub(super) struct CreoFeatureSectionTransformRecord<'a> {
 
 #[derive(Serialize)]
 pub(super) struct CreoFeaturePlacementInstructionRecord<'a> {
-    id: String,
+    pub(super) id: String,
     definition_id: u32,
     owner_feature_id: Option<u32>,
     instruction_type: u32,
-    zero_offset: bool,
+    pub(super) offset_value: crate::feature::definitions::PlacementInstructionOffset,
     dimension_id: Option<u32>,
     reference_id: Option<u32>,
     geometry1_id: Option<u32>,
@@ -1619,7 +1619,7 @@ pub(super) fn feature_placement_instruction_records<'a>(
                 definition_id: definition.identity.id(),
                 owner_feature_id: definition.identity.owner_feature_id(),
                 instruction_type: instruction.kind,
-                zero_offset: instruction.zero_offset,
+                offset_value: instruction.offset_value,
                 dimension_id: instruction.dimension_id,
                 reference_id: instruction.reference_id,
                 geometry1_id: instruction.geometry1_id,
@@ -1632,6 +1632,28 @@ pub(super) fn feature_placement_instruction_records<'a>(
         }
     }
     records
+}
+
+#[cfg(test)]
+pub(super) fn placement_instruction_test_record(
+    id: &str,
+    offset_value: crate::feature::definitions::PlacementInstructionOffset,
+) -> CreoFeaturePlacementInstructionRecord<'static> {
+    CreoFeaturePlacementInstructionRecord {
+        id: id.to_owned(),
+        definition_id: 42,
+        owner_feature_id: Some(42),
+        instruction_type: 20_127,
+        offset_value,
+        dimension_id: None,
+        reference_id: None,
+        geometry1_id: None,
+        geometry2_id: None,
+        member1: 0,
+        member2: 0,
+        offset: 0,
+        source_section: "test",
+    }
 }
 
 #[derive(Serialize)]
@@ -2323,11 +2345,19 @@ pub(super) fn curve_topology_row_records<'a>(
 pub(super) fn tabulated_cylinder_curve_replay_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoTabulatedCylinderCurveReplayRecord<'a>> {
+    let unique = cadmpeg_core::decode::unique_keys(
+        scan.curves
+            .tabulated_cylinder_replays
+            .iter()
+            .map(|record| record.surface_id),
+    );
     let mut records = Vec::new();
     for record in &scan.curves.tabulated_cylinder_replays {
-        let id = format!(
-            "creo:visibgeom:tabulated_cylinder_curve_replay#{}",
-            record.surface_id
+        let id = repeated_number_id(
+            "creo:visibgeom:tabulated_cylinder_curve_replay#",
+            record.surface_id,
+            record.offset,
+            &unique,
         );
         records.push(CreoTabulatedCylinderCurveReplayRecord {
             id,
@@ -3461,6 +3491,32 @@ mod tests {
         let records = super::pcurve_endpoint_records(&scan);
         assert_eq!(records.len(), 2);
         assert_ne!(records[0].0.id, records[1].0.id);
+    }
+
+    #[test]
+    fn repeated_tabulated_cylinder_replay_numbers_keep_distinct_record_ids() {
+        let mut scan = crate::test_support::empty_container_scan();
+        let replay = |offset| crate::surface::TabulatedCylinderCurveReplay {
+            body: Vec::new(),
+            surface_id: 815,
+            curve_id: 1,
+            curve_type: 0x13,
+            flip: 1,
+            tangent_condition: 0,
+            degree: 3,
+            parameter_body: Vec::new(),
+            control_point_ids: [1, 2, 3, 4],
+            successor_reference: 0,
+            control_point_bodies: std::array::from_fn(|_| Vec::new().into()),
+            control_points: [None; 4],
+            terminal_reference: 0,
+            offset,
+            surface_row_offset: 0,
+        };
+        scan.curves.tabulated_cylinder_replays = vec![replay(10), replay(30)];
+        let records = super::tabulated_cylinder_curve_replay_records(&scan);
+        assert_eq!(records.len(), 2);
+        assert_ne!(records[0].id, records[1].id);
     }
 
     mod projection_admission;

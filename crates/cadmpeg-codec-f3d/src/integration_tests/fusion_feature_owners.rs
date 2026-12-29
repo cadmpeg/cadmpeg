@@ -62,7 +62,7 @@ pub(crate) fn edited(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     bytes
 }
 
-fn reference(target: u64) -> Vec<u8> {
+pub(super) fn reference(target: u64) -> Vec<u8> {
     let mut bytes = vec![1];
     bytes.extend(target.to_le_bytes());
     bytes.extend([0; 2]);

@@ -424,6 +424,7 @@ struct ResolvedParameter {
     unit: Option<Unit>,
     value: Option<ParameterValue>,
     expression: String,
+    expression_error: bool,
     definition: ParameterDefinition,
 }
 
@@ -475,34 +476,31 @@ fn resolve_document(ir: &CadIr) -> Result<Vec<ResolvedScope>, anyhow::Error> {
         let parameters = projection
             .parameters
             .iter()
-            .map(|parameter| ResolvedParameter {
-                key: parameter.key.clone(),
-                id: parameter.record.id.as_str().to_owned(),
-                kind: parameter.record.kind.clone(),
-                unit: parameter.record.unit.clone(),
-                value: parameter.value.clone(),
-                expression: parameter
-                    .expression
-                    .as_ref()
-                    .map(|expression| expression_text(ir, expression))
-                    .unwrap_or_default(),
-                definition: parameter.record.definition.clone(),
+            .map(|parameter| {
+                let (expression, expression_error) = match parameter.expression.as_ref() {
+                    Some(expression) => match expression_text(&index, expression) {
+                        Ok(text) => (text, false),
+                        Err(error) => (format!("<unprintable expression: {error}>"), true),
+                    },
+                    None => (String::new(), false),
+                };
+                ResolvedParameter {
+                    key: parameter.key.clone(),
+                    id: parameter.record.id.as_str().to_owned(),
+                    kind: parameter.record.kind.clone(),
+                    unit: parameter.record.unit.clone(),
+                    value: parameter.value.clone(),
+                    expression,
+                    expression_error,
+                    definition: parameter.record.definition.clone(),
+                }
             })
             .collect();
-        let names = cadmpeg_core::decode::unique_keys(
-            projection
-                .features
-                .iter()
-                .filter_map(crate::design_projection::ProjectedFeature::name),
-        );
         let features = projection
             .features
             .iter()
             .map(|feature| ResolvedFeature {
-                key: feature
-                    .name()
-                    .filter(|name| names.contains(name))
-                    .map(str::to_owned),
+                key: feature.key.clone(),
                 id: feature.feature.id.as_str().to_owned(),
                 family: family_label(feature.operation()),
                 suppressed: feature.suppressed,
@@ -856,7 +854,7 @@ fn match_parameter(
         b_text: shown(right),
         a_expr: left.expression.clone(),
         b_expr: right.expression.clone(),
-        expression_differs: left.expression != right.expression,
+        expression_differs: expressions_differ(left, right),
         value_agrees: matches!(relation, ValueRelation::Agree),
         kind_agrees: kinds_agree(left, right),
     }
@@ -1052,8 +1050,13 @@ fn value_relation(left: &ResolvedParameter, right: &ResolvedParameter) -> ValueR
     }
 }
 
+fn expressions_differ(left: &ResolvedParameter, right: &ResolvedParameter) -> bool {
+    left.expression != right.expression
+        || (left.expression_error && left.definition != right.definition)
+}
+
 fn uncached_same(left: &ResolvedParameter, right: &ResolvedParameter) -> bool {
-    if left.expression != right.expression {
+    if expressions_differ(left, right) {
         return false;
     }
     if !left.expression.is_empty() {

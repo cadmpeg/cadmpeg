@@ -205,7 +205,7 @@ pub(crate) fn native_losses(nodes: Nodes<'_>) -> Vec<LossNote> {
         .values()
         .filter(|operation| match operation {
             Operation::Draft { faces, hold, .. } => {
-                matches!(faces, FaceRead::Native(_))
+                super::face_selection::has_native_face(faces)
                     || matches!(hold, DraftHold::Edges(EdgeRead::Native(_)))
             }
             _ => false,

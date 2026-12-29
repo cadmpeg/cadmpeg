@@ -39,6 +39,7 @@ use crate::classification::FeatureClass;
 use crate::history::project::modify::body_retention_mode;
 use crate::records::classify;
 use crate::records::{self, BodyRetention, FeatureInputBodySelection};
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
 
@@ -312,7 +313,11 @@ pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
 
 /// A trim whose object holds one list: its members trim each other.
 fn mutual_trim(reader: &mut Reader<'_>) -> SplitMode {
-    let elements = match reader.context.read.reference_lists(reader.record) {
+    let elements = match reader
+        .context
+        .read
+        .listed(reader.record, ExactProfiles::reference_lists)
+    {
         [list] => list.items.as_deref().and_then(|items| reader.listed(items)),
         _ => None,
     };
@@ -346,7 +351,7 @@ fn mutual_trim(reader: &mut Reader<'_>) -> SplitMode {
 /// A cut of solids by a surface.
 fn surface_cut(reader: &mut Reader<'_>) -> SplitMode {
     let read = reader.context.read;
-    let cut = read.surface_cut(reader.record);
+    let cut = read.held(reader.record, ExactProfiles::surface_cut);
     let targets = cut.and_then(|cut| {
         let targets = cut.targets.as_deref()?;
         let targets = named(targets.iter().map(|target| reader.entity(target.as_ref()?)))?;
@@ -423,7 +428,7 @@ impl<'a> BodySplit<'a> {
 /// is projected along its normal, or by the tools that cross them.
 fn split_line(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> SplitMode {
     let read = reader.context.read;
-    let walked = read.split_line(reader.record);
+    let walked = read.by_source(reader.record, ExactProfiles::split_line);
     let mut picked = |entities: &[Option<WalkedEntity>]| -> Option<SetSelection> {
         let picks = entities
             .iter()
@@ -523,7 +528,7 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
     }
     let mode = match classify(reader.record) {
         _ if body_split => {
-            let walked = BodySplit::of(read.reference_lists(reader.record));
+            let walked = BodySplit::of(read.listed(reader.record, ExactProfiles::reference_lists));
             let [tools, targets] = walked.as_ref().map_or([None, None], |walked| {
                 [walked.tools, walked.targets].map(|items| {
                     let picks = items.iter().map(|item| reader.entity(item.as_ref()?));
@@ -559,35 +564,39 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
         }
         Some(FeatureClass::SplitFace) => split_line(&mut reader, &mut native_options),
         Some(FeatureClass::CutWithSurface) => surface_cut(&mut reader),
-        _ if read.reference_lists(reader.record).len() == 1 => mutual_trim(&mut reader),
         _ => {
-            let [tools, targets] = match read.reference_lists(reader.record) {
-                [tools, targets] => [tools, targets]
-                    .map(|list| list.items.as_deref().and_then(|items| reader.listed(items))),
-                _ => [None, None],
-            };
-            let kept = targets
-                .as_deref()
-                .and_then(|targets| reader.piece_boxes(targets, PieceNumbers::OfABody));
-            if kept.is_none() {
-                reader.unread("the kept side of a trim or a cut");
-            }
-            let tools = tools
-                .and_then(|tools| reader.split_tool(tools))
-                .unwrap_or_else(|| SplitTool::Geometry {
-                    tools: reader.stored_faces("the tools of a trim"),
-                    extend: None,
-                });
-            let targets = targets.and_then(|targets| named(targets.into_iter().map(Some)));
-            let targets = match targets {
-                Some(picks) => reader.selection(picks),
-                None => reader.unread_picks("the trimmed or cut bodies"),
-            };
-            SplitMode::ByTools {
-                targets: Some(targets),
-                tools,
-                method: None,
-                kept,
+            let lists = read.listed(reader.record, ExactProfiles::reference_lists);
+            if lists.len() == 1 {
+                mutual_trim(&mut reader)
+            } else {
+                let [tools, targets] = match lists {
+                    [tools, targets] => [tools, targets]
+                        .map(|list| list.items.as_deref().and_then(|items| reader.listed(items))),
+                    _ => [None, None],
+                };
+                let kept = targets
+                    .as_deref()
+                    .and_then(|targets| reader.piece_boxes(targets, PieceNumbers::OfABody));
+                if kept.is_none() {
+                    reader.unread("the kept side of a trim or a cut");
+                }
+                let tools = tools
+                    .and_then(|tools| reader.split_tool(tools))
+                    .unwrap_or_else(|| SplitTool::Geometry {
+                        tools: reader.stored_faces("the tools of a trim"),
+                        extend: None,
+                    });
+                let targets = targets.and_then(|targets| named(targets.into_iter().map(Some)));
+                let targets = match targets {
+                    Some(picks) => reader.selection(picks),
+                    None => reader.unread_picks("the trimmed or cut bodies"),
+                };
+                SplitMode::ByTools {
+                    targets: Some(targets),
+                    tools,
+                    method: None,
+                    kept,
+                }
             }
         }
     };
@@ -626,7 +635,10 @@ pub(super) fn delete_bodies(mut reader: Reader<'_>) -> FeatureOperation {
 /// The faces that a deletion names: all face components of its object, which
 /// holds one list for each group of them.
 fn deleted_faces(reader: &mut Reader<'_>) -> SetSelection {
-    let walked = reader.context.read.deleted_faces(reader.record);
+    let walked = reader
+        .context
+        .read
+        .exact_in_span(reader.record, ExactProfiles::first_faces);
     let walked = walked.filter(|faces| !faces.is_empty());
     let faces = walked.map(|faces| faces.into_iter().map(|face| reader.entity(face)));
     match faces.and_then(named) {
@@ -820,7 +832,10 @@ fn scale_center(reader: &mut Reader<'_>) -> Option<Locus> {
 pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
     let stored = reader.body_selection().cloned();
     let scale = classify(reader.record) == Some(FeatureClass::Scale);
-    let motion = reader.context.read.body_motion(reader.record);
+    let motion = reader
+        .context
+        .read
+        .held(reader.record, ExactProfiles::body_motion);
     if let Some(motion) = motion.filter(|_| !scale) {
         let bodies = if motion.bodies == 0 {
             let none = named(std::iter::empty());

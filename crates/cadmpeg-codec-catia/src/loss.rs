@@ -92,6 +92,8 @@ pub(crate) enum CatiaLossCode {
     GeometrySampledMapProfileAssumed,
     /// A face uses the class-`3d` copy of a base surface.
     GeometrySurfaceCopyAssumed,
+    /// A counted class-`2e`/`37`/`38`/`3b` surface wrapper fell back to its first reference without matching a documented grammar.
+    GeometrySurfaceWrapperAssumed,
     GeometryOffsetResultClassDisagrees,
     GeometrySurfaceCopyUnresolved,
     TopologyFaceRosterUnresolved,
@@ -126,6 +128,7 @@ pub(crate) enum CatiaLossCode {
     TopologyFbbRowsWithheld,
     TopologyGraphNotBuilt,
     TopologySheetComponentsInferred,
+    TopologySheetFillUnread,
     TopologyStandardSearchBounded,
     TopologyPlanarBoundaryBounded,
     TopologyE5GraphUnclosed,
@@ -562,6 +565,7 @@ impl CatiaLossCode {
             Self::GeometryRollingBallWideFormAssumed => "geometry.rolling-ball-wide-form-assumed",
             Self::GeometrySampledMapProfileAssumed => "geometry.sampled-map-profile-assumed",
             Self::GeometrySurfaceCopyAssumed => "geometry.surface-copy-assumed",
+            Self::GeometrySurfaceWrapperAssumed => "geometry.surface-wrapper-assumed",
             Self::GeometryOffsetResultClassDisagrees => "geometry.offset-result-class-disagrees",
             Self::GeometrySurfaceCopyUnresolved => "geometry.surface-copy-unresolved",
             Self::TopologyFaceRosterUnresolved => "topology.face-roster-unresolved",
@@ -603,6 +607,7 @@ impl CatiaLossCode {
             Self::TopologyFbbRowsWithheld => "topology.fbb-rows-withheld",
             Self::TopologyGraphNotBuilt => "topology.graph-not-built",
             Self::TopologySheetComponentsInferred => "topology.sheet-components-inferred",
+            Self::TopologySheetFillUnread => "topology.sheet-fill-unread",
             Self::TopologyE5GraphUnclosed => "topology.e5-graph-unclosed",
             Self::TopologyE5StageTie => "topology.e5-stage-tie",
             Self::TopologyE5FaceUnread => "topology.e5-face-unread",
@@ -893,6 +898,7 @@ impl CatiaLossCode {
             | Self::GeometryRollingBallWideFormAssumed
             | Self::GeometrySampledMapProfileAssumed
             | Self::GeometrySurfaceCopyAssumed
+            | Self::GeometrySurfaceWrapperAssumed
             | Self::GeometryOffsetResultClassDisagrees
             | Self::GeometryFaceLoopOffSurface
             | Self::GeometryPlanarCircleVertexRefined
@@ -945,6 +951,7 @@ impl CatiaLossCode {
             | Self::TopologyOwnedPatchSubset
             | Self::TopologyBodySelectionUnresolved
             | Self::TopologySheetPatchSearchBounded
+            | Self::TopologySheetFillUnread
             | Self::TopologyB5FacesWithheld
             | Self::TopologyB5PopulationBounded
             | Self::TopologyB5GraphAmbiguous
@@ -1128,6 +1135,7 @@ mod tests {
                 "geometry.rolling-ball-wide-form-assumed",
                 "geometry.sampled-map-profile-assumed",
                 "geometry.surface-copy-assumed",
+                "geometry.surface-wrapper-assumed",
                 "geometry.offset-result-class-disagrees",
                 "geometry.surface-copy-unresolved",
                 "topology.face-roster-unresolved",
@@ -1157,6 +1165,7 @@ mod tests {
                 "topology.fbb-rows-withheld",
                 "topology.graph-not-built",
                 "topology.sheet-components-inferred",
+                "topology.sheet-fill-unread",
                 "topology.standard-search-bounded",
                 "topology.planar-boundary-bounded",
                 "topology.e5-graph-unclosed",

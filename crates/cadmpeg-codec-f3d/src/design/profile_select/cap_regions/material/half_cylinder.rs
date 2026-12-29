@@ -13,7 +13,7 @@ use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::scalar::UnitVector3;
 
-use super::{middle_of, part_within, Aabb2, Meets, Span, PARALLEL_CAP, PERPENDICULAR_WALL};
+use super::{middle_of, parallel_vectors, part_within, Aabb2, Meets, Span, PERPENDICULAR_WALL};
 
 /// One boundary edge of a face on the cylinder, measured from its origin.
 #[derive(Clone, Copy)]
@@ -112,7 +112,7 @@ impl Cylinder {
         let along = normal.dot(self.axis);
         if !beside(end) && !beside(middle) {
             // A helix can hold its three points on one line too.
-            let is_line = (along.abs() - 1.0).abs() <= PARALLEL_CAP;
+            let is_line = parallel_vectors(normal, self.axis);
             return (is_line && !is_closed).then(|| Rim::Along(self.angle(start)));
         }
         if along.abs() <= PERPENDICULAR_WALL

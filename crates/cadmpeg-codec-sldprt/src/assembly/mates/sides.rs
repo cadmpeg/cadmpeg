@@ -86,7 +86,7 @@ impl SideReader {
         name_end: usize,
         end: usize,
         listed: usize,
-    ) -> Result<Vec<MateSide>, CodecError> {
+    ) -> Result<(Vec<MateSide>, Vec<usize>), CodecError> {
         let mut found = Vec::new();
         let mut offset = name_end;
         while offset + side_mark::LEN <= end {
@@ -100,8 +100,12 @@ impl SideReader {
             offset += side_mark::LEN;
         }
         let mut sides = Vec::with_capacity(found.len());
-        for (index, (start, class)) in found.iter().enumerate() {
-            let stop = found.get(index + 1).map_or(end, |(next, _)| *next);
+        let mut assumed = Vec::new();
+        for (index, (start, class, class_assumed)) in found.iter().enumerate() {
+            if *class_assumed {
+                assumed.push(index + 1);
+            }
+            let stop = found.get(index + 1).map_or(end, |(next, _, _)| *next);
             let mut side = MateSide {
                 class: class.clone(),
                 listed: index < listed,
@@ -126,7 +130,7 @@ impl SideReader {
             }
             sides.push(side);
         }
-        Ok(sides)
+        Ok((sides, assumed))
     }
 
     fn is_mark(&self, bytes: &[u8], offset: usize) -> bool {
@@ -139,31 +143,38 @@ impl SideReader {
             })
     }
 
-    fn wrapper(&mut self, bytes: &[u8], mark: usize) -> Option<(usize, Option<String>)> {
+    fn wrapper(&mut self, bytes: &[u8], mark: usize) -> Option<(usize, Option<String>, bool)> {
         let inner = self.tag_ending_at(bytes, mark)?;
         let wrapper = self.tag_ending_at(bytes, inner.start())?;
         let start = wrapper.start();
-        let class = match wrapper {
+        let (class, assumed) = match wrapper {
             Tag::Declared { name, .. } => {
                 if !self.wrappers.contains(&name) {
                     self.wrappers.push(name.clone());
                 }
-                Some(name)
+                (Some(name), false)
             }
-            Tag::Reference { index, .. } => self.referenced(index),
+            Tag::Reference { index, .. } => match self.referenced(index) {
+                Some((name, assumed)) => (Some(name), assumed),
+                None => (None, false),
+            },
         };
-        Some((start, class))
+        Some((start, class, assumed))
     }
 
-    fn referenced(&self, index: u16) -> Option<String> {
+    fn referenced(&self, index: u16) -> Option<(String, bool)> {
         let first = self.wrappers.first()?;
         let first_wrapper = self
             .base
-            .and_then(|base| base.checked_add(FIRST_WRAPPER_OFFSET));
-        if first_wrapper == Some(u32::from(index)) {
-            return Some(first.clone());
+            .and_then(|base| base.checked_add(FIRST_WRAPPER_OFFSET))?;
+        let index = u32::from(index);
+        if index == first_wrapper {
+            return Some((first.clone(), false));
         }
-        sole(&self.wrappers[1..]).cloned()
+        (index > first_wrapper)
+            .then(|| sole(&self.wrappers[1..]).cloned())
+            .flatten()
+            .map(|name| (name, true))
     }
 
     fn tag_ending_at(&self, bytes: &[u8], end: usize) -> Option<Tag> {

@@ -318,7 +318,9 @@ pub(crate) fn composite_segments(geometry: &CurveGeometry) -> Option<&CompositeC
     }
 }
 
-pub(crate) const fn stated_support(pcurve: &Pcurve) -> Option<&SurfaceId> {
+/// The support surface stated by a parameter curve, if any.
+#[must_use]
+pub const fn stated_support(pcurve: &Pcurve) -> Option<&SurfaceId> {
     match &pcurve.metadata {
         PcurveMetadata::General { form } => form.support_surface.as_ref(),
         PcurveMetadata::AsmInline { .. } => None,
