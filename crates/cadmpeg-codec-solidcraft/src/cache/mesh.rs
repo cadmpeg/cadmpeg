@@ -11,8 +11,8 @@
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{ShadedTriangle, TessellationMesh};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use serde_json::Value;
 
 pub(super) const SIGNATURE: &[u8; 8] = b"SCMESH01";

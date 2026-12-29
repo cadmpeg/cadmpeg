@@ -6,7 +6,8 @@ use std::path::Path;
 
 use anyhow::{anyhow, Context};
 use cadmpeg_core::decode::{ContentScope, DecodeArena, DecodeContext, View};
-use cadmpeg_ir::codec::{Confidence, ContentDigest, DecodeOptions, FormatId};
+use cadmpeg_ir::codec::{Confidence, ContentDigest, DecodeOptions};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::{CadIr, DecodeSidecar, ReadFailure, ReadOptions};
 

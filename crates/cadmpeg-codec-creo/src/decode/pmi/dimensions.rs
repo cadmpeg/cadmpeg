@@ -275,10 +275,13 @@ pub(super) fn transfer(
         let target = element
             .annotation
             .and_then(|slot| index.dimension_targets.get(&(section, slot)));
-        match target {
-            Some(target) if target.from_edges => edge_targets.push(record.clone()),
-            Some(_) => surface_targets.push(record.clone()),
-            None => {}
+        if let Some(target) = target {
+            if target.from_edges {
+                edge_targets.push(record.clone());
+            }
+            if target.inferred_surface_faces {
+                surface_targets.push(record.clone());
+            }
         }
         let targets = target
             .map(|target| target.faces.clone())
@@ -616,8 +619,8 @@ fn tolerance(
         }
         Some(b"Plus-Minus") => {
             let stated = match (fields.upper_tolerance, fields.lower_tolerance) {
-                (Some(upper), Some(lower)) => value_for(-lower.abs(), quantity, length_scale)
-                    .zip(value_for(upper.abs(), quantity, length_scale))
+                (Some(upper), Some(lower)) => value_for(-lower, quantity, length_scale)
+                    .zip(value_for(upper, quantity, length_scale))
                     .map(|(lower, upper)| StatedTolerance::Deviations { lower, upper }),
                 _ => nominal.and(limits).and_then(|(lower, upper)| {
                     Some(StatedTolerance::Limits {
@@ -720,6 +723,8 @@ mod tests {
             (20.0, 0.1, 0.05, -0.05, 0.1),
             (35.0, 0.2, 0.0, 0.0, 0.2),
             (35.0, 0.0, 0.2, -0.2, 0.0),
+            (35.0, 0.2, -0.1, 0.1, 0.2),
+            (35.0, -0.1, 0.2, -0.2, -0.1),
         ] {
             let (_, tolerance, unresolved, kind) = numeric_dimension(
                 "Diameter",
@@ -1190,6 +1195,7 @@ mod tests {
                 super::super::targets::DimensionTarget {
                     faces: Vec::new(),
                     from_edges,
+                    inferred_surface_faces: !from_edges,
                 },
             );
         }

@@ -11,9 +11,9 @@ use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{SketchEntity, SketchEntityUse, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::math::planar::same_circle;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::point_grid::PointGrid;
+use cadmpeg_ir::numeric::planar::same_circle;
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 
 use std::collections::HashSet;
 

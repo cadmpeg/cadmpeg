@@ -11,8 +11,8 @@ use super::names::CodecName;
 use super::options::NativeOptions;
 use super::selection::OrderedSelection;
 use crate::ids::{Identity, ProductDefinitionId};
+use crate::scalar::FinitePoint3;
 use crate::scalar::{Angle, Fraction, NonNegativeLength, PositiveLength, PositiveReal};
-use crate::units::FinitePoint3;
 
 /// A weld between members of a scope: its joint, the weld on each side of the
 /// joint, and what its symbol and its procedure state. A weld is no member of

@@ -25,6 +25,7 @@ use cadmpeg_core::decode::{
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, FieldName};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, HeldChain, HeldState, StateBase,
@@ -36,7 +37,7 @@ use cadmpeg_ir::design::names::{NameEntry, NativeName, NativeNameValue, TopoName
 use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchEntity};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, FaceId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::deltas::replay::{
@@ -262,6 +263,21 @@ fn stored_inputs<'a>(
         }
     }
     stored.into_iter()
+}
+
+/// Those of `features` whose input state is in none of `evaluations`, so that no face stands in it.
+pub(in crate::design_v11) fn unstored_inputs<'a>(
+    timeline: &ContainerId,
+    features: &'a [Feature],
+    evaluations: impl Iterator<Item = &'a Evaluation>,
+) -> impl Iterator<Item = &'a FeatureId> {
+    let states = evaluations.map(|evaluation| &evaluation.of).collect();
+    let held = features.iter();
+    let held = held.map(|feature| (&feature.id, feature.is_stateless()));
+    let stored = stored_inputs(timeline, &held.collect::<Vec<_>>(), &states);
+    let stored = stored.collect::<HashSet<_>>();
+    let ids = features.iter().map(|feature| &feature.id);
+    ids.filter(move |id| !stored.contains(id))
 }
 
 pub(in crate::design_v11) fn current_faces<'a>(
@@ -1265,16 +1281,16 @@ impl Reader<'_, '_> {
         }
         let at = Evaluated::State(Position::After(Member::Feature(feature.clone())));
         found.corner_solids.extend(self.broken_corner(index, state));
+        let lookup = resolved::StateLookup::new(state, identities);
         for next in self.features.iter().skip(index).skip(1) {
             let corners = self
                 .corner_breaks
                 .get(&next.id)
                 .filter(|_| !next.is_stateless());
-            let resolution = resolved::resolve_operation(
+            let resolution = resolved::resolve_operation_in(
                 self.ctx,
                 corners.unwrap_or(&next.definition.operation),
-                state,
-                identities,
+                &lookup,
             )?;
             if corners.is_some() {
                 if let (Some((operation, derived)), false) =

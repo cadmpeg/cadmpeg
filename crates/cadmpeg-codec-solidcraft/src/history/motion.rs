@@ -22,8 +22,8 @@ use cadmpeg_ir::design::refs::ConfigurationRef;
 use cadmpeg_ir::design::selection::{
     Anchor, OccurrencePath, OrderedSelection, PickTarget, Picked, Picks, Selection, SetSelection,
 };
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
-use cadmpeg_ir::units::FinitePoint3;
 use serde_json::{Map, Value};
 
 use super::expr::{Kind, Owned};

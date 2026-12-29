@@ -1,0 +1,461 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "7895",
+        "crc32": "2927a009",
+        "data_offset": "42",
+        "header_offset": "0"
+      },
+      "expanded": 93294,
+      "kind": "deflate",
+      "name": "Document.xml",
+      "role": "document",
+      "stored": 3979
+    },
+    {
+      "attributes": {
+        "central_header_offset": "7953",
+        "crc32": "6f417e73",
+        "data_offset": "4073",
+        "header_offset": "4021"
+      },
+      "expanded": 129,
+      "kind": "deflate",
+      "name": "StringHasher.Table.txt",
+      "role": "auxiliary",
+      "stored": 78
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8021",
+        "crc32": "743fedb9",
+        "data_offset": "4200",
+        "header_offset": "4151"
+      },
+      "expanded": 8863,
+      "kind": "deflate",
+      "name": "Prototype.Shape.brp",
+      "role": "brep",
+      "stored": 731
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8086",
+        "crc32": "0c3c3b48",
+        "data_offset": "4974",
+        "header_offset": "4931"
+      },
+      "expanded": 172,
+      "kind": "deflate",
+      "name": "PlacementList",
+      "role": "auxiliary",
+      "stored": 28
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8145",
+        "crc32": "03196c6d",
+        "data_offset": "5041",
+        "header_offset": "5002"
+      },
+      "expanded": 76,
+      "kind": "deflate",
+      "name": "ScaleList",
+      "role": "auxiliary",
+      "stored": 16
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8200",
+        "crc32": "2144df1c",
+        "data_offset": "5101",
+        "header_offset": "5057"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "PlacementList1",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8260",
+        "crc32": "2144df1c",
+        "data_offset": "5147",
+        "header_offset": "5107"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "ScaleList1",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8316",
+        "crc32": "2144df1c",
+        "data_offset": "5197",
+        "header_offset": "5153"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "PlacementList2",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8376",
+        "crc32": "2144df1c",
+        "data_offset": "5243",
+        "header_offset": "5203"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "ScaleList2",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8432",
+        "crc32": "2144df1c",
+        "data_offset": "5293",
+        "header_offset": "5249"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "PlacementList3",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8492",
+        "crc32": "2144df1c",
+        "data_offset": "5339",
+        "header_offset": "5299"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "ScaleList3",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8548",
+        "crc32": "2144df1c",
+        "data_offset": "5389",
+        "header_offset": "5345"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "PlacementList4",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8608",
+        "crc32": "2144df1c",
+        "data_offset": "5435",
+        "header_offset": "5395"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "ScaleList4",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8664",
+        "crc32": "2144df1c",
+        "data_offset": "5485",
+        "header_offset": "5441"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "PlacementList5",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8724",
+        "crc32": "2144df1c",
+        "data_offset": "5531",
+        "header_offset": "5491"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "ScaleList5",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8780",
+        "crc32": "2144df1c",
+        "data_offset": "5581",
+        "header_offset": "5537"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "PlacementList6",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8840",
+        "crc32": "2144df1c",
+        "data_offset": "5627",
+        "header_offset": "5587"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "ScaleList6",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8896",
+        "crc32": "2144df1c",
+        "data_offset": "5677",
+        "header_offset": "5633"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "PlacementList7",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8956",
+        "crc32": "2144df1c",
+        "data_offset": "5723",
+        "header_offset": "5683"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "ScaleList7",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9012",
+        "crc32": "f1db2261",
+        "data_offset": "5778",
+        "header_offset": "5729"
+      },
+      "expanded": 17440,
+      "kind": "deflate",
+      "name": "TwoSolids.Shape.brp",
+      "role": "brep",
+      "stored": 1272
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9077",
+        "crc32": "c7a90bde",
+        "data_offset": "7103",
+        "header_offset": "7050"
+      },
+      "expanded": 433,
+      "kind": "deflate",
+      "name": "TwoSolids.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 208
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9146",
+        "crc32": "2144df1c",
+        "data_offset": "7355",
+        "header_offset": "7311"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "PlacementList8",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9206",
+        "crc32": "2144df1c",
+        "data_offset": "7401",
+        "header_offset": "7361"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "ScaleList8",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9262",
+        "crc32": "2144df1c",
+        "data_offset": "7451",
+        "header_offset": "7407"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "PlacementList9",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9322",
+        "crc32": "2144df1c",
+        "data_offset": "7497",
+        "header_offset": "7457"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "ScaleList9",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9378",
+        "crc32": "2144df1c",
+        "data_offset": "7548",
+        "header_offset": "7503"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "PlacementList10",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9439",
+        "crc32": "2144df1c",
+        "data_offset": "7595",
+        "header_offset": "7554"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "ScaleList10",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9496",
+        "crc32": "2144df1c",
+        "data_offset": "7646",
+        "header_offset": "7601"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "PlacementList11",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9557",
+        "crc32": "2144df1c",
+        "data_offset": "7693",
+        "header_offset": "7652"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "ScaleList11",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9614",
+        "crc32": "2144df1c",
+        "data_offset": "7744",
+        "header_offset": "7699"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "PlacementList12",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9675",
+        "crc32": "2144df1c",
+        "data_offset": "7791",
+        "header_offset": "7750"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "ScaleList12",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9732",
+        "crc32": "2144df1c",
+        "data_offset": "7842",
+        "header_offset": "7797"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "PlacementList13",
+      "role": "auxiliary",
+      "stored": 6
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9793",
+        "crc32": "2144df1c",
+        "data_offset": "7889",
+        "header_offset": "7848"
+      },
+      "expanded": 4,
+      "kind": "deflate",
+      "name": "ScaleList13",
+      "role": "auxiliary",
+      "stored": 6
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_version": "1",
+          "program_version": "1.1R20260928 (Git shallow)",
+          "schema_version": "4"
+        },
+        "dialect": "fcstd:schema-4"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "SchemaVersion=4",
+    "FileVersion=1",
+    "document root=Document",
+    "document kind=part",
+    "object count=20",
+    "physical ledger spans=232 coverage=exact",
+    "ProgramVersion=1.1R20260928 (Git shallow)"
+  ]
+}

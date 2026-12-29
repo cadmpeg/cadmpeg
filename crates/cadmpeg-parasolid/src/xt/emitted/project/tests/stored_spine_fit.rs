@@ -18,11 +18,11 @@ use cadmpeg_ir::ids::{
     VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
     Sense, Vertex,
 };
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::{key, plane};
 use crate::xt::emitted::project::site::{
@@ -108,8 +108,11 @@ pub(super) fn corners([low, high]: [f64; 2], side: f64) -> [Point3; 4] {
     [on_floor(low), on_floor(high), on_pipe(high), on_pipe(low)]
 }
 
-pub(super) fn add_face(brep: &mut ProjectedBrep, name: &str, [low, high]: [f64; 2], side: f64) {
-    let corners = corners([low, high], side);
+pub(super) fn add_face(brep: &mut ProjectedBrep, name: &str, span: [f64; 2], side: f64) {
+    add_face_over(brep, name, corners(span, side));
+}
+
+pub(super) fn add_face_over(brep: &mut ProjectedBrep, name: &str, corners: [Point3; 4]) {
     let surface = brep.surfaces.last().unwrap().id.clone();
     let vertices: Vec<_> = corners
         .iter()

@@ -12,10 +12,10 @@ use crate::annotations::Annotations;
 use crate::document::{CadIr, IrVersion};
 use crate::hash::digest::Sha256Digest;
 use crate::ids::{ProductDefinitionId, UnknownId};
+use crate::native::unknown::UnknownRecord;
 use crate::native::NativeConvertError;
 use crate::provenance::SourceOwner;
 use crate::report::decode::DecodeReport;
-use crate::unknown::UnknownRecord;
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -293,7 +293,7 @@ impl DecodeSidecar {
             };
             for name in fields.keys() {
                 notes.push(
-                    crate::report::read::ReadLossCode::MemberIgnored
+                    crate::report::loss::read::ReadLossCode::MemberIgnored
                         .note(format!("decode sidecar member `{name}` is ignored")),
                 );
             }
@@ -335,25 +335,9 @@ pub fn decode_sidecar_path(path: &Path) -> Option<PathBuf> {
 #[error("invalid decode-sidecar JSON: {0}")]
 pub struct DecodeSidecarParseError(serde_json::Error);
 
-pub(crate) mod arc_bytes {
-    use std::sync::Arc;
-
-    use serde::{Deserializer, Serializer};
-
-    pub(crate) fn serialize<S>(bytes: &Arc<[u8]>, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        crate::bytes::serialize(bytes, serializer)
-    }
-
-    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<Arc<[u8]>, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        crate::bytes::deserialize(deserializer).map(Arc::from)
-    }
-}
+/// The identity or the stream name that a text of a component has in the
+/// document that places the component. `None` keeps the text.
+pub type Moved<'m> = &'m dyn Fn(&str) -> Option<String>;
 
 /// The retained image of a source record: its bytes, or the length and digest
 /// of bytes that are not retained.
@@ -365,7 +349,7 @@ pub enum RetainedBytes {
     /// them, so neither is stored.
     Inline {
         /// Retained source bytes.
-        #[serde(with = "arc_bytes")]
+        #[serde(with = "crate::bytes::arc_bytes")]
         #[cfg_attr(feature = "schema", schemars(with = "String"))]
         data: Arc<[u8]>,
     },
@@ -577,8 +561,10 @@ impl RetainedSourceRecord {
     ) -> Result<(UnknownId, Self), NativeConvertError> {
         let (id, offset, raw, untyped) = record.into_parts();
         let bytes = match raw {
-            crate::unknown::RawRetainedBytes::Inline { data } => RetainedBytes::Inline { data },
-            crate::unknown::RawRetainedBytes::Digest { byte_len, sha256 } => {
+            crate::native::unknown::RawRetainedBytes::Inline { data } => {
+                RetainedBytes::Inline { data }
+            }
+            crate::native::unknown::RawRetainedBytes::Digest { byte_len, sha256 } => {
                 RetainedBytes::Digest {
                     byte_len,
                     sha256: Sha256Digest::try_from(sha256).map_err(|error| {
@@ -1642,8 +1628,8 @@ mod tests {
     use crate::document::CadIr;
     use crate::hash::digest::Sha256Digest;
     use crate::ids::UnknownId;
+    use crate::native::unknown::UnknownRecord;
     use crate::report::decode::DecodeReport;
-    use crate::unknown::UnknownRecord;
 
     fn record(data: &[u8]) -> RetainedSourceRecord {
         RetainedSourceRecord::whole("source", data.to_vec())

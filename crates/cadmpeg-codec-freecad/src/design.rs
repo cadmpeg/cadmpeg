@@ -3,8 +3,7 @@
 
 use crate::native::body_membership_property;
 use crate::native::property;
-use crate::type_names::is_datum;
-use crate::type_names::is_primitive;
+use crate::type_names::{is_datum, is_primitive, is_sketch};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -30,7 +29,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonZeroReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::{FinitePoint2, FiniteVector};
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector};
 
 use sketch_curve::{ReadEntity, ReadGeometry, SketchCurve};
 
@@ -2205,9 +2204,9 @@ struct ReadFrame {
 
 fn stated_frame(frame: &ReadFrame) -> Option<FrameValue> {
     FrameValue::from_normal_and_u_axis(
-        cadmpeg_ir::units::FinitePoint3::new(frame.origin)?,
-        cadmpeg_ir::units::FiniteVector3::new(frame.normal)?,
-        cadmpeg_ir::units::FiniteVector3::new(frame.u_axis)?,
+        cadmpeg_ir::scalar::FinitePoint3::new(frame.origin)?,
+        cadmpeg_ir::scalar::FiniteVector3::new(frame.normal)?,
+        cadmpeg_ir::scalar::FiniteVector3::new(frame.u_axis)?,
     )
 }
 
@@ -3492,7 +3491,7 @@ fn preceding_profile_feature_dependencies<'a>(
     objects: &'a [ObjectRecord],
     properties_by_owner: &HashMap<&'a str, Vec<&'a PropertyRecord>>,
     payloads: &[ShapePayloadMeta],
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     feature_order: ProfileFeatureOrder<'a>,
     in_cycle: &BTreeSet<String>,
     attachment_owners: &HashSet<&str>,
@@ -3655,7 +3654,7 @@ fn vector_property(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
-) -> Result<Option<cadmpeg_ir::units::FiniteVector3>, CodecError> {
+) -> Result<Option<cadmpeg_ir::scalar::FiniteVector3>, CodecError> {
     let property = required!(property(properties, name));
     if !is_vector_property_type(&property.type_name) {
         return Ok(None);
@@ -3671,7 +3670,7 @@ fn vector_property(
                     .ok()
                     .and_then(FiniteReal::new)
             };
-            Some(cadmpeg_ir::units::FiniteVector3::from_components(
+            Some(cadmpeg_ir::scalar::FiniteVector3::from_components(
                 component("valueX")?,
                 component("valueY")?,
                 component("valueZ")?,
@@ -3685,7 +3684,7 @@ fn vector_list_property(
     properties: &[&PropertyRecord],
     name: &str,
     entries: &HashMap<&str, &[u8]>,
-) -> Result<Option<Vec<cadmpeg_ir::units::FinitePoint3>>, CodecError> {
+) -> Result<Option<Vec<cadmpeg_ir::scalar::FinitePoint3>>, CodecError> {
     let Some(property) = property(properties, name) else {
         return Ok(None);
     };
@@ -3856,48 +3855,68 @@ fn frame_axis_reference(
     properties: &[&PropertyRecord],
     name: &str,
     references: DesignReferenceGraph<'_>,
-) -> Result<Option<(Point3, cadmpeg_ir::units::UnitVector3)>, CodecError> {
+) -> Result<Option<(Point3, cadmpeg_ir::scalar::UnitVector3)>, CodecError> {
+    if let Some(direction) = vector_property(ctx, properties, name)? {
+        return Ok(Some((
+            Point3::new(0.0, 0.0, 0.0),
+            required!(cadmpeg_ir::scalar::UnitVector3::normalized(direction.get())),
+        )));
+    }
+    Ok(property(properties, name)
+        .and_then(|property| linked_frame_axis(property, references))
+        .map(|(origin, direction, _)| (origin, direction)))
+}
+
+/// How the line that a link names lies on its target.
+#[derive(Clone, Copy)]
+enum FrameAxis {
+    /// The target is a line, or the link names one of its axes.
+    Axis,
+    /// The target is a plane, and the line is its normal.
+    PlaneNormal,
+}
+
+/// The line that a link to a datum, an origin feature or a sketch states
+/// through the placement of its target.
+fn linked_frame_axis(
+    property: &PropertyRecord,
+    references: DesignReferenceGraph<'_>,
+) -> Option<(Point3, cadmpeg_ir::scalar::UnitVector3, FrameAxis)> {
     let DesignReferenceGraph {
         objects,
         properties_by_owner,
         ..
     } = references;
-    if let Some(direction) = vector_property(ctx, properties, name)? {
-        return Ok(Some((
-            Point3::new(0.0, 0.0, 0.0),
-            required!(cadmpeg_ir::units::UnitVector3::normalized(direction.get())),
-        )));
-    }
-    let (link, selector) = required!(singular_reference_link(required!(property(
-        properties, name
-    ))));
-    let target = required!(link.object());
-    let object = required!(objects.get(target));
-    let owned = required!(properties_by_owner.get(target).map(Vec::as_slice));
-    let (origin, z_axis, x_axis, y_axis) = required!(placement_frame(owned));
-    let direction = match object.type_name.as_str() {
+    let (link, selector) = singular_reference_link(property)?;
+    let target = link.object()?;
+    let object = objects.get(target)?;
+    let owned = properties_by_owner.get(target).map(Vec::as_slice)?;
+    let (origin, z_axis, x_axis, y_axis) = placement_frame(owned)?;
+    let (direction, lies) = match object.type_name.as_str() {
         // `App::Line` has base direction (1,0,0); `PartDesign::Line` (0,0,1).
-        "App::Line" => x_axis,
-        "PartDesign::Line" => z_axis,
-        "PartDesign::Plane" | "App::Plane" => z_axis,
+        "App::Line" => (x_axis, FrameAxis::Axis),
+        "PartDesign::Line" => (z_axis, FrameAxis::Axis),
+        "PartDesign::Plane" | "App::Plane" => (z_axis, FrameAxis::PlaneNormal),
         kind => {
             let named = match kind {
                 "PartDesign::CoordinateSystem" => datum_part,
                 kind if is_sketch(kind) => sketch_axis,
-                _ => return Ok(None),
+                _ => return None,
             };
-            match selector.map_or(Some(PrincipalEntity::ZAxis), named) {
-                Some(PrincipalEntity::XAxis) => x_axis,
-                Some(PrincipalEntity::YAxis) => y_axis,
-                Some(PrincipalEntity::ZAxis) => z_axis,
-                _ => return Ok(None),
-            }
+            let axis = match selector.map_or(Some(PrincipalEntity::ZAxis), named)? {
+                PrincipalEntity::XAxis => x_axis,
+                PrincipalEntity::YAxis => y_axis,
+                PrincipalEntity::ZAxis => z_axis,
+                _ => return None,
+            };
+            (axis, FrameAxis::Axis)
         }
     };
-    Ok(Some((
+    Some((
         origin,
-        required!(cadmpeg_ir::units::UnitVector3::normalized(direction)),
-    )))
+        cadmpeg_ir::scalar::UnitVector3::normalized(direction)?,
+        lies,
+    ))
 }
 
 fn plane_reference(
@@ -3905,7 +3924,7 @@ fn plane_reference(
     name: &str,
     objects: &HashMap<&str, &ObjectRecord>,
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
-) -> Option<(Point3, cadmpeg_ir::units::UnitVector3)> {
+) -> Option<(Point3, cadmpeg_ir::scalar::UnitVector3)> {
     let (link, selector) = singular_reference_link(property(properties, name)?)?;
     let target = link.object()?;
     let object = objects.get(target)?;
@@ -3933,7 +3952,7 @@ fn plane_reference(
         },
         _ => return None,
     };
-    Some((origin, cadmpeg_ir::units::UnitVector3::normalized(normal)?))
+    Some((origin, cadmpeg_ir::scalar::UnitVector3::normalized(normal)?))
 }
 
 fn link_selectors(link: &crate::native::LinkTarget) -> impl Iterator<Item = &str> {
@@ -4148,9 +4167,6 @@ fn design_identity_text(
     )
 }
 
-fn is_sketch(kind: &str) -> bool {
-    kind == "Sketcher::SketchObject"
-}
 fn is_extrusion(kind: &str) -> bool {
     matches!(
         kind,

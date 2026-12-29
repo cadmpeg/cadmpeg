@@ -9,8 +9,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{Identity, ProductDefinitionId, SavedViewId};
+use crate::scalar::{FinitePoint3, UnitVector3};
 use crate::scalar::{InteriorAngle, PositiveLength};
-use crate::units::{FinitePoint3, UnitVector3};
 
 /// A named view that the source keeps: a camera, a section, or both.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]

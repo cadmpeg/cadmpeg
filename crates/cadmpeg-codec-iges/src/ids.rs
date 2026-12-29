@@ -11,8 +11,8 @@ use std::fmt;
 
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey,
-    LoopId, PcurveId, PmiId, PointId, ProceduralCurveId, ProceduralSurfaceId, RegionId, ShellId,
-    SurfaceId, VertexId,
+    LoopId, OccurrenceId, PcurveId, PmiId, PointId, ProceduralCurveId, ProceduralSurfaceId,
+    ProductDefinitionId, RegionId, ShellId, SurfaceId, VertexId,
 };
 
 pub(crate) fn directory_lookup_key<'a>(
@@ -86,7 +86,9 @@ pub(crate) enum Word {
     ImplicitOuter,
     LegacySingleParent,
     PlacedDirectrix,
+    PlacedFirstRail,
     PlacedGeneratrix,
+    PlacedSecondRail,
     PlacedSource,
     ReversedRail,
     Start,
@@ -103,7 +105,9 @@ impl Word {
             Self::ImplicitOuter => "implicit-outer",
             Self::LegacySingleParent => "legacy-single-parent",
             Self::PlacedDirectrix => "placed-directrix",
+            Self::PlacedFirstRail => "placed-first-rail",
             Self::PlacedGeneratrix => "placed-generatrix",
+            Self::PlacedSecondRail => "placed-second-rail",
             Self::PlacedSource => "placed-source",
             Self::ReversedRail => "reversed-rail",
             Self::Start => "start",
@@ -337,7 +341,7 @@ minter!(
 minter!(
     /// The drawing record named by this key.
     drawing,
-    cadmpeg_ir::drawings::DrawingId,
+    cadmpeg_ir::ids::DrawingId,
     "model",
     "drawing"
 );
@@ -361,6 +365,13 @@ minter!(
     LoopId,
     "model",
     "loop"
+);
+minter!(
+    /// The occurrence named by this key.
+    occurrence,
+    OccurrenceId,
+    "model",
+    "occurrence"
 );
 minter!(
     /// The pcurve named by this key.
@@ -389,6 +400,13 @@ minter!(
     ProceduralSurfaceId,
     "model",
     "procedural-surface"
+);
+minter!(
+    /// The product definition named by this key.
+    product_definition,
+    ProductDefinitionId,
+    "model",
+    "product-definition"
 );
 minter!(
     /// The region named by this key.

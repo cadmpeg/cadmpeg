@@ -2,8 +2,8 @@
 //! Cable routes.
 
 use cadmpeg_ir::design::route::{CableRoute, CableSection, CableSpan, InstalledCable, RouteAnchor};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::FinitePoint3;
 use serde_json::{Map, Value};
 
 use super::fields::Fields;

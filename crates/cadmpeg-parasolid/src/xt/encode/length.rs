@@ -49,7 +49,7 @@ fn preimage(estimate: f64, target: f64, read: impl Fn(f64) -> f64) -> f64 {
 }
 
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsPoles3};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 /// Runs of equal knots paired with their multiplicity.
 pub(crate) fn unique_knots(knots: &[f64]) -> Vec<(f64, usize)> {

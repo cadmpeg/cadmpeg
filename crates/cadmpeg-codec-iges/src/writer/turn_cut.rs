@@ -23,7 +23,7 @@ use cadmpeg_ir::eval::{
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 use std::cell::OnceCell;
 
 const CUT_RESOLUTION: f64 = 1.0e-9;
@@ -109,7 +109,7 @@ pub(super) fn start_at_seam_cut<'ir>(
         uv.u,
         uv.v,
     ))?
-    .map(cadmpeg_ir::units::FinitePoint3::get) else {
+    .map(cadmpeg_ir::scalar::FinitePoint3::get) else {
         return unstarted("has no finite support point");
     };
     let [start, end] = carrier.span.range.get();

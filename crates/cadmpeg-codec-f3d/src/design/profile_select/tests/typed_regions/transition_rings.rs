@@ -27,7 +27,7 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::{
 };
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
 
 const BOTTOM: u64 = 103;
 const RIGHT: u64 = 106;
@@ -794,6 +794,114 @@ fn closed_rings_replace_a_transition_that_also_covers_their_hole() {
     assert!(bound.losses.is_empty(), "{:?}", bound.losses);
 }
 
+/// One stored region lost a curve and the transition shows it. The other one
+/// is not shown, and a longer line runs along one side of its ring. Its ring
+/// closes when the traversal flags of the coincident curves are assumed, so
+/// it joins the open region, and the assumption is noted.
+#[test]
+fn a_region_of_coincident_curves_that_is_not_shown_joins_an_open_one() {
+    let right = |(u, v): (f64, f64)| (u + 30.0, v);
+    let mut segments = RECTANGLE.to_vec();
+    segments.extend(SQUARE.map(|(id, start, end)| (id, right(start), right(end))));
+    // A line along the bottom side of the square, beyond both of its ends.
+    segments.push((205, right((6.0, 3.0)), right((14.0, 3.0))));
+    let mut square = SQUARE.map(|(id, ..)| (id, [1, 1])).to_vec();
+    square.push((205, [2, 3]));
+    for form in [Form::Counted, Form::Group] {
+        let bound = bind_form(
+            form,
+            &segments,
+            &[&RECTANGLE],
+            &[(0, false, &LEFT_PART), (1, false, &square)],
+            &[],
+        );
+        let [SketchProfileRegion::Loops { .. }, SketchProfileRegion::Trimmed { .. }] =
+            bound.regions()
+        else {
+            panic!("the loop and the square: {:?}", bound.profile);
+        };
+        assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+        assert!(bound.holds(F3dLossCode::FeatureProfileCoincidentDirectionAssumed));
+    }
+}
+
+/// A region whose one hole ring lists two separate holes closes only in the
+/// second reading, but no curves of it are coincident. It does not join the
+/// open region, and no coincident curve is noted.
+#[test]
+fn a_region_with_two_holes_in_one_ring_does_not_count_as_coincident() {
+    let at = |first: u64, (left, bottom): (f64, f64), size: f64| -> [Segment; 4] {
+        let (right, top) = (left + size, bottom + size);
+        [
+            (first, (left, bottom), (right, bottom)),
+            (first + 1, (right, bottom), (right, top)),
+            (first + 2, (right, top), (left, top)),
+            (first + 3, (left, top), (left, bottom)),
+        ]
+    };
+    let outer = at(301, (40.0, 0.0), 20.0);
+    let holes = [at(311, (43.0, 8.0), 4.0), at(321, (53.0, 8.0), 4.0)].concat();
+    let whole = |segments: &[Segment]| -> Vec<Member> {
+        segments.iter().map(|(id, ..)| (*id, [1, 1])).collect()
+    };
+    let mut segments = RECTANGLE.to_vec();
+    segments.extend(outer);
+    segments.extend(&holes);
+    let (outer, holes) = (whole(&outer), whole(&holes));
+    for form in [Form::Counted, Form::Group] {
+        let bound = bind_form(
+            form,
+            &segments,
+            &[&RECTANGLE],
+            &[
+                (0, false, &LEFT_PART),
+                (1, false, &outer),
+                (1, true, &holes),
+            ],
+            &[],
+        );
+        assert!(
+            !matches!(
+                bound.profile,
+                ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
+            ),
+            "{:?}",
+            bound.profile
+        );
+        assert!(!bound.holds(F3dLossCode::FeatureProfileCoincidentDirectionAssumed));
+    }
+}
+
+/// The same square beside a part whose ring closes. Every ring closes, the
+/// square only when the flags of its coincident curves are assumed. The
+/// comparison takes no such region then, and the rings state the profile by
+/// themselves.
+#[test]
+fn rings_that_all_close_with_coincident_curves_state_the_profile() {
+    let right = |(u, v): (f64, f64)| (u + 30.0, v);
+    let mut segments = RECTANGLE.to_vec();
+    segments.push(DIVIDED);
+    segments.extend(SQUARE.map(|(id, start, end)| (id, right(start), right(end))));
+    segments.push((205, right((6.0, 3.0)), right((14.0, 3.0))));
+    let mut square = SQUARE.map(|(id, ..)| (id, [1, 1])).to_vec();
+    square.push((205, [2, 3]));
+    for form in [Form::Counted, Form::Group] {
+        let bound = bind_form(
+            form,
+            &segments,
+            &[&RECTANGLE],
+            &[(0, false, &LEFT_PART), (1, false, &square)],
+            &[],
+        );
+        let [SketchProfileRegion::Trimmed { .. }, SketchProfileRegion::Trimmed { .. }] =
+            bound.regions()
+        else {
+            panic!("the part and the square: {:?}", bound.profile);
+        };
+        assert!(!bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+    }
+}
+
 #[test]
 fn an_unlisted_loop_is_the_hole_of_an_open_ring_that_lost_its_hole() {
     let mut segments = RECTANGLE.to_vec();
@@ -840,10 +948,14 @@ const MIDDLE_PART: [Member; 4] = [
 fn cut_away(form: Form, members: &[Member]) -> Bound {
     let mut segments = RECTANGLE.to_vec();
     segments.extend([DIVIDED, SECOND]);
+    cut_away_over(form, &segments, members)
+}
+
+fn cut_away_over(form: Form, segments: &[Segment], members: &[Member]) -> Bound {
     bind_with_work(
         &ProfileGeometryWork::new(),
         form,
-        &segments,
+        segments,
         &[&RECTANGLE],
         &[(0, false, members)],
         (None, After::CutAway),
@@ -874,6 +986,37 @@ fn a_ring_with_a_lost_curve_takes_the_region_whose_material_a_cut_removes() {
         assert!(bound.inferred);
         assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
         assert!(!bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
+    }
+}
+
+/// The flags of the ring put its area on the other side of each curve that the
+/// Sketch holds: `DIVIDER` runs up along its left side, and the bottom and the
+/// top side were drawn again in the other direction.
+#[test]
+fn the_removed_material_shows_the_side_of_curves_that_were_drawn_again() {
+    let mut segments = RECTANGLE.to_vec();
+    segments.extend([DIVIDED, SECOND]);
+    let turned = segments
+        .iter()
+        .map(|&(id, start, end)| match id {
+            BOTTOM | TOP => (id, end, start),
+            _ => (id, start, end),
+        })
+        .collect::<Vec<_>>();
+    for form in [Form::Counted, Form::Group] {
+        let drawn = cut_away_over(form, &segments, &MIDDLE_PART);
+        let again = cut_away_over(form, &turned, &MIDDLE_PART);
+        let curves = |bound: &Bound| {
+            let [SketchProfileRegion::Trimmed { outer_boundary, .. }] = bound.regions() else {
+                panic!("one trimmed region: {:?}", bound.profile);
+            };
+            outer_boundary
+                .iter()
+                .map(|use_| use_.entity.clone())
+                .collect::<HashSet<_>>()
+        };
+        assert_eq!(curves(&drawn), curves(&again));
+        assert!(again.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
     }
 }
 

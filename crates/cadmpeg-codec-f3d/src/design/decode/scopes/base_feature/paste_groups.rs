@@ -20,7 +20,7 @@ use crate::layout::body_consumer_browser_node_prefix as node_prefix;
 use crate::layout::timeline_body_owner_marked_prefix as header;
 use crate::metastream::{primary_record_frames, MetaStream, PrimaryRecordFrame};
 use cadmpeg_f3d_native::bytes::take_reference;
-use cadmpeg_f3d_native::records::feature::base_feature::DesignPasteSource;
+use cadmpeg_f3d_native::records::feature::base_feature::{DesignMovePlacements, DesignPasteSource};
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
@@ -82,8 +82,8 @@ pub(in crate::design::decode::scopes) struct MoveGroups {
 }
 
 impl MoveGroups {
-    pub(super) fn group(&self, group: u64) -> Option<MoveGroup> {
-        self.groups.get(&group).copied()
+    pub(super) fn group(&self, group: u64) -> Option<&MoveGroup> {
+        self.groups.get(&group)
     }
 
     /// The Design entity suffix of the body that the removal scope `scope`
@@ -93,14 +93,13 @@ impl MoveGroups {
     }
 }
 
-#[derive(Clone, Copy)]
 pub(super) struct MoveGroup {
     pub(super) source: Located<u64>,
     pub(super) placement: Placement,
 }
 
 /// What the two locator slots of a body group say about the move of its body.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Placement {
     /// Both slots are null: the body stays in its component.
     Kept,
@@ -108,7 +107,7 @@ pub(super) enum Placement {
     /// the paste object `object`.
     Between {
         object: u64,
-        equal: bool,
+        placements: Box<DesignMovePlacements>,
     },
     Unread,
 }
@@ -166,7 +165,7 @@ pub(in crate::design::decode::scopes) fn move_groups(
 fn placement(
     bytes: &[u8],
     mut at: usize,
-    locator: impl Fn(u64) -> Option<(u64, SketchPlacementMatrix)>,
+    locator: impl Fn(u64) -> Option<(u64, Located<SketchPlacementMatrix>)>,
 ) -> Option<Placement> {
     let mut slot = || {
         let reference = take_reference(bytes, &mut at)?;
@@ -182,7 +181,7 @@ fn placement(
             let (other, source) = locator(source)?;
             (object == other).then_some(Placement::Between {
                 object,
-                equal: target.agrees_with(source),
+                placements: Box::new(DesignMovePlacements { target, source }),
             })
         }
         _ => None,
@@ -209,7 +208,7 @@ fn locator_placement(
     bytes: &[u8],
     frame: PrimaryRecordFrame,
     version: u32,
-) -> Option<(u64, SketchPlacementMatrix)> {
+) -> Option<(u64, Located<SketchPlacementMatrix>)> {
     let (bytes, mut view) = after_header(bytes, frame)?;
     let gap = match version {
         2 => 0,
@@ -226,7 +225,8 @@ fn locator_placement(
         _ => return None,
     };
     local_reference(bytes, &mut view)?;
-    let placement = match view.u8()? {
+    let offset = u64_from_index(view.position());
+    let value = match view.u8()? {
         1 => SketchPlacementMatrix::IDENTITY,
         0 => {
             let at = view.position();
@@ -240,7 +240,8 @@ fn locator_placement(
     local_reference(bytes, &mut view)?;
     view.skip(size_of::<u32>())?;
     zeros(&mut view, 2)?;
-    view.is_empty().then_some((object, placement))
+    view.is_empty()
+        .then_some((object, Located { value, offset }))
 }
 
 /// The Design entity suffix of the body that a browser node names, with its

@@ -6,19 +6,19 @@ use super::written_and_read;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, OffsetPcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
 };
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::{PcurveId, VertexId};
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::topology::{BodyKind, PcurveUse, Sense};
-use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
 const ON_EDGE: f64 = 1.0e-9;

@@ -19,6 +19,14 @@ fn target(faces: &[&str]) -> DimensionTarget {
     DimensionTarget {
         faces: faces.iter().map(|id| face(id)).collect(),
         from_edges: false,
+        inferred_surface_faces: true,
+    }
+}
+
+fn edge_target(id: &str) -> PmiTarget {
+    PmiTarget::Edge {
+        edge: cadmpeg_ir::ids::EdgeId::try_from(format!("creo:visibgeom:edge#{id}"))
+            .expect("edge id"),
     }
 }
 
@@ -37,11 +45,15 @@ fn slot_targets_need_agreement_across_sections() {
 
 fn edge_ir(edges: &[(u32, &[u32])]) -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId};
-    use cadmpeg_ir::topology::{Coedge, Loop, LoopBoundary, LoopRing, Sense};
+    use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, Loop, LoopBoundary, LoopRing, Sense};
 
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut rings = BTreeMap::<u32, Vec<CoedgeId>>::new();
     for (edge, faces) in edges {
+        let edge_id = EdgeId::try_from(format!("creo:visibgeom:edge#{edge}")).expect("edge id");
+        ir.geometry
+            .edges
+            .push(Edge::new(edge_id.clone(), EdgeCarrier::Free));
         for face in *faces {
             let coedge = CoedgeId::try_from(format!("creo:visibgeom:coedge#{edge}:{face}"))
                 .expect("coedge id");
@@ -50,7 +62,7 @@ fn edge_ir(edges: &[(u32, &[u32])]) -> cadmpeg_ir::document::CadIr {
             ir.geometry.coedges.push(Coedge::new(
                 coedge.clone(),
                 owner_loop,
-                EdgeId::try_from(format!("creo:visibgeom:edge#{edge}")).expect("edge id"),
+                edge_id.clone(),
                 coedge.clone(),
                 Sense::Forward,
             ));
@@ -98,8 +110,86 @@ fn an_edge_with_two_unshared_faces_selects_no_target() {
 }
 
 #[test]
-fn one_edge_linked_twice_selects_no_target() {
-    assert_no_dimension_target(&[(1, &[10, 11])], &[(1, 1), (1, 1)]);
+fn one_edge_linked_twice_selects_the_edge_directly() {
+    let ir = edge_ir(&[(1, &[10, 11])]);
+    let target = super::resolve_dimension(
+        &[(1, 1), (1, 1)],
+        &super::TargetIndex::new(&ir.geometry),
+        "Dimension 219:1",
+    )
+    .0
+    .expect("direct edge target");
+    assert!(!target.from_edges);
+    assert!(!target.inferred_surface_faces);
+    assert_eq!(target.faces, vec![edge_target("1")]);
+    assert_no_dimension_target(&[], &[(1, 1), (1, 1)]);
+}
+
+#[test]
+fn two_disjoint_edges_select_both_edges_directly() {
+    let ir = edge_ir(&[(1, &[10, 11]), (2, &[12, 13])]);
+    let target = super::resolve_dimension(
+        &[(1, 1), (1, 2)],
+        &super::TargetIndex::new(&ir.geometry),
+        "Dimension 219:1",
+    )
+    .0
+    .expect("direct edge pair target");
+    assert!(!target.from_edges);
+    assert!(!target.inferred_surface_faces);
+    assert_eq!(target.faces, vec![edge_target("1"), edge_target("2")]);
+}
+
+#[test]
+fn a_single_surface_link_selects_its_visible_faces() {
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    ir.geometry
+        .surfaces
+        .push(cylinder_surface("creo:visibgeom:surface#7", 0.0));
+    visible_face(&mut ir, "7", "creo:visibgeom:surface#7");
+    let target = super::resolve_dimension(
+        &[(0x25, 7)],
+        &super::TargetIndex::new(&ir.geometry),
+        "Dimension 219:1",
+    )
+    .0
+    .expect("single surface target");
+    assert!(!target.from_edges);
+    assert!(target.inferred_surface_faces);
+    assert_eq!(target.faces, vec![face("7")]);
+}
+
+#[test]
+fn mixed_surface_and_edge_links_preserve_order_and_require_both() {
+    let mut ir = edge_ir(&[(2, &[10, 11])]);
+    ir.geometry
+        .surfaces
+        .push(cylinder_surface("creo:visibgeom:surface#7", 0.0));
+    visible_face(&mut ir, "7", "creo:visibgeom:surface#7");
+    let index = super::TargetIndex::new(&ir.geometry);
+    let surf_first = super::resolve_dimension(&[(0x25, 7), (1, 2)], &index, "Dimension 219:1")
+        .0
+        .expect("surface then edge");
+    assert!(surf_first.inferred_surface_faces);
+    assert!(!surf_first.from_edges);
+    assert_eq!(surf_first.faces, vec![face("7"), edge_target("2")]);
+
+    let edge_first = super::resolve_dimension(&[(1, 2), (0x25, 7)], &index, "Dimension 219:1")
+        .0
+        .expect("edge then surface");
+    assert_eq!(edge_first.faces, vec![edge_target("2"), face("7")]);
+
+    // Missing edge or missing surface yields no partial target.
+    assert!(
+        super::resolve_dimension(&[(0x25, 7), (1, 99)], &index, "Dimension 219:1")
+            .0
+            .is_none()
+    );
+    assert!(
+        super::resolve_dimension(&[(0x25, 99), (1, 2)], &index, "Dimension 219:1")
+            .0
+            .is_none()
+    );
 }
 
 pub(in super::super) fn cylinder_surface(id: &str, center_x: f64) -> cadmpeg_ir::geometry::Surface {

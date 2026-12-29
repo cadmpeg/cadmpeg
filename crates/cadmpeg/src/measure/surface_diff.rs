@@ -203,7 +203,7 @@ fn placed_points(body: &Body, positions: Vec<Point3>) -> Option<Vec<Point3>> {
         .map(|point| match body.transform {
             Some(transform) => transform
                 .apply_point(point)
-                .map(cadmpeg_ir::units::FinitePoint3::get),
+                .map(cadmpeg_ir::scalar::FinitePoint3::get),
             None => Some(point),
         })
         .collect()

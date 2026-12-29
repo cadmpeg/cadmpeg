@@ -274,7 +274,7 @@ fn sides(polygon: &[Point2]) -> impl Iterator<Item = (Point2, Point2)> + '_ {
 
 /// Twice the area that the closed `polygon` encloses.
 fn doubled_area(polygon: &[Point2]) -> f64 {
-    cadmpeg_ir::math::planar::polygon_area_twice(polygon)
+    cadmpeg_ir::numeric::planar::polygon_area_twice(polygon)
         .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
         .abs()
 }

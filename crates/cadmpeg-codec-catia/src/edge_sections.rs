@@ -19,22 +19,23 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
-use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
-use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{CurveId, FaceId, PcurveId, ProceduralCurveId, SurfaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
-use cadmpeg_ir::topology::{EdgeCarrier, ParameterInterval, PcurveUse, Sense};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
+use cadmpeg_ir::topology::{EdgeCarrier, PcurveUse, Sense};
 use cadmpeg_ir::AnnotationBuilder;
 
 use crate::families::freeform::rolling_ball_patch::fit_refusable_edge;
 use crate::loss::CatiaLossCode;
+use crate::nurbs::support_context;
 use crate::places::first_by_id;
 
 mod exact;
@@ -54,6 +55,7 @@ const EXACT_POINTS: usize = 5;
 // resource-cap: MAX_SURFACE_PAIRS = 2
 const MAX_SURFACE_PAIRS: usize = 28;
 const LIFT_STEPS: u32 = 16;
+const STATION_SHARE: f64 = 1.0e-3;
 
 struct Use<'ir> {
     coedge: usize,
@@ -81,6 +83,80 @@ struct Completed {
 }
 
 pub(crate) fn complete(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    annotations: &mut Annotations,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    complete_curves(ctx, ir, annotations, losses)?;
+    complete_parameter_curves(ctx, ir, annotations)
+}
+
+/// Give the other faces of an edge their parameter curves where a record states
+/// the edge curve and the parameter curve on one face only.
+fn complete_parameter_curves(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    annotations: &mut Annotations,
+) -> Result<(), CodecError> {
+    let edges = edges_with_some_parameter_curves(ir);
+    if edges.is_empty() {
+        return Ok(());
+    }
+    let targets = targets(ir, &edges);
+    let index = ModelIndex::new_model_only(ir);
+    let records = TopologyRecords::new(&ir.geometry);
+    let supports = build_supports(&index, &records, &targets);
+    let mut found = Vec::new();
+    for target in &targets {
+        let curve = target
+            .curve
+            .and_then(|curve| ir.geometry.curves[curve].geometry.solved());
+        let (Some(curve), EdgeCarrier::Bounded(_, range)) =
+            (curve, &ir.geometry.edges[target.edge].carrier)
+        else {
+            continue;
+        };
+        let (surfaces, supports) = target
+            .surfaces
+            .iter()
+            .filter_map(|&surface| Some((surface, supports.get(surface.0)?.as_ref()?)))
+            .unzip();
+        let sides = Sides { ctx, supports };
+        let part = Target {
+            surfaces,
+            uses: Vec::new(),
+            ..*target
+        };
+        let stations = stations(curve, range.endpoints());
+        found.push((
+            *range,
+            parameter_curves(ir, &sides, &part, curve, &stations)?,
+        ));
+    }
+    let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
+    for (range, pcurves) in found {
+        store_parameter_curves(ir, &mut builder, range, pcurves)?;
+    }
+    *annotations = builder.build();
+    Ok(())
+}
+
+/// The edges with a parameter curve on some, but not all, of their coedges.
+fn edges_with_some_parameter_curves(ir: &CadIr) -> Vec<usize> {
+    let mut stated = HashMap::<_, [bool; 2]>::new();
+    for coedge in &ir.geometry.coedges {
+        let sides = stated.entry(&coedge.edge).or_default();
+        sides[usize::from(coedge.pcurves.is_empty())] = true;
+    }
+    let edges = ir.geometry.edges.iter().enumerate();
+    edges
+        .filter(|(_, edge)| stated.get(&edge.id) == Some(&[true; 2]))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+fn complete_curves(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     annotations: &mut Annotations,
@@ -642,16 +718,6 @@ fn trace(outlines: &Outlines, target: &Target<'_>) -> Option<Trace> {
     )
 }
 
-const fn support_context(
-    definition: &ProceduralCurveDefinition,
-) -> Option<&IntcurveSupportContext> {
-    match definition {
-        ProceduralCurveDefinition::Intersection { context, .. } => Some(context),
-        ProceduralCurveDefinition::SurfaceCurve { family, .. } => Some(family.context()),
-        _ => None,
-    }
-}
-
 #[derive(Clone, Copy)]
 struct PcurveCandidate<'a> {
     surface: &'a SurfaceId,
@@ -1070,7 +1136,7 @@ fn section(
     }
     let known = with_middles(sides, &track, reach)?;
     if let Some(found) = exact::section(sides, &known, target.ends)? {
-        return Ok(exact_curve(ir, target, found));
+        return exact_curve(ir, sides, target, found);
     }
     if !fitted {
         return Ok(None);
@@ -1082,26 +1148,12 @@ fn section(
     else {
         return Ok(None);
     };
-    let mut pcurves = Vec::new();
-    for (side, (_, coedge)) in target.surfaces.iter().enumerate() {
-        let Some(coedge) = coedge.filter(|&index| ir.geometry.coedges[index].pcurves.is_empty())
-        else {
-            continue;
-        };
-        if let Some((curve, distance)) = fit::parameter_curve(sides, &fit, side)? {
-            if distance <= PARAMETER_CURVE_MM {
-                pcurves.push((
-                    coedge,
-                    PcurveGeometry::Nurbs { nurbs: curve },
-                    FitTolerance::try_new(distance).map_err(CodecError::malformed)?,
-                ));
-            }
-        }
-    }
+    let geometry = SolvedCurveGeometry::Nurbs(fit.curve);
+    let pcurves = parameter_curves(ir, sides, target, &geometry, &fit.knots)?;
     Ok(Some(Completed {
         edge: target.edge,
         curve: target.curve,
-        geometry: SolvedCurveGeometry::Nurbs(fit.curve),
+        geometry,
         range,
         fit: Some(fit.distance),
         tolerance: Some(stated),
@@ -1110,18 +1162,104 @@ fn section(
     }))
 }
 
-fn exact_curve(ir: &CadIr, target: &Target<'_>, found: exact::Section) -> Option<Completed> {
-    let stated = tolerance(found.distance)?;
-    Some(Completed {
+fn exact_curve(
+    ir: &CadIr,
+    sides: &Sides<'_, '_, '_, '_>,
+    target: &Target<'_>,
+    found: exact::Section,
+) -> Result<Option<Completed>, CodecError> {
+    let (Some(stated), Ok(range)) = (
+        tolerance(found.distance),
+        ParameterInterval::new(found.range),
+    ) else {
+        return Ok(None);
+    };
+    let stations = stations(&found.curve, found.range);
+    let pcurves = parameter_curves(ir, sides, target, &found.curve, &stations)?;
+    Ok(Some(Completed {
         edge: target.edge,
         curve: target.curve,
         geometry: found.curve,
-        range: ParameterInterval::new(found.range).ok()?,
+        range,
         fit: None,
         tolerance: (found.distance > ir.tolerances.linear.get()).then_some(stated),
-        pcurves: Vec::new(),
+        pcurves,
         assumed: false,
-    })
+    }))
+}
+
+/// Parameters over `range`: equal steps, and the knots between them.
+fn stations(curve: &SolvedCurveGeometry, range: [f64; 2]) -> Vec<f64> {
+    let [low, high] = range;
+    let step = (high - low) / f64::from(LIFT_STEPS);
+    let mut inner = (1..LIFT_STEPS)
+        .map(|index| low + step * f64::from(index))
+        .collect::<Vec<_>>();
+    if let SolvedCurveGeometry::Nurbs(curve) = curve {
+        inner.extend(curve.knots().iter().copied());
+    }
+    inner.sort_by(f64::total_cmp);
+    let mut stations = vec![low];
+    for parameter in inner {
+        let last = stations.last().copied().unwrap_or(low);
+        if parameter - last > STATION_SHARE * step && high - parameter > STATION_SHARE * step {
+            stations.push(parameter);
+        }
+    }
+    stations.push(high);
+    stations
+}
+
+/// Whether the image of `curve` in the parameters of `surface` has a closed
+/// form: a line or a conic on an analytic surface.
+const fn has_closed_form(curve: &SolvedCurveGeometry, surface: &SolvedSurfaceGeometry) -> bool {
+    matches!(
+        curve,
+        SolvedCurveGeometry::Line(_)
+            | SolvedCurveGeometry::Circle(_)
+            | SolvedCurveGeometry::Ellipse(_)
+            | SolvedCurveGeometry::Parabola(_)
+            | SolvedCurveGeometry::Hyperbola(_)
+    ) && matches!(
+        surface,
+        SolvedSurfaceGeometry::Plane(_)
+            | SolvedSurfaceGeometry::Cylinder(_)
+            | SolvedSurfaceGeometry::Cone(_)
+            | SolvedSurfaceGeometry::Sphere(_)
+            | SolvedSurfaceGeometry::Torus(_)
+    )
+}
+
+/// The images of the edge on the coedges that state none. An image that has a
+/// closed form takes no spline.
+fn parameter_curves(
+    ir: &CadIr,
+    sides: &Sides<'_, '_, '_, '_>,
+    target: &Target<'_>,
+    curve: &SolvedCurveGeometry,
+    parameters: &[f64],
+) -> Result<Vec<(usize, PcurveGeometry, FitTolerance)>, CodecError> {
+    let mut pcurves = Vec::new();
+    for (side, (_, coedge)) in target.surfaces.iter().enumerate() {
+        let stated = sides.supports[side]
+            .solved()
+            .is_some_and(|surface| has_closed_form(curve, surface));
+        let Some(coedge) =
+            coedge.filter(|&index| !stated && ir.geometry.coedges[index].pcurves.is_empty())
+        else {
+            continue;
+        };
+        if let Some((image, distance)) = fit::parameter_curve(sides, side, curve, parameters)? {
+            if distance <= PARAMETER_CURVE_MM {
+                pcurves.push((
+                    coedge,
+                    image,
+                    FitTolerance::try_new(distance).map_err(CodecError::malformed)?,
+                ));
+            }
+        }
+    }
+    Ok(pcurves)
 }
 
 fn undisplayed(
@@ -1138,10 +1276,12 @@ fn undisplayed(
     }
     let contact = track.iter().any(|at| at.contact);
     if let Some(found) = exact::straight(sides, &track, target.ends)? {
-        return Ok(exact_curve(ir, target, found).map(|found| Completed {
-            assumed: contact,
-            ..found
-        }));
+        return Ok(
+            exact_curve(ir, sides, target, found)?.map(|found| Completed {
+                assumed: contact,
+                ..found
+            }),
+        );
     }
     let chord = Trace {
         interior: Vec::new(),
@@ -1162,13 +1302,15 @@ fn border(
     sides: &Sides<'_, '_, '_, '_>,
     target: &Target<'_>,
 ) -> Result<Option<Completed>, CodecError> {
-    let found = exact::border(sides, target.ends)?;
-    Ok(found
-        .and_then(|found| exact_curve(ir, target, found))
-        .map(|found| Completed {
+    let Some(found) = exact::border(sides, target.ends)? else {
+        return Ok(None);
+    };
+    Ok(
+        exact_curve(ir, sides, target, found)?.map(|found| Completed {
             assumed: true,
             ..found
-        }))
+        }),
+    )
 }
 
 fn displayed_border(
@@ -1178,13 +1320,15 @@ fn displayed_border(
     trace: &Trace,
 ) -> Result<Option<Completed>, CodecError> {
     let points = passed(target, &trace.interior);
-    let found = exact::displayed_border(sides, target.ends, &points)?;
-    Ok(found
-        .and_then(|found| exact_curve(ir, target, found))
-        .map(|found| Completed {
+    let Some(found) = exact::displayed_border(sides, target.ends, &points)? else {
+        return Ok(None);
+    };
+    Ok(
+        exact_curve(ir, sides, target, found)?.map(|found| Completed {
             assumed: trace.interior.is_empty(),
             ..found
-        }))
+        }),
+    )
 }
 
 fn meets(
@@ -1333,26 +1477,7 @@ fn store(
     }
     if let Some(construction) = construction {
         let procedure = &mut ir.geometry.procedural_curves[construction];
-        let context = support_context(procedure.definition())
-            .filter(|context| context.parameter_range() != found.range)
-            .and_then(|context| {
-                let stored = DirectedParameterRange::new(context.parameter_range().endpoints());
-                let mut sides = context.sides().clone();
-                for pcurve in sides.iter_mut().filter_map(|side| side.pcurve.as_mut()) {
-                    pcurve.parameter_range = pcurve.parameter_range.or(stored.ok());
-                }
-                IntcurveSupportContext::without_discontinuities(sides, found.range.endpoints()).ok()
-            });
-        if let Some(context) = context {
-            procedure.edit_definition(|definition| match definition {
-                ProceduralCurveDefinition::Intersection { context: held, .. }
-                | ProceduralCurveDefinition::SurfaceCurve {
-                    family: SurfaceCurveFamily::Parametric { context: held, .. },
-                    ..
-                } => *held = context,
-                _ => {}
-            });
-        }
+        crate::nurbs::set_support_range(procedure, found.range);
         if let Some(fit) = found.fit {
             procedure
                 .set_cache_fit_tolerance(Some(fit))
@@ -1360,7 +1485,16 @@ fn store(
         }
         annotations.derived(&procedure.id, "definition")?;
     }
-    for (coedge, geometry, fit) in found.pcurves {
+    store_parameter_curves(ir, annotations, found.range, found.pcurves)
+}
+
+fn store_parameter_curves(
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    range: ParameterInterval,
+    pcurves: Vec<(usize, PcurveGeometry, FitTolerance)>,
+) -> Result<(), CodecError> {
+    for (coedge, geometry, fit) in pcurves {
         let id = crate::resource::compose_index_id(
             &cadmpeg_ir::identity_namespace!("catia", "section", "pcurve"),
             ir.geometry.pcurves.len(),
@@ -1379,15 +1513,15 @@ fn store(
             geometry,
             metadata: PcurveMetadata::general(
                 None,
-                FiniteVector::new(found.range.endpoints()),
+                FiniteVector::new(range.endpoints()),
                 Some(fit),
             ),
         });
         let coedge = &mut ir.geometry.coedges[coedge];
         let against = coedge.sense == Sense::Reversed;
-        coedge.pcurves.push(
-            PcurveUse::over(id, found.range.endpoints(), against).map_err(CodecError::malformed)?,
-        );
+        coedge
+            .pcurves
+            .push(PcurveUse::over(id, range.endpoints(), against).map_err(CodecError::malformed)?);
         annotations.derived(&coedge.id, "pcurves")?;
     }
     Ok(())

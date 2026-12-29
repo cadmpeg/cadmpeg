@@ -4,7 +4,7 @@
 use cadmpeg_core::json;
 use cadmpeg_ir::design::route::{CableRoute, CableSection, InstalledCable, RouteAnchor};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use serde_json::Value;
 
 use super::records::{restore, Left, Record, Written};

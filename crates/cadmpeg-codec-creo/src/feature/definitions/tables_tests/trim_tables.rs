@@ -9,7 +9,7 @@ use crate::feature::definitions::{
     FeatureVariableRow, FeatureVariableTable, ScalarLane, VariableType,
 };
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 #[test]
 fn trim_vertex_intersection_resolves_settled_carrier_pairs() {
@@ -478,7 +478,7 @@ fn named_trim_vertex_resolves_a_shared_point_only_with_unique_segments() {
         assert_eq!(
             table.rows[0]
                 .section_coordinates
-                .map(cadmpeg_ir::units::FinitePoint2::get),
+                .map(cadmpeg_ir::scalar::FinitePoint2::get),
             expected
         );
     }

@@ -3,7 +3,8 @@
 
 use cadmpeg_core::scan::{DesignScan, ScanBudget, StopReason};
 use cadmpeg_ir::codec::write::{CadirEncoder, Encoder};
-use cadmpeg_ir::codec::{Codec, FormatId};
+use cadmpeg_ir::codec::Codec;
+use cadmpeg_ir::ids::FormatId;
 
 use crate::Format;
 
@@ -414,7 +415,8 @@ mod tests {
     #[cfg(all(feature = "solidcraft", feature = "step"))]
     #[test]
     fn solidcraft_step_export_allows_a_construction_only_coedge_curve() {
-        use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
+        use cadmpeg_ir::scalar::ParameterInterval;
+        use cadmpeg_ir::topology::CoedgeUseCurve;
 
         let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let mut local = ir.geometry.curves[0].clone();

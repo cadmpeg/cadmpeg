@@ -84,7 +84,7 @@ pub(crate) fn insert_point_carriers<V>(
     mut on_point: impl FnMut(
         cadmpeg_ir::ids::PointId,
         crate::xt::identity::CarrierKey,
-        cadmpeg_ir::units::FinitePoint3,
+        cadmpeg_ir::scalar::FinitePoint3,
         &Node,
     ) -> Result<V, CodecError>,
 ) -> Result<BTreeMap<u32, V>, CodecError> {

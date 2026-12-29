@@ -129,8 +129,8 @@ fn edge_representation_selection_follows_family_rules() {
         },
         _ => panic!("test helper kind {kind}"),
     };
-    let point = |x, y, z| cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z)).unwrap();
-    let vector = |x, y, z| cadmpeg_ir::units::FiniteVector3::new(Vector3::new(x, y, z)).unwrap();
+    let point = |x, y, z| cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(x, y, z)).unwrap();
+    let vector = |x, y, z| cadmpeg_ir::scalar::FiniteVector3::new(Vector3::new(x, y, z)).unwrap();
     let curves = [
         TextCurve::Line {
             origin: point(0.0, 0.0, 0.0),
@@ -277,9 +277,9 @@ fn adjacent_pcurve_domain_rounding_is_canonicalized() {
 
 #[test]
 fn indirect_analytic_frames_reverse_the_pcurve_u_parameter() {
-    let origin = cadmpeg_ir::units::FinitePoint3::ZERO;
-    let axis = cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
-    let reference = cadmpeg_ir::units::FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap();
+    let origin = cadmpeg_ir::scalar::FinitePoint3::ZERO;
+    let axis = cadmpeg_ir::scalar::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
+    let reference = cadmpeg_ir::scalar::FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap();
     let surface = TextSurface::Sphere {
         center: origin,
         axis,
@@ -323,8 +323,8 @@ fn refuses_a_pcurve_weight_lane_shorter_than_its_pole_lane() {
             .map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).unwrap())
             .to_vec(),
         control_points: vec![
-            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0)).unwrap(),
-            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 0.0)).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0)).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 0.0)).unwrap(),
         ],
         weights: Some(vec![cadmpeg_ir::scalar::FiniteReal::ONE]),
         periodic: false,

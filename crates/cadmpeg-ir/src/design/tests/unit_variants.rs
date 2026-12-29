@@ -22,6 +22,7 @@ use crate::design::evaluation::StateBase;
 use crate::design::expr::{ExpressionDialect, MeasureKind, Node};
 use crate::design::feature::{FeatureOperation, FuzzyTolerance};
 use crate::design::names::GenerationRole;
+use crate::design::nested_override::RepresentationRef;
 use crate::design::options::{
     BooleanOp, CornerRound, ProjectionDirection, SectionCondition, ThinEnds, WallSide,
 };
@@ -47,7 +48,7 @@ pub(in crate::design) fn reads<T: Serialize + DeserializeOwned>(
 }
 
 fn readers() -> BTreeMap<&'static str, Reader> {
-    let readers: [(&'static str, Reader); 34] = [
+    let readers: [(&'static str, Reader); 35] = [
         ("Anchor", reads::<Anchor>),
         ("ArrangementKind", reads::<ArrangementKind>),
         ("BooleanOp", reads::<BooleanOp>),
@@ -68,6 +69,7 @@ fn readers() -> BTreeMap<&'static str, Reader> {
         ("ProjectionDirection", reads::<ProjectionDirection>),
         ("Propagation", reads::<Propagation>),
         ("Relation", reads::<Relation>),
+        ("RepresentationRef", reads::<RepresentationRef>),
         ("Rollback", reads::<Rollback>),
         ("SectionCondition", reads::<SectionCondition>),
         ("SelectionRule", reads::<SelectionRule>),

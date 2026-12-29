@@ -24,17 +24,17 @@ use cadmpeg_check::draft::{CommitSession, ModelDraft};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::{
-    nurbs::NurbsCurve, parallel, SolvedCurveGeometry, SolvedSurfaceGeometry,
-};
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Edge, Face, Loop, Region, Sense, Shell};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1256,7 +1256,7 @@ fn linear_nurbs_is_simple_closed(
             context
                 .transform
                 .apply_point(point)
-                .map(cadmpeg_ir::units::FinitePoint3::get)
+                .map(cadmpeg_ir::scalar::FinitePoint3::get)
         })
         .collect::<Option<Vec<_>>>()
     else {
@@ -1377,7 +1377,7 @@ fn bounded_plane_curve_is_simple(
                     context
                         .transform
                         .apply_point(point.get())
-                        .map(cadmpeg_ir::units::FinitePoint3::get)
+                        .map(cadmpeg_ir::scalar::FinitePoint3::get)
                 })
                 .collect::<Option<Vec<_>>>();
             let Some(points) = points else {
@@ -1496,7 +1496,7 @@ fn plane_boundary(
         source_is_certified_simple,
         source_edge
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
     )? {
         return Err(PlaneBoundaryError::NotSimple);
     }
@@ -2167,12 +2167,18 @@ pub(super) struct ProjectInputs<'a> {
     pub(super) limits: super::geometry::ProjectionLimits,
 }
 
+pub(super) struct StructureProjection {
+    pub(super) outcome: ProjectionOutcome,
+    pub(super) placement_rejections: BTreeMap<u32, PlacementRejection>,
+    pub(super) root_occurrences: Vec<cadmpeg_ir::ids::OccurrenceId>,
+}
+
 pub(super) fn project(
     ir: &mut CadIr,
     inputs: ProjectInputs<'_>,
     ctx: &DecodeContext<'_>,
     sequences: &mut super::geometry::SourceSequences,
-) -> Result<(ProjectionOutcome, BTreeMap<u32, PlacementRejection>), CodecError> {
+) -> Result<StructureProjection, CodecError> {
     let ProjectInputs {
         directory,
         parameters,
@@ -2963,7 +2969,7 @@ pub(super) fn project(
     }
 
     drop(index);
-    let mut commit_session = CommitSession::new(ir, ctx, None)?;
+    let mut commit_session = CommitSession::new(&mut *ir, ctx, None)?;
     let mut partial_faces = BTreeMap::new();
     let mut committed_faces = BTreeSet::new();
     for (entry, parent, face, mut candidate) in legacy_face_candidates {
@@ -3299,7 +3305,8 @@ pub(super) fn project(
         let transform_valid =
             subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?;
         if target_valid && transform_valid && !cyclic_instances.contains(sequence) {
-            decoded.insert(*sequence);
+            // Leave valid Type 430 instances out of `decoded` so the reader
+            // reports EntityRetainedUnprojected until neutral copies are emitted.
         } else {
             super::push_entity_finding(
                 &mut losses,
@@ -3418,26 +3425,33 @@ pub(super) fn project(
                     "solid-assembly use flag, form, members, transforms, or acyclicity is invalid"
                 ),
             );
-            continue;
         }
-        decoded.insert(*sequence);
+        // Leave valid Type 184 assemblies out of `decoded` so the reader
+        // reports EntityRetainedUnprojected until neutral trees are emitted.
     }
 
-    let placement_rejections = subfigures::project(
+    let (placement_rejections, root_occurrences) = subfigures::project(
+        ir,
         &subfigures::Sources {
             directory,
             entries: &entries,
             records: &records,
             global,
+            sequences,
         },
         &mut decoded,
         &mut losses,
         ctx,
     )?;
 
-    Ok((ProjectionOutcome { decoded, losses }, placement_rejections))
+    Ok(StructureProjection {
+        outcome: ProjectionOutcome { decoded, losses },
+        placement_rejections,
+        root_occurrences,
+    })
 }
 
 mod subfigures;
+pub(crate) use subfigures::definition_member_pointers;
 #[cfg(test)]
 mod tests;

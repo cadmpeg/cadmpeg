@@ -385,11 +385,11 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 ### DR-3808. Construction offset direction and face membership
 
-**Question.** Which fields select offset direction, face membership and output closure?
+**Question.** How does the side of an offset follow the normal of a construction surface face, which fields complete the face membership, and which field selects output closure?
 
-**Known.** Section 12.1 states the counted offset function and its source, topology proxy and distance slots. The reader checks operand classes. It assumes a copy offset along surface normals and charges `feature.construction-offset-assumed`.
+**Known.** Section 12.1 states the counted offset function, its source, topology proxy, side and distance slots, and the direction of both sides on the faces of a solid body. On a cylindrical face of an extruded arc surface, side `2` offsets away from the axis and side `1` towards it; the relation to the normal of that face is not established. The decoder reads the sides of a construction surface as on a solid body and charges `feature.construction-offset-assumed`. The slot 152 bytes after the function name identifies a `Double Value Object` that holds `109`; it is not read. The proxy holds one geometry record for each selected face, and a selection whose record count differs from the stored count is incomplete (§7.6). The output closure is not read.
 
-**Need.** Save a base part with one construction offset and an unchanged second save. Save one variant per change: reverse direction, select a different face, change distance, enable closure, and use a construction surface as the source. Reopen and rebuild each variant. Compare the function slots and proxy payloads.
+**Need.** Save an offset to each side of a planar construction surface and of two extruded arc surfaces whose profiles run in opposite senses. Save the offset of a face that has a hole with closure enabled and with closure disabled. Save one variant that selects a different face and one that selects a conical, a toroidal and a spline face. Reopen and rebuild each variant. Compare the function slots, the proxy payloads and the faces of the construction body.
 
 ### DR-3809. Revolve sense for a profile across the axis
 
@@ -415,14 +415,6 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save an older document with a user-defined pattern of two features, then a copy with a third feature in the pattern. Save a mirror of one feature, then a copy that mirrors two features, and a copy with only the mirror plane changed. Compare the group objects.
 
-### DR-4389A. Smart pattern skipped instances and remaining header words
-
-**Question.** How does a smart pattern group store a skipped occurrence, and what do the three header words at offset 44 state?
-
-**Known.** Section 8.3 states the occurrence entries, the seed count and seed list, the result groups, and the driver slot at function-name end + 68. When the driver is a `CLSID_JProfile` with one `CLSID_JPattern2d`, the decoder reads the layout and checks that its instance count equals the occurrence count `n`. When the counts disagree, the group stays unresolved with `feature.pattern-unread`.
-
-**Need.** Save a smart rectangular pattern of one cutout, then a copy with one occurrence suppressed, and a copy with only the suppression reversed. Compare the occurrence entries, header words, result list, and `CLSID_JPattern2d` counts.
-
 ### DR-4389B. Procedural features under a `PROCEDURE` part owner
 
 **Question.** Which objects held by a `CLSID_JMPartOwner` named `PROCEDURE` represent independent model features that belong in the design timeline?
@@ -433,11 +425,11 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 ### DR-4525. Curve-driven smart pattern (`CLSID_JMPattern3dCurve`)
 
-**Question.** Which fields of `CLSID_JMPattern3dCurve` state the drive curve, orientation mode, counts, spacing, and alignment of a curve-driven smart pattern?
+**Question.** Which fields of `CLSID_JMPattern3dCurve` state the orientation mode, anchor point, and secondary curve or alignment options of a curve-driven smart pattern?
 
-**Known.** A `JMSmartPatternFunction` group can name a `CLSID_JMPattern3dCurve` object in its driver slot at function-name end + 68 (§8.3). The object carries the counted function name `JMPattern3dCurveAssocFunc` followed by reference triples naming a `CLSID_JMTopologyProxy` and several `Double Value Object` records. The group stays unresolved with `feature.pattern-unread`.
+**Known.** A `JMSmartPatternFunction` group can name a `CLSID_JMPattern3dCurve` object in its driver slot at function-name end + 68 (§8.3). The object stores the instance count at offset 36, the station table starting at offset 50 (`pt`, unit `tan`) and continuing at offset 98 with 58-byte records (`u16` tag `0x0022`, arc length `s`, `pt`, unit `tan`), and the counted function name `JMPattern3dCurveAssocFunc`. Relative to the function-name end, reference triples hold the drive-curve `CLSID_JMTopologyProxy` at +116, the `Double Value Object` count at +228, and the `Double Value Object` arc-length pitch in metres at +256. The decoder emits `PatternLayout::Path` with `Spacing::Pitch` and `orientation` unstated, charging `feature.pattern-curve-assumed`. The remaining `Double Value Object` slots (such as +144, +172, +200, +320 through +460, +504, and +532), the vector at offset 12, and the word at offset 40 remain unmapped.
 
-**Need.** Save a part with a protrusion and a 3D curve pattern along one edge. Save copies changing only the count, only the spacing, only the alignment mode, and only the anchor point. Compare the `CLSID_JMPattern3dCurve` triples and scalar objects.
+**Need.** Save a part with a protrusion and a 3D curve pattern along one edge. Save copies changing only the alignment mode, only the anchor point, only the spacing rule (fit vs. pitch), and adding a secondary curve or staggered offset. Compare the `CLSID_JMPattern3dCurve` triples and scalar objects.
 
 ### DR-4526. Body pattern carrier (`JMBodyPatternFunction`)
 
@@ -737,9 +729,13 @@ with centre, axis vector and ratio at offsets 10 through 42 and direction at
 offset 50, matching `CLSID_JEllipArc2d` without angles, but has not met the
 evidence threshold across designs. `CLSID_JMTopologyProxy` operands in sketch
 relations carry `0x02 93 42 02`, `0x02 93 43 02`, `0x04 93 41 06`,
-`0x04 93 48 00` (reference planes), `0x06 93 C0 02` (coordinate systems and
-profile points), and `0x0e 93 20 00` headers; `CLSID_JOffsetCns2d` pairs proxy
-sources with projected or offset sketch curves. Coordinate-system proxies (`0x06 93 C0 02`, selector `0x40`), slotted
+`0x04 93 48 00` (reference planes), `0x04 93 49 02` (profile curves), `0x06 93 C0 02` (coordinate systems and
+profile points), and `0x0e 93 20 00` headers. `CLSID_JOffsetCns2d` records whose
+source entries are all `CLSID_JMTopologyProxy` objects carrying one unique
+embedded 2D line, circle, or arc marker under headers `0x02 93 42 02`,
+`0x02 93 43 02`, `0x02 93 47 02`, or `0x04 93 49 02` resolve to derived sketch
+entities (`Project` at zero offset or `Offset` at one uniform non-zero signed
+distance) when geometrically confirmed; mixed or conflicting records stay unread. Coordinate-system proxies (`0x06 93 C0 02`, selector `0x40`), slotted
 coordinate-system proxies (`0x02 93 43 02`, selector `0x1`, header at offset
 `16` or `20` with duplicated source slots at `len - 176` and `len - 148`
 matching the identifier after the tag), and perpendicular reference-plane
@@ -946,6 +942,14 @@ suppressed intermediate feature. Compare each feature box with each body at
 its rollback position. Save the same open protrusion in older and current
 versions and compare the feature records.
 
+### DR-5495. Mirror of a fast pattern about other planes
+
+**Question.** Where does a mirror of only a fast pattern place its occurrences when the mirror plane does not contain the profile normal or the circular pattern axis?
+
+**Known.** Section 8.2 states the two readings selected by the copied carrier seed list. A second pattern of the original seeds has reflected linear directions or reversed circular pitch. This reading requires the plane to contain the profile normal and the circular axis. A mirror image of a circular pattern, or of a pattern whose profile normal is outside the plane, uses `feature.mirror-layout-assumed`.
+
+**Need.** Save a circular fast pattern and a mirror of only the pattern about a plane parallel to its axis at a distance from it. Save a rectangular fast pattern and a mirror about an oblique plane. Save each again with the original seed also selected. Compare the copy seed lists, occurrence positions, and STEP geometry.
+
 ### DR-5237. Edge sets of a chamfer with two sizes
 
 **Question.** Where does a chamfer of type `42` or `43` with several edge sets store its reference faces, its second setback and its angle?
@@ -953,6 +957,32 @@ versions and compare the feature records.
 **Known.** A chamfer of type `41` stores its edge sets 20 bytes apart and one setback after them (§7.4).
 
 **Need.** Save a chamfer of each of the two types with one edge set, with two and with three, with a different reference face for each set.
+
+### DR-5491. Lofted flange operands
+
+**Question.** Which side and bend options do the five lofted flange slots select?
+
+**Known.** Five object slots follow the section list. They hold two positive
+lengths, a side value between the lengths, a finite factor and a whole-number
+code. Their order is read as thickness, side, inside bend radius, neutral factor
+and option code. Side 1 is read as the left of the open section walk.
+
+**Need.** Save a lofted flange between two open line chains. Use different
+thickness and radius values. Change thickness, radius, side, factor and bend
+method separately. Compare the slots and the resulting sheet surfaces.
+
+### DR-5492. Lofted construction surface end operands
+
+**Question.** What do the end values and the operand lists after them select?
+
+**Known.** End-kind slots are 112 and 140 bytes after the function name plus
+20 bytes per section. Value slots are at 168 and 236 with the same shift.
+Each value slot precedes an operand list and a one-entry value list. End kinds
+44 and 47 are read as open and closed. End values stay native real options.
+
+**Need.** Save a lofted surface between two section sketches. Change each end
+condition and its value separately. Add one guide curve, then close the loft.
+Compare the operand lists, values and resulting sheet surfaces.
 
 ### DR-5426. `Attachments` stream of a drawing
 

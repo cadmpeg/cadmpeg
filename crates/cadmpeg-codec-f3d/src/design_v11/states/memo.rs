@@ -9,17 +9,17 @@ use cadmpeg_asm::history::{MemoryLedger, MemoryReservation};
 use cadmpeg_core::decode::{u64_from_index, DecodeCheckpoint, DecodeTrace};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId, FeatureId};
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId, UnknownId};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology_arenas;
-use cadmpeg_ir::unknown::UnknownRecord;
 
 use super::consumed::RankedWant;
 use super::steps::{
@@ -27,8 +27,8 @@ use super::steps::{
     Target,
 };
 use super::{
-    attach_bound, rewrite_unknown_references, sort, PreparedScope, PreparedScopeProjection,
-    ScopeCurrentIndex, Walk,
+    attach_bound, rewrite_unknown_references, sort, PoseGap, PreparedScope,
+    PreparedScopeProjection, ScopeCurrentIndex, Walk,
 };
 use crate::design_v11::output_states;
 use crate::design_v11::stored::consumed as stored_consumed;
@@ -765,6 +765,7 @@ pub(crate) struct DeferredScopeProjection {
     pub(crate) projected_ends: usize,
     pub(crate) losses: Vec<LossNote>,
     pub(crate) head_consumed: BTreeMap<(String, u64), BodyId>,
+    pub(crate) pose_gap: Option<PoseGap>,
     pub(crate) pairs: stored_consumed::PairBodies,
     pub(in crate::design_v11) unbound: BTreeMap<FeatureId, Vec<output_states::Reported>>,
     pub(crate) inferred: BTreeSet<FeatureId>,
@@ -1005,6 +1006,7 @@ impl DeferredScopeProjection {
             projected_ends: self.projected_ends,
             losses: self.losses,
             head_consumed: self.head_consumed,
+            pose_gap: self.pose_gap,
             pairs: self.pairs,
             unbound: self.unbound,
             inferred: self.inferred,

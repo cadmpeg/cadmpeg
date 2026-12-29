@@ -87,7 +87,8 @@ mod tests {
     use super::*;
     use cadmpeg_ir::design::selection::{PickContext, Picks, StepRef};
     use cadmpeg_ir::ids::ProductDefinitionId;
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+    use cadmpeg_ir::ExternalDocument;
 
     #[test]
     fn two_declared_targets_are_selected_and_an_absent_target_keeps_the_whole_item_native() {

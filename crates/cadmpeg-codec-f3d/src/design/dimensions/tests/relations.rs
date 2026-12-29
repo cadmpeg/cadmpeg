@@ -263,8 +263,8 @@ fn a_point_at_an_ellipse_center_coincides_with_the_center() {
     let ellipse = sketch_entity(
         "generated:test:ellipse#0",
         SketchGeometry::Curve(PlanarCurve::Ellipse {
-            center: cadmpeg_ir::units::FinitePoint2::new(Point2::new(1.0, 2.0)).unwrap(),
-            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            center: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(1.0, 2.0)).unwrap(),
+            major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
             radii: [4.0, 3.0]
                 .map(|radius| cadmpeg_ir::scalar::PositiveLength::new(radius).unwrap()),
             range: None,
@@ -1285,7 +1285,7 @@ fn counted_group(
             record_index: 21,
             scope_record_index: 10,
             local_ordinal: 0,
-            evaluated_value: value,
+            evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(value).unwrap(),
             evaluated_value_offset: 40,
             parameter_record_index: 20,
             owned_ordinal: 0,

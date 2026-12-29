@@ -8,11 +8,12 @@ use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
 };
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::{CoedgeUseCurve, EdgeCarrier, ParameterInterval, PcurveUse};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::{CoedgeUseCurve, EdgeCarrier, PcurveUse};
 use cadmpeg_ir::CadIr;
 
 fn recover(ir: &CadIr) -> super::EdgeRecovery<'_> {
@@ -339,8 +340,8 @@ fn cylinder_pcurve(direction: Point2, end: Point3) -> CadIr {
         .unwrap(),
     ));
     ir.geometry.points[0]
-        .set_position(cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap());
-    ir.geometry.points[1].set_position(cadmpeg_ir::units::FinitePoint3::new(end).unwrap());
+        .set_position(cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap());
+    ir.geometry.points[1].set_position(cadmpeg_ir::scalar::FinitePoint3::new(end).unwrap());
     let id = PcurveId::mint("test:recovery:pcurve#helix").unwrap();
     ir.geometry.pcurves.push(Pcurve {
         id: id.clone(),
@@ -497,8 +498,8 @@ fn planar_circles_recover_in_both_edge_directions() {
         } else {
             (Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0))
         };
-        ir.geometry.points[0].set_position(cadmpeg_ir::units::FinitePoint3::new(first).unwrap());
-        ir.geometry.points[1].set_position(cadmpeg_ir::units::FinitePoint3::new(last).unwrap());
+        ir.geometry.points[0].set_position(cadmpeg_ir::scalar::FinitePoint3::new(first).unwrap());
+        ir.geometry.points[1].set_position(cadmpeg_ir::scalar::FinitePoint3::new(last).unwrap());
         let id = PcurveId::mint("test:recovery:pcurve#circle").unwrap();
         ir.geometry.pcurves.push(Pcurve {
             id: id.clone(),
@@ -587,7 +588,7 @@ fn curved_edge(
     for (point, parameter) in range.into_iter().enumerate() {
         let position = composed_point(&surface, &geometry, parameter);
         ir.geometry.points[point]
-            .set_position(cadmpeg_ir::units::FinitePoint3::new(position).unwrap());
+            .set_position(cadmpeg_ir::scalar::FinitePoint3::new(position).unwrap());
     }
     ir.geometry
         .surfaces

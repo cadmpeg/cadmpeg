@@ -303,7 +303,7 @@ pub(crate) fn summary(
     }
 
     let declared = declared_entries(&opened.header);
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialect::layers(opened.header.family, declared),
         ContainerKind::Binary,
         entries,

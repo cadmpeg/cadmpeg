@@ -14,8 +14,8 @@ use super::options::NativeOptions;
 use super::refs::ConfigurationRef;
 use super::selection::{OccurrencePath, SetSelection};
 use crate::ids::{Identity, ProductDefinitionId};
+use crate::scalar::FinitePoint3;
 use crate::scalar::{FiniteReal, PositiveReal};
-use crate::units::FinitePoint3;
 
 /// A timeline along which joints, configurations, and parameters follow keys.
 /// The timeline runs over real steps from 0 to `steps`.

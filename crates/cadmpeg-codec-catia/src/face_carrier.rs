@@ -4,25 +4,28 @@
 use std::cell::OnceCell;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
+use std::convert::Infallible;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::decode::nurbs_surface_point;
 use cadmpeg_ir::eval::foot::{nearest_starts, surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::pole_box::PoleBox;
+use cadmpeg_ir::eval::swept::{walk_offset_lineage, OffsetStep, MAX_OFFSET_DEPTH};
 use cadmpeg_ir::eval::{
     finite_or_refusal, nurbs_surface_parameter_and_point_near_point,
-    nurbs_surface_parameter_fit_near_point, nurbs_surface_partials,
+    nurbs_surface_parameter_fit_near_point,
 };
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
 use crate::display_mesh::TopologyIndex;
 use crate::nurbs::nurbs_surface_parameter_domain;
+use crate::offset_nurbs::OffsetNurbs;
 use crate::surface_distance::{on_nurbs_surface, vertex_rounding};
 use crate::swept_distance::SweptCarrier;
 
@@ -71,7 +74,11 @@ enum Shape<'a> {
     Analytic(&'a SolvedSurfaceGeometry),
     Nurbs(Sampled<'a>),
     Swept(SweptCarrier<'a>),
-    Offset { support: Sampled<'a>, distance: f64 },
+    Offset {
+        support: Sampled<'a>,
+        distance: f64,
+        surface: OffsetNurbs<'a>,
+    },
     Unknown,
 }
 
@@ -114,6 +121,14 @@ impl<'a> Sampled<'a> {
 }
 
 impl<'a> Shape<'a> {
+    const fn offset(support: &'a NurbsSurface, distance: f64) -> Self {
+        Self::Offset {
+            support: Sampled::new(support),
+            distance,
+            surface: OffsetNurbs::new(support, distance),
+        }
+    }
+
     fn new(
         ctx: &DecodeContext<'_>,
         topology: &TopologyIndex<'a>,
@@ -130,17 +145,39 @@ impl<'a> Shape<'a> {
             .procedural_construction()
             .and_then(|id| topology.construction(id));
         if let Some(ProceduralSurfaceDefinition::Offset(offset)) = construction {
-            let support = topology.surface_by_id(offset.support());
-            return Ok(match support.and_then(SurfaceGeometry::solved) {
-                Some(SolvedSurfaceGeometry::Nurbs(support)) => Self::Offset {
-                    support: Sampled::new(support),
-                    distance: offset.distance().get(),
-                },
-                _ => Self::Unknown,
+            return Ok(match spline_below(topology, offset.support()) {
+                Some((support, below)) => Self::offset(support, below + offset.distance().get()),
+                None => Self::Unknown,
             });
         }
         Ok(SweptCarrier::new(ctx, topology, surface)?.map_or(Self::Unknown, Self::Swept))
     }
+}
+
+/// The spline surface below every offset of `surface`, and the distance of
+/// `surface` from it.
+fn spline_below<'a>(
+    topology: &TopologyIndex<'a>,
+    surface: &'a SurfaceId,
+) -> Option<(&'a NurbsSurface, f64)> {
+    let Ok(base) = walk_offset_lineage(surface, MAX_OFFSET_DEPTH, |current| {
+        let geometry = topology.surface_by_id(current);
+        if let Some(SolvedSurfaceGeometry::Nurbs(base)) = geometry.and_then(SurfaceGeometry::solved)
+        {
+            return Ok::<_, Infallible>(OffsetStep::Base(base));
+        }
+        let construction = geometry
+            .and_then(SurfaceGeometry::procedural_construction)
+            .and_then(|id| topology.construction(id));
+        Ok(match construction {
+            Some(ProceduralSurfaceDefinition::Offset(offset)) => OffsetStep::Offset {
+                support: offset.support(),
+                distance: offset.distance().get(),
+            },
+            _ => OffsetStep::Stop,
+        })
+    });
+    base
 }
 
 impl<'a> FaceCarrier<'a> {
@@ -159,9 +196,9 @@ impl<'a> FaceCarrier<'a> {
     pub(crate) fn can_hold(&self, point: Point3, allowance: f64) -> bool {
         match &self.0 {
             Shape::Nurbs(nurbs) => nurbs.reaches(point, allowance),
-            Shape::Offset { support, distance } => {
-                support.reaches(point, allowance + distance.abs())
-            }
+            Shape::Offset {
+                support, distance, ..
+            } => support.reaches(point, allowance + distance.abs()),
             Shape::Analytic(_) | Shape::Swept(_) | Shape::Unknown => true,
         }
     }
@@ -219,12 +256,12 @@ impl<'a> FaceCarrier<'a> {
                 on_nurbs_surface(ctx, nurbs.surface, point, allowance, parameters)
             }
             Shape::Swept(swept) => swept.holds(ctx, point, allowance),
-            Shape::Offset { support, distance } => {
-                Ok(
-                    offset_distance(ctx, (support, *distance), point, allowance, parameters)?
-                        .is_some_and(|distance| distance <= allowance),
-                )
-            }
+            Shape::Offset {
+                support, surface, ..
+            } => Ok(
+                offset_distance(ctx, (support, surface), point, allowance, parameters)?
+                    .is_some_and(|distance| distance <= allowance),
+            ),
             Shape::Unknown => Ok(false),
         }
     }
@@ -241,9 +278,9 @@ impl<'a> FaceCarrier<'a> {
             Shape::Swept(swept) => {
                 Ok(Some(swept.distance(ctx, point)?).filter(|value| value.is_finite()))
             }
-            Shape::Offset { support, distance } => {
-                offset_distance(ctx, (support, *distance), point, 0.0, &mut parameters)
-            }
+            Shape::Offset {
+                support, surface, ..
+            } => offset_distance(ctx, (support, surface), point, 0.0, &mut parameters),
             Shape::Unknown => Ok(None),
         }
     }
@@ -286,7 +323,7 @@ impl Sample {
             let mut row = Vec::new();
             for &v in &v_stations {
                 let on = finite_or_refusal(nurbs_surface_point(ctx, surface, u, v))?;
-                row.push(on.map(cadmpeg_ir::units::FinitePoint3::get));
+                row.push(on.map(cadmpeg_ir::scalar::FinitePoint3::get));
             }
             rows.push(row);
         }
@@ -340,7 +377,7 @@ fn stations(knots: &[f64], [low, high]: [f64; 2]) -> Vec<f64> {
 
 fn offset_distance(
     ctx: &DecodeContext<'_>,
-    (sampled, offset): (&Sampled<'_>, f64),
+    (sampled, offset): (&Sampled<'_>, &OffsetNurbs<'_>),
     point: Point3,
     allowance: f64,
     parameters: &mut Option<Point2>,
@@ -371,7 +408,7 @@ fn offset_distance(
 
 fn offset_search(
     ctx: &DecodeContext<'_>,
-    (support, offset): (&NurbsSurface, f64),
+    (support, offset): (&NurbsSurface, &OffsetNurbs<'_>),
     point: Point3,
     allowance: f64,
     start: Point2,
@@ -389,17 +426,10 @@ fn offset_search(
         reach: allowance,
     };
     let foot = surface_foot(&search, point, start.coordinates(), |[u, v], _| {
-        let partials =
-            finite_or_refusal(nurbs_surface_partials(ctx, support, u.get(), v.get(), None))?;
-        Ok::<_, ResourceLimit>(partials.and_then(|partials| {
-            let normal = UnitVector3::normalized_by_largest_component(
-                partials.du.get().cross(partials.dv.get()),
-            )?;
-            let on = partials.point.get().translated(*normal.as_raw(), offset);
-            Some(FootJet {
-                partials: Some([partials.du, partials.dv]),
-                ..FootJet::new(FinitePoint3::new(on)?)
-            })
+        let at = offset.partials(ctx, Point2::new(u.get(), v.get()))?;
+        Ok::<_, ResourceLimit>(at.map(|at| FootJet {
+            partials: Some([at.du, at.dv]),
+            ..FootJet::new(at.point)
         }))
     })?;
     Ok(foot.map(|foot| {
@@ -433,7 +463,7 @@ mod tests {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
 
     fn square() -> NurbsSurface {
         let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
@@ -511,22 +541,60 @@ mod tests {
     fn an_offset_carrier_lies_along_the_normal_of_its_support() {
         let support = square();
         for distance in [2.0, -2.0] {
-            let carrier = FaceCarrier(Shape::Offset {
-                support: Sampled::new(&support),
-                distance,
-            });
+            let carrier = FaceCarrier(Shape::offset(&support, distance));
             assert_measures(&carrier, distance);
         }
+    }
+
+    #[test]
+    fn an_offset_of_an_offset_lies_at_the_sum_of_the_distances() {
+        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
+        use cadmpeg_ir::geometry::{ProceduralSurface, Surface};
+        use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
+        use cadmpeg_ir::scalar::FiniteReal;
+
+        let surface = |ordinal: usize| {
+            SurfaceId::mint(format!("catia:test:surface#{ordinal}")).expect("surface")
+        };
+        let mut ir = CadIr::empty();
+        ir.geometry.surfaces.push(Surface::new(
+            surface(0),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(square())),
+        ));
+        for (ordinal, distance) in [(1, 3.0), (2, -1.0)] {
+            let construction =
+                ProceduralSurfaceId::mint(format!("catia:test:construction#{ordinal}"))
+                    .expect("construction");
+            ir.geometry.surfaces.push(Surface::new(
+                surface(ordinal),
+                SurfaceGeometry::Procedural {
+                    construction: construction.clone(),
+                    cache: None,
+                },
+            ));
+            ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+                construction,
+                ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+                    surface(ordinal - 1),
+                    FiniteReal::new(distance).expect("distance"),
+                )),
+                None,
+            ));
+        }
+        let topology = TopologyIndex::new(&ir);
+        let carrier = crate::test_support::with_service_context(|ctx| {
+            FaceCarrier::new(ctx, &topology, &ir.geometry.surfaces[2].geometry)
+        })
+        .expect("carrier");
+        assert_measures(&carrier, 2.0);
     }
 
     #[test]
     fn a_carrier_can_hold_the_points_near_the_box_of_its_poles() {
         let support = square();
         let on = FaceCarrier(Shape::Nurbs(Sampled::new(&support)));
-        let raised = FaceCarrier(Shape::Offset {
-            support: Sampled::new(&support),
-            distance: -2.0,
-        });
+        let raised = FaceCarrier(Shape::offset(&support, -2.0));
         let at = |z: f64| Point3::new(2.0, 3.0, z);
         for (carrier, inside, outside) in [(&on, 0.1, 0.2), (&raised, 2.1, 2.2)] {
             for side in [-1.0, 1.0] {
@@ -551,10 +619,7 @@ mod tests {
         let rows = (0..spans + 3).map(row).collect();
         let support = NurbsSurface::new(along, across, NurbsPoleGrid::Polynomial { rows }, false)
             .expect("surface");
-        let carrier = FaceCarrier(Shape::Offset {
-            support: Sampled::new(&support),
-            distance: 0.4,
-        });
+        let carrier = FaceCarrier(Shape::offset(&support, 0.4));
         crate::test_support::with_service_context(|ctx| {
             for span in 0..spans {
                 let u = f64::from(span) + 0.3;
@@ -567,5 +632,34 @@ mod tests {
                 assert!(held.expect("search"), "{span}");
             }
         });
+    }
+
+    #[test]
+    fn an_offset_carrier_finds_a_point_on_a_tight_bend() {
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        let ring = [(10.0, 0.0, 1.0), (10.0, 10.0, half), (0.0, 10.0, 1.0)];
+        let support = NurbsSurface::new(
+            NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsPoleGrid::from_lanes(
+                ring.iter()
+                    .map(|&(x, y, _)| vec![Point3::new(x, y, 0.0), Point3::new(x, y, 5.0)])
+                    .collect(),
+                Some(ring.iter().map(|&(_, _, weight)| vec![weight; 2]).collect()),
+            )
+            .expect("poles"),
+            false,
+        )
+        .expect("surface");
+        for (distance, radius) in [(-9.0, 1.0), (30.0, 40.0)] {
+            let carrier = FaceCarrier(Shape::offset(&support, distance));
+            crate::test_support::with_service_context(|ctx| {
+                for angle in [0.2_f64, 0.55, 1.0, 1.3] {
+                    let point = Point3::new(radius * angle.cos(), radius * angle.sin(), 2.0);
+                    let held = carrier.holds(ctx, point, 1.0e-6, &mut None);
+                    assert!(held.expect("search"), "radius {radius}, angle {angle}");
+                }
+            });
+        }
     }
 }

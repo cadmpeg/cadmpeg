@@ -15,10 +15,9 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, EdgeId, SurfaceId};
 use cadmpeg_ir::products::Occurrence;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::topology::{
-    Body, Coedge, Edge, EdgeCarrier, Face, IncreasingParameterInterval, Point, Vertex,
-};
+use cadmpeg_ir::topology::{Body, Coedge, Edge, EdgeCarrier, Face, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 
@@ -41,7 +40,7 @@ fn point_scale(a: cadmpeg_ir::math::Point3, b: cadmpeg_ir::math::Point3) -> f64 
         .fold(1.0, f64::max)
 }
 
-fn axis_dot(a: cadmpeg_ir::units::UnitVector3, b: cadmpeg_ir::units::UnitVector3) -> f64 {
+fn axis_dot(a: cadmpeg_ir::scalar::UnitVector3, b: cadmpeg_ir::scalar::UnitVector3) -> f64 {
     let [ax, ay, az] = <[f64; 3]>::from(*a.as_raw());
     let [bx, by, bz] = <[f64; 3]>::from(*b.as_raw());
     ax * bx + ay * by + az * bz
@@ -54,7 +53,7 @@ fn close_point(a: cadmpeg_ir::math::Point3, b: cadmpeg_ir::math::Point3) -> bool
         && (a.z - b.z).abs() <= EPS_CARRIER_AGREEMENT * scale
 }
 
-fn close_dir(a: cadmpeg_ir::units::UnitVector3, b: cadmpeg_ir::units::UnitVector3) -> bool {
+fn close_dir(a: cadmpeg_ir::scalar::UnitVector3, b: cadmpeg_ir::scalar::UnitVector3) -> bool {
     axis_dot(a, b).abs() >= 1.0 - EPS_CARRIER_AGREEMENT
 }
 
@@ -64,7 +63,7 @@ fn close_len(a: f64, b: f64) -> bool {
 
 fn axial_offset_and_radial_distance(
     origin: cadmpeg_ir::math::Point3,
-    axis: cadmpeg_ir::units::UnitVector3,
+    axis: cadmpeg_ir::scalar::UnitVector3,
     point: cadmpeg_ir::math::Point3,
 ) -> (f64, f64) {
     let [ax, ay, az] = <[f64; 3]>::from(*axis.as_raw());
@@ -108,14 +107,7 @@ fn surface_geometries_agree(first: &SurfaceGeometry, second: &SurfaceGeometry) -
             if dot.abs() < 1.0 - EPS_CARRIER_AGREEMENT {
                 return false;
             }
-            let b_angle = if dot < 0.0 {
-                -b.half_angle().get()
-            } else {
-                b.half_angle().get()
-            };
-            if !close_len(a.half_angle().get(), b_angle)
-                || !close_len(a.ratio().get(), b.ratio().get())
-            {
+            if !close_len(a.ratio().get(), b.ratio().get()) {
                 return false;
             }
             let (along, radial) = axial_offset_and_radial_distance(
@@ -124,11 +116,14 @@ fn surface_geometries_agree(first: &SurfaceGeometry, second: &SurfaceGeometry) -
                 b.origin().get(),
             );
             let scale = point_scale(a.origin().get(), b.origin().get());
+            let angle = b.half_angle().get() * dot.signum();
+            let radius = a.radius().get() + along * a.half_angle().get().tan();
+            // The two nappes are one surface, so the axis can point into either.
             radial <= EPS_CARRIER_AGREEMENT * scale
-                && close_len(
-                    a.radius().get() + along * a.half_angle().get().tan(),
-                    b.radius().get(),
-                )
+                && [1.0, -1.0].into_iter().any(|nappe| {
+                    close_len(a.half_angle().get(), nappe * angle)
+                        && close_len(radius, nappe * b.radius().get())
+                })
         }
         (
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(a)),
@@ -181,9 +176,11 @@ impl CarrierRecord<'_> {
     }
 }
 
+type ResolvedSectionValues = (BTreeMap<u32, [Option<f64>; 2]>, BTreeMap<u32, f64>);
+
 #[derive(Default)]
 pub(super) struct SourceUnitCarriers {
-    procedural_index: cadmpeg_ir::document::procedural::ProceduralIndex,
+    procedural_index: cadmpeg_ir::brep::procedural::ProceduralIndex,
     length_scale_mm: Option<PositiveReal>,
     surfaces: BTreeMap<SurfaceId, SurfaceGeometry>,
     surface_indices: BTreeMap<SurfaceId, usize>,
@@ -197,6 +194,7 @@ pub(super) struct SourceUnitCarriers {
     parameters: Vec<Parameter>,
     features: Vec<FeatureRecord>,
     body_prefix: (usize, bool),
+    resolved_sections: BTreeMap<(usize, u32), ResolvedSectionValues>,
     nonvisible_plane_frames:
         RefCell<Option<BTreeMap<u32, super::surfaces::prototypes::PrototypeLocalFrame>>>,
     warned_round_features: RefCell<BTreeSet<u32>>,
@@ -206,7 +204,7 @@ pub(super) struct SourceUnitCarriers {
 impl SourceUnitCarriers {
     pub(super) fn new(length_scale_mm: Option<PositiveReal>) -> Self {
         Self {
-            procedural_index: cadmpeg_ir::document::procedural::ProceduralIndex::default(),
+            procedural_index: cadmpeg_ir::brep::procedural::ProceduralIndex::default(),
             length_scale_mm: length_scale_mm.filter(|scale| scale.get() != 1.0),
             surfaces: BTreeMap::new(),
             surface_indices: BTreeMap::new(),
@@ -220,6 +218,7 @@ impl SourceUnitCarriers {
             parameters: Vec::new(),
             features: Vec::new(),
             body_prefix: (0, false),
+            resolved_sections: BTreeMap::new(),
             nonvisible_plane_frames: RefCell::new(None),
             warned_round_features: RefCell::new(BTreeSet::new()),
             pending_losses: RefCell::new(Vec::new()),
@@ -412,6 +411,25 @@ impl SourceUnitCarriers {
         self.length_scale_mm
     }
 
+    pub(super) fn record_resolved_section(
+        &mut self,
+        offset: usize,
+        definition_id: u32,
+        coordinates: BTreeMap<u32, [Option<f64>; 2]>,
+        radii: BTreeMap<u32, f64>,
+    ) {
+        self.resolved_sections
+            .insert((offset, definition_id), (coordinates, radii));
+    }
+
+    pub(super) fn take_resolved_section(
+        &mut self,
+        offset: usize,
+        definition_id: u32,
+    ) -> Option<ResolvedSectionValues> {
+        self.resolved_sections.remove(&(offset, definition_id))
+    }
+
     pub(super) fn admit_section(&mut self, section: Section) {
         self.sections.push(section);
     }
@@ -479,7 +497,7 @@ impl SourceUnitCarriers {
         if let (Some(scale), SurfaceGeometry::Solved(geometry)) =
             (self.length_scale_mm, &mut surface.geometry)
         {
-            crate::decode::build::units::scale_surface_geometry(ctx, geometry, scale)
+            crate::decode::build::units::scale_solved_geometry(ctx, geometry, scale)
                 .map_err(Self::unrepresentable_length)?;
         }
         self.surfaces.insert(source_id.clone(), source_geometry);
@@ -643,7 +661,7 @@ impl SourceUnitCarriers {
         if let (Some(scale), SurfaceGeometry::Solved(solved)) =
             (self.length_scale_mm, &mut geometry)
         {
-            crate::decode::build::units::scale_surface_geometry(ctx, solved, scale)
+            crate::decode::build::units::scale_solved_geometry(ctx, solved, scale)
                 .map_err(Self::unrepresentable_length)?;
         }
         self.row_surface_tags.insert(source_id.clone(), tag);
@@ -665,7 +683,7 @@ impl SourceUnitCarriers {
         if let (Some(scale), CurveGeometry::Solved(geometry)) =
             (self.length_scale_mm, &mut curve.geometry)
         {
-            crate::decode::build::units::scale_curve_geometry(ctx, geometry, scale)
+            crate::decode::build::units::scale_solved_geometry(ctx, geometry, scale)
                 .map_err(Self::unrepresentable_length)?;
         }
         self.curves.insert(source_id, source_geometry);
@@ -688,7 +706,7 @@ impl SourceUnitCarriers {
         let source_geometry = geometry.clone();
         if let (Some(scale), CurveGeometry::Solved(solved)) = (self.length_scale_mm, &mut geometry)
         {
-            crate::decode::build::units::scale_curve_geometry(ctx, solved, scale)
+            crate::decode::build::units::scale_solved_geometry(ctx, solved, scale)
                 .map_err(Self::unrepresentable_length)?;
         }
         self.curves.insert(source_id, source_geometry);
@@ -756,6 +774,20 @@ impl SourceUnitCarriers {
         ir.geometry.faces.push(face);
     }
 
+    pub(super) fn curve_geometry_by_id<'a>(
+        &'a self,
+        ir: &'a CadIr,
+        curve_id: &CurveId,
+    ) -> Option<&'a CurveGeometry> {
+        self.curves.get(curve_id).or_else(|| {
+            ir.geometry
+                .curves
+                .iter()
+                .find(|curve| curve.id == *curve_id)
+                .map(|curve| &curve.geometry)
+        })
+    }
+
     pub(super) fn admit_edge(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -764,18 +796,14 @@ impl SourceUnitCarriers {
     ) -> Result<(), CodecError> {
         let id = edge.id.clone();
         self.scale_tolerance(&mut edge.tolerance, format_args!("Edge {id}"));
-        let source_range = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
+        let source_range = edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get);
         if let (Some(scale), EdgeCarrier::Bounded(curve_id, interval)) =
             (self.length_scale_mm, &mut edge.carrier)
         {
-            let curve = self.curves.get(curve_id).or_else(|| {
-                ir.geometry
-                    .curves
-                    .iter()
-                    .find(|curve| curve.id == *curve_id)
-                    .map(|curve| &curve.geometry)
-            });
-            let parameter_scale = curve
+            let parameter_scale = self
+                .curve_geometry_by_id(ir, curve_id)
                 .and_then(CurveGeometry::solved)
                 .map(|geometry| {
                     crate::decode::build::units::curve_parameter_scale(ctx, geometry, scale)
@@ -805,7 +833,10 @@ impl SourceUnitCarriers {
         self.edge_parameter_ranges
             .get(&edge.id)
             .copied()
-            .or_else(|| edge.param_range().map(cadmpeg_ir::units::FiniteVector::get))
+            .or_else(|| {
+                edge.param_range()
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
+            })
     }
 
     pub(super) fn admit_coedge(
@@ -815,14 +846,8 @@ impl SourceUnitCarriers {
         mut coedge: Coedge,
     ) -> Result<(), CodecError> {
         if let (Some(scale), Some(use_curve)) = (self.length_scale_mm, &mut coedge.use_curve) {
-            let curve = self.curves.get(&use_curve.curve).or_else(|| {
-                ir.geometry
-                    .curves
-                    .iter()
-                    .find(|curve| curve.id == use_curve.curve)
-                    .map(|curve| &curve.geometry)
-            });
-            let parameter_scale = curve
+            let parameter_scale = self
+                .curve_geometry_by_id(ir, &use_curve.curve)
                 .and_then(CurveGeometry::solved)
                 .map(|geometry| {
                     crate::decode::build::units::curve_parameter_scale(ctx, geometry, scale)
@@ -882,16 +907,13 @@ impl SourceUnitCarriers {
                 .and_then(|position| ir.geometry.surfaces.get(position))
                 .ok_or_else(|| CodecError::malformed("Creo pcurve has no owning surface"))?;
             self.length_scale_mm
-                .and_then(|scale| {
-                    self.surface_geometry(surface).solved().map(|geometry| {
-                        crate::decode::build::units::surface_parameter_scales(
-                            ctx,
-                            geometry,
-                            scale.get(),
-                        )
-                    })
+                .map(|scale| {
+                    crate::decode::build::units::surface_geometry_parameter_scales(
+                        ctx, ir, surface, self, scale,
+                    )
                 })
                 .transpose()?
+                .flatten()
         };
         if let Some(scales) = scales {
             let Ok(geometry) = pcurve.geometry.scaled_coordinates_owned(ctx, scales)? else {
@@ -1017,10 +1039,11 @@ mod tests {
     use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::products::Occurrence;
+    use cadmpeg_ir::scalar::ParameterInterval;
     use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength, PositiveReal};
     use cadmpeg_ir::topology::{
-        Body, BodyKind, Coedge, CoedgeUseCurve, Edge, EdgeCarrier, Face, FaceLoops,
-        ParameterInterval, Point, Sense, Vertex,
+        Body, BodyKind, Coedge, CoedgeUseCurve, Edge, EdgeCarrier, Face, FaceLoops, Point, Sense,
+        Vertex,
     };
     use cadmpeg_ir::transform::Transform;
     use cadmpeg_test_support::assembly::translation;
@@ -1034,12 +1057,12 @@ mod tests {
         )
     }
 
-    fn at(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FinitePoint3 {
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z)).expect("finite")
+    fn at(x: f64, y: f64, z: f64) -> cadmpeg_ir::scalar::FinitePoint3 {
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(x, y, z)).expect("finite")
     }
 
-    fn along_z() -> cadmpeg_ir::units::NonzeroVector3 {
-        cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("direction")
+    fn along_z() -> cadmpeg_ir::scalar::NonzeroVector3 {
+        cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("direction")
     }
 
     fn depth(value: f64) -> NonZeroLength {
@@ -1152,7 +1175,7 @@ mod tests {
             helix(HelixAxis::Placed {
                 origin: at(unit, 0.0, 0.0),
                 direction: along_z(),
-                reference: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0))
+                reference: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0))
                     .expect("direction"),
                 radius: length(unit),
                 pitch: depth(unit),
@@ -1254,11 +1277,11 @@ mod tests {
             &cylinder(0.0, 3.0),
             &cylinder(0.0, 4.0)
         ));
-        let cone = |z: f64, radius: f64, half_angle: f64| {
+        let cone_along = |axis: f64, z: f64, radius: f64, half_angle: f64| {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
                 cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
                     cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
-                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, axis),
                     cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
                     radius,
                     1.0,
@@ -1267,6 +1290,7 @@ mod tests {
                 .expect("cone"),
             ))
         };
+        let cone = |z, radius, half_angle| cone_along(1.0, z, radius, half_angle);
         assert!(super::surface_geometries_agree(
             &cone(0.0, 2.0, 0.5),
             &cone(0.0, 2.0 + 1.0e-15, 0.5 + 1.0e-15)
@@ -1278,6 +1302,14 @@ mod tests {
         assert!(!super::surface_geometries_agree(
             &cone(0.0, 2.0, 0.5),
             &cone(0.0, 3.0, 0.5)
+        ));
+        assert!(super::surface_geometries_agree(
+            &cone(3.0, 0.0, 0.5),
+            &cone_along(-1.0, 3.0, 0.0, 0.5)
+        ));
+        assert!(!super::surface_geometries_agree(
+            &cone(0.0, 2.0, 0.5),
+            &cone_along(-1.0, 0.0, 2.0, 0.5)
         ));
     }
 
@@ -1666,7 +1698,7 @@ mod tests {
         let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         let point = Point::new(
             mint::<cadmpeg_ir::ids::PointId>("creo:visibgeom:point#1"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                 .expect("finite source point"),
             None,
         );
@@ -1715,7 +1747,7 @@ mod tests {
         assert_eq!(
             ir.geometry.edges[0]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([0.0, 50.8])
         );
         assert_eq!(

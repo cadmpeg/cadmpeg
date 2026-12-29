@@ -13,7 +13,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::topology::{Coedge, Edge, IncreasingParameterInterval, ParameterInterval};
+use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
+use cadmpeg_ir::topology::{Coedge, Edge};
 
 fn shift_interval([start, end]: [f64; 2], shift: f64) -> Result<ParameterInterval, CodecError> {
     ParameterInterval::new([start + shift, end + shift]).map_err(CodecError::malformed)

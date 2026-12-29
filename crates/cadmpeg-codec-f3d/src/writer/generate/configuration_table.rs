@@ -13,7 +13,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{edit_dropped, record_residual_unavailable, value_unwritable};
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::configuration::PartNumber;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
@@ -117,7 +117,7 @@ pub(super) fn regenerate<'a, 'f>(
     };
     if let Some((index, payload, _)) = &created {
         payloads[*index] = Some(payload.clone());
-        losses.extend(record_residual_unavailable(
+        losses.extend(ListedExportLoss::RecordResidualUnavailable.note(
             "F3D",
             &format!(
                 "writes a table into this empty configuration table document with the table name {NEW_TABLE_NAME:?} and the table type {NEW_TABLE_TYPE:?}, and a table id and asset ids the writer generates: f3d-open-items.md DR-1069 leaves these members of a new table open"
@@ -157,8 +157,7 @@ pub(super) fn regenerate<'a, 'f>(
             (expected, added, bindings)
         }
         None => {
-            losses.extend(edit_dropped(
-                EntityKind::DesignConfiguration,
+            losses.extend(ListedExportLoss::EditDropped(EntityKind::DesignConfiguration).note(
                 "F3D",
                 "writes no row for these configurations: the configuration table documents hold no table for their rows, or more than one",
                 configurations.iter().map(|configuration| configuration.id.to_string()),
@@ -226,7 +225,7 @@ impl Written<'_, '_> {
                     .and_then(|stored| stored.features.get(id))
                     == Some(&row)
         };
-        value_unwritable(
+        ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "writes an active row of the configuration table that states these features otherwise than the document: the Design stream stores the state of its active row, so a feature whose scope stores no suppression and to which the body history binds no output body reads back in the row's state",
             columns.history.iter().filter_map(|(id, own)| {
@@ -517,7 +516,7 @@ impl Stated {
                 }
             }
         }
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "cannot bind references in these configuration expressions to written Design parameters",
             unavailable,
@@ -526,7 +525,7 @@ impl Stated {
 }
 
 fn pin_losses(pinned: &[Pinned]) -> Option<LossNote> {
-    value_unwritable(
+    ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these parameters of an active configuration at the expression and value of the Design stream, which stores the state of the active row (f3d.md §1.2) and which the writer cannot set to what the configuration resolves",
         pinned.iter().map(|pinned| {
@@ -567,7 +566,7 @@ pub(in crate::writer) fn patched<'a>(
         ActiveRows::Stored,
         &mut losses,
     );
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "keeps the archive's active configuration state in place of the requested state: the DesignConfigurationRoot names the row whose state the Design stream stores (f3d.md §1.2), and the patch keeps that selection",
         stated.kept.iter().cloned(),
@@ -669,7 +668,7 @@ impl Written<'_, '_> {
                 *document = document.with_payload(payload)?;
             }
         }
-        losses.extend(value_unwritable("F3D", "cannot bind these configuration columns to their Design feature scopes in the destination", missing));
+        losses.extend(ListedExportLoss::ValueUnwritable.note("F3D", "cannot bind these configuration columns to their Design feature scopes in the destination", missing));
         Ok(())
     }
 
@@ -796,7 +795,7 @@ impl Written<'_, '_> {
         for (index, document) in updated {
             self.documents.to_mut()[index] = document;
         }
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "cannot bind these configuration columns to their Design records in the destination",
             missing,
@@ -911,14 +910,14 @@ impl Written<'_, '_> {
         let mut payload = self.documents[index].payload().clone();
         let result = write_test_rows(&mut payload, &expected);
         if result.added {
-            losses.extend(record_residual_unavailable(
+            losses.extend(ListedExportLoss::RecordResidualUnavailable.note(
                 "F3D",
                 "adds testRowData entries to this configuration table document with the values of the active row in the members f3d.md §1.2 names: f3d-open-items.md DR-1069 leaves the member order and the unit of the value of a new entry open",
                 [entry_name],
             ));
         }
         if result.rewritten {
-            losses.extend(record_residual_unavailable(
+            losses.extend(ListedExportLoss::RecordResidualUnavailable.note(
                 "F3D",
                 "writes testRowData entries of this configuration table document with the values of the active row, each with its members in key order: f3d-open-items.md DR-1069 leaves the member order and the unit of the value of a written entry open",
                 [entry_name],
@@ -1074,7 +1073,7 @@ impl Rows<'_, '_> {
         {
             set_row_order(edit(self.payload, self.source), table.position, &order);
         }
-        let losses = record_residual_unavailable(
+        let losses = ListedExportLoss::RecordResidualUnavailable.note(
             "F3D",
             "writes these property columns the write adds with a component id the writer generates: no property column of the table names the component, and f3d-open-items.md DR-1069 leaves the id of an added property column open",
             std::mem::take(&mut self.components),
@@ -1706,33 +1705,32 @@ fn compare(
         }
     }
     let mut losses = Vec::new();
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "cannot resolve the Design bindings of these configuration cells",
         unresolved,
     ));
-    losses.extend(edit_dropped(
-        EntityKind::DesignConfiguration,
+    losses.extend(ListedExportLoss::EditDropped(EntityKind::DesignConfiguration).note(
         "F3D",
         "writes these configurations, whose written rows read back as configurations that differ in these fields: the configuration table holds no cell or row for the field, or its cell reads back otherwise",
         dropped,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes the rows of these configurations under a row id the writer generates: the configuration id is not the id of a new row of the configuration table document",
         generated,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these configurations at the position of their row in the table's rowOrder, which numbers the rows from zero",
         ordinals,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these configurations without a name under the empty row name: a row stores its name as text",
         names,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these configuration parameter values as the evaluated value of their cell, which reads back as another value",
         values,
