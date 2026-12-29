@@ -33,7 +33,6 @@ use cadmpeg_f3d_native::records::feature::work_geometry::joint_origin::DirectJoi
 use cadmpeg_f3d_native::records::feature::work_geometry::{
     DesignWorkPointConstruction, DesignWorkPointInput, DesignWorkPointInputCarrier,
 };
-use cadmpeg_f3d_native::records::placement_construction::PlacementFields;
 
 mod line_angle;
 mod one_selection;
@@ -434,15 +433,6 @@ fn evaluated(parameter: &cadmpeg_ir::design::parameter::DesignParameter) -> Opti
     }
 }
 
-/// Whether the edge-reference list of a placement holds a reference. A placement
-/// of type version `4` stores no such list.
-fn names_edges(fields: &PlacementFields) -> bool {
-    fields
-        .edge_references
-        .as_ref()
-        .is_some_and(|edges| edges.count.value != 0)
-}
-
 fn extra_offset_zero(
     source: &Source<'_>,
     placement: &cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction,
@@ -500,7 +490,7 @@ fn plane_rule_inputs(source: &Source<'_>) -> Option<(u32, Result<[u32; 2], &'sta
             }
             let fields = &placement.fields;
             if fields.plane_references.count.value != 0
-                || names_edges(fields)
+                || fields.names_edges()
                 || fields.values.count.value != 0
             {
                 return Err("its placement names references or values that the rule does not read");
@@ -708,7 +698,7 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
             return Err("its placement has no checked solved frame");
         }
         if fields.plane_references.count.value != 0
-            || names_edges(fields)
+            || fields.names_edges()
             || source.scope.work_plane_reference().is_some()
         {
             return Err("its compact angle placement names unread references");
@@ -805,7 +795,7 @@ fn angle_rule_inputs(source: &Source<'_>) -> Option<Result<AngleInputs, &'static
         let [rotate] = fields.values.members.as_slice() else {
             return Err("its placement names no single RotateAngle owner");
         };
-        if fields.plane_references.count.value != 0 || names_edges(fields) {
+        if fields.plane_references.count.value != 0 || fields.names_edges() {
             return Err("its placement names references that the rule does not read");
         }
         if source.scope.work_plane_reference().is_some() {
@@ -1047,7 +1037,7 @@ fn path_rule_inputs(
             return Err("its placement names no single PathDistance owner");
         };
         if fields.plane_references.count.value != 0
-            || names_edges(fields)
+            || fields.names_edges()
             || [&fields.origin, &fields.x_axis, &fields.z_axis]
                 .into_iter()
                 .any(|reference| !reference.is_null())
@@ -1208,6 +1198,19 @@ fn unread_rule(source: &Source<'_>) -> String {
     .unwrap_or_default()
 }
 
+fn absent_edge_list(source: &Source<'_>) -> &'static str {
+    let absent = crate::design::decode::placement_construction::work_planes::unique_placement(
+        source.scope,
+        source.read.index.placements,
+    )
+    .is_some_and(|placement| placement.fields.edge_references.is_none());
+    if absent {
+        "; its placement stores no edge-reference list, which is taken as naming no edge"
+    } else {
+        ""
+    }
+}
+
 pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let scope = source.scope;
     let resolved = work_plane(scope, &source.read.tolerances);
@@ -1231,7 +1234,12 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
             };
             let reading = match rule {
                 Some(Ok((_, inputs, unchecked))) => Ok((
-                    unchecked.map(|note| (F3dLossCode::WorkPlaneInputRolesUnchecked, note)),
+                    unchecked.map(|note| {
+                        (
+                            F3dLossCode::WorkPlaneInputRolesUnchecked,
+                            note + absent_edge_list(source),
+                        )
+                    }),
                     inputs,
                 )),
                 Some(Err(reason)) => Err(format!("; its inputs are not stated because {reason}")),

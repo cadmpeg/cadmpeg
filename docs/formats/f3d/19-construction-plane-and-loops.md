@@ -43,7 +43,7 @@ The construction word is a function of the placement `refType`. An offset plane 
 |---|---|---|---|---|---|---|---|---|---|
 | construction word | 0 | 5 | 3 | 7 | 1 | 9 | 2 | 6 | 11 |
 
-A placement of type version `4` has no `rEdgeReferences` member ("Sketch placement" in §3.1). For the `refType` forms below, the absent member has the meaning of an edge-reference count of `0`.
+A placement of type version `4` has no `rEdgeReferences` member ("Sketch placement" in §3.1). DR-12 holds how the decoder reads the `refType` forms below without that member.
 
 A `WorkPlane` whose placement has `refType` `5` or `8` stores plane-reference count `0`, edge-reference count `0`, and value count `0` in the placement. In place of the four-member reference table of the offset item, its ordered reference table holds the placement and two recipe selections of type `5662F619-2281-4AD9-93DC-1FCFDA1062E7`, and for `refType` `8` also the `ExtraOffset` owner. With `refType` `5` the plane lies midway between the two planar faces that the selections name. When the two faces are parallel, the plane of each face is the mirror image of the plane of the other face in the solved plane. DR-12 holds which plane two faces that meet give. With `refType` `8` the plane holds the two edges that the selections name. The solved placement frame is that plane.
 

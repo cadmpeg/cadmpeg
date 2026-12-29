@@ -22,12 +22,17 @@ const VALUE: u32 = 408;
 const FIRST: u32 = 410;
 const SECOND: u32 = 415;
 const EXTRA: u32 = 427;
+const ORIGIN: u64 = 500;
+const Y_AXIS: u64 = ORIGIN + 1;
+const XY_PLANE: u64 = ORIGIN + 3;
+const NO_ORIGIN_ENTITY: u64 = 999;
+const ANGLE: f64 = 0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Member {
     Value(&'static str),
     Placement,
-    Entity(u32),
+    Entity(u32, u64),
     Recipe(u32, ConstructionRecipeKind),
     Extra,
 }
@@ -39,7 +44,12 @@ enum EdgeList {
     OneReference,
 }
 
-fn inputs(ref_type: u32, table: &[Member], edges: EdgeList) -> (Vec<ConstructionInput>, bool) {
+/// The relations of the inputs, and the codes that state how far the rule read them.
+fn stated(
+    ref_type: u32,
+    table: &[Member],
+    edges: EdgeList,
+) -> (Vec<Option<Relation>>, Vec<F3dLossCode>) {
     let mut fixtures = crate::test_support::work_plane::placements();
     let mut placement = fixtures.remove(match edges {
         EdgeList::Absent => 2,
@@ -54,6 +64,17 @@ fn inputs(ref_type: u32, table: &[Member], edges: EdgeList) -> (Vec<Construction
     }
     placement.fields.ref_type.value = ref_type;
     placement.fields.extra_offset = None;
+    if table.contains(&Member::Entity(FIRST, Y_AXIS)) {
+        let (sin, cos) = cadmpeg_ir::math::portable::Portable::portable_sin_cos(ANGLE);
+        placement.fields.matrix.as_mut().unwrap().value = [
+            [0.0, -cos, sin, 0.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, sin, cos, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+        .try_into()
+        .unwrap();
+    }
     let holds_value = matches!(table[0], Member::Value(_));
     placement.fields.values.count.value = u32::from(holds_value);
     placement.fields.values.members = if holds_value {
@@ -70,17 +91,17 @@ fn inputs(ref_type: u32, table: &[Member], edges: EdgeList) -> (Vec<Construction
         .map(|member| match member {
             Member::Value(_) => u64::from(VALUE),
             Member::Placement => placement.record_index,
-            Member::Entity(record) | Member::Recipe(record, _) => u64::from(*record),
+            Member::Entity(record, _) | Member::Recipe(record, _) => u64::from(*record),
             Member::Extra => u64::from(EXTRA),
         })
         .collect::<Vec<_>>();
     let mut scopes = vec![crate::test_support::work_plane::scope_referencing(&members)];
     assert!(bind(&mut scopes, std::slice::from_ref(&placement)).is_empty());
     let selections = table.iter().filter_map(|member| match *member {
-        Member::Entity(record_index) => Some(DesignWorkPlaneInput::Entity(
+        Member::Entity(record_index, primary_identity) => Some(DesignWorkPlaneInput::Entity(
             DesignWorkPlaneInputSelection {
                 record_index,
-                primary_identity: 999,
+                primary_identity,
                 primary_identity_offset: 0,
             },
         )),
@@ -105,20 +126,25 @@ fn inputs(ref_type: u32, table: &[Member], edges: EdgeList) -> (Vec<Construction
         .records
         .design_placement_constructions
         .push(placement);
-    let design_type = |offset: u64, guid: &str, version: u32, entities: Vec<u64>| {
+    let design_type = |offset: u64,
+                       guid: &str,
+                       base: Option<&str>,
+                       module: &str,
+                       version: u32,
+                       entities: Vec<u64>| {
         SegmentType::try_new(
             format!("f3d:Design/MetaStream.dat:design-type#{offset}"),
             SegmentTypeData {
                 byte_offset: offset,
                 type_guid: guid.to_owned().try_into().unwrap(),
                 type_guid_offset: 0,
-                base_type_guid: BaseTypeGuid::Guid {
-                    value: SELECTION_BASE.to_owned().try_into().unwrap(),
+                base_type_guid: base.map_or(BaseTypeGuid::Absent, |base| BaseTypeGuid::Guid {
+                    value: base.to_owned().try_into().unwrap(),
                     offset: 0,
-                },
+                }),
                 version,
                 version_offset: 0,
-                module: "Fusion".into(),
+                module: module.into(),
                 entities: ReferenceRun::unlocated(entities),
             },
         )
@@ -127,17 +153,48 @@ fn inputs(ref_type: u32, table: &[Member], edges: EdgeList) -> (Vec<Construction
     let (mut entities, mut recipes) = (Vec::new(), Vec::new());
     for member in table {
         match member {
-            Member::Entity(record) => entities.push(u64::from(*record)),
+            Member::Entity(record, _) => entities.push(u64::from(*record)),
             Member::Recipe(record, _) => recipes.push(u64::from(*record)),
             Member::Value(_) | Member::Placement | Member::Extra => {}
         }
     }
     document.records.design_types = vec![
-        design_type(0, PERSISTENT_GUID, 1, entities),
-        design_type(50, RECIPE_GUID, 2, recipes),
+        design_type(
+            0,
+            PERSISTENT_GUID,
+            Some(SELECTION_BASE),
+            "Fusion",
+            1,
+            entities,
+        ),
+        design_type(50, RECIPE_GUID, Some(SELECTION_BASE), "Fusion", 2, recipes),
+        design_type(
+            100,
+            "19031004-3AB6-4D13-ABBF-C51EE214688D",
+            None,
+            "Geometry",
+            1,
+            vec![ORIGIN, ORIGIN + 1, ORIGIN + 2],
+        ),
+        design_type(
+            200,
+            "8D424E29-DE23-4B1F-A3AD-84C52A497D1A",
+            None,
+            "Geometry",
+            1,
+            vec![ORIGIN + 3, ORIGIN + 4, ORIGIN + 5],
+        ),
+        design_type(
+            300,
+            "7D5CB2CD-0000-4000-8000-000000000001",
+            Some("21F379C8-CAFD-4985-B461-767673A4C502"),
+            "Component",
+            1,
+            vec![1],
+        ),
     ];
     let owners = table.iter().filter_map(|member| match *member {
-        Member::Value(role) => Some((VALUE, role, 0.5)),
+        Member::Value(role) => Some((VALUE, role, ANGLE)),
         Member::Extra => Some((EXTRA, "ExtraOffset", 0.0)),
         _ => None,
     });
@@ -166,17 +223,27 @@ fn inputs(ref_type: u32, table: &[Member], edges: EdgeList) -> (Vec<Construction
             },
         );
     }
-    let stated = document.stated();
-    let FeatureOperation::Datum(datum) = stated.operation else {
+    let read = document.stated();
+    let FeatureOperation::Datum(datum) = read.operation else {
         panic!("a work plane")
     };
     let DatumElement::Plane(plane) = datum.element else {
         panic!("a plane")
     };
-    let unread = F3dLossCode::WorkPlaneConstructionUnread.kind();
+    let relations = plane
+        .inputs
+        .into_iter()
+        .map(|input| input.role.map(|role| role.relation));
+    let codes = [
+        F3dLossCode::WorkPlaneConstructionUnread,
+        F3dLossCode::WorkPlaneInputRolesUnchecked,
+    ];
     (
-        plane.inputs,
-        stated.losses.iter().any(|loss| loss.code == unread),
+        relations.collect(),
+        codes
+            .into_iter()
+            .filter(|code| read.losses.iter().any(|loss| loss.code == code.kind()))
+            .collect(),
     )
 }
 
@@ -188,22 +255,26 @@ fn a_work_plane_rule_reads_a_placement_with_no_edge_list_as_one_with_an_empty_li
 
     let rotate = Value("RotateAngle");
     let (first, second) = (Recipe(FIRST, Face), Recipe(SECOND, Face));
-    let cases: [(u32, Vec<Member>, Vec<Relation>); 8] = [
+    let line = Entity(FIRST, NO_ORIGIN_ENTITY);
+    let cases: [(u32, Vec<Member>, Vec<Relation>); 9] = [
+        (
+            3,
+            vec![
+                rotate,
+                Placement,
+                Entity(FIRST, Y_AXIS),
+                Entity(SECOND, XY_PLANE),
+                Extra,
+            ],
+            vec![Coincident, Angle],
+        ),
         (
             3,
             vec![rotate, Placement, first, second, Extra],
             vec![Coincident, Angle],
         ),
-        (
-            3,
-            vec![rotate, Entity(FIRST), Placement],
-            vec![Coincident, Angle],
-        ),
-        (
-            4,
-            vec![rotate, Entity(FIRST), Placement],
-            vec![Coincident, Angle],
-        ),
+        (3, vec![rotate, line, Placement], vec![Coincident, Angle]),
+        (4, vec![rotate, line, Placement], vec![Coincident, Angle]),
         (5, vec![Placement, first, second], vec![Midway]),
         (
             8,
@@ -223,19 +294,23 @@ fn a_work_plane_rule_reads_a_placement_with_no_edge_list_as_one_with_an_empty_li
         ),
     ];
     for (ref_type, table, relations) in cases {
+        let proved = table.contains(&Entity(SECOND, XY_PLANE));
+        let codes = if proved {
+            Vec::new()
+        } else {
+            vec![F3dLossCode::WorkPlaneInputRolesUnchecked]
+        };
+        let expected = (relations.into_iter().map(Some).collect::<Vec<_>>(), codes);
         for edges in [EdgeList::Absent, EdgeList::Empty] {
-            let (inputs, unread) = inputs(ref_type, &table, edges);
-            let stated = inputs
-                .iter()
-                .map(|input| input.role.as_ref().map(|role| role.relation.clone()))
-                .collect::<Vec<_>>();
-            let expected = relations.iter().cloned().map(Some).collect::<Vec<_>>();
-            assert_eq!(stated, expected, "refType {ref_type}, {edges:?}");
-            assert!(!unread, "refType {ref_type}, {edges:?}");
+            assert_eq!(
+                stated(ref_type, &table, edges),
+                expected,
+                "refType {ref_type}, {edges:?}"
+            );
         }
-        let (inputs, unread) = inputs(ref_type, &table, EdgeList::OneReference);
-        assert!(
-            unread && inputs.iter().all(|input| input.role.is_none()),
+        assert_eq!(
+            stated(ref_type, &table, EdgeList::OneReference),
+            (vec![None], vec![F3dLossCode::WorkPlaneConstructionUnread]),
             "refType {ref_type}"
         );
     }

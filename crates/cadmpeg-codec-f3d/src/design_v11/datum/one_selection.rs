@@ -8,7 +8,7 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{design_stream, evaluated, extra_offset_zero, names_edges, work_plane, RuleReading};
+use super::{design_stream, evaluated, extra_offset_zero, work_plane, RuleReading};
 use crate::design::decode::meta::OriginEntity;
 use crate::design::decode::placement_construction::work_planes::{
     unique_placement, LINE_ANGLE_REF_TYPE,
@@ -230,7 +230,7 @@ fn checked_table(
         return Err("its placement has no checked solved frame");
     }
     if fields.plane_references.count.value != 0
-        || names_edges(fields)
+        || fields.names_edges()
         || source.scope.work_plane_reference().is_some()
     {
         return Err("its placement names references that the rule does not read");
