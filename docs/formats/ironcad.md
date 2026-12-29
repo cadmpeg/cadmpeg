@@ -186,7 +186,7 @@ presentation layer objects tagged with class GUID
 - **Modern form:** a 12-byte header `(u32, 0, 0)` followed by the layer name
   and description in the UTF-16LE record-name form (§5), then `u32 4`,
   `u32 visible` (`0` or `1`), `u32 0`, and four colour bytes.
-- **Legacy form:** an 8-byte header `(1, 0)` followed by the layer name and
+- **Legacy form:** an 8-byte header `(u32, 0)` followed by the layer name and
   description as `<u8 length><ASCII>` strings, then `u32 4`, `u32 visible`
   (`0` or `1`), `u32 0`, and four colour bytes.
 
@@ -506,7 +506,9 @@ length]`-prefixed ACIS SAT text stream directly inside the item span.
 
 The `Public Access Data` stream is framed (§2). Its payload mirrors the
 `u64`-length node tree of `Brep Data` (§3), followed by one 297-byte scene
-highlight record. Inside a node, feature and part data records start with
+highlight record. Inside the root node, a 297-byte scene-level ambient
+SmartPaint record can precede the root's trailing empty 8-byte nodes. Inside a
+node, feature and part data records start with
 `i32 -4` (`fc ff ff ff`) and end with a 297-byte SmartPaint material record
 opening with class GUID `{00028F53-0000-0000-C000-000000000046}`:
 
@@ -551,10 +553,12 @@ display facet mesh tagged with class GUID
   triangle-strip cache (opcodes `0x11` with count and vertex indices, or `0`
   separators);
 - a `u32 poly_block_len` count followed by `n_poly_words` little-endian `u32`
-  polygon words (`0xC0000000 | arity` followed by vertex indices masked by
-  `0x3FFFFFFF`), `n_poly_words` flag bytes, `(n_polys + 1)` little-endian
-  `u16` polygon start offsets, a `u32 n_edges` count, and `n_edges × 32` bytes
-  of edge topology records filling `poly_block_len` exactly.
+  polygon words (`0xC0000000 | arity` with `arity >= 3` followed by vertex
+  indices masked by `0x3FFFFFFF`, yielding exactly `n_polys` polygons),
+  `n_poly_words` flag bytes (`0` or `1`), `(n_polys + 1)` little-endian `u16`
+  monotonic polygon start offsets (starting at `0` and ending at
+  `n_poly_words` when `n_polys > 0`), a `u32 n_edges` count, and `n_edges × 32`
+  bytes of edge topology records filling `poly_block_len` exactly.
 
 When a part-result record holds a valid facet mesh and binds to one decoded
 body, the decoder scales vertex positions from metres to millimetres,
@@ -592,10 +596,10 @@ the `kind = 12` offset:
 - `n_vertices` records of six little-endian `f32` values `(px, py, pz, nx, ny,
   nz)` with positions in metres and unit shading normals;
 - `n_poly_words` little-endian `u16` polygon words (`0xC000 | arity` followed
-  by vertex indices masked by `0x3FFF`), `n_poly_words` flag bytes, `(n_polys +
-  1)` six-byte offset triples `(u16 word_start, u16 flag_start, u16 0)` (with
-  the single trailing triple ignored when `n_polys == 0`), a `u32 n_edges`
-  count, and `n_edges × 28` bytes of legacy edge topology records.
+  by vertex indices masked by `0x3FFF`), `n_poly_words` flag bytes (`0` or `1`),
+  `(n_polys + 1)` six-byte offset triples `(u16 word_start, u16 flag_start, u16
+  0)` (with the single trailing triple ignored when `n_polys == 0`), a `u32
+  n_edges` count, and `n_edges × 28` bytes of legacy edge topology records.
 
 The decoder scales vertex positions from metres to millimetres, triangulates
 each polygon with the same ear-clipping routine used for modern display facet

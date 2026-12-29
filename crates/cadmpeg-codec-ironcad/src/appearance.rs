@@ -318,10 +318,16 @@ fn walk_node(
             has_record = true;
             after_nonempty_node = false;
             pos = rec_end;
-        } else if payload.get(pos..pos + SMARTPAINT_GUID.len()) == Some(SMARTPAINT_GUID.as_slice())
+        } else if depth == 0
+            && payload.get(pos..pos.checked_add(SMARTPAINT_GUID.len())?)
+                == Some(SMARTPAINT_GUID.as_slice())
         {
-            // Scene-level ambient SmartPaint record at the end of the root node.
-            pos = end;
+            // Scene-level ambient SmartPaint record before the root's trailing nodes.
+            let rec_end = pos.checked_add(SMARTPAINT_RECORD_LEN)?;
+            if rec_end > end {
+                return None;
+            }
+            pos = rec_end;
         } else {
             return None;
         }
@@ -420,12 +426,16 @@ pub(crate) fn parse_facet_mesh(bytes: &[u8], face_count: usize) -> Option<FacetM
 
         let poly_words = poly_block.get(..poly_words_bytes)?;
         let mut cursor = 0_usize;
+        let mut polys_seen = 0_usize;
         while cursor < n_poly_words {
             let header = View::u32_le_at(poly_words, cursor.checked_mul(4)?)?;
             if (header & FACET_POLY_HEADER_BITS) != FACET_POLY_HEADER_BITS {
                 return None;
             }
             let arity = usize::try_from(header & FACET_INDEX_MASK).ok()?;
+            if arity < 3 {
+                return None;
+            }
             let next = cursor.checked_add(1)?.checked_add(arity)?;
             if next > n_poly_words {
                 return None;
@@ -446,6 +456,28 @@ pub(crate) fn parse_facet_mesh(bytes: &[u8], face_count: usize) -> Option<FacetM
                 triangles.push([i0, i1, i2]);
             }
             cursor = next;
+            polys_seen = polys_seen.checked_add(1)?;
+        }
+        if polys_seen != n_polys {
+            return None;
+        }
+        let flag_bytes = poly_block.get(poly_words_bytes..offsets_offset)?;
+        if flag_bytes.iter().any(|&flag| flag > 1) {
+            return None;
+        }
+        if n_polys > 0 {
+            let offsets = poly_block.get(offsets_offset..edge_count_offset)?;
+            let mut prev = 0_usize;
+            for (index, entry) in offsets.chunks_exact(2).enumerate() {
+                let offset = usize::from(View::u16_le_at(entry, 0)?);
+                if (index == 0 && offset != 0) || offset < prev || offset > n_poly_words {
+                    return None;
+                }
+                prev = offset;
+            }
+            if prev != n_poly_words {
+                return None;
+            }
         }
         vertices.extend(face_verts);
         pos = pos.checked_add(poly_block_len)?;
@@ -592,8 +624,11 @@ fn parse_legacy_face_records(bytes: &[u8], active_faces: usize) -> Option<FacetM
         }
         pos = pos.checked_add(poly_words_bytes)?;
 
-        // Flag bytes follow the polygon words, one byte per word.
-        bytes.get(pos..pos.checked_add(n_poly_words)?)?;
+        // Flag bytes follow the polygon words, one byte per word (`0` or `1`).
+        let flag_bytes = bytes.get(pos..pos.checked_add(n_poly_words)?)?;
+        if flag_bytes.iter().any(|&flag| flag > 1) {
+            return None;
+        }
         pos = pos.checked_add(n_poly_words)?;
 
         // Offset table holds (n_polys + 1) six-byte triples (word_off, flag_off, 0).
@@ -942,7 +977,12 @@ mod tests {
             data_record([0.2, 0.3, 0.8]),
         ]
         .concat();
-        let root = node(&[part0, part1, smartpaint([0.2, 0.2, 0.2], 0.0, 10.0, 1.0)]);
+        let root = node(&[
+            part0,
+            part1,
+            smartpaint([0.2, 0.2, 0.2], 0.0, 10.0, 1.0),
+            node(&[]),
+        ]);
         let payload = [root, smartpaint([1.0, 0.0, 0.0], 0.0, 10.0, 1.0)].concat();
         let paints = parse_part_paints(&payload).unwrap();
         assert_eq!(paints.len(), 2);
@@ -950,6 +990,21 @@ mod tests {
         assert!((paints[1].color.b.get() - 0.8).abs() < 1e-12);
         assert_eq!(paints[0].shininess.unwrap().get(), 150.0);
         assert_eq!(paints[0].ior.unwrap().get(), 1.5);
+
+        let truncated_ambient = node(&[SMARTPAINT_GUID.to_vec()]);
+        let bad_payload = [
+            truncated_ambient,
+            smartpaint([1.0, 0.0, 0.0], 0.0, 10.0, 1.0),
+        ]
+        .concat();
+        assert!(parse_part_paints(&bad_payload).is_none());
+
+        let trailing_junk = node(&[
+            smartpaint([0.2, 0.2, 0.2], 0.0, 10.0, 1.0),
+            vec![0xaa, 0xbb, 0xcc, 0xdd],
+        ]);
+        let bad_tail = [trailing_junk, smartpaint([1.0, 0.0, 0.0], 0.0, 10.0, 1.0)].concat();
+        assert!(parse_part_paints(&bad_tail).is_none());
     }
 
     #[test]
@@ -1012,6 +1067,24 @@ mod tests {
 
         let bad_strip = facet_face(&quad, &[0x99, 3, 0, 1, 2], &[&[0, 1, 2, 3]], 1);
         assert!(parse_facet_mesh(&bad_strip, 1).is_none());
+
+        let degenerate_arity = facet_face(&quad, &[], &[&[0, 1]], 1);
+        assert!(parse_facet_mesh(&degenerate_arity, 1).is_none());
+
+        let mut bad_poly_count = valid.clone();
+        bad_poly_count[16..20].copy_from_slice(&2_u32.to_le_bytes());
+        assert!(parse_facet_mesh(&bad_poly_count, 1).is_none());
+
+        // Offset to flag bytes inside `valid`: 32 (header) + 4*24 (verts) + 4 (strip len) + 4 (poly_block_len) + 5*4 (poly words).
+        let mut bad_flag = valid.clone();
+        bad_flag[32 + 96 + 4 + 4 + 20] = 2;
+        assert!(parse_facet_mesh(&bad_flag, 1).is_none());
+
+        // Offset table immediately follows the 5 flag bytes.
+        let mut bad_offset = valid.clone();
+        bad_offset[32 + 96 + 4 + 4 + 25 + 2..32 + 96 + 4 + 4 + 25 + 4]
+            .copy_from_slice(&4_u16.to_le_bytes());
+        assert!(parse_facet_mesh(&bad_offset, 1).is_none());
 
         let truncated = &valid[..valid.len() - 4];
         assert!(parse_facet_mesh(truncated, 1).is_none());
@@ -1240,6 +1313,12 @@ mod tests {
         bad_flags[4..8].copy_from_slice(&0x0900_u32.to_le_bytes());
         let bad_flags_rec = legacy_facet_record(1, 0, &bad_flags);
         assert!(parse_legacy_facet_mesh(&bad_flags_rec, 0..bad_flags_rec.len()).is_none());
+
+        // Invalid polygon flag byte (> 1).
+        let mut bad_flag = body.clone();
+        bad_flag[32 + 96 + 10] = 2;
+        let bad_flag_rec = legacy_facet_record(1, 0, &bad_flag);
+        assert!(parse_legacy_facet_mesh(&bad_flag_rec, 0..bad_flag_rec.len()).is_none());
 
         // Truncated.
         assert!(parse_legacy_facet_mesh(&valid, 0..valid.len() - 4).is_none());
