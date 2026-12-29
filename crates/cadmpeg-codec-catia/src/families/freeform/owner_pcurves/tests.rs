@@ -649,9 +649,8 @@ fn already_exact_coedge_is_skipped_without_loss() {
     replace_first_carrier_frame(&mut data, 0x28, &cylinder_payload());
     let mut ir = fixture();
     let mut annotations = AnnotationBuilder::new();
-    for coedge in &mut ir.geometry.coedges {
-        let id = PcurveId::mint(format!("catia:test:pcurve#exact:{}", coedge.id.as_str()))
-            .expect("pcurve id");
+    for (side, coedge) in ir.geometry.coedges.iter_mut().enumerate() {
+        let id = PcurveId::mint(format!("catia:test:pcurve#exact{side}")).expect("pcurve id");
         ir.geometry.pcurves.push(Pcurve {
             id: id.clone(),
             geometry: line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)),

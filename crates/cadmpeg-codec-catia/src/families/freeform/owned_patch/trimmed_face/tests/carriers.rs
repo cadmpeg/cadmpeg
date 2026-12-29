@@ -649,7 +649,8 @@ fn extrusion_ring_carrier_accepts_b_family_08_and_wide_18_counts() {
         // Record 3: class 0x23 identity parameter map (target/source -> 4).
         let mut map = vec![0x82, fwd(0), fwd(0), 0x0a];
         map.extend(0x0003_u16.to_le_bytes());
-        map.extend(numbers(&[1.0, 3.0, 0.0, 1.0, 3.0, 1.0, 0.0]));
+        // target_range=[1,3], signed=0, source_range=[1,3], scale=1, offset=0, sites=[1,3], fit=0.
+        map.extend(numbers(&[1.0, 3.0, 0.0, 1.0, 3.0, 1.0, 0.0, 1.0, 3.0, 0.0]));
         frame(&mut bytes, 0x23, &map);
         // Record 4: A-family class 0x20 owned pcurve jet (support -> 5, knots/range = [1.0, 3.0]).
         let mut jet = vec![fwd(0), 0x15, 0x09, 0x0c];
@@ -675,7 +676,7 @@ fn extrusion_ring_carrier_accepts_b_family_08_and_wide_18_counts() {
         let mut ring = count_prefix.clone();
         ring.extend([0x03; 5]);
         ring.extend([0x82, 0x41, 0x00, 0x0d]);
-        ring.extend(numbers(&[0.5, -1.0, 3.5, 3.0]));
+        ring.extend(numbers(&[1.0, -1.0, 3.0, 3.0]));
         ring.push(0x01);
         for axis in [-10.0_f32, 10.0, -10.0, 10.0, -10.0, 10.0] {
             ring.extend(axis.to_le_bytes());
@@ -891,14 +892,28 @@ fn wrapper_classes_validate_good_and_report_damaged_on_sheet_route() {
 
 #[test]
 fn rolling_extended_and_prev_contiguous_checks_on_sheet_route() {
-    let extended_a32 = |extended_v_end: f64| {
+    let extended_a32 = |matching_v_end: bool| {
         let mut bytes = crate::test_support::test_a5a8::a5_freeform_curve_stream();
         let tail = bytes.len() - 79;
         for offset in [24, 49] {
             bytes[tail + offset..tail + offset + 8].copy_from_slice(&4.0_f64.to_le_bytes());
         }
-        bytes[tail + 57] = 1;
-        bytes.extend(extended_v_end.to_le_bytes());
+        if matching_v_end {
+            // Mapped-sheet extended form: chart_v_end = 4.0 and extended_v_end = Some(4.0).
+            bytes.truncate(tail + 57);
+            bytes.extend([1, 1]);
+            for scalar in [0.0_f64, 1.0, 1.0, 1.0, 0.0, 0.0] {
+                bytes.extend(scalar.to_le_bytes());
+            }
+            bytes.extend(0_u32.to_le_bytes());
+            bytes.extend(0.0_f64.to_le_bytes());
+            bytes.extend(1.0_f64.to_le_bytes());
+            bytes.extend(4.0_f64.to_le_bytes());
+        } else {
+            // Unmapped doubled-span form: chart_v_end = 2.0 and extended_v_end = Some(4.0).
+            bytes[tail + 57] = 1;
+            bytes.extend(2.0_f64.to_le_bytes());
+        }
         bytes.extend([0, 0]);
         let len = u32::try_from(bytes.len() - 8).expect("short jet");
         bytes[3..7].copy_from_slice(&len.to_le_bytes());
@@ -949,7 +964,7 @@ fn rolling_extended_and_prev_contiguous_checks_on_sheet_route() {
     w88.extend([0x11, 0x09, 3, 3]);
     w88.extend([0; 8]);
     w88.extend([1, 5]);
-    let mut mismatch = extended_a32(2.0);
+    let mut mismatch = extended_a32(false);
     frame(&mut mismatch, 0x37, &w88);
     let recs_mm = consolidated_records(&mismatch);
     let resolve_mm = |r: AllocationReference| {
@@ -983,7 +998,7 @@ fn rolling_extended_and_prev_contiguous_checks_on_sheet_route() {
     // Sheet-route prev_contiguous must reject when resolve(support, BackwardDistance(1)) != support - 1.
     let mut bytes = Vec::new();
     frame(&mut bytes, 0x28, &cylinder_payload());
-    bytes.extend(extended_a32(4.0));
+    bytes.extend(extended_a32(true));
     frame(&mut bytes, 0x37, &w88);
     let recs = consolidated_records(&bytes);
     let source = Source {

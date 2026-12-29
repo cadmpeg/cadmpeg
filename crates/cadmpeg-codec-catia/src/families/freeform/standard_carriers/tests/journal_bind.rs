@@ -755,14 +755,28 @@ fn wrapper_classes_validate_good_and_report_damaged_on_journal_route() {
     );
 }
 
-fn extended_a32(extended_v_end: f64) -> Vec<u8> {
+fn extended_a32(matching_v_end: bool) -> Vec<u8> {
     let mut bytes = crate::test_support::test_a5a8::a5_freeform_curve_stream();
     let tail = bytes.len() - 79;
     for offset in [24, 49] {
         bytes[tail + offset..tail + offset + 8].copy_from_slice(&4.0_f64.to_le_bytes());
     }
-    bytes[tail + 57] = 1;
-    bytes.extend(extended_v_end.to_le_bytes());
+    if matching_v_end {
+        // Mapped-sheet extended form: chart_v_end = 4.0 and extended_v_end = Some(4.0).
+        bytes.truncate(tail + 57);
+        bytes.extend([1, 1]);
+        for scalar in [0.0_f64, 1.0, 1.0, 1.0, 0.0, 0.0] {
+            bytes.extend(scalar.to_le_bytes());
+        }
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(0.0_f64.to_le_bytes());
+        bytes.extend(1.0_f64.to_le_bytes());
+        bytes.extend(4.0_f64.to_le_bytes());
+    } else {
+        // Unmapped doubled-span form: chart_v_end = 2.0 and extended_v_end = Some(4.0).
+        bytes[tail + 57] = 1;
+        bytes.extend(2.0_f64.to_le_bytes());
+    }
     bytes.extend([0, 0]);
     let len = u32::try_from(bytes.len() - 8).expect("short jet");
     bytes[3..7].copy_from_slice(&len.to_le_bytes());
@@ -812,13 +826,13 @@ fn rolling_extended_and_prev_contiguous_checks_on_journal_route() {
     w88.extend([1, 5]);
     check_assumed(
         "0x37 0x88 mapped matching v_end",
-        vec![extended_a32(4.0), b2_frame(0x37, 5, &w88)],
+        vec![extended_a32(true), b2_frame(0x37, 5, &w88)],
         1,
         false,
     );
     check_assumed(
         "0x37 0x88 mapped mismatched v_end",
-        vec![extended_a32(2.0), b2_frame(0x37, 5, &w88)],
+        vec![extended_a32(false), b2_frame(0x37, 5, &w88)],
         1,
         true,
     );
@@ -826,7 +840,7 @@ fn rolling_extended_and_prev_contiguous_checks_on_journal_route() {
     // prev_contiguous_record checks resolved record identity matches records[origin - 1].
     let pair_bytes = [
         b2_frame(0x28, 5, &[0]),
-        extended_a32(4.0),
+        extended_a32(true),
         b2_frame(0x37, 5, &w88),
     ]
     .concat();
