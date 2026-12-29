@@ -57,6 +57,7 @@ fn jt9_topology_packets_decode_raw_u32_high_degree_masks() {
         ]
         .into(),
         object_id: 1,
+        object_base_type: super::super::super::ConstU8,
         body_byte_len: u32::try_from(body.len()).expect("fixture value fits u32"),
         body_sha256: Sha256Digest::digest(&[]),
         source_offset,

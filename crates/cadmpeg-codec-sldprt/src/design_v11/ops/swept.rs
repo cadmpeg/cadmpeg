@@ -21,7 +21,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
 use super::super::profile_check::{Difference, Unchecked};
-use super::super::swept::profile;
+use super::super::swept::{profile, Contours};
 use super::picks::{named, text};
 use super::sizes::LENGTH;
 use super::{sketch_chain, Out, Reader};
@@ -227,12 +227,21 @@ impl Reader<'_> {
         solid: bool,
         profiles: impl FnOnce(&mut Out) -> &mut Profiles,
     ) -> Option<OrderedSelection> {
-        let profile = profile(sketch, self.context, solid).ok()?;
+        let record = self.profile_record();
+        let profile = profile(sketch, record, self.context, solid).ok()?;
         let (feature, name) = (self.feature.id.clone(), self.feature.name.clone());
         let found = profiles(self.out);
         found
             .picked
             .push((feature.clone(), name.clone(), sketch.clone()));
+        match profile.contours {
+            Contours::Matched => {}
+            Contours::PassedOver => found.passed_over.push((feature.clone(), name.clone())),
+            Contours::Unmatched => {
+                found.unmatched.push((feature, name));
+                return Some(profile.picks);
+            }
+        }
         match profile.differences {
             Ok(differs) if !differs.is_empty() => found.differs.push((feature, name, differs)),
             Ok(_) => {}
@@ -251,6 +260,10 @@ pub(in crate::design_v11) const UNREAD_BOOLEAN: &str = "how the result combines 
 pub(super) struct Profiles {
     pub(super) differs: Vec<(FeatureId, Option<String>, Vec<Difference>)>,
     pub(super) unchecked: Vec<(FeatureId, Option<String>, Unchecked)>,
+    /// The features that take contours that the decoder matches to no region of the sketch.
+    pub(super) unmatched: Vec<(FeatureId, Option<String>)>,
+    /// The features that take some of their contours, where the others name absent curves.
+    pub(super) passed_over: Vec<(FeatureId, Option<String>)>,
     pub(super) picked: Vec<(FeatureId, Option<String>, SketchId)>,
 }
 
