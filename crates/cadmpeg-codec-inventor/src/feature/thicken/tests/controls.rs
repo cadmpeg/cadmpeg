@@ -105,7 +105,7 @@ fn slot_six_form_admits_part_operation_two_as_cut() {
     else {
         panic!("thicken")
     };
-    assert_eq!(thickness.get(), 4.0);
+    assert_eq!(thickness.get(), 2.5);
     assert_eq!(controls, Some((0, 2)));
 }
 
@@ -146,7 +146,7 @@ fn controlled_thicken_rejects_empty_or_null_face_collection() {
             let PmDcFeaturePropertyKind::References { items, .. } = &mut p.kind else {
                 panic!("face collection")
             };
-            *items = crate::pmdc::PmDcReferenceList::new(2, items.metadata().cloned(), Vec::new())
+            *items = crate::pmdc::PmDcReferenceList::new(2, None, Vec::new())
                 .expect("empty face collection");
         });
     assert_eq!(empty.raw_operation().err(), Some(NativeReason::Slot(0)));

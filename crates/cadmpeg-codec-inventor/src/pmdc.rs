@@ -295,15 +295,11 @@ where
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let mut marker = None;
                 let mut metadata = None;
-                let mut saw_metadata = false;
                 let mut entries = None;
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
                         "marker" => marker = Some(map.next_value()?),
-                        "metadata" => {
-                            saw_metadata = true;
-                            metadata = map.next_value()?;
-                        }
+                        "metadata" => metadata = map.next_value()?,
                         field if field == T::FIELD => entries = Some(map.next_value()?),
                         _ => {
                             map.next_value::<IgnoredAny>()?;
@@ -311,9 +307,6 @@ where
                     }
                 }
                 let marker = marker.ok_or_else(|| Error::missing_field("marker"))?;
-                if !saw_metadata {
-                    return Err(Error::missing_field("metadata"));
-                }
                 let entries = entries.ok_or_else(|| Error::missing_field(T::FIELD))?;
                 PmDcTypedList::new(marker, metadata, entries)
                     .ok_or_else(|| Error::custom(T::DISAGREE))

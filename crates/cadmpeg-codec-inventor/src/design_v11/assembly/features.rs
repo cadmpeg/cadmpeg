@@ -180,14 +180,18 @@ fn charge_rejections(
             Rejection::Participants => participants += 1,
             Rejection::Occurrence => occurrence += 1,
         }
-        items.push(std::fmt::from_fn(|formatter| {
-            crate::record_identity::write_record_id(
-                formatter,
-                "assembly-feature-item",
-                &identity.segment_token,
-                identity.record_ordinal,
-            )
-        }));
+        struct ItemId<'a>(&'a crate::record_identity::RecordIdentity);
+        impl std::fmt::Display for ItemId<'_> {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                crate::record_identity::write_record_id(
+                    formatter,
+                    "assembly-feature-item",
+                    &self.0.segment_token,
+                    self.0.record_ordinal,
+                )
+            }
+        }
+        items.push(ItemId(identity));
     }
     losses.push(InventorLossCode::AssemblyFeatureNative.note(format!(
         "Retained {} Inventor assembly feature item record(s) as native records: {holder} \

@@ -2456,7 +2456,7 @@ pub(crate) fn project(
             sketch_losses
                 .entry((*sketch).clone())
                 .or_default()
-                .carrier_conflicts += 1
+                .carrier_conflicts += 1;
         })
         .count();
     let native_degenerate_lines = degenerate
@@ -2466,7 +2466,7 @@ pub(crate) fn project(
             sketch_losses
                 .entry((*sketch).clone())
                 .or_default()
-                .degenerate_lines += 1
+                .degenerate_lines += 1;
         })
         .count();
     let native_rounded_lines = rounded
@@ -2476,7 +2476,7 @@ pub(crate) fn project(
             sketch_losses
                 .entry((*sketch).clone())
                 .or_default()
-                .rounded_lines += 1
+                .rounded_lines += 1;
         })
         .count();
     let unresolved_construction = read_entities

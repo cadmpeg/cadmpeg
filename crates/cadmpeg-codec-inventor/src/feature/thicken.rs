@@ -142,9 +142,10 @@ pub(crate) fn operation<'a>(
             return Err(NativeReason::Slot(slot));
         }
     }
-    let part_operation = match property_at(1).and_then(PmDcFeatureProperty::part_operation) {
-        Some(value @ (2 | 3)) => value,
-        _ => return Err(NativeReason::Slot(1)),
+    let Some(part_operation @ (2 | 3)) =
+        property_at(1).and_then(PmDcFeatureProperty::part_operation)
+    else {
+        return Err(NativeReason::Slot(1));
     };
     let offset = match property_at(2).map(|property| &property.kind) {
         Some(PmDcFeaturePropertyKind::Boolean { value, .. }) => !value,
