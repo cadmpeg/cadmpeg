@@ -220,19 +220,55 @@ fn an_edit_program_declares_the_effective_fields() {
 }
 
 #[test]
-fn a_variable_field_declaration_reads_its_transmit_flag_as_an_assumed_decimal() {
+fn a_variable_field_declaration_reads_its_transmit_flag_as_a_logical() {
     let text = format!(
-        "{EMBEDDED_HEADER}70 13 CCCCCCCCCCCCA7 entries0 1 1 d1 Z2 5 0 2 0 0 4 2 20 4 9 9 1 \
+        "{EMBEDDED_HEADER}70 13 CCCCCCCCCCCCA7 entries0 1 1 dTZ2 5 0 2 0 0 4 2 20 4 9 9 1 \
          T7 8 1 0"
     );
     let (binary, stop, assumed) = read_stream(text.as_bytes());
     assert_eq!(stop, None);
-    assert_eq!(assumed.transmit_flags, 1);
+    assert_eq!(assumed, TextAssumptions::default());
     let records = PrimaryRecords::read(&binary).unwrap().unwrap();
     let node = records.nodes().next().unwrap();
     assert_eq!(node.integer("size_of_entry"), Some(4));
     assert_eq!(node.logical("notransmit"), Some(true));
     assert_eq!(node.integers("entries"), Some(vec![7, 8]));
+
+    let untransmitted = format!(
+        "{EMBEDDED_HEADER}70 13 CCCCCCCCCCCCA7 entries0 1 1 dFZ2 5 0 2 0 0 4 2 20 4 9 9 1 T1 0"
+    );
+    let (binary, stop, assumed) = read_stream(untransmitted.as_bytes());
+    assert_eq!(stop, None);
+    assert_eq!(assumed, TextAssumptions::default());
+    let records = PrimaryRecords::read(&binary).unwrap().unwrap();
+    let node = records.nodes().next().unwrap();
+    assert_eq!(node.integers("entries"), None);
+
+    let bad_flag = format!(
+        "{EMBEDDED_HEADER}70 13 CCCCCCCCCCCCA7 entries0 1 1 d1 Z2 5 0 2 0 0 4 2 20 4 9 9 1 \
+         T7 8 1 0"
+    );
+    let (_, stop, _) = read_stream(bad_flag.as_bytes());
+    assert_eq!(stop.unwrap().reason, TransmitStopReason::InvalidToken);
+}
+
+#[test]
+fn text_user_fields_strip_zero_words_and_refuse_nonzero_words() {
+    let header = "T27 : TRANSMIT FILE (partition)17 SCH_999_999_13006250 1 ";
+    let text = format!("{header}13 255 2 3 0 1 0 0 5 0 0 0 0 1 0");
+    let (binary, stop, assumed) = read_stream(text.as_bytes());
+    assert_eq!(stop, None);
+    assert_eq!(assumed, TextAssumptions::default());
+    let records = PrimaryRecords::read(&binary).unwrap().unwrap();
+    assert!(records.is_complete());
+    assert_eq!(records.nodes().count(), 1);
+
+    let nonzero = format!("{header}13 255 2 3 0 1 0 0 5 0 0 0 42 1 0");
+    let (_, stop, _) = read_stream(nonzero.as_bytes());
+    assert_eq!(
+        stop.unwrap().reason,
+        TransmitStopReason::UserFields { size: 1 }
+    );
 }
 
 #[test]

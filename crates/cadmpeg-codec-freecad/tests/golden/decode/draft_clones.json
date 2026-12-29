@@ -283,11 +283,25 @@
                       "value": "Clone"
                     }
                   },
+                  "fcstd:Proxy.encoded": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "yes"
+                    }
+                  },
                   "fcstd:Proxy.module": {
                     "kind": "text",
                     "value": {
                       "kind": "literal",
                       "value": "draftobjects.clone"
+                    }
+                  },
+                  "fcstd:Proxy.value": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "IkNsb25lIg=="
                     }
                   },
                   "fcstd:Scale": {
@@ -469,11 +483,25 @@
                       "value": "Clone"
                     }
                   },
+                  "fcstd:Proxy.encoded": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "yes"
+                    }
+                  },
                   "fcstd:Proxy.module": {
                     "kind": "text",
                     "value": {
                       "kind": "literal",
                       "value": "draftobjects.clone"
+                    }
+                  },
+                  "fcstd:Proxy.value": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "IkNsb25lIg=="
                     }
                   },
                   "fcstd:Scale": {
@@ -17884,30 +17912,6 @@
           "tag": "fcstd:native:object#Clone002"
         },
         "severity": "blocking"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.native-value-omitted",
-            "kind": "feature_history_retained",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "feature fcstd:design:feature#Clone001: Proxy are not stated in the design operation.",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.native-value-omitted",
-            "kind": "feature_history_retained",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "feature fcstd:design:feature#Clone002: Proxy are not stated in the design operation.",
-        "severity": "warning"
       }
     ],
     "notes": [
