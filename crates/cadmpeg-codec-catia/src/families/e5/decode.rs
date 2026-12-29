@@ -309,7 +309,7 @@ pub(in crate::families) fn try_decode_e5(
                         topology,
                         boundary,
                         &surface_for_ref,
-                        admission,
+                        (admission, refusal),
                         &mut unused_surfaces,
                     )? {
                         return Ok(None);
@@ -1603,7 +1603,10 @@ fn transfer_e5_topology(
     topology: &E5Topology,
     mut boundary: E5BoundaryPlan<'_>,
     surface_for_ref: &HashMap<u32, (SurfaceId, &E5Surface)>,
-    admission: &mut FamilyEntityAdmission<'_, '_>,
+    (admission, refusal): (
+        &mut FamilyEntityAdmission<'_, '_>,
+        &mut crate::nurbs::LaneRefusals,
+    ),
     unused_surfaces: &mut Vec<Surface>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
     let mut vertex_for_ref = HashMap::new();
@@ -4216,7 +4219,7 @@ mod route_tests {
             topology,
             boundary,
             &surface_for_ref,
-            admission,
+            (admission, &mut crate::nurbs::LaneRefusals::new()),
             &mut Vec::new(),
         )
         .expect("transfer E5 topology")

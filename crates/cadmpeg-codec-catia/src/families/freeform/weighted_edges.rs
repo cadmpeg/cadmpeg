@@ -673,7 +673,6 @@ fn build_general_lifted_plan(
                             curve_cache: geom_out,
                             curve_range,
                             plane_pcurve: None,
-                            plane_fit_tolerance: None,
                             plane_projection_gap: None,
                         });
                         break;
@@ -1257,8 +1256,12 @@ pub(in crate::families) fn attach_with_journal(
         else {
             continue;
         };
-        let map_payload =
-            map_record.payload_bytes_charged(ctx, data, sources, "catia_weighted_map_payload")?;
+        let map_payload = map_record.payload_bytes_charged(
+            admission.context(),
+            data,
+            sources,
+            "catia_weighted_map_payload",
+        )?;
         let parsed_map = map_payload
             .as_deref()
             .filter(|_| map_record.class() == 0x25)
@@ -1455,7 +1458,7 @@ pub(in crate::families) fn attach_with_journal(
                     }
                     let Some((plane, _)) = support
                         .payload_bytes_charged(
-                            ctx,
+                            admission.context(),
                             data,
                             sources,
                             "catia_weighted_support_payload",
@@ -2423,14 +2426,13 @@ mod tests {
 
     #[test]
     fn weighted_surface_fit_tolerance_and_projected_plane_family_are_recorded() {
-        use cadmpeg_ir::geometry::curves::LineCurve;
-        use cadmpeg_ir::geometry::pcurves::LinePcurve;
-        use cadmpeg_ir::geometry::procedural_curves::{
-            IntcurveSupportContext, ProceduralCurveDefinition, SurfaceCurveFamily,
-        };
-        use cadmpeg_ir::geometry::{Curve, ProceduralCurve};
-        use cadmpeg_ir::math::{Point2, Vector2, Vector3};
+        use super::{emit_plans, FacePcurve, Plan};
+        use cadmpeg_ir::geometry::analytic::LineCurve;
+        use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+        use cadmpeg_ir::geometry::SolvedCurveGeometry;
+        use cadmpeg_ir::math::Vector3;
         use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier};
+        use cadmpeg_ir::AnnotationBuilder;
 
         let make_ir = || {
             let mut ir = CadIr::empty();
@@ -2445,7 +2447,7 @@ mod tests {
             ir.geometry.curves.push(Curve::new(
                 curve_id.clone(),
                 CurveGeometry::Procedural {
-                    definition: proc_id.clone(),
+                    construction: proc_id.clone(),
                     cache: None,
                 },
             ));
@@ -2478,8 +2480,7 @@ mod tests {
         let pcurve = |source_family, source_pos, fit_tolerance| FacePcurve {
             coedge: 0,
             geometry: PcurveGeometry::Line(
-                LinePcurve::try_new(Point2::new(0.0, 0.0), Vector2::new(1.0, 0.0))
-                    .expect("uv line"),
+                LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).expect("uv line"),
             ),
             range: ParameterInterval::new([0.0, 1.0]).expect("interval"),
             source_pos,
