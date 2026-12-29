@@ -521,7 +521,8 @@ fn decode_exchange_mode(
             session.ctx,
         )?;
         session.charge_pending_ir_entities("step_validation_decode")?;
-        let mut counts = pmi::counts::decode(exchange, &product.value, &session.ir, session.ctx)?;
+        let mut counts =
+            pmi::counts::decode(exchange, &product.value, &mut session.ir, session.ctx)?;
         let mut validation = validation::decode(
             validation::ValidationSources {
                 input,
