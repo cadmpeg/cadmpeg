@@ -1655,7 +1655,7 @@ mod tests {
     fn two_attribute_id_groups_on_face_and_edge_survive_round_trip() {
         use crate::test_support::native_fixture::f3d_native_mut;
         use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
-        use cadmpeg_f3d_native::records::PersistentSubentityTag;
+        use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
         use cadmpeg_ir::attributes::AttributeTarget;
 
         let decoded = crate::test_support::native_fixture::decode_full(&f3d_with_smbh(

@@ -586,7 +586,7 @@ fn tag_group_count(tags: &[&PersistentSubentityTag]) -> usize {
 }
 
 fn tag_group_ref(
-    ordinals: &HashMap<&str, (usize, usize)>,
+    ordinals: &HashMap<String, (usize, usize)>,
     base: usize,
     id: &str,
     attribute_start: i64,

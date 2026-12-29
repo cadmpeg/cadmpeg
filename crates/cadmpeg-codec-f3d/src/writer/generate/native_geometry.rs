@@ -5758,11 +5758,13 @@ mod null_law_token_tests {
 
     #[test]
     fn extrusion_bounds_derives_nurbs_and_skips_non_nurbs() {
-        use cadmpeg_ir::geometry::curves::{Curve, CurveGeometry, SolvedCurveGeometry};
+        use cadmpeg_ir::geometry::analytic::LineCurve;
+        use cadmpeg_ir::geometry::nurbs::NurbsCurve;
         use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
-        use cadmpeg_ir::geometry::{Line, NurbsCurve};
+        use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
         use cadmpeg_ir::ids::CurveId;
         use cadmpeg_ir::math::{Point3, Vector3};
+        use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
         let nurbs_id = CurveId::mint("test:curve:nurbs-directrix#0").expect("id");
@@ -5779,8 +5781,7 @@ mod null_law_token_tests {
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
         ));
         let line_id = CurveId::mint("test:curve:line-directrix#0").expect("id");
-        let line =
-            Line::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).expect("line");
+        let line = LineCurve::new(FinitePoint3::ZERO, UnitVector3::X_AXIS);
         ir.geometry.curves.push(Curve::new(
             line_id.clone(),
             CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
@@ -5795,7 +5796,7 @@ mod null_law_token_tests {
             None,
         )
         .expect("extrusion payload");
-        let (interval, position) = extrusion_bounds(&model, &nurbs_payload)
+        let (interval, position) = super::extrusion_bounds(&model, &nurbs_payload)
             .expect("valid NURBS directrix")
             .expect("bounds derived from NURBS directrix");
         assert_eq!(interval, [0.0, 1.0]);
@@ -5810,7 +5811,7 @@ mod null_law_token_tests {
         )
         .expect("extrusion payload");
         assert!(
-            extrusion_bounds(&model, &line_payload)
+            super::extrusion_bounds(&model, &line_payload)
                 .expect("non-NURBS returns Ok(None)")
                 .is_none(),
             "missing bounds on non-NURBS directrix should omit gracefully"
