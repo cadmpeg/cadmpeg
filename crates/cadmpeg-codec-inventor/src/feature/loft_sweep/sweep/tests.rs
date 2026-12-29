@@ -391,4 +391,136 @@ mod proof {
             Err(NativeReason::Section)
         );
     }
+
+    #[test]
+    fn sweep_falls_back_to_history_state_when_final_model_misses_cap_face() {
+        use crate::feature::history_views::{ResultStates, StateModel};
+        use cadmpeg_ir::CadIr;
+        use std::rc::Rc;
+
+        struct OneState(CadIr);
+        impl ResultStates for OneState {
+            fn after(
+                &self,
+                _: &cadmpeg_core::decode::DecodeContext<'_>,
+                _: u32,
+            ) -> Result<Rc<StateModel>, cadmpeg_core::CodecError> {
+                Ok(Rc::new(StateModel::Model(
+                    crate::test_support::history_carrier::state_evidence(&self.0),
+                )))
+            }
+
+            fn introduces(&self, _: u32, _: i64) -> bool {
+                false
+            }
+        }
+
+        struct OutcomeState(fn() -> Result<Rc<StateModel>, cadmpeg_core::CodecError>);
+        impl ResultStates for OutcomeState {
+            fn after(
+                &self,
+                _: &cadmpeg_core::decode::DecodeContext<'_>,
+                _: u32,
+            ) -> Result<Rc<StateModel>, cadmpeg_core::CodecError> {
+                (self.0)()
+            }
+
+            fn introduces(&self, _: u32, _: i64) -> bool {
+                false
+            }
+        }
+
+        let complete = model();
+        let mut incomplete = complete.clone();
+        incomplete.model.attributes.remove(0);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .expect("context");
+        let native = path(false, false);
+        assert!(matches!(
+            prove_with_fallback(
+                &ctx,
+                (Some(&incomplete), None),
+                GENERATOR,
+                BodyBoolean::NewBody,
+                Some((RADIUS, SECTION)),
+                &native,
+                None,
+            ),
+            Err(Refusal::Native(NativeReason::ResultTopology))
+        ));
+        let states = OneState(complete);
+        assert!(matches!(
+            prove_with_fallback(
+                &ctx,
+                (Some(&incomplete), Some(&states)),
+                GENERATOR,
+                BodyBoolean::NewBody,
+                Some((RADIUS, SECTION)),
+                &native,
+                None,
+            ),
+            Ok(())
+        ));
+
+        let failed = OutcomeState(|| Ok(Rc::new(StateModel::Failed)));
+        assert!(matches!(
+            prove_with_fallback(
+                &ctx,
+                (Some(&incomplete), Some(&failed)),
+                GENERATOR,
+                BodyBoolean::NewBody,
+                Some((RADIUS, SECTION)),
+                &native,
+                None,
+            ),
+            Err(Refusal::Native(NativeReason::ResultStateFailed))
+        ));
+
+        let bounded = OutcomeState(|| {
+            Ok(Rc::new(StateModel::Bounded(
+                crate::feature::history_views::StateLimit::Work,
+            )))
+        });
+        assert!(matches!(
+            prove_with_fallback(
+                &ctx,
+                (Some(&incomplete), Some(&bounded)),
+                GENERATOR,
+                BodyBoolean::NewBody,
+                Some((RADIUS, SECTION)),
+                &native,
+                None,
+            ),
+            Err(Refusal::Native(NativeReason::ResultStateBounded(
+                crate::feature::history_views::StateLimit::Work
+            )))
+        ));
+
+        let limited = OutcomeState(|| {
+            let arena = cadmpeg_core::decode::DecodeArena::new();
+            let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+            policy.limits.max_retained_bytes = 0;
+            let (ctx, _) =
+                cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)?;
+            ctx.retain_bytes(1, "sweep state fallback")?;
+            Ok(Rc::new(StateModel::Unavailable))
+        });
+        assert!(matches!(
+            prove_with_fallback(
+                &ctx,
+                (Some(&incomplete), Some(&limited)),
+                GENERATOR,
+                BodyBoolean::NewBody,
+                Some((RADIUS, SECTION)),
+                &native,
+                None,
+            ),
+            Err(Refusal::Codec(cadmpeg_core::CodecError::ResourceLimit(_)))
+        ));
+    }
 }

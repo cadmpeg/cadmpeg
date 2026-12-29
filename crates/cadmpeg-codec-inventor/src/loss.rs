@@ -193,6 +193,7 @@ pub(crate) enum InventorLossCode {
     FeatureHoleOperandsNative,
     FeatureShellOperandsNative,
     FeatureCombineOperandsNative,
+    FeatureMotionOperandsNative,
     FeatureStitchOperandsNative,
     FeatureSheetMetalStyleVersionUnread,
     FeatureRevolveOperandsNative,
@@ -635,6 +636,7 @@ impl InventorLossCode {
             Self::FeatureHoleOperandsNative => "feature.hole-operands-native",
             Self::FeatureShellOperandsNative => "feature.shell-operands-native",
             Self::FeatureCombineOperandsNative => "feature.combine-operands-native",
+            Self::FeatureMotionOperandsNative => "feature.motion-operands-native",
             Self::FeatureStitchOperandsNative => "feature.stitch-operands-native",
             Self::FeatureNativeClassUnrecognized => "feature.native-class-unrecognized",
             Self::FeatureFaceDraftOperandsNative => "feature.face-draft-operands-native",
@@ -988,6 +990,7 @@ impl InventorLossCode {
             | Self::FeatureHoleOperandsNative
             | Self::FeatureShellOperandsNative
             | Self::FeatureCombineOperandsNative
+            | Self::FeatureMotionOperandsNative
             | Self::FeatureStitchOperandsNative
             | Self::FeatureNativeClassUnrecognized
             | Self::FeatureFaceDraftOperandsNative
@@ -1186,7 +1189,10 @@ impl InventorLossCode {
         count: usize,
         message: impl FnOnce(usize) -> String,
     ) -> Option<LossNote> {
-        (count != 0).then(|| self.note(message(count)))
+        (count != 0).then(|| {
+            self.note(message(count))
+                .with_count(cadmpeg_core::decode::u64_from_index(count))
+        })
     }
 }
 
@@ -1354,6 +1360,7 @@ mod tests {
                 "feature.hole-operands-native",
                 "feature.shell-operands-native",
                 "feature.combine-operands-native",
+                "feature.motion-operands-native",
                 "feature.stitch-operands-native",
                 "feature.sheet-metal-style-version-unread",
                 "feature.revolve-operands-native",
