@@ -102,8 +102,10 @@ fn reverse_chain_body_presence_matches_bottom_up_replay() {
 
     use cadmpeg_ir::queries::states::Arena;
 
+    type Layer<'a> = (&'a Topology, &'a HashSet<(Arena, &'a str), FastBuildHasher>);
+
     fn naive_bottom_up<'a>(
-        layers: &[(&'a Topology, &HashSet<(Arena, &'a str), FastBuildHasher>)],
+        layers: &[Layer<'a>],
         arena: &HashMap<&'a str, &'a Body, FastBuildHasher>,
         bottom: &[&'a str],
     ) -> (bool, bool) {
