@@ -270,6 +270,7 @@ fn only_line_match<K: Copy + PartialEq>(
     Some((chosen, collinear))
 }
 
+#[cfg(test)]
 pub(super) fn typed_relation_definition(
     ctx: &DecodeContext<'_>,
     relation: &FeatureInputRelationInstance,

@@ -63,11 +63,23 @@ pub(crate) fn zeros_at(payload: &[u8], offset: usize, len: usize) -> bool {
 pub(crate) type Tail = (usize, usize, usize, u32, bool);
 pub(crate) const DRAFTED_SHORT: Tail = {
     use crate::layout::extrusion_drafted_short_tail as t;
-    (t::LEN, t::FLAG, t::TRAILING_ZEROS, t::FLAG_VALUE, false)
+    (
+        t::LEN,
+        t::FLAG - t::LEADING_ZEROS,
+        t::TRAILING_ZEROS,
+        t::FLAG_VALUE,
+        false,
+    )
 };
 pub(crate) const DRAFTED_COMPACT: Tail = {
     use crate::layout::extrusion_drafted_compact_tail as t;
-    (t::LEN, t::FLAG, t::TRAILING_ZEROS, t::FLAG_VALUE, false)
+    (
+        t::LEN,
+        t::FLAG - t::LEADING_ZEROS,
+        t::TRAILING_ZEROS,
+        t::FLAG_VALUE,
+        false,
+    )
 };
 pub(crate) const DRAFTED_LONG: Tail = (34, DRAFTED_SHORT.1, DRAFTED_SHORT.2, DRAFTED_SHORT.3, true);
 pub(crate) const DRAFTED_SECOND_SLOT: Tail = {

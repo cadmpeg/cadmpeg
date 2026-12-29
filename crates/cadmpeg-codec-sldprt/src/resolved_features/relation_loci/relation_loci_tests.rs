@@ -350,7 +350,7 @@ fn collinear_pieces_pick_the_first_line_pair_and_charge_a_loss() {
         Point2::new(0.0, 10.0),
         Point2::new(10.0, 10.0),
     );
-    let line = |id: &str, start: Point2, end: Point2| {
+    let line = |id: &'static str, start: Point2, end: Point2| {
         (
             id,
             cadmpeg_ir::design::sketch_measure::Straight::segment(
