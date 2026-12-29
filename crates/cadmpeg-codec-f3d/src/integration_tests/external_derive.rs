@@ -231,3 +231,18 @@ fn a_decode_without_the_modeling_history_states_no_derive_source() {
         .iter()
         .all(|row| !matches!(row.storage, Storage::External(_))));
 }
+
+#[test]
+fn a_malformed_registered_derive_record_is_reported() {
+    let mut records = RecordArchive::new();
+    records.append_unpaired((EXTERNAL_DERIVE_TYPE, 4), RECORD, &[0; 12]);
+    let bytes = with_references(
+        &records.finish(&super::synthetic_geometry_smbh(), RECORD),
+        &api_derived_reference_extension(&[(ROLE, "Source", "Bracket.f3d", ASSET)]),
+    );
+    let result = decode(&bytes, DecodeDemand::everything());
+    assert_eq!(
+        charged(&result, F3dLossCode::HistoryExternalDeriveLayoutAssumed),
+        1
+    );
+}

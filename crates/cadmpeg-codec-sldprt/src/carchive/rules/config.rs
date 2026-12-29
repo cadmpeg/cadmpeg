@@ -431,12 +431,12 @@ pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
     let v = version(r)?;
     let (colour, material_range, end) =
         crate::framed_string::visual_head(r.b, r.p).ok_or_else(|| {
-            let lead_at = r.p.saturating_add(12);
-            if r.len().saturating_sub(r.p) <= 12
-                || r.eq(lead_at, &STRING_MARKER)
-                || crate::framed_string::text_range(r.b, lead_at)
-                    .is_some_and(|lead| lead.end >= r.len() || r.eq(lead.end, &STRING_MARKER))
-            {
+            let lead_at = r.p.checked_add(12).filter(|&at| at < r.len());
+            if lead_at.is_none_or(|lead_at| {
+                r.eq(lead_at, &STRING_MARKER)
+                    || crate::framed_string::text_range(r.b, lead_at)
+                        .is_some_and(|lead| lead.end >= r.len() || r.eq(lead.end, &STRING_MARKER))
+            }) {
                 Stop::End(r.p)
             } else {
                 bad(format!("visual properties head at +{}", r.p))

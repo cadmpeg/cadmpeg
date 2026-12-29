@@ -725,10 +725,10 @@ fn unresolved_value(
 
 struct ValueIndex {
     families: BTreeMap<u32, Option<IndexedValue>>,
+    names: BTreeMap<u32, Option<AttributeFieldName>>,
 }
 
 struct IndexedValue {
-    offset: usize,
     family: ValueFamily,
     value: AttributeFieldValue,
 }
@@ -736,10 +736,10 @@ struct IndexedValue {
 impl ValueIndex {
     fn new(records: &EntityValueRecords<'_>) -> Self {
         let mut families = BTreeMap::new();
+        let mut names = BTreeMap::new();
         for record in &records.integers {
             retain_value(
                 &mut families,
-                record.offset,
                 record.xmt,
                 ValueFamily::Integer,
                 AttributeFieldValue::Integer(record.value.as_slice().to_vec()),
@@ -748,7 +748,6 @@ impl ValueIndex {
         for record in &records.doubles {
             retain_value(
                 &mut families,
-                record.offset,
                 record.xmt,
                 ValueFamily::Real,
                 AttributeFieldValue::Real(
@@ -757,18 +756,25 @@ impl ValueIndex {
             );
         }
         for record in &records.strings {
+            let text = record.value.as_str().to_owned();
+            cadmpeg_core::decode::insert_unique(
+                &mut names,
+                u32::from(record.xmt),
+                AttributeFieldName {
+                    value_offset: record.offset,
+                    text: text.clone(),
+                },
+            );
             retain_value(
                 &mut families,
-                record.offset,
                 record.xmt,
                 ValueFamily::Text,
-                AttributeFieldValue::Text(record.value.as_str().to_owned()),
+                AttributeFieldValue::Text(text),
             );
         }
         for record in &records.points {
             retain_value(
                 &mut families,
-                record.offset,
                 record.xmt,
                 ValueFamily::Point,
                 AttributeFieldValue::Point(
@@ -779,7 +785,6 @@ impl ValueIndex {
         for record in &records.vectors {
             retain_value(
                 &mut families,
-                record.offset,
                 record.xmt,
                 ValueFamily::Vector,
                 AttributeFieldValue::Vector(
@@ -790,7 +795,6 @@ impl ValueIndex {
         for record in &records.directions {
             retain_value(
                 &mut families,
-                record.offset,
                 record.xmt,
                 ValueFamily::Direction,
                 AttributeFieldValue::Direction(
@@ -801,7 +805,6 @@ impl ValueIndex {
         for record in &records.axes {
             retain_value(
                 &mut families,
-                record.offset,
                 record.xmt,
                 ValueFamily::Axis,
                 AttributeFieldValue::Axis(
@@ -817,22 +820,29 @@ impl ValueIndex {
         for record in &records.tags {
             retain_value(
                 &mut families,
-                record.offset,
                 record.xmt,
                 ValueFamily::Tag,
                 AttributeFieldValue::Tag(record.value.as_slice().to_vec()),
             );
         }
         for record in &records.unicode {
+            let text = record.value.as_str().to_owned();
+            cadmpeg_core::decode::insert_unique(
+                &mut names,
+                u32::from(record.xmt),
+                AttributeFieldName {
+                    value_offset: record.offset,
+                    text: text.clone(),
+                },
+            );
             retain_value(
                 &mut families,
-                record.offset,
                 record.xmt,
                 ValueFamily::Unicode,
-                AttributeFieldValue::Unicode(record.value.as_str().to_owned()),
+                AttributeFieldValue::Unicode(text),
             );
         }
-        Self { families }
+        Self { families, names }
     }
 
     fn family(&self, xmt: u32) -> Option<ValueFamily> {
@@ -857,35 +867,17 @@ impl ValueIndex {
 
     /// The name that a type-84 or type-98 record identity states.
     fn name(&self, xmt: u32) -> Option<AttributeFieldName> {
-        let entry = self.families.get(&xmt)?.as_ref()?;
-        match &entry.value {
-            AttributeFieldValue::Text(text) | AttributeFieldValue::Unicode(text) => {
-                Some(AttributeFieldName {
-                    value_offset: entry.offset,
-                    text: text.clone(),
-                })
-            }
-            _ => None,
-        }
+        self.names.get(&xmt)?.clone()
     }
 }
 
 fn retain_value(
     families: &mut BTreeMap<u32, Option<IndexedValue>>,
-    offset: usize,
     xmt: NonNullXmt,
     family: ValueFamily,
     value: AttributeFieldValue,
 ) {
-    cadmpeg_core::decode::insert_unique(
-        families,
-        u32::from(xmt),
-        IndexedValue {
-            offset,
-            family,
-            value,
-        },
-    );
+    cadmpeg_core::decode::insert_unique(families, u32::from(xmt), IndexedValue { family, value });
 }
 
 #[cfg(test)]

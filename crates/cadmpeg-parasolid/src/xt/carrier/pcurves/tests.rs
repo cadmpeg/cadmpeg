@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::finite_parameter_sample;
 
+mod tolerant_boundary;
+
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     intersection_curves::IntcurveSupportContext,
@@ -834,6 +836,7 @@ fn exact_boundary_pair_matches_serial_refusal_when_geometry_budget_exhausts() {
         endpoints: [Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
         range: [0.0, std::f64::consts::TAU],
         tolerance: NonNegativeReal::new(1.0e-5).unwrap(),
+        tolerant: false,
     };
     cadmpeg_core::decode::test_support::with_decode_context_over(
         &[],
