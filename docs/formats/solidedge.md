@@ -1016,10 +1016,26 @@ does not read and keeps the others with the extent offsets of the full run (§6)
 `feature.extent-unread`. A run without a profile that reads leaves the feature
 unresolved.
 
-The profiles of a run are assumed to bound one set of regions, with
-`feature.profile-combination-assumed` (DR-1283). When the profiles belong to
-one `CLSID_JProfileSet` with equal frames (§5.1), one sketch holds all of
-their curves and relations. When they belong to separate sketches (such as
+The profiles of a run bound one set of regions together. Profile order does
+not change the regions. A `JMCutoutFunction` combines profiles of one sketch
+(§5.1), each with one closed loop of lines, arcs and circles, as follows:
+
+- Nested loops alternate: remove the outer area, keep the second area as an
+  island, and remove the third area inside that island.
+- Loops beside each other each remove their area.
+- Two loops that cross at two points remove the union of their areas. The
+  common area counts once.
+
+The decoder applies the same region reading to other runs and charges
+`feature.profile-combination-assumed` (DR-1283): protrusions, sheet-metal
+cutouts, more than three nested levels, loops that touch or share curves,
+loops that cross at more than two points, three or more profiles with a
+crossing, profiles with several loops, chains that close only together,
+profiles with splines or ellipses, and profiles in separate sketches, on the
+same plane or on different planes. These runs keep their readable curves and extent.
+
+When the profiles belong to one `CLSID_JProfileSet` with equal frames (§5.1),
+one sketch holds all of their curves and relations. When they belong to separate sketches (such as
 pattern profiles, or a profile set whose frames differ), the feature selects
 each sketch in stored order. When a feature names only some profiles of a
 multi-profile sketch, it selects only the non-construction curve entities of
@@ -1472,12 +1488,21 @@ as the real native option `solidedge:sheet-cutout-option`. Each sheet-metal
 cutout that the decoder reads charges `feature.sheet-cutout-assumed`, and the
 loss text names the assumption (DR-4541).
 
-A protrusion adds material to the part body and a cutout removes material
-from it. The feature stores no target body. A protrusion that is the first
+A protrusion adds material to a design body. A cutout removes material from
+one or more design bodies. A protrusion that is the first
 function or pattern feature in the feature order (§4) creates the part body.
 A suppressed feature makes no body, so the first protrusion that is not
 suppressed also creates it when all earlier features of these kinds are
 suppressed.
+
+A `JMCutoutFunction` feature with one profile stores its target slot 468 bytes
+after the end of its function name. For `n` profiles, the decoder adds
+20·(`n` − 1) by analogy with the extent slots and charges
+`feature.boolean-target-assumed` when it states a target from this slot.
+The slot names a `CLSID_JMTopologyProxy` that selects whole bodies (§7.6).
+Their selection order does not change the result. A zero identifier selects
+no body explicitly. The cutout then changes the active body, even when the
+profile also crosses another body. Section 12.2 states the target rules.
 
 ### 6.2 Extent kind and side
 
@@ -2212,12 +2237,25 @@ A proxy starts with these fields:
 | Object offset | Field |
 | ---: | --- |
 | 16 | `u8` `0xC8` |
-| 17 | `u8` entity kind: `1` one face, `2` one edge, `6` vertex, `10` several faces, `15` whole body |
+| 17 | `u8` entity kind: `1` one face, `2` one edge, `6` vertex, `8` several whole bodies, `10` several faces, `15` whole body |
 | 21 | `u32` body identifier (§12.1) for entity kind `15` |
 | 30 | `u32` count of named faces, `0` for entity kind `15` |
 
 A proxy of entity kind `15` holds no geometry record. The `u32` count of
 geometry records is 9 bytes before the first geometry class identifier.
+
+A proxy of entity kind `8` selects several whole bodies and holds no geometry
+record. It stores a `u32` body count at object offset 25. From offset 29, it
+stores one entry of 17 bytes for each body:
+
+| Entry offset | Field |
+| ---: | --- |
+| 0 | `u8` entity kind `15` |
+| 4 | `u32` body identifier (§12.1) |
+
+A zero count, a repeated identifier, an entry of another kind, or an entry
+that does not fit leaves the selection unread. The remaining entry bytes
+have no stated meaning.
 
 The spline record holds a tensor-product surface. Its offsets are relative to
 the kind byte:
@@ -4270,8 +4308,8 @@ neither `1` nor `2`, or whose feature name does not fit in the stream or does
 not end with NUL, is not a body entry. The target rules below apply to older
 entries in the same way as to current entries.
 
-A Boolean feature and a hole store no target body that the decoder reads. The
-target is all bodies in the input state when that state has one design body.
+The target of a Boolean feature or a hole is all bodies in the input state
+when that state has one design body.
 The decoder states this target when no feature is rolled back and one of these
 conditions holds:
 
@@ -4313,8 +4351,41 @@ conditions hold:
 - No listed feature has an unread effect on bodies.
 
 This reading assumes that each earlier protrusion and pattern joined that body.
-It charges `feature.boolean-target-assumed`. In all other cases the target stays
-unread.
+It charges `feature.boolean-target-assumed`.
+
+When the stored bodies do not establish one design body, the decoder reads
+the body records (§12.3). Each record lists the extruded cutouts that change
+its body, for closed and open profiles. A cutout that changes two bodies is
+in both lists. A design body record whose creator is an active protrusion,
+base tab or base contour flange states that the creator makes a new body.
+
+When no feature is rolled back, targets read as follows:
+
+- A readable cutout slot (§6.1) selects the bodies it names. Each selected body
+  has one design body record. At least one record lists the cutout, and each
+  record that lists it belongs to a selected body.
+- A zero target slot selects the bodies whose records list the cutout. No
+  later active feature has an unread effect on bodies.
+- Each selected body's creator is an active body-creating feature before the
+  cutout. Each target is the result of that creator, with the stored body
+  identifier as its native name.
+
+The second rule also applies to a hole or another Boolean feature whose
+operand position has no stated reading. This assumes that its record lists
+targets in the same way as an extruded cutout. A later pattern or a later
+protrusion without its own body record also makes that reading an assumption:
+it can merge bodies. A selected body whose record does not list the cutout
+is assumed to remain a target. Each such reading charges
+`feature.boolean-target-assumed`.
+
+An unreadable cutout slot or selected-body proxy leaves the target unread.
+Conflicting records, a selected body without a record, an absent listing,
+a selected body whose record states no creator object,
+or a target whose creator is not active before the feature have the same
+result. The decoder charges `feature.boolean-target-unread`. It also charges
+this loss when a cutout has no readable body record set. The cutout keeps
+its readable profiles, extent and cut operation. One-body target proofs
+above keep their stated reading.
 
 ### 12.3 Body records of CLSID_JMPartOwner
 
@@ -4390,7 +4461,9 @@ between the two does not read. Marker bit `0x10` adds no field.
 
 The feature object identifiers name the features of the body. In a document
 with one design body, the list of that body holds its protrusions, cutouts,
-holes, rounds and chamfers. It does not hold a `CLSID_JMGroup` object.
+holes, rounds and chamfers. It does not hold a `CLSID_JMGroup` object. With
+two design bodies, each cutout is listed only by the bodies that it changes
+(§12.2).
 
 The low byte of the record form is `0x0c` for the first design body and for a
 closed construction body, `0x0d` for a design body added after the first,

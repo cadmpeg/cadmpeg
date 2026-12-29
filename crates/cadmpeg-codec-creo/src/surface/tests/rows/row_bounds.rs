@@ -51,3 +51,26 @@ fn a_packed_next_pointer_can_end_in_the_named_record_byte() {
         Some(body)
     );
 }
+
+#[test]
+fn a_packed_row_id_can_end_in_the_compound_close_byte() {
+    let mut payload = b"srf_array\0\xf8\x02".to_vec();
+    payload.extend([0xc0, 0x40, 0xe0, 0x22, 0xc0, 0x40, 0xda, 0xf6, 0xf6]);
+    payload.extend([0xc0, 0x40, 0xe3, 0x18, 0xe3]);
+    payload.extend([0xc0, 0x40, 0xe3, 0x22, 0xc0, 0x40, 0xda, 0xf6, 0xf6]);
+    payload.extend([0xc0, 0x40, 0xe6]);
+    let second_body = payload.len();
+    payload.extend([0x18, 0xe3]);
+    payload.extend(b"crv_array\0\xf8\x00");
+    let decoded = rows(&payload);
+    assert_eq!(decoded.len(), 2);
+    assert_eq!(decoded[0].id, 0x40e0);
+    assert_eq!(decoded[0].next_surface, 0x40e3);
+    assert_eq!(decoded[1].id, 0x40e3);
+    assert_eq!(decoded[1].next_surface, 0x40e6);
+    assert_eq!(
+        positional_body_start(&payload, &decoded[1]),
+        Some(second_body)
+    );
+    assert_eq!(crate::surface::counted_row_bounds(&payload).len(), 2);
+}

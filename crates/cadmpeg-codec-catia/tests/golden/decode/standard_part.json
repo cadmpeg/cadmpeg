@@ -626,6 +626,7 @@
             "namespace": "catia"
           }
         },
+        "count": 2,
         "message": "2 stored face color(s) bind to no transferred face.",
         "severity": "warning"
       }
