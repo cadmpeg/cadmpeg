@@ -422,6 +422,7 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let schema_classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
+    let resolved_sections = source_carriers.resolved_sections();
     let mut transferred = 0;
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(definition) =
@@ -438,7 +439,11 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
         let Some(order_table) = &definition.order_table else {
             continue;
         };
-        let points = source_carriers.resolved_section_points(ctx, definition)?;
+        let points = crate::decode::source_carriers::resolved_points_in_cache(
+            resolved_sections.as_deref(),
+            ctx,
+            definition,
+        )?;
         let solved = extrusion_solved_segment_ids(definition);
         let segments = definition
             .segments

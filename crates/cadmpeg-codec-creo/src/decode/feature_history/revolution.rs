@@ -115,6 +115,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
             ),
         );
     }
+    let resolved_sections = source_carriers.resolved_sections();
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
             continue;
@@ -146,7 +147,11 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
         else {
             continue;
         };
-        let points = source_carriers.resolved_section_points(ctx, definition)?;
+        let points = crate::decode::source_carriers::resolved_points_in_cache(
+            resolved_sections.as_deref(),
+            ctx,
+            definition,
+        )?;
         let mut generating_ids = BTreeSet::new();
         for id in definition
             .trim_entities

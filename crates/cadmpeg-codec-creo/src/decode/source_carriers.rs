@@ -199,12 +199,27 @@ pub(super) struct SourceUnitCarriers {
     parameters: Vec<Parameter>,
     features: Vec<FeatureRecord>,
     body_prefix: (usize, bool),
-    resolved_sections: std::cell::OnceCell<ResolvedSectionMap>,
+    resolved_sections: std::cell::OnceCell<std::rc::Rc<ResolvedSectionMap>>,
     resolved_section_radii: BTreeMap<(usize, u32), BTreeMap<u32, f64>>,
     nonvisible_plane_frames:
         RefCell<Option<BTreeMap<u32, super::surfaces::prototypes::PrototypeLocalFrame>>>,
     warned_round_features: RefCell<BTreeSet<u32>>,
     pending_losses: RefCell<Vec<cadmpeg_ir::report::loss::LossNote>>,
+}
+
+pub(super) fn resolved_points_in_cache<'a>(
+    sections: Option<&'a ResolvedSectionMap>,
+    ctx: &DecodeContext<'_>,
+    definition: &crate::feature::definitions::FeatureDefinition,
+) -> Result<std::borrow::Cow<'a, BTreeMap<u32, [f64; 2]>>, CodecError> {
+    if let Some(section) =
+        sections.and_then(|sections| sections.get(&(definition.offset, definition.identity.id())))
+    {
+        return Ok(std::borrow::Cow::Borrowed(&section.points));
+    }
+    Ok(std::borrow::Cow::Owned(
+        super::sketch::coordinates::resolved_section_points(ctx, definition)?,
+    ))
 }
 
 impl SourceUnitCarriers {
@@ -419,7 +434,11 @@ impl SourceUnitCarriers {
     }
 
     pub(super) fn init_resolved_sections(&self, sections: ResolvedSectionMap) {
-        let _ = self.resolved_sections.set(sections);
+        let _ = self.resolved_sections.set(std::rc::Rc::new(sections));
+    }
+
+    pub(super) fn resolved_sections(&self) -> Option<std::rc::Rc<ResolvedSectionMap>> {
+        self.resolved_sections.get().map(std::rc::Rc::clone)
     }
 
     pub(super) fn resolved_section(
@@ -437,12 +456,11 @@ impl SourceUnitCarriers {
         ctx: &DecodeContext<'_>,
         definition: &crate::feature::definitions::FeatureDefinition,
     ) -> Result<std::borrow::Cow<'a, BTreeMap<u32, [f64; 2]>>, CodecError> {
-        if let Some(section) = self.resolved_section(definition.offset, definition.identity.id()) {
-            return Ok(std::borrow::Cow::Borrowed(&section.points));
-        }
-        Ok(std::borrow::Cow::Owned(
-            super::sketch::coordinates::resolved_section_points(ctx, definition)?,
-        ))
+        resolved_points_in_cache(
+            self.resolved_sections.get().map(std::rc::Rc::as_ref),
+            ctx,
+            definition,
+        )
     }
 
     pub(super) fn resolved_section_radii(

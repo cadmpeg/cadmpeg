@@ -1292,12 +1292,10 @@ pub(super) fn loop_array_frame_records<'a>(
 pub(super) fn loop_array_record_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoLoopArrayRecord<'a>> {
-    map_offset_records(
-        scan,
-        &scan.loop_arrays.records,
-        "creo:loop_array:record",
-        |record| record.offset,
-        |record, id, source_section| CreoLoopArrayRecord {
+    let mut records = Vec::new();
+    for record in &scan.loop_arrays.records {
+        let (id, source_section) = offset_record(scan, "creo:loop_array:record", record.offset);
+        records.push(CreoLoopArrayRecord {
             id,
             frame_offset: record.frame_offset,
             lo_id: record.lo_id,
@@ -1311,8 +1309,9 @@ pub(super) fn loop_array_record_records<'a>(
             offset: record.offset,
             body_offset: record.body_offset,
             source_section,
-        },
-    )
+        });
+    }
+    records
 }
 
 pub(super) fn topological_vertex_records<'a>(

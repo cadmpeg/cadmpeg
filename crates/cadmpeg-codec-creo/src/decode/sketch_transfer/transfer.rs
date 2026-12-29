@@ -107,6 +107,7 @@ pub(in super::super) fn transfer_sketches(
     let mut unresolved_rows = 0;
     let mut unresolved_sketches = Vec::new();
     let counts = definition_id_counts(scan);
+    let resolved_sections = source_carriers.resolved_sections();
     for definition in &scan.features.definitions {
         if !feature_definition_has_sketch_design(definition) {
             continue;
@@ -179,18 +180,20 @@ pub(in super::super) fn transfer_sketches(
         }
         let owned_coordinates;
         let owned_points;
-        let (variable_points, points) =
-            match source_carriers.resolved_section(definition.offset, definition.identity.id()) {
-                Some(section) => (&section.coordinates, &section.points),
-                None => {
-                    owned_coordinates = resolved_section_coordinates(ctx, definition)?;
-                    owned_points =
+        let (variable_points, points) = match resolved_sections
+            .as_deref()
+            .and_then(|sections| sections.get(&(definition.offset, definition.identity.id())))
+        {
+            Some(section) => (&section.coordinates, &section.points),
+            None => {
+                owned_coordinates = resolved_section_coordinates(ctx, definition)?;
+                owned_points =
                     crate::decode::sketch::coordinates::resolved_section_points_from_coordinates(
                         &owned_coordinates,
                     );
-                    (&owned_coordinates, &owned_points)
-                }
-            };
+                (&owned_coordinates, &owned_points)
+            }
+        };
         let radii = section_radii_with_coordinates(definition, variable_points);
         let missing_line_geometry = saved_section_missing_line_geometry(definition);
         let solved = collect_numeric_set(
