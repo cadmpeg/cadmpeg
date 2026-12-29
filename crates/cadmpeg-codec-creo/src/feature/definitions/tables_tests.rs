@@ -247,6 +247,34 @@ fn placement_instruction_unread_offset_ignores_stray_patterns_outside_rows() {
 }
 
 #[test]
+fn placement_instruction_of_unknown_offset_width_needs_a_row_directly_before_it() {
+    let row: &[u8] = &[
+        0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0x18, 0xf6, 0xf6, 0x05, 0xf6, 0x00, 0x00,
+    ];
+    let undefined: &[u8] = &[0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0xff];
+    let mut adjacent = b"place_instruction_ptrs\0\xf8\x02\xf7\x42\xfb\xe2".to_vec();
+    adjacent.extend_from_slice(row);
+    let mut apart = adjacent.clone();
+    adjacent.extend_from_slice(undefined);
+    apart.push(0xe3);
+    apart.extend_from_slice(undefined);
+
+    let offsets = |payload: &[u8]| {
+        super::placement_instruction_rows(payload, 0)
+            .map(|row| row.offset_value)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        offsets(&adjacent),
+        [
+            super::PlacementInstructionOffset::Zero,
+            super::PlacementInstructionOffset::Unread
+        ]
+    );
+    assert_eq!(offsets(&apart), [super::PlacementInstructionOffset::Zero]);
+}
+
+#[test]
 fn placement_instruction_decodes_unit_offset_tokens() {
     let mut payload = b"place_instruction_ptrs\0\xf8\x02\xf7\x22\xfb\xe3".to_vec();
     // Row with 0x0f (+1.0) in the offset column.
