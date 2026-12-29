@@ -137,3 +137,25 @@ fn a_timeline_holds_a_member_once_and_ends_at_a_cycle() {
         ]
     );
 }
+
+#[test]
+fn a_timeline_keeps_the_first_container_of_a_repeated_id() {
+    let design = design(
+        vec![
+            ordered("dup", vec![member("first")], None),
+            ordered(
+                "dup",
+                vec![member("second")],
+                Some(Rollback::Before(member("second"))),
+            ),
+        ],
+        &["dup"],
+    );
+    let timeline = Timelines::new(&design).of(&design.scopes[0]);
+    let listed: Vec<_> = timeline
+        .features
+        .iter()
+        .map(|entry| (entry.feature.clone(), entry.rolled_back))
+        .collect();
+    assert_eq!(listed, [(feature("first"), false)]);
+}
