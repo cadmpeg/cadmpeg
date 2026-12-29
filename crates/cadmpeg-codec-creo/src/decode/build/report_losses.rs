@@ -631,8 +631,7 @@ pub(super) fn push_brep_transfer_note(
     carrier_rejection_evidence,
     two_chart_mapping_evidence);
 
-    let incomplete = brep_has_gaps(diagnostics);
-    if incomplete {
+    if brep_has_gaps(diagnostics) {
         CreoLossCode::BrepTransferIncomplete.push(
             losses,
             format_args!(
@@ -1006,6 +1005,24 @@ fn brep_has_gaps(diagnostics: &BrepTransferDiagnostics) -> bool {
         || !diagnostics.rejected_extrusion_bodies.is_empty()
 }
 
+fn vertex_solve_has_gaps(
+    v: &crate::decode::analytic::vertices::TopologicalVertexSolveDiagnostics,
+) -> bool {
+    let p = &v.pcurve;
+    v.topological_vertices > v.solved_vertices
+        || v.carrier_ambiguous_candidate_vertices != 0
+        || v.carrier_no_geometric_candidate_vertices != 0
+        || v.carrier_no_valid_candidate_vertices != 0
+        || v.pcurve_fixed_endpoint_conflicts != 0
+        || v.pcurve_ambiguous_endpoint_vertices != 0
+        || v.directed_endpoint_conflicts != 0
+        || p.missing_surfaces != 0
+        || p.unevaluable_paths != 0
+        || p.unmapped_records != 0
+        || p.inconsistent_records != 0
+        || p.conflicting_curves != 0
+}
+
 pub(super) fn push_structural_layer_notes(
     losses: &mut Vec<LossNote>,
     scan: &ContainerScan,
@@ -1093,9 +1110,13 @@ pub(super) fn push_structural_layer_notes(
         || !scan.topology.half_edges.is_empty()
         || !scan.topology.vertices.is_empty()
         || !scan.topology.face_components.is_empty();
+    let has_faceless_loop = scan.topology.loops.iter().any(|lp| lp.face_id().is_none());
     let has_topology_gaps = brep_has_gaps(brep_diagnostics)
         || brep_diagnostics.boundary_curve_missing_incidence_count != 0
         || brep_diagnostics.boundary_curve_unsolved_vertex_count != 0
+        || brep_diagnostics.legacy_nonvisible_face_reference_count != 0
+        || has_faceless_loop
+        || vertex_solve_has_gaps(&brep_diagnostics.vertex_solve)
         || scan.topology.face_components.len() > brep_diagnostics.admitted_component_count
         || (has_topology
             && brep_diagnostics.admitted_component_count == 0
@@ -1366,6 +1387,103 @@ mod tests {
                 loss.code == crate::loss::CreoLossCode::TopologyIncompleteComponents.kind()
             }),
             "unsolved boundary vertex should emit TopologyIncompleteComponents: {losses:?}"
+        );
+    }
+
+    #[test]
+    fn faceless_loop_emits_incomplete_components_note() {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.topology.loops.push(crate::test_support::closed_loop(
+            None,
+            vec![crate::topology::HalfEdgeId {
+                curve_id: 1,
+                side: crate::topology::Side::Zero,
+            }],
+        ));
+        let coverage = cadmpeg_ir::report::decode::Coverage::default();
+        let mut diagnostics = BrepTransferDiagnostics::default();
+        diagnostics.admitted_component_count = 1;
+        diagnostics.candidate_face_count = 1;
+        diagnostics.admitted_face_count = 1;
+        diagnostics.emitted_face_count = 1;
+        let mut losses = Vec::new();
+        super::push_structural_layer_notes(&mut losses, &scan, &coverage, &diagnostics);
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::TopologyIncompleteComponents.kind()
+            }),
+            "loop without a face must emit TopologyIncompleteComponents: {losses:?}"
+        );
+    }
+
+    #[test]
+    fn non_neutral_face_reference_emits_incomplete_components_note() {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.topology.loops.push(crate::test_support::closed_loop(
+            std::num::NonZeroU32::new(1),
+            vec![crate::topology::HalfEdgeId {
+                curve_id: 1,
+                side: crate::topology::Side::Zero,
+            }],
+        ));
+        let coverage = cadmpeg_ir::report::decode::Coverage::default();
+        let mut diagnostics = BrepTransferDiagnostics::default();
+        diagnostics.admitted_component_count = 1;
+        diagnostics.candidate_face_count = 1;
+        diagnostics.admitted_face_count = 1;
+        diagnostics.emitted_face_count = 1;
+        diagnostics.legacy_nonvisible_face_reference_count = 1;
+        let mut losses = Vec::new();
+        super::push_structural_layer_notes(&mut losses, &scan, &coverage, &diagnostics);
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::TopologyIncompleteComponents.kind()
+            }),
+            "non-neutral face reference must emit TopologyIncompleteComponents: {losses:?}"
+        );
+    }
+
+    #[test]
+    fn vertex_solve_failure_without_boundary_curve_emits_incomplete_components_note() {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.topology.loops.push(crate::test_support::closed_loop(
+            std::num::NonZeroU32::new(1),
+            vec![crate::topology::HalfEdgeId {
+                curve_id: 1,
+                side: crate::topology::Side::Zero,
+            }],
+        ));
+        let coverage = cadmpeg_ir::report::decode::Coverage::default();
+        let clean = || {
+            let mut diagnostics = BrepTransferDiagnostics::default();
+            diagnostics.admitted_component_count = 1;
+            diagnostics.candidate_face_count = 1;
+            diagnostics.admitted_face_count = 1;
+            diagnostics.emitted_face_count = 1;
+            diagnostics
+        };
+
+        let mut unsolved = clean();
+        unsolved.vertex_solve.topological_vertices = 2;
+        unsolved.vertex_solve.solved_vertices = 1;
+        let mut losses = Vec::new();
+        super::push_structural_layer_notes(&mut losses, &scan, &coverage, &unsolved);
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::TopologyIncompleteComponents.kind()
+            }),
+            "unsolved topological vertex must emit TopologyIncompleteComponents: {losses:?}"
+        );
+
+        let mut pcurve_conflict = clean();
+        pcurve_conflict.vertex_solve.pcurve.conflicting_curves = 1;
+        let mut losses = Vec::new();
+        super::push_structural_layer_notes(&mut losses, &scan, &coverage, &pcurve_conflict);
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::TopologyIncompleteComponents.kind()
+            }),
+            "pcurve curve conflict must emit TopologyIncompleteComponents: {losses:?}"
         );
     }
 }

@@ -414,14 +414,14 @@ fn parameter_only_model_without_unit_reports_assumed_length_unit() {
 }
 
 #[test]
-fn legacy_length_scale_keeps_mm_value_and_reports_assumed_unit() {
+fn legacy_length_scale_keeps_mm_value_without_assumed_unit_note() {
     let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt("legacy", &[]));
     let scale = cadmpeg_ir::scalar::PositiveReal::new(25.4).expect("scale");
     scan.framing.principal_unit = Some(PrincipalUnitSystem::LegacyLengthScale(scale));
     let mut carriers = SourceUnitCarriers::new(Some(scale));
     carriers.admit_parameter(crate::decode::parameter::test_support::dimension(
         1,
-        crate::feature::definitions::DimensionValue::Resolved(25.4),
+        crate::feature::definitions::DimensionValue::Resolved(1.0),
     ));
     let (mut ir, definition) = part(&[]);
     let mut losses = Vec::new();
@@ -436,10 +436,10 @@ fn legacy_length_scale_keeps_mm_value_and_reports_assumed_unit() {
         "LegacyLengthScale(25.4) must keep scaled mm value: {serialized}"
     );
     assert!(
-        losses.iter().any(|loss| {
+        !losses.iter().any(|loss| {
             loss.code == crate::loss::CreoLossCode::GeometryLengthUnitAssumed.kind()
         }),
-        "expected GeometryLengthUnitAssumed for LegacyLengthScale: {losses:?}"
+        "conflict-free LegacyLengthScale must not emit GeometryLengthUnitAssumed: {losses:?}"
     );
 }
 

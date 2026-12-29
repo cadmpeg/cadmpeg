@@ -328,12 +328,16 @@ fn transfer_display_tessellations(
         } else {
             std::mem::size_of::<FinitePoint3>()
         };
+        let skip = |losses: &mut Vec<LossNote>, detail: String| {
+            losses.push(CreoLossCode::TriangleStripUnread.note(detail));
+        };
         let Some(vertex_bytes) = cadmpeg_core::decode::u64_from_index(strip.positions().len())
             .checked_mul(cadmpeg_core::decode::u64_from_index(vertex_size))
         else {
-            losses.push(CreoLossCode::TriangleStripUnread.note(
+            skip(
+                losses,
                 display_strip_error(strip.offset, "vertex storage size overflows").to_string(),
-            ));
+            );
             continue;
         };
         let mut positions = Vec::new();
@@ -345,25 +349,19 @@ fn transfer_display_tessellations(
                     point.y * scale.get(),
                     point.z * scale.get(),
                 );
-                if !point.is_finite() {
-                    losses.push(CreoLossCode::TriangleStripUnread.note(format!(
+            }
+            let Some(point) = FinitePoint3::new(point) else {
+                let reason = if length_scale.is_some() {
+                    format!(
                         "SolidPrimdata display triangle strip at byte {} has a vertex \
                          that cannot be represented in millimeters",
                         strip.offset
-                    )));
-                    continue 'strips;
-                }
-            }
-            let Some(point) = FinitePoint3::new(point) else {
-                losses.push(
-                    CreoLossCode::TriangleStripUnread.note(
-                        display_strip_error(
-                            strip.offset,
-                            "vertices contain a non-finite coordinate",
-                        )
-                        .to_string(),
-                    ),
-                );
+                    )
+                } else {
+                    display_strip_error(strip.offset, "vertices contain a non-finite coordinate")
+                        .to_string()
+                };
+                skip(losses, reason);
                 continue 'strips;
             };
             positions.push(point);
@@ -372,46 +370,43 @@ fn transfer_display_tessellations(
             let mut rows = Vec::new();
             for (position, normal) in positions.into_iter().zip(normals) {
                 let Some(normal) = FiniteVector3::new(Vector3::from(normal.get())) else {
-                    losses.push(
-                        CreoLossCode::TriangleStripUnread.note(
-                            display_strip_error(
-                                strip.offset,
-                                "normals contain a non-finite coordinate",
-                            )
-                            .to_string(),
-                        ),
+                    skip(
+                        losses,
+                        display_strip_error(
+                            strip.offset,
+                            "normals contain a non-finite coordinate",
+                        )
+                        .to_string(),
                     );
                     continue 'strips;
                 };
                 rows.push(ShadedVertex { position, normal });
             }
             let Some(strips) = admitted_display_strips(rows, strip.strip_lengths()) else {
-                losses.push(
-                    CreoLossCode::TriangleStripUnread.note(
-                        display_strip_error(
-                            strip.offset,
-                            TessellationLaneError::Strips {
-                                spans: strip.strip_lengths().len(),
-                            },
-                        )
-                        .to_string(),
-                    ),
+                skip(
+                    losses,
+                    display_strip_error(
+                        strip.offset,
+                        TessellationLaneError::Strips {
+                            spans: strip.strip_lengths().len(),
+                        },
+                    )
+                    .to_string(),
                 );
                 continue;
             };
             TessellationMesh::ShadedStrips { strips }
         } else {
             let Some(strips) = admitted_display_strips(positions, strip.strip_lengths()) else {
-                losses.push(
-                    CreoLossCode::TriangleStripUnread.note(
-                        display_strip_error(
-                            strip.offset,
-                            TessellationLaneError::Strips {
-                                spans: strip.strip_lengths().len(),
-                            },
-                        )
-                        .to_string(),
-                    ),
+                skip(
+                    losses,
+                    display_strip_error(
+                        strip.offset,
+                        TessellationLaneError::Strips {
+                            spans: strip.strip_lengths().len(),
+                        },
+                    )
+                    .to_string(),
                 );
                 continue;
             };
@@ -420,10 +415,7 @@ fn transfer_display_tessellations(
         let tessellation = match Tessellation::from_parts(id.clone(), mesh, Vec::new()) {
             Ok(tessellation) => tessellation,
             Err(error) => {
-                losses.push(
-                    CreoLossCode::TriangleStripUnread
-                        .note(display_strip_error(strip.offset, error).to_string()),
-                );
+                skip(losses, display_strip_error(strip.offset, error).to_string());
                 continue;
             }
         };
@@ -872,29 +864,15 @@ pub(super) fn push_length_unit_assumed_loss(
     if !has_geometry && !has_length_parameters {
         return;
     }
-    let unit_heap_conflict = scan.framing.unit_heap_conflict.as_ref();
-    let binary_unit_conflict = scan.framing.binary_unit_conflict;
-    let message = if let Some(conflict) = unit_heap_conflict {
+    let message = if let Some(conflict) = scan.framing.unit_heap_conflict.as_ref() {
         format!(
             "The model length unit has conflicting readings: {}; length values use the stored scale",
             conflict.disagreement()
         )
-    } else if let Some(unit) = scan.framing.principal_unit {
-        if unit.length_unit().is_some() && !binary_unit_conflict {
-            return;
-        }
-        if binary_unit_conflict {
-            "The model binary length unit declarations conflict; length values are interpreted as millimetres"
-                .to_owned()
-        } else {
-            format!(
-                "The model principal unit ({unit}) has no named length unit symbol; scaled length values are interpreted as millimetres"
-            )
-        }
-    } else if binary_unit_conflict {
+    } else if scan.framing.binary_unit_conflict {
         "The model binary length unit declarations conflict; length values are interpreted as millimetres"
             .to_owned()
-    } else if carriers.length_scale_mm().is_some() {
+    } else if scan.framing.principal_unit.is_some() || carriers.length_scale_mm().is_some() {
         return;
     } else {
         "The model length unit is unread; length values are interpreted as millimetres".to_owned()
