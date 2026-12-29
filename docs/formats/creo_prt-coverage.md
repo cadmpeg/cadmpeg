@@ -655,7 +655,8 @@ that gate.
   the existing held-coordinate outline reading is retained as an assumption
   with `geometry.construction-plane-envelope-assumed`. A complete stored row
   takes precedence. A point outline supplies no assumed plane. Construction
-  planes do not supply solid faces. Datum placement instructions, axes, points,
+  planes do not supply solid faces. An `ActDatums` boundary plane of the material
+  surface chain supplies one. Datum placement instructions, axes, points,
   and curves are outside this extension.
 - Unique feature-owned materialized table surfaces emit feature-result topology
   face identities, including class-203 caps and class-210 transition results.
