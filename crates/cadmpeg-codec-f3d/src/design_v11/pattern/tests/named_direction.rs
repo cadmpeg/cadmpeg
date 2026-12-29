@@ -19,11 +19,13 @@ use cadmpeg_f3d_native::records::sketch_placement::{
 };
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
+use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::{
     ContainerId, SketchEntityId, SpatialSketchEntityId, SpatialSketchId,
 };
 use cadmpeg_ir::design::ops::sketch::{
-    BoundedCurve, EntityDefinition, PlanarCurve, SketchEntity, SpatialCurve,
+    BoundedCurve, EntityDefinition, PlanarCurve, SketchEntity, SketchSolve, SpatialCurve,
+    SpatialSketch,
 };
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::PickContext;
@@ -208,6 +210,21 @@ fn a_direction_names_no_work_axis_that_the_type_table_does_not_list() {
     assert!(!stated.noted(DISAGREES));
 }
 
+fn spatial_sketch() -> SpatialSketchId {
+    SpatialSketchId::mint("synthetic:test:spatial-sketch#one").unwrap()
+}
+
+/// Curve 120 becomes the curve `curve` of a spatial sketch.
+fn make_spatial(document: &mut Document, curve: SpatialCurve) -> SpatialSketchEntityId {
+    let entity = document.sketches.entities.remove(0);
+    let id = SpatialSketchEntityId::mint("synthetic:test:spatial-entity#line").unwrap();
+    document.sketches.spatial_entities.push(SketchEntity {
+        native_ref: entity.native_ref,
+        ..SketchEntity::new(id.clone(), spatial_sketch(), EntityDefinition::Free(curve))
+    });
+    id
+}
+
 #[test]
 fn a_direction_picks_a_spatial_sketch_line_that_runs_along_it() {
     let point = FinitePoint3::ZERO;
@@ -222,16 +239,7 @@ fn a_direction_picks_a_spatial_sketch_line_that_runs_along_it() {
         (SpatialCurve::Point(point), false),
     ] {
         let mut document = beside_axes(pattern(16, X, CURVE), line_to([5.0, 0.0]));
-        let entity = document.sketches.entities.remove(0);
-        let id = SpatialSketchEntityId::mint("synthetic:test:spatial-entity#line").unwrap();
-        document.sketches.spatial_entities.push(SketchEntity {
-            native_ref: entity.native_ref,
-            ..SketchEntity::new(
-                id.clone(),
-                SpatialSketchId::mint("synthetic:test:spatial-sketch#one").unwrap(),
-                EntityDefinition::Free(curve),
-            )
-        });
+        let id = make_spatial(&mut document, curve);
         let stated = document.stated();
         let pick = first_pick(&stated);
         assert_eq!(pick.target == PickTarget::SpatialSketchEntity(id), picked);
@@ -242,7 +250,12 @@ fn a_direction_picks_a_spatial_sketch_line_that_runs_along_it() {
 
 #[test]
 fn a_direction_names_no_entity_of_a_later_feature() {
-    for (displacement, entity, record) in [(X, CURVE, 480), (Z, WORK_AXIS, 459)] {
+    for (displacement, entity, record, sketch) in [
+        (X, CURVE, 480, None),
+        (Z, WORK_AXIS, 459, None),
+        (X, CURVE, 480, Some(false)),
+        (X, CURVE, 480, Some(true)),
+    ] {
         for precedes in [true, false] {
             let mut document = beside_axes(pattern(16, displacement, entity), line_to([5.0, 0.0]));
             let scopes = &document.records.design_parameter_scopes;
@@ -254,6 +267,26 @@ fn a_direction_names_no_entity_of_a_later_feature() {
                 .map(|scope| Member::Feature(crate::record_ids::neutral_feature_id(scope)));
             if !precedes {
                 members.swap(1, 2);
+            }
+            // Only the sketch itself names the feature that makes it.
+            if let Some(spatial) = sketch {
+                document.records.design_sketch_placements[0].scope_record_index = None;
+                let owner = crate::record_ids::neutral_feature_id(&scope_at(
+                    DesignFeatureKind::Sketch,
+                    record,
+                ));
+                if spatial {
+                    let along = LineCurve::new(FinitePoint3::ZERO, UnitVector3::X_AXIS);
+                    let line = BoundedCurve::new(InlineCurve::Line(along));
+                    make_spatial(&mut document, SpatialCurve::Bounded(line));
+                    document.sketches.spatial = vec![SpatialSketch::new(
+                        spatial_sketch(),
+                        owner,
+                        SketchSolve::new(EvaluationStatus::Current),
+                    )];
+                } else {
+                    document.sketches.records[0].owner = owner;
+                }
             }
             document.ir.design.containers = vec![Container::Ordered {
                 id: ContainerId::mint("synthetic:test:container#1").unwrap(),
@@ -435,20 +468,31 @@ fn an_entity_belongs_to_the_definition_that_its_owner_names() {
     assert!(!stated.noted(MOVED));
 }
 
+/// The part stands with its origin on work axis 459.
+fn beside_the_axis() -> Option<Transform> {
+    Transform::affine([
+        [1.0, 0.0, 0.0, 10.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+}
+
 /// A feature of an archive member states no component, so its pick resolves in
 /// the definition of the member.
 #[test]
 fn an_axis_of_the_root_of_an_archive_member_needs_no_context() {
-    let mut document = across_document(circular(WORK_AXIS, 1.0), true, None, &["part"]);
+    let mut document =
+        across_document(circular(WORK_AXIS, 0.0), true, beside_the_axis(), &["part"]);
     for held in &mut document.records.design_parameter_scopes {
         if held.record_index == 459 {
             held.product_owner = Some(DesignScopeOwner::Document);
         }
     }
     let stated = document.in_archive().stated();
-    let (pick, _) = axis_pick(&stated);
+    let (pick, sense) = axis_pick(&stated);
     assert!(matches!(pick.target, PickTarget::Datum { .. }));
     assert_eq!(pick.context, None);
+    assert_eq!(sense, Some(false));
     assert!(!stated.noted(MOVED));
 }
 

@@ -425,6 +425,15 @@ impl Document {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+        read.sketch_owner_components = self
+            .sketches
+            .records
+            .iter()
+            .filter_map(|sketch| {
+                let component = self.sketch_components.get(&sketch.id)?;
+                Some((sketch.owner.clone(), component.clone()))
+            })
+            .collect();
         read.member_owners = self
             .member_owner
             .iter()

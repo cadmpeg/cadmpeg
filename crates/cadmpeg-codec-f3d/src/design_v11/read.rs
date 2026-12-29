@@ -278,8 +278,10 @@ pub(super) struct Read<'a> {
     pub(super) unordered_sketches: BTreeSet<SketchId>,
     pub(super) unordered_profile_entities: BTreeSet<SketchEntityId>,
     pub(super) sketch_components: FastMap<SketchId, ProductDefinitionId>,
-    /// The feature that makes each planar sketch.
+    /// The component of each feature that makes a sketch.
+    pub(super) sketch_owner_components: FastMap<FeatureId, ProductDefinitionId>,
     sketch_owners: FastMap<&'a SketchId, &'a FeatureId>,
+    spatial_sketch_owners: FastMap<&'a SpatialSketchId, &'a FeatureId>,
     /// The model owner of each feature of an archive member, which states no
     /// component.
     pub(super) member_owners: HashMap<FeatureId, ProductDefinitionId>,
@@ -781,6 +783,12 @@ impl<'a> Read<'a> {
             unordered_sketches: BTreeSet::new(),
             unordered_profile_entities: BTreeSet::new(),
             sketch_components: FastMap::default(),
+            sketch_owner_components: FastMap::default(),
+            spatial_sketch_owners: sketches
+                .spatial
+                .iter()
+                .map(|sketch| (&sketch.id, &sketch.owner))
+                .collect(),
             sketch_owners: sketches
                 .records
                 .iter()
@@ -2334,14 +2342,13 @@ impl<'a> Read<'a> {
         maker: Option<&DesignParameterScope>,
         component: Option<&ProductDefinitionId>,
     ) -> NamedAxis {
-        let pick = Picked::new(target.clone());
-        let sketch = self.picked_sketch(&pick);
+        let sketch_owner = self.sketch_owner(&target);
         let holder = if maker.is_some_and(|maker| maker.product_owner == scope.product_owner) {
             AxisHolder::Own
         } else {
             let home = maker
                 .and_then(|maker| self.owner_component(maker))
-                .or_else(|| self.sketch_components.get(sketch?));
+                .or_else(|| self.sketch_owner_components.get(sketch_owner?));
             match home {
                 Some(home) => self.holder(scope, home, component, line.as_ref()),
                 None if self.scope.spanned.len() == 1 => AxisHolder::Own,
@@ -2350,15 +2357,26 @@ impl<'a> Read<'a> {
         };
         let feature = maker
             .map(crate::record_ids::neutral_feature_id)
-            .or_else(|| {
-                self.sketch_owners
-                    .get(sketch?)
-                    .map(|owner| (*owner).clone())
-            });
+            .or_else(|| sketch_owner.cloned());
         NamedAxis {
             holder,
             feature,
             ..NamedAxis::new(target, line)
+        }
+    }
+
+    /// The feature that makes the sketch of the sketch curve `target`.
+    fn sketch_owner(&self, target: &PickTarget) -> Option<&'a FeatureId> {
+        match target {
+            PickTarget::SketchEntity(id) => {
+                let entity = self.planar_entities.iter().find(|held| held.id == *id)?;
+                self.sketch_owners.get(&entity.sketch).copied()
+            }
+            PickTarget::SpatialSketchEntity(id) => {
+                let entity = self.spatial_entities_by_id.get(id)?;
+                self.spatial_sketch_owners.get(&entity.sketch).copied()
+            }
+            _ => None,
         }
     }
 
