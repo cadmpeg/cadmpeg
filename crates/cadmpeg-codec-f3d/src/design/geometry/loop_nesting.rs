@@ -8,7 +8,7 @@ use super::{
     CertifiedPiece, ProfileBoundary, ProfileGeometryWork,
 };
 use crate::design::profiles::SketchProfileRegion;
-use crate::design::sketches::SketchGeometry;
+use crate::design::sketches::{SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::segment::{directed_angle_parameter, on_circle, PlanarSegment};
@@ -124,7 +124,7 @@ pub(in crate::design) fn atomic_loop_regions(
         .flatten()
         .map(|u| &u.entity)
         .collect();
-    let enters_outer = work
+    let unlooped: Vec<_> = work
         .sketch_members(sketch, entities)
         .into_iter()
         .filter(|e| {
@@ -135,32 +135,64 @@ pub(in crate::design) fn atomic_loop_regions(
                     SketchGeometry::Curve(curve) if !matches!(curve, PlanarCurve::Point(_))
                 )
         })
-        .any(|e| {
-            let overlapping: Vec<_> = match padded_bounds(&e.geometry, tolerance) {
-                Some(bounds) => outers
-                    .iter()
-                    .copied()
-                    .filter(|&o| boxes_overlap(bounds, boundaries[o].bounds, tolerance))
-                    .collect(),
-                None => outers.clone(),
-            };
-            if overlapping.is_empty() {
-                return false;
-            }
-            let Some(pieces) = certified_curve_pieces(&e.geometry, None, tolerance, work) else {
-                return true;
-            };
-            overlapping.into_iter().any(|o| {
-                pieces
-                    .iter()
-                    .any(|piece| piece_enters_boundary(piece, &boundaries[o]))
-            })
-        });
+        .collect();
+    let enters_outer = unlooped.iter().any(|e| {
+        let overlapping: Vec<_> = match padded_bounds(&e.geometry, tolerance) {
+            Some(bounds) => outers
+                .iter()
+                .copied()
+                .filter(|&o| boxes_overlap(bounds, boundaries[o].bounds, tolerance))
+                .collect(),
+            None => outers.clone(),
+        };
+        if overlapping.is_empty() {
+            return false;
+        }
+        let Some(pieces) = certified_curve_pieces(&e.geometry, None, tolerance, work) else {
+            return true;
+        };
+        overlapping.into_iter().any(|o| {
+            pieces
+                .iter()
+                .any(|piece| piece_enters_boundary(piece, &boundaries[o]))
+        }) && !stands_alone(e, &pieces, &unlooped, &boundaries, tolerance, work)
+    });
     if enters_outer {
         LoopDivision::Refused
     } else {
         LoopDivision::Divided(atomic)
     }
+}
+
+/// Whether `curve` is one open line or arc that provably meets no loop and no
+/// other curve of `unlooped`, so it bounds no region.
+fn stands_alone(
+    curve: &SketchEntity,
+    pieces: &[CertifiedPiece],
+    unlooped: &[&SketchEntity],
+    boundaries: &[ProfileBoundary],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> bool {
+    let ([CertifiedPiece::Exact(segment)], Some(bounds)) =
+        (pieces, padded_bounds(&curve.geometry, tolerance))
+    else {
+        return false;
+    };
+    let (start, end) = segment.ends();
+    (end.u - start.u).hypot(end.v - start.v) > tolerance
+        && boundaries
+            .iter()
+            .all(|boundary| certified_pieces_separated(pieces, &boundary.pieces, tolerance))
+        && unlooped
+            .iter()
+            .filter(|other| other.id() != curve.id())
+            .all(|other| {
+                padded_bounds(&other.geometry, tolerance)
+                    .is_some_and(|other| !boxes_overlap(bounds, other, tolerance))
+                    || certified_curve_pieces(&other.geometry, None, tolerance, work)
+                        .is_some_and(|other| certified_pieces_separated(pieces, &other, tolerance))
+            })
 }
 
 const MIN_INTERIOR_SPAN_PARAM: f64 = 1.0e-12;
