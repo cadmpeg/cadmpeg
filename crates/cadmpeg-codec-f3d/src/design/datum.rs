@@ -7,7 +7,6 @@ use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::Tolerances;
 
-use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::work_geometry::{
     DesignWorkPointConstruction, DesignWorkPointInput, DesignWorkPointInputCarrier,

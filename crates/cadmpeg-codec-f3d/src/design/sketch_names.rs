@@ -4,7 +4,6 @@ use crate::design::features::Feature;
 use crate::design::sketches::{Sketch, SpatialSketch};
 use crate::loss::F3dLossCode;
 use crate::record_ids::{neutral_sketch_id, neutral_spatial_sketch_id};
-use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_ir::report::loss::LossNote;

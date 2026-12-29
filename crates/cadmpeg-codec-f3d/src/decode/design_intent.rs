@@ -2615,9 +2615,9 @@ fn decode_dimension_bundle(
 ) -> Result<
     (
         cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionLocusPairs,
-        Vec<cadmpeg_f3d_native::records::parameters::DesignDimensionAnnotationFrame>,
-        Vec<cadmpeg_f3d_native::records::parameters::DesignDimensionPresentationFrame>,
-        Vec<cadmpeg_f3d_native::records::parameters::DesignDimensionLocusGroup>,
+        Vec<cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame>,
+        Vec<cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame>,
+        Vec<cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusGroup>,
         cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs,
         Vec<LossNote>,
     ),

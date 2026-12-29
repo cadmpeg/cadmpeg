@@ -901,16 +901,16 @@ fn is_numbered_segment(segment: &str, prefix: &str) -> bool {
     })
 }
 
-pub(crate) struct ScanOptions<'a> {
+pub(crate) struct ScanOptions<'a, 'p> {
     pub(crate) scope: ScanScope,
-    pub(crate) member_path: Option<&'a str>,
+    pub(crate) member_path: Option<&'p str>,
     pub(crate) workers: usize,
     pub(crate) expand_arena: Option<&'a DecodeArena>,
     pub(crate) pool: Option<Arc<crate::archive_pool::HistoryArchivePool>>,
     pub(crate) reuse_pooled_raw: bool,
 }
 
-impl<'a> ScanOptions<'a> {
+impl<'a, 'p> ScanOptions<'a, 'p> {
     pub(crate) fn new(scope: ScanScope) -> Self {
         Self {
             scope,
@@ -926,7 +926,7 @@ impl<'a> ScanOptions<'a> {
 pub(crate) fn scan_with<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
-    options: ScanOptions<'a>,
+    options: ScanOptions<'a, '_>,
 ) -> Result<ContainerScan<'a>, CodecError> {
     let stream = options
         .member_path

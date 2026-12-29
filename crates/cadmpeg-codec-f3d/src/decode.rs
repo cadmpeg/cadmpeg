@@ -277,15 +277,15 @@ fn unresolved_dimension_companions(
 }
 
 fn dimension_typed_companions<'a>(
-    locus_pairs: &'a [cadmpeg_f3d_native::records::parameters::DesignDimensionLocusPair],
-    null_locus_pairs: &'a [cadmpeg_f3d_native::records::parameters::DesignDimensionLocusPair],
-    annotation_frames: &'a [cadmpeg_f3d_native::records::parameters::DesignDimensionAnnotationFrame],
-    locus_groups: &'a [cadmpeg_f3d_native::records::parameters::DesignDimensionLocusGroup],
-    recipe_records: &'a [cadmpeg_f3d_native::records::parameters::DesignDimensionRecipeRecord],
+    locus_pairs: &'a [cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusPair],
+    null_locus_pairs: &'a [cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusPair],
+    annotation_frames: &'a [cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame],
+    locus_groups: &'a [cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusGroup],
+    recipe_records: &'a [cadmpeg_f3d_native::records::dimensions::DesignDimensionRecipeRecord],
     include_pair_companion: bool,
     stream_of: impl Fn(&'a str) -> Option<&'a str>,
     allow_annotation: impl Fn(
-        &'a cadmpeg_f3d_native::records::parameters::DesignDimensionAnnotationFrame,
+        &'a cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame,
     ) -> bool,
 ) -> cadmpeg_f3d_native::history_records::fast_map::FastSet<(&'a str, u32)> {
     let mut typed = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
@@ -321,7 +321,7 @@ fn dimension_typed_companions<'a>(
 fn retain_native_arenas(
     token: NativeToken,
     ir: &mut CadIr,
-    mut keep: impl FnMut(&str, &mut cadmpeg_ir::native::NativeArena) -> bool,
+    mut keep: impl FnMut(&str, &mut Vec<cadmpeg_ir::native::NativeRecord>) -> bool,
 ) {
     if let Some(namespace) = ir.native.own_get_mut(token) {
         namespace
@@ -6035,7 +6035,7 @@ impl SelectedBreps {
         ctx: &DecodeContext<'_>,
         scan: &ContainerScan<'_>,
         wave: &[&BrepFacts],
-        forks: Vec<cadmpeg_core::decode::ForkResult<ModelStream>>,
+        forks: Vec<cadmpeg_core::decode::Forked<ModelStream>>,
         item_workers: usize,
     ) -> (Vec<Result<ModelStream, CodecError>>, bool) {
         let mut streams = forks
