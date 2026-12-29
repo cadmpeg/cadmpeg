@@ -312,10 +312,66 @@ struct ConstructedPlaneEntity {
     display_name: Option<String>,
 }
 
+#[derive(Default)]
+struct UnreadPlanes {
+    type_not_origin: NamedRecords,
+    type_unknown: NamedRecords,
+    body_not_origin: NamedRecords,
+    body_unknown: NamedRecords,
+}
+
+impl UnreadPlanes {
+    fn push(
+        class: crate::design::decode::meta::OriginClassification,
+        not_origin: &mut NamedRecords,
+        unknown: &mut NamedRecords,
+        record: &str,
+    ) {
+        use crate::design::decode::meta::{OriginClassification, OriginEntity};
+        match class {
+            OriginClassification::Origin(OriginEntity::Plane(_)) => {}
+            OriginClassification::NotOrigin => not_origin.push(record),
+            OriginClassification::Unknown | OriginClassification::Origin(OriginEntity::Axis(_)) => {
+                unknown.push(record);
+            }
+        }
+    }
+
+    fn into_losses(self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+        let mut losses = Vec::new();
+        for (records, message) in [
+            (
+                self.type_not_origin,
+                "constructed plane(s) have a type registration that the decoder does not read; the display names of their work planes are not known.",
+            ),
+            (
+                self.type_unknown,
+                "plane record(s) (origin status unknown) have a type registration that the decoder does not read; their display names are not known.",
+            ),
+            (
+                self.body_not_origin,
+                "constructed plane(s) have a known type registration but their body does not read; the display names of their work planes are not known.",
+            ),
+            (
+                self.body_unknown,
+                "plane record(s) (origin status unknown) have a known type registration but their body does not read; their display names are not known.",
+            ),
+        ] {
+            if !records.is_empty() {
+                losses.push(
+                    crate::loss::F3dLossCode::WorkPlaneDisplayNameUndecoded
+                        .note_records(&records, message),
+                );
+            }
+        }
+        losses
+    }
+}
+
 fn decode_constructed_plane_entities(
     scan: &crate::container::ContainerScan,
     types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
-    unread: &mut NamedRecords,
+    unread: &mut UnreadPlanes,
 ) -> Result<Vec<ConstructedPlaneEntity>, cadmpeg_core::CodecError> {
     use crate::design::decode::meta::{
         classify_origin_entity, metadata_for_bulk_stream, scan_typed_primary_frames,
@@ -333,12 +389,6 @@ fn decode_constructed_plane_entities(
             continue;
         };
         let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
-        let is_origin_plane = |entity: u64| {
-            matches!(
-                classify_origin_entity(types, &scope, entity),
-                OriginClassification::Origin(OriginEntity::Plane(_))
-            )
-        };
         let typed = scan_typed_primary_frames(
             scan,
             &entry.name,
@@ -347,12 +397,17 @@ fn decode_constructed_plane_entities(
             "work-plane",
         )?;
         for (entity, _) in typed.refused {
-            if !is_origin_plane(entity) {
-                unread.push(&format!("record {entity} of {}", entry.name));
-            }
+            let class = classify_origin_entity(types, &scope, entity);
+            UnreadPlanes::push(
+                class,
+                &mut unread.type_not_origin,
+                &mut unread.type_unknown,
+                &format!("record {entity} of {}", entry.name),
+            );
         }
         for frame in typed.frames {
-            if is_origin_plane(frame.entity_id) {
+            let class = classify_origin_entity(types, &scope, frame.entity_id);
+            if matches!(class, OriginClassification::Origin(OriginEntity::Plane(_))) {
                 continue;
             }
             if frame.design_type.module != DESIGN_MODULE_GEOMETRY
@@ -364,7 +419,12 @@ fn decode_constructed_plane_entities(
                     PLANE_ENTITY_VERSION_WITHOUT_ID | WORK_PLANE_FEATURE_NAME_VERSION
                 )
             {
-                unread.push(&format!("record {} of {}", frame.entity_id, entry.name));
+                UnreadPlanes::push(
+                    class,
+                    &mut unread.type_not_origin,
+                    &mut unread.type_unknown,
+                    &format!("record {} of {}", frame.entity_id, entry.name),
+                );
                 continue;
             }
 
@@ -375,7 +435,12 @@ fn decode_constructed_plane_entities(
             let Some((scope_record_index, display_name)) =
                 constructed_plane_scope(framed_bytes, frame.entity_id, version)
             else {
-                unread.push(&format!("record {} of {}", frame.entity_id, entry.name));
+                UnreadPlanes::push(
+                    class,
+                    &mut unread.body_not_origin,
+                    &mut unread.body_unknown,
+                    &format!("record {} of {}", frame.entity_id, entry.name),
+                );
                 continue;
             };
 
@@ -464,7 +529,7 @@ pub(crate) fn bind_constructed_planes(
     scopes: &mut [DesignParameterScope],
     types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let mut unread = NamedRecords::default();
+    let mut unread = UnreadPlanes::default();
     let entities = match decode_constructed_plane_entities(scan, types, &mut unread) {
         Ok(entities) => entities,
         Err(error) => {
@@ -477,13 +542,7 @@ pub(crate) fn bind_constructed_planes(
     };
     bind_plane_entities(&entities, scopes, types);
     let decoded = feature_names(&entities);
-    let mut losses = Vec::new();
-    if !unread.is_empty() {
-        losses.push(crate::loss::F3dLossCode::WorkPlaneDisplayNameUndecoded.note_records(
-            &unread,
-            "constructed plane(s) have a type registration that the decoder does not read; the display names of their work planes are not known.",
-        ));
-    }
+    let mut losses = unread.into_losses();
     for scope in scopes {
         if scope.kind() != DesignFeatureKind::WorkPlane {
             continue;

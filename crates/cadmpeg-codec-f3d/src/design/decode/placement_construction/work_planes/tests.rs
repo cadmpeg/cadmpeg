@@ -154,7 +154,7 @@ fn feature_names(
     scan: &crate::container::ContainerScan,
 ) -> std::collections::BTreeMap<(String, u32), super::WorkPlaneFeatureName> {
     super::feature_names(
-        &super::decode_constructed_plane_entities(scan, &[], &mut super::NamedRecords::default())
+        &super::decode_constructed_plane_entities(scan, &[], &mut super::UnreadPlanes::default())
             .unwrap(),
     )
 }
@@ -386,6 +386,12 @@ fn a_plane_entity_with_the_wrong_id_suffix_reports_an_undecoded_name() {
                 .note("")
                 .code
         );
+        assert!(
+            losses[0].message.contains("origin status unknown")
+                && losses[0].message.contains("body does not read"),
+            "unexpected message: {}",
+            losses[0].message
+        );
     });
 }
 
@@ -454,6 +460,14 @@ fn work_plane_bind_feature_names_reports_undecoded_loss_on_corrupt_entry() {
             crate::loss::F3dLossCode::WorkPlaneDisplayNameUndecoded
                 .note("")
                 .code
+        );
+        assert!(
+            losses[0].message.contains("origin status unknown")
+                && losses[0]
+                    .message
+                    .contains("type registration that the decoder does not read"),
+            "unexpected message: {}",
+            losses[0].message
         );
         assert_eq!(scope.display_name, None);
     });
