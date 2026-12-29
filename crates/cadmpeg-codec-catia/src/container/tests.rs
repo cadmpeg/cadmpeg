@@ -928,31 +928,56 @@ fn outer_catpropertysets_prefers_summary_over_larger_container_set_and_rejects_c
 }
 
 #[test]
-fn outer_directory_duplicate_stream_reports_loss() {
+fn outer_directory_normal_metadata_repeats_report_no_ambiguity() {
+    let file = outer_package_catpart(&[
+        ("CATStorageProperty", b"storage-a"),
+        ("CATStorageProperty", b"storage-b"),
+        ("CATPropertySets", b"props-a"),
+        ("CATPropertySets", b"props-b"),
+    ]);
+    let decoded = crate::test_support::decode_catpart(file);
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code != crate::loss::CatiaLossCode::SourceOuterStreamAmbiguous.kind()),
+        "unexpected outer-stream ambiguity loss on normal per-container metadata: {:?}",
+        decoded.report().losses
+    );
+}
+
+#[test]
+fn outer_directory_duplicate_stream_reports_loss_only_when_content_differs() {
     let small = preview_stream(&sample_jpeg());
     let mut large = small.clone();
     large.extend_from_slice(&[0x00, 0x00]);
-    for streams in [
-        [
-            ("CATPreview", small.as_slice()),
-            ("CATPreview", large.as_slice()),
-        ],
-        [
-            ("CATPreview", small.as_slice()),
-            ("CATPreview", small.as_slice()),
-        ],
-    ] {
-        let decoded = crate::test_support::decode_catpart(outer_package_catpart(&streams));
-        assert!(
-            decoded
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.code.local_code().contains("ambiguous")),
-            "expected an outer-stream ambiguity loss, got {:?}",
-            decoded.report().losses
-        );
-    }
+    let conflict = crate::test_support::decode_catpart(outer_package_catpart(&[
+        ("CATPreview", small.as_slice()),
+        ("CATPreview", large.as_slice()),
+    ]));
+    assert!(
+        conflict
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::CatiaLossCode::SourceOuterStreamAmbiguous.kind()),
+        "expected an outer-stream ambiguity loss, got {:?}",
+        conflict.report().losses
+    );
+    let identical = crate::test_support::decode_catpart(outer_package_catpart(&[
+        ("CATPreview", small.as_slice()),
+        ("CATPreview", small.as_slice()),
+    ]));
+    assert!(
+        identical
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code != crate::loss::CatiaLossCode::SourceOuterStreamAmbiguous.kind()),
+        "unexpected ambiguity loss for identical duplicates: {:?}",
+        identical.report().losses
+    );
 }
 
 #[test]
