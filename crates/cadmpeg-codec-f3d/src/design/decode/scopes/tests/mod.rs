@@ -6,6 +6,7 @@
     clippy::uninlined_format_args
 )]
 
+mod assembly;
 mod carrier_records;
 mod chamfer_lists;
 mod coil_extents;
@@ -14,6 +15,7 @@ mod copy_paste_component;
 mod derived_instance;
 mod draft_flags;
 mod extrude_refusals;
+mod fillet_set_versions;
 mod fixed_lanes;
 mod flange;
 mod full_rounds;
@@ -22,6 +24,7 @@ mod joint_origin_frames;
 mod labeled_tail;
 mod marked_symmetric_revolve;
 mod move_scope_matrix;
+mod one_sided_solid_flag;
 mod path_pattern_settings;
 mod point_direction_work_axes;
 mod surfaces;

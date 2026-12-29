@@ -6,7 +6,8 @@ pub(crate) const ASSEMBLY: u16 = 10;
 pub(crate) const INSTANCE: u16 = 11;
 /// A body, `BODY`.
 pub const BODY: u16 = 12;
-pub(crate) const SHELL: u16 = 13;
+/// A shell, `SHELL`.
+pub const SHELL: u16 = 13;
 /// A face, `FACE`.
 pub const FACE: u16 = 14;
 pub(crate) const LOOP: u16 = 15;

@@ -60,6 +60,13 @@ impl IdFormat {
         }
     }
 
+    /// The codec id this format admits. `Display` writes the same text.
+    #[must_use]
+    #[inline]
+    pub(crate) const fn as_str(self) -> &'static str {
+        self.format.as_str()
+    }
+
     #[must_use]
     #[inline]
     pub(crate) fn brep_namespace(self, kind: &IdentityComponent) -> IdentityNamespace {
@@ -118,7 +125,7 @@ impl IdFormat {
 
 impl std::fmt::Display for IdFormat {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.format.as_str())
+        f.write_str(self.as_str())
     }
 }
 

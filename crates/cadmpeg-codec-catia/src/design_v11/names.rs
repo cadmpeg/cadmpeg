@@ -45,8 +45,16 @@ const SOLID: &str = "Solid";
 const SURFACE_SOLID: &str = "SurfaceSolid";
 const TOPO_STORAGE: &str = "CATSHM_FeatForTopoStorage";
 const SHEET_WALL: &str = "CATSmd_Wall";
+const SHEET_CUTOUT: &str = "CATSmCutOut";
 const WIRES: &str = "Skt2DWire";
-const BLENDS: [&str; 4] = ["EdgeFillet", "TritangentFillet", "FaceFillet", "Chamfer"];
+const BLENDS: [&str; 6] = [
+    "EdgeFillet",
+    "TritangentFillet",
+    "FaceFillet",
+    "Chamfer",
+    "CATSmCorner",
+    "CATSmChamfer",
+];
 const PATTERNS: [&str; 3] = ["RectPattern", "CircPattern", "UserPattern"];
 const KEEPS: [&str; 12] = [
     "GSMTranslate",
@@ -1038,7 +1046,16 @@ impl<'r, 'a> Names<'r, 'a> {
                 report.entities.get(&source.result).copied()
             })
             .collect::<Vec<_>>();
-        let kind = self.own_kind(entity).unwrap_or(NameKind::Face);
+        let kind = self.own_kind(entity).unwrap_or_else(|| {
+            let class = self.maker(entity).map_or("", NamedRecord::class);
+            match sources.as_slice() {
+                [only] if KEEPS.contains(&class) => match only.as_ref() {
+                    Cell::Entity(entity) => entity.kind.unwrap_or(NameKind::Face),
+                    _ => NameKind::Face,
+                },
+                _ => NameKind::Face,
+            }
+        });
         self.cell(entity, &key, &sources, &child_entities, kind, room)
             .filter(|cell| !matches!(cell.as_ref(), Cell::Unnamed))
     }
@@ -1144,6 +1161,13 @@ impl<'r, 'a> Names<'r, 'a> {
         let entity = record.entity.entity_id;
         if classes::is_sketch(class) || class == WIRES {
             return Some(Rc::new(self.sketch_element(entity, key, child_entities)));
+        }
+        if projection_mode(class).is_some() {
+            return key
+                .is_empty()
+                .then(|| self.projected_sets.get(&entity).cloned())
+                .flatten()
+                .map(|element| Rc::new(Cell::Element(Some(element))));
         }
         if class == classes::AXIS_SYSTEM {
             let plane = match key {
@@ -1251,6 +1275,11 @@ impl<'r, 'a> Names<'r, 'a> {
                 | Operation::Curve(_)
         );
         makes_faces.then_some(())?;
+        if matches!(class, "Rib" | "Slot") && key == "0" && sources.len() == 2 {
+            if let Some(cell) = self.swept_side(made_by, sources, room) {
+                return Some(cell);
+            }
+        }
         let mut faces = Vec::new();
         let mut elements = Vec::new();
         for source in sources {
@@ -1265,6 +1294,13 @@ impl<'r, 'a> Names<'r, 'a> {
             return match (faces.as_slice(), elements.as_slice()) {
                 ([], []) => made(generated(None, None), room),
                 ([_], []) => modified(feature, &faces, room),
+                ([], [element]) if matches!(class, SHEET_WALL | SHEET_CUTOUT) => {
+                    of_element(NameKind::Face, feature, None, element.as_ref(), room)
+                }
+                ([face], [element]) if class == SHEET_CUTOUT && !face.assumed => {
+                    of_element(NameKind::Face, feature, None, element.as_ref(), room)
+                        .map(|cell| cell.leaving_out(true))
+                }
                 (_, []) if BLENDS.contains(&class) => {
                     let blend = |mut between: Vec<TopoName>| {
                         between.sort_unstable();
@@ -1404,6 +1440,46 @@ impl<'r, 'a> Names<'r, 'a> {
         cell.map(|cell| cell.leaving_out(sources.len() > 1).assume())
     }
 
+    fn profile_sketch(&self, record: &NamedRecord<'a>) -> Option<u32> {
+        self.named
+            .target(record, "Profile")
+            .or_else(|| self.named.target(record, "ExtendedProfile"))
+            .and_then(|profile| match profile.fields().entities("ProfileList") {
+                [only] => Some(*only),
+                _ => None,
+            })
+    }
+
+    /// A `Rib` or `Slot` side face (`key = "0"`) generated from its profile
+    /// sketch element and one path curve or element. The path is omitted from
+    /// the neutral name, so the result is marked partial.
+    fn swept_side(
+        &self,
+        made_by: &Making<'_, 'a>,
+        sources: &[&Cell],
+        room: &mut usize,
+    ) -> Option<Cell> {
+        let Making {
+            record,
+            feature,
+            key,
+            ..
+        } = *made_by;
+        let [first, second] = sources else {
+            return None;
+        };
+        let profile = self.profile_sketch(record);
+        let ((Some(element), None) | (None, Some(element))) = (
+            swept_profile(first, second, profile),
+            swept_profile(second, first, profile),
+        ) else {
+            return None;
+        };
+        let role = role(record.class(), key, true)?;
+        of_element(NameKind::Face, feature, Some(role), Some(element), room)
+            .map(|cell| cell.leaving_out(true))
+    }
+
     fn generator<'c>(&self, record: &NamedRecord<'a>, sources: &[&'c Cell]) -> Option<&'c Cell> {
         let one = |admits: &dyn Fn(&Cell) -> bool| {
             let mut found = sources.iter().copied().filter(|source| admits(source));
@@ -1412,12 +1488,7 @@ impl<'r, 'a> Names<'r, 'a> {
         if let Some(Cell::Placed(profile)) = one(&|source| matches!(source, Cell::Placed(_))) {
             return Some(profile);
         }
-        let profile = self.named.target(record, "Profile").and_then(|profile| {
-            match profile.fields().entities("ProfileList") {
-                [only] => Some(*only),
-                _ => None,
-            }
-        });
+        let profile = self.profile_sketch(record);
         one(&|source| match source {
             Cell::Element(Some(element)) => Some(element.sketch) == profile,
             _ => false,
@@ -1727,12 +1798,15 @@ fn limited(label: &NamedRecord<'_>) -> bool {
 
 fn merges(class: &str) -> bool {
     classes::BODY_FEATURES.contains(&class)
+        || classes::SHEET_METAL.contains(&class)
+        || BLENDS.contains(&class)
         || PATTERNS.contains(&class)
         || classes::boolean(class).is_some()
 }
 
 fn generates(class: &str) -> bool {
     class == MULTI_PAD
+        || classes::SHEET_METAL.contains(&class)
         || matches!(
             classes::operation(class),
             Operation::Extrude { .. }
@@ -1755,9 +1829,16 @@ fn generates(class: &str) -> bool {
 
 fn selects(class: &str) -> bool {
     class.strip_prefix("Feature").is_some_and(|kind| {
-        ["REDGE", "FVERTEX", "FSUR", "RSUR", "IntersectionEdge"]
-            .iter()
-            .any(|end| kind.ends_with(end))
+        [
+            "REDGE",
+            "FEDGE",
+            "FVERTEX",
+            "FSUR",
+            "RSUR",
+            "IntersectionEdge",
+        ]
+        .iter()
+        .any(|end| kind.ends_with(end))
     })
 }
 
@@ -1898,6 +1979,23 @@ fn sketched(element: Option<&Element>) -> Option<Generator> {
         PickTarget::SketchEntity(id) => Some(Generator::SketchEntity(id.clone())),
         _ => None,
     }
+}
+
+fn swept_profile<'c>(cand: &'c Cell, other: &Cell, profile: Option<u32>) -> Option<&'c Element> {
+    let Cell::Element(Some(element)) = cand else {
+        return None;
+    };
+    let matches_profile = profile.is_some_and(|sketch| element.sketch == sketch);
+    let other_is_path = match other {
+        Cell::Entity(entity) => {
+            !entity.assumed && matches!(entity.kind, Some(NameKind::Edge | NameKind::Face))
+        }
+        Cell::Element(Some(other_element)) => other_element.sketch != element.sketch,
+        _ => false,
+    };
+    (other_is_path
+        && (matches_profile || (profile.is_none() && !matches!(other, Cell::Element(_)))))
+    .then_some(element)
 }
 
 fn of_element(
@@ -2094,49 +2192,52 @@ fn parse(text: &str) -> Option<Vec<Node<'_>>> {
 type Nodes<'t> = (Vec<Node<'t>>, Vec<Option<u32>>);
 
 fn opened<'t>(root: u32, read: impl Fn(u32) -> Option<LocationNode>) -> Option<Nodes<'t>> {
-    enum Step {
-        Open(u32, Option<usize>),
-        Close(usize),
-    }
     let mut nodes = Vec::<Node<'t>>::new();
     let mut entities = Vec::new();
-    let mut steps = vec![Step::Open(root, None)];
-    let (mut depth, mut closed) = (0, 0);
-    while let Some(step) = steps.pop() {
-        match step {
-            Step::Open(id, parent) => {
-                let stored = read(id)?;
-                let index = nodes.len();
-                depth += 1;
-                let fits = index + stored.children.len() < MAX_NAME_NODES;
-                (fits && depth <= MAX_NAME_DEPTH).then_some(())?;
+    let mut closed = 0;
+    let mut room = MAX_NAME_NODES;
+    crate::naming_report::walk_location(
+        root,
+        &mut room,
+        MAX_NAME_DEPTH,
+        |id| {
+            let stored = read(id)?;
+            Some((
+                (stored.entity, stored.key),
+                stored.children.into_iter().map(Some),
+            ))
+        },
+        |event| match event {
+            crate::naming_report::WalkEvent::Open {
+                value: (entity, key),
+                parent,
+                index,
+            } => {
                 if let Some(parent) = parent {
                     nodes[parent].children.push(index);
                 }
-                let key = stored.key.text()?.into_owned();
-                let kind = match stored.entity {
+                let key = key.text()?.into_owned();
+                let kind = match entity {
                     Some(_) => Kind::Entity,
                     None if key.is_empty() => Kind::Merged,
                     None => return None,
                 };
-                entities.push(stored.entity);
+                entities.push(entity);
                 nodes.push(Node {
                     kind,
                     key: Cow::Owned(key),
                     children: Vec::new(),
                     closed: 0,
                 });
-                steps.push(Step::Close(index));
-                let children = stored.children.into_iter().rev();
-                steps.extend(children.map(|child| Step::Open(child, Some(index))));
+                Some(())
             }
-            Step::Close(index) => {
-                depth -= 1;
+            crate::naming_report::WalkEvent::Close { index } => {
                 closed += 1;
                 nodes[index].closed = closed;
+                Some(())
             }
-        }
-    }
+        },
+    )?;
     Some((nodes, entities))
 }
 

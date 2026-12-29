@@ -133,7 +133,7 @@ pub(crate) struct LimitArgs {
 }
 
 impl LimitArgs {
-    const fn resource_limits(self) -> cadmpeg_core::decode::ResourceLimits {
+    pub(crate) const fn resource_limits(self) -> cadmpeg_core::decode::ResourceLimits {
         self.profile.limits(self.max_input_bytes)
     }
 }
@@ -161,7 +161,7 @@ impl From<MissingStates> for cadmpeg_ir::codec::write::MissingStateForm {
 
 /// Which caller-owned resource-limit profile a decode runs under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum LimitProfile {
+pub(crate) enum LimitProfile {
     /// Generous ceilings for interactive desktop use.
     Desktop,
     /// Tight ceilings for unattended service use.

@@ -105,6 +105,9 @@ walk_fields! {
         Extract(f0),
         TransformBodies(f0),
         Flex(f0),
+        CellField(f0),
+        LivingHinge(f0),
+        PlateJoint(f0),
         MoveFaces(f0),
         DeleteFaces(f0),
         ReplaceFaces(f0),
@@ -132,7 +135,7 @@ walk_fields! {
         MaterialRemoval,
         Stored { bodies: _, tessellations, origin, native_options, source_settings },
         Unresolved { family: _, native_options, source_settings },
-        Native { kind: _, marker: _, native_options, source_settings },
+        Native { kind: _, marker: _, geometry: _, native_options, source_settings },
     }
     struct Link {
         document,

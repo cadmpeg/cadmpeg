@@ -32,13 +32,13 @@ const TABLE: [u32; 8] = [
 ];
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
-fn frame(operation: u32, table: &[u32]) -> Vec<u8> {
+fn frame(operation: u32, solid: u32, table: &[u32]) -> Vec<u8> {
     let u32_field = |bytes: &mut Vec<u8>, value: u32| bytes.extend_from_slice(&value.to_le_bytes());
     let mut body = vec![0; 10];
     u32_field(&mut body, operation);
     u32_field(&mut body, 2);
     body.push(0);
-    u32_field(&mut body, 1);
+    u32_field(&mut body, solid);
     typed_reference(&mut body, ANGLE);
     typed_reference(&mut body, AXIS_GROUP);
     body.push(0);
@@ -62,7 +62,16 @@ fn frame(operation: u32, table: &[u32]) -> Vec<u8> {
 }
 
 fn decode(operation: u32, table: &[u32], angle: f64) -> Option<DesignRevolveConstruction> {
-    let bytes = frame(operation, table);
+    decode_flag(operation, 1, table, angle)
+}
+
+fn decode_flag(
+    operation: u32,
+    solid: u32,
+    table: &[u32],
+    angle: f64,
+) -> Option<DesignRevolveConstruction> {
+    let bytes = frame(operation, solid, table);
     let mut scope = parse(&bytes).expect("a typed Revolve scope");
     scope.id = format!("{STREAM}:design-parameter-scope#0");
     let owner = json::from_value::<DesignParameterOwner>(cadmpeg_core::json!({
@@ -106,7 +115,7 @@ fn a_typed_boolean_scope_reads_its_operation_and_its_signed_angle() {
                 angle_offset: 9040,
                 opposite_angle: None,
                 second_side: None,
-                solid: None,
+                solid: Some(true),
                 reversed: angle < 0.0,
             })
         );
@@ -118,4 +127,13 @@ fn a_typed_boolean_table_with_a_new_body_or_another_count_is_refused() {
     assert_eq!(decode(4, &TABLE, FRAC_PI_3), None);
     assert_eq!(decode(2, &TABLE[1..], FRAC_PI_3), None);
     assert_eq!(decode(2, &TABLE, 0.0), None);
+}
+
+#[test]
+fn a_typed_scope_reads_its_solid_flag_and_refuses_another_value() {
+    let solid = |flag| decode_flag(2, flag, &TABLE, FRAC_PI_3).map(|stored| stored.solid);
+    assert_eq!(solid(0), Some(Some(false)));
+    assert_eq!(solid(1), Some(Some(true)));
+    assert_eq!(solid(2), None);
+    assert_eq!(solid(0x100), None);
 }

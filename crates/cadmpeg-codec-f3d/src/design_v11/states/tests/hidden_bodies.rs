@@ -257,6 +257,7 @@ fn null_keys_beside_a_base_feature(binding: Option<(u64, bool)>) -> Vec<bool> {
     design.ir.design.features[0].definition.operation = FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "Base Feature").expect("a codec name"),
         marker: None,
+        geometry: None,
         native_options: BTreeMap::from([(
             cadmpeg_ir::codec_name!("f3d:body_entity_suffixes"),
             NativeOption::List(vec![suffix]),
@@ -569,6 +570,7 @@ fn consumed_pair_with(
     let mut head_consumed = BTreeMap::new();
     crate::test_support::with_decode_context(|ctx| {
         let reader = Reader {
+            pose_gap: &mut None,
             workers: 1,
             projected_ends: 0,
             ctx,
@@ -660,6 +662,7 @@ fn with_reader<T>(
         cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
     );
     read(&Reader {
+        pose_gap: &mut None,
         workers,
         projected_ends: 0,
         ctx,

@@ -6221,15 +6221,15 @@ impl CatiaNative {
 #[cfg(test)]
 mod test_only;
 
+pub(crate) fn feature_id(native_id: &str) -> Result<FeatureId, CodecError> {
+    neutral_history_id(native_id, &cadmpeg_ir::identity_component!("feature")).map(FeatureId::from)
+}
+
 pub(crate) fn member_feature_id(
     graph_offset: u64,
     entity_id: u32,
 ) -> Result<FeatureId, CodecError> {
-    neutral_history_id(
-        &crate::native::design_object_id(graph_offset, entity_id),
-        &cadmpeg_ir::identity_component!("feature"),
-    )
-    .map(FeatureId::from)
+    feature_id(&design_object_id(graph_offset, entity_id))
 }
 
 #[cfg(test)]

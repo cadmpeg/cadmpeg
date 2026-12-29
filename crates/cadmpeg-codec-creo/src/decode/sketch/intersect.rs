@@ -448,12 +448,8 @@ pub(in crate::decode) fn section_xyz_in_model(
     transform: &crate::placement::FeatureSectionTransform,
     point: [f64; 3],
 ) -> [f64; 3] {
-    std::array::from_fn(|axis| {
-        transform.origin()[axis]
-            + point[0] * transform.u_axis()[axis]
-            + point[1] * transform.v_axis()[axis]
-            + point[2] * transform.normal()[axis]
-    })
+    let base = section_point_in_model(transform, [point[0], point[1]]);
+    std::array::from_fn(|axis| base[axis] + point[2] * transform.normal()[axis])
 }
 
 #[cfg(test)]

@@ -12,6 +12,8 @@ pub mod bounds;
 pub mod crossings;
 /// Exact cuts, degree elevation and joins on homogeneous poles.
 pub mod homogeneous;
+/// The surface between two curves.
+pub mod ruled;
 #[doc(hidden)]
 pub mod sides;
 /// The splines of the other solved curves.
@@ -1844,14 +1846,9 @@ impl NurbsSurface {
             }
         }
         let [u, v] = nearest?.1;
-        let abscissa = |knots: &[f64], degree: u32, pole: usize| {
-            let inner = knots.get(pole + 1..=pole + usize::try_from(degree).ok()?)?;
-            let mean = inner.iter().sum::<f64>() / f64::from(degree);
-            mean.is_finite().then_some(mean)
-        };
         Some(Point2::new(
-            abscissa(self.u_knots(), self.u_degree(), u)?,
-            abscissa(self.v_knots(), self.v_degree(), v)?,
+            pole_abscissa(self.u_knots(), self.u_degree(), u)?,
+            pole_abscissa(self.v_knots(), self.v_degree(), v)?,
         ))
     }
 
@@ -2599,6 +2596,16 @@ impl NurbsCurve {
             Some((poles.point_at(index)?.get(), weight))
         })
     }
+}
+
+/// The Greville abscissa of a pole: the mean of the `degree` knots inside the
+/// support of the pole, absent when it is not finite.
+#[must_use]
+pub fn pole_abscissa(knots: &[f64], degree: u32, pole: usize) -> Option<f64> {
+    let first = pole.checked_add(1)?;
+    let end = first.checked_add(usize::try_from(degree).ok()?)?;
+    let mean = knots.get(first..end)?.iter().sum::<f64>() / f64::from(degree);
+    mean.is_finite().then_some(mean)
 }
 
 /// Tests adjacent knot pairs.

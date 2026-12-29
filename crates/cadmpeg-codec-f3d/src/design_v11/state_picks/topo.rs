@@ -2,10 +2,12 @@
 //! The geometry of the solved model and of the stored states of one scope, by
 //! entity id, and the entities that each body reaches.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use cadmpeg_ir::brep::Topology;
-use cadmpeg_ir::geometry::{Curve, InlineCurve, InlineSurface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{
+    Curve, InlineCurve, InlineSurface, SolvedSurfaceGeometry, SurfaceGeometry,
+};
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, VertexId};
 use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
@@ -36,30 +38,12 @@ impl<'a> BaseGeometry<'a> {
     }
 }
 
-struct CarrierRow<'a, G, I> {
-    geometry: &'a G,
-    inline: OnceLock<Option<I>>,
-}
-
-impl<'a, G, I: Clone> CarrierRow<'a, G, I> {
-    const fn new(geometry: &'a G) -> Self {
-        Self {
-            geometry,
-            inline: OnceLock::new(),
-        }
-    }
-
-    fn inline(&self, form: impl FnOnce(&'a G) -> Option<I>) -> Option<I> {
-        self.inline.get_or_init(|| form(self.geometry)).clone()
-    }
-}
-
 #[derive(Default)]
 pub(super) struct TopoLayer<'a> {
     points: FastMap<&'a str, &'a Point>,
     vertices: FastMap<&'a str, &'a Vertex>,
-    curves: FastMap<&'a str, CarrierRow<'a, Curve, InlineCurve>>,
-    surfaces: FastMap<&'a str, CarrierRow<'a, SurfaceGeometry, InlineSurface>>,
+    curves: FastMap<&'a str, &'a Curve>,
+    surfaces: FastMap<&'a str, &'a SurfaceGeometry>,
     edges: FastMap<&'a str, &'a Edge>,
     coedges: FastMap<&'a str, &'a Coedge>,
     loops: FastMap<&'a str, &'a Loop>,
@@ -72,17 +56,13 @@ impl<'a> TopoLayer<'a> {
             .extend(topology.points.iter().map(|row| (row.id.as_str(), row)));
         self.vertices
             .extend(topology.vertices.iter().map(|row| (row.id.as_str(), row)));
-        self.curves.extend(
-            topology
-                .curves
-                .iter()
-                .map(|row| (row.id.as_str(), CarrierRow::new(row))),
-        );
+        self.curves
+            .extend(topology.curves.iter().map(|row| (row.id.as_str(), row)));
         self.surfaces.extend(
             topology
                 .surfaces
                 .iter()
-                .map(|row| (row.id.as_str(), CarrierRow::new(&row.geometry))),
+                .map(|row| (row.id.as_str(), &row.geometry)),
         );
         self.edges
             .extend(topology.edges.iter().map(|row| (row.id.as_str(), row)));
@@ -152,7 +132,9 @@ impl<'a> TopoIndex<'a> {
 
     fn inline_curve(&self, curve: &CurveId) -> Option<InlineCurve> {
         self.row(|layer| &layer.curves, curve.as_str())?
-            .inline(|curve| curve.geometry.solved().and_then(InlineCurve::from_solved))
+            .geometry
+            .solved()
+            .and_then(InlineCurve::from_solved)
     }
 
     pub(super) fn edge_inline_curve(&self, edge: &EdgeId, forward: bool) -> Option<InlineCurve> {
@@ -180,7 +162,7 @@ impl<'a> TopoIndex<'a> {
             .carrier
             .curve()
             .and_then(|id| self.row(|layer| &layer.curves, id.as_str()))
-            .map(|row| row.geometry);
+            .copied();
         let endpoints = self.edge_endpoints(edge, forward);
         let mut witness =
             cadmpeg_ir::design::selection::Witness::of_edge(edge_row, curve, endpoints).ok()?;
@@ -225,7 +207,8 @@ impl<'a> TopoIndex<'a> {
 
     fn inline_surface(&self, face: &Face) -> Option<InlineSurface> {
         self.row(|layer| &layer.surfaces, face.surface.as_str())?
-            .inline(|geometry| geometry.solved().and_then(InlineSurface::from_solved))
+            .solved()
+            .and_then(InlineSurface::from_solved)
     }
 
     pub(super) fn face_surface(&self, face: &FaceId) -> Option<(InlineSurface, Sense)> {
@@ -237,11 +220,15 @@ impl<'a> TopoIndex<'a> {
         &self,
         face: &FaceId,
     ) -> Option<(cadmpeg_ir::math::Point3, UnitVector3)> {
-        let (InlineSurface::Plane(plane), sense) = self.face_surface(face)? else {
+        let face = self.face(face)?;
+        let Some(SolvedSurfaceGeometry::Plane(plane)) = self
+            .row(|layer| &layer.surfaces, face.surface.as_str())?
+            .solved()
+        else {
             return None;
         };
         let normal = *plane.frame().axis();
-        let outward = if sense == Sense::Forward {
+        let outward = if face.sense == Sense::Forward {
             normal
         } else {
             normal.reversed()

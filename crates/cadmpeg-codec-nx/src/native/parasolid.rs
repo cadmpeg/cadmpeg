@@ -1680,25 +1680,12 @@ pub(super) struct ParasolidEntity62UnicodeRecord {
     pub(super) inflated_offset: u64,
 }
 
-struct UnicodeCodeUnits<'a>(&'a str);
-
-impl Serialize for UnicodeCodeUnits<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeSeq;
-        let mut units = serializer.serialize_seq(Some(self.0.encode_utf16().count()))?;
-        for unit in self.0.encode_utf16() {
-            units.serialize_element(&unit)?;
-        }
-        units.end()
-    }
-}
-
 #[derive(Serialize)]
 struct ParasolidEntity62UnicodeRecordRef<'a> {
     id: &'a str,
     stream_ordinal: u32,
     xmt: NonNullXmt,
-    code_units: UnicodeCodeUnits<'a>,
+    code_units: super::Utf16CodeUnits<'a>,
     value: &'a UnicodeValue,
     byte_len: u64,
     inflated_offset: u64,
@@ -1710,7 +1697,7 @@ impl Serialize for ParasolidEntity62UnicodeRecord {
             id: &self.id,
             stream_ordinal: self.stream_ordinal,
             xmt: self.xmt,
-            code_units: UnicodeCodeUnits(self.value.as_str()),
+            code_units: super::Utf16CodeUnits(self.value.as_str()),
             value: &self.value,
             byte_len: self.byte_len,
             inflated_offset: self.inflated_offset,
