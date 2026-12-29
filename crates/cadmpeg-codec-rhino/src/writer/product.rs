@@ -2,7 +2,6 @@
 //! Assembly product definitions (`IDef`) and occurrence references (`IRef`).
 
 use std::collections::{BTreeSet, HashMap};
-use std::io::Write;
 
 use cadmpeg_core::graph::{dependency_order, Descent};
 use cadmpeg_core::CodecError;
@@ -124,6 +123,7 @@ pub(super) struct ProductPlan<'a> {
     presence: Presence<'a>,
     suppressed_occurrences: Vec<String>,
     rolled_back_occurrences: Vec<String>,
+    root_occurrences: Vec<String>,
     external_occurrences: Vec<String>,
     cyclic_occurrences: Vec<String>,
     omitted_occurrence_values: Vec<(String, String)>,
@@ -227,6 +227,7 @@ impl<'a> ProductPlan<'a> {
             presence: Presence::new(ir),
             suppressed_occurrences: Vec::new(),
             rolled_back_occurrences: Vec::new(),
+            root_occurrences: Vec::new(),
             external_occurrences: Vec::new(),
             cyclic_occurrences: Vec::new(),
             omitted_occurrence_values: Vec::new(),
@@ -422,6 +423,26 @@ impl<'a> ProductPlan<'a> {
             if !self.top_level_defs.contains(def.id.as_str()) {
                 continue;
             }
+            if [&def.source_name, &def.label]
+                .into_iter()
+                .filter_map(Option::as_deref)
+                .any(|name| !name.trim().is_empty())
+            {
+                self.omitted_definition_values.push((
+                    def.id.as_str().to_owned(),
+                    "omits its name, which no top-level 3DM record holds".to_owned(),
+                ));
+            }
+            if def
+                .description
+                .as_deref()
+                .is_some_and(|desc| !desc.trim().is_empty())
+            {
+                self.omitted_definition_values.push((
+                    def.id.as_str().to_owned(),
+                    "omits its description, which no top-level 3DM record holds".to_owned(),
+                ));
+            }
             self.omit_definition_values(def);
         }
 
@@ -501,7 +522,11 @@ impl<'a> ProductPlan<'a> {
                 None => {}
             }
             if !self.idef_set.contains(proto_id) {
-                self.external_occurrences.push(occ_key.to_owned());
+                if self.top_level_defs.contains(proto_id) {
+                    self.root_occurrences.push(occ_key.to_owned());
+                } else {
+                    self.external_occurrences.push(occ_key.to_owned());
+                }
                 continue;
             }
 
@@ -551,10 +576,9 @@ impl<'a> ProductPlan<'a> {
                 cut_name,
                 style,
             );
-            let Some(record) = records.admit(occ_key, built)? else {
+            if !records.write_record(occ_key, built)? {
                 continue;
-            };
-            records.file.write_all(&record)?;
+            }
             if let Some(parent_id) = parent_idef_id {
                 if let Some(members) = self.idef_members.get_mut(parent_id) {
                     members.push(super::object_uuid(&iref_identity));
@@ -580,6 +604,10 @@ impl<'a> ProductPlan<'a> {
         losses.extend(RhinoLossCode::WriterRecordOmitted.listed(
             "these occurrences do not exist at the rollback of their history and are not written",
             self.rolled_back_occurrences,
+        ));
+        losses.extend(RhinoLossCode::WriterRecordOmitted.listed(
+            "these occurrences place a root or top-level definition and are not written",
+            self.root_occurrences,
         ));
         losses.extend(RhinoLossCode::WriterRecordOmitted.listed(
             "these occurrences place an external or unrepresentable definition without local geometry and are not written",

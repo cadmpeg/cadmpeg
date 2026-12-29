@@ -21,7 +21,9 @@ use crate::class_wrapper::{
     parse_class_wrapper_with_userdata, userdata_records, ClassUserdata, UserdataSource,
 };
 use crate::records::{OpaqueRecord, Record, Table};
-use crate::wire::{finite, read_finite, read_uuid_list, uuid, DecoderBound, Uuid};
+use crate::wire::{
+    finite, read_finite, read_finite_array, read_uuid_list, uuid, DecoderBound, Uuid,
+};
 
 // resource-cap: MAX_STRING_BYTES = 2
 const MAX_STRING_BYTES: usize = 1 << 20;
@@ -872,26 +874,18 @@ pub(crate) struct DocumentMetadata {
     pub(crate) opaque_records: Vec<OpaqueRecord>,
 }
 
-fn finite_array<const N: usize>(
-    offset: usize,
-    values: [f64; N],
-    label: &str,
-) -> Result<FiniteVector<N>, FramingError> {
-    FiniteVector::new(values).ok_or_else(|| {
-        FramingError::structural(offset, format!("{label} contains a nonfinite value"))
-    })
-}
-
 pub(crate) fn point(reader: &mut BoundedReader<'_>) -> Result<Point3, FramingError> {
-    let offset = reader.position();
-    let values = [reader.f64()?, reader.f64()?, reader.f64()?];
-    Ok(Point3(finite_array(offset, values, "point")?))
+    Ok(Point3(FiniteVector::from(read_finite_array::<
+        3,
+        FiniteReal,
+    >(reader, "point")?)))
 }
 
 pub(crate) fn vector(reader: &mut BoundedReader<'_>) -> Result<Vector3, FramingError> {
-    let offset = reader.position();
-    let values = [reader.f64()?, reader.f64()?, reader.f64()?];
-    Ok(Vector3(finite_array(offset, values, "vector")?))
+    Ok(Vector3(FiniteVector::from(read_finite_array::<
+        3,
+        FiniteReal,
+    >(reader, "vector")?)))
 }
 
 pub(crate) fn interval(reader: &mut BoundedReader<'_>) -> Result<Interval, FramingError> {
@@ -3133,6 +3127,30 @@ pub(crate) fn scaled_coordinate(
     } else {
         Unscaled::NonFinite
     })
+}
+
+pub(crate) fn scaled_framing_coordinate(
+    value: f64,
+    scale: MillimeterScale,
+    offset: usize,
+    label: &str,
+) -> Result<FiniteReal, FramingError> {
+    scaled_coordinate(value, scale).map_err(|unscaled| {
+        unscaled.charge(FramingError::structural(
+            offset,
+            format!("scaled {label} is invalid"),
+        ))
+    })
+}
+
+pub(crate) fn read_scaled_length(
+    reader: &mut BoundedReader<'_>,
+    scale: MillimeterScale,
+    label: &str,
+) -> Result<FiniteReal, FramingError> {
+    let offset = reader.position();
+    let value = reader.f64()?;
+    scaled_framing_coordinate(value, scale, offset, label)
 }
 
 pub(crate) fn scaled_point(

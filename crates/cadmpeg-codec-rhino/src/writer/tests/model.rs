@@ -78,6 +78,7 @@ fn single_face_resolves_arena_permutations_in_traversal_order() {
         .expect("writable triangle"),
         crate::RhinoArchiveVersion::V8,
         &std::collections::HashMap::new(),
+        &mut Vec::new(),
     )
     .expect("triangle payload");
     ir.geometry.vertices.reverse();
@@ -95,6 +96,7 @@ fn single_face_resolves_arena_permutations_in_traversal_order() {
         &model,
         crate::RhinoArchiveVersion::V8,
         &std::collections::HashMap::new(),
+        &mut Vec::new(),
     )
     .expect("permuted triangle payload");
     assert_eq!(actual.body, expected.body);

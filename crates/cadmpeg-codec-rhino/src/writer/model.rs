@@ -536,7 +536,7 @@ impl<'a> WritableModel<'a> {
                         let edge = &geometry.edges[resolve(&original_edges, coedge.edge.as_str())?];
                         if !used_edges.insert(edge.id.as_str()) {
                             return Err(CodecError::NotImplemented(
-                                "planar sheet cannot reuse an edge in one loop".into(),
+                                "single-face Brep cannot reuse an edge in one loop".into(),
                             ));
                         }
                         let ends = required_edge_ends("Rhino", edge)?;
@@ -549,7 +549,7 @@ impl<'a> WritableModel<'a> {
                             &geometry.vertices[resolve(&original_vertices, start.as_str())?];
                         if !used_vertices.insert(vertex.id.as_str()) {
                             return Err(CodecError::Malformed(
-                                "planar loop has repeated traversal vertices".into(),
+                                "single-face Brep loop has repeated traversal vertices".into(),
                             ));
                         }
                         ordered_coedges.push(coedge);
@@ -751,7 +751,7 @@ impl<'a> WritableModel<'a> {
         }
         if layout == Layout::MultiFace && used_curves.len() != geometry.curves.len() {
             return Err(CodecError::NotImplemented(
-                "multi-face planar sheet requires one distinct line curve per edge".into(),
+                "Brep requires one distinct curve per edge".into(),
             ));
         }
         let surfaces = geometry
@@ -1210,7 +1210,7 @@ impl<'a> WritableModel<'a> {
                                 }
                                 TrimEdge::Singular(_) => true,
                             });
-                    if layout == Layout::MultiFace && polygonal {
+                    if polygonal {
                         let twice_area = cadmpeg_ir::numeric::planar::polygon_area_twice(&boundary)
                             .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get);
                         if !twice_area.is_finite() || twice_area.abs() <= tolerance * tolerance {

@@ -435,7 +435,7 @@ fn default_native_predicates_reject_non_default_and_unknown_fields() {
     let modified_layer = cadmpeg_ir::NativeRecord::new(layer.id().to_owned(), layer_fields)
         .expect("modified layer record");
     assert!(
-        !crate::writer::default_native_layer(&modified_layer),
+        !crate::presentation::is_default_native_layer(&modified_layer),
         "non-default layer description must not count as default"
     );
 
@@ -445,7 +445,7 @@ fn default_native_predicates_reject_non_default_and_unknown_fields() {
     let modified_pres = cadmpeg_ir::NativeRecord::new(pres.id().to_owned(), pres_fields)
         .expect("modified presentation record");
     assert!(
-        !crate::writer::default_native_presentation(&modified_pres),
+        !crate::presentation::is_default_native_presentation(&modified_pres),
         "non-default wire_density must not count as default"
     );
 }
@@ -455,7 +455,7 @@ fn cylinder_brep_bbox_encloses_control_points() {
     let ir = cadmpeg_test_support::solids::solid_cylinder();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let unjoined = std::collections::BTreeSet::new();
-    let compounds = crate::writer::convert::CompoundIndex::new(&ir.geometry);
+    let compounds = crate::writer::convert::CompoundIndex::new(&ir);
     let (scopes, _) =
         crate::writer::brep_scopes(&ir, &unjoined, crate::writer::Schedule::default());
     let scope = &scopes[0];

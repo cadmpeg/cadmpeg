@@ -356,7 +356,13 @@ fn range_losses_does_not_parse_dot_on_prefix_from_edge_id() {
     ranges
         .off_curve
         .push((dropped_edge.clone(), vec![(vertex, 0.05)]));
-    let losses = crate::writer::range_losses(&ranges, &scope, &[scope.clone()], &[]);
+    let losses = crate::writer::range_losses(
+        &ranges,
+        &scope,
+        &[scope.clone()],
+        &[],
+        &std::collections::BTreeMap::new(),
+    );
     assert!(
         losses
             .iter()
