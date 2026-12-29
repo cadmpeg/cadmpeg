@@ -774,14 +774,7 @@ fn every_node_has_valid_operand_ordinals(operand: &DesignFaceOperand) -> bool {
 }
 
 fn is_split_face_context_member(operand: &DesignFaceOperand) -> bool {
-    operand.recipe_kind == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
-        && crate::design::decode::operands::face_recipe_program_kind(&operand.recipe_program)
-            .is_some_and(|kind| {
-                matches!(
-                    kind,
-                    crate::design::decode::operands::FaceRecipeProgramKind::Counted { .. }
-                )
-            })
+    counted_face_recipe_header(operand).is_some()
         && every_node_has_valid_operand_ordinals(operand)
         && face_operand_candidates(operand).is_empty()
         && operand.alternate_selector_candidate_faces.is_empty()
@@ -878,12 +871,7 @@ pub(crate) fn legacy_face_recipe_reference_candidates(
     operand: &DesignFaceOperand,
     recipe_record_index: i32,
 ) -> Option<Vec<cadmpeg_ir::ids::FaceId>> {
-    if operand.recipe_kind
-        != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
-        || !matches!(
-            crate::design::decode::operands::face_recipe_program_kind(&operand.recipe_program),
-            Some(crate::design::decode::operands::FaceRecipeProgramKind::Counted { .. })
-        )
+    if counted_face_recipe_header(operand).is_none()
         || operand.recipe_nodes.is_empty()
         || !operand.unreferenced_candidate_faces.is_empty()
         || !operand.alternate_selector_candidate_faces.is_empty()

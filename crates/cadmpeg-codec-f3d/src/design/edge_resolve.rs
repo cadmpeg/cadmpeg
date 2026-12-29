@@ -1581,12 +1581,9 @@ fn transition_is_shared_by_sibling_group(
         return false;
     };
     let transition = sorted_transition_slots(&first.transition_edge_candidates);
-    let stream = native_stream(&group.id);
     !transition.is_empty()
-        && identity_operands.iter().any(|operand| {
-            native_stream(&operand.id) == stream
-                && operand.scope_record_index == group.scope_record_index
-                && operand.group_record_index != group.record_index
+        && identity_operands.in_scope(group).any(|operand| {
+            operand.group_record_index != group.record_index
                 && sorted_transition_slots(&operand.transition_edge_candidates) == transition
         })
 }
@@ -1785,16 +1782,18 @@ fn partition_leftover_treatment_groups(
             }
         }
     }
-    if input.identity_operands.iter().any(|operand| {
-        native_stream(&operand.id) == stream
-            && operand.scope_record_index == target_group.scope_record_index
-            && sorted_transition_slots(&operand.transition_edge_candidates) == transition
-            && !groups.iter().any(|scope_group| {
-                scope_group
-                    .group
-                    .is_some_and(|group| group.record_index == operand.group_record_index)
-            })
-    }) {
+    if input
+        .identity_operands
+        .in_scope(target_group)
+        .any(|operand| {
+            sorted_transition_slots(&operand.transition_edge_candidates) == transition
+                && !groups.iter().any(|scope_group| {
+                    scope_group
+                        .group
+                        .is_some_and(|group| group.record_index == operand.group_record_index)
+                })
+        })
+    {
         return false;
     }
     let leftover = transition

@@ -490,3 +490,121 @@ fn a_typed_frame_gives_its_driven_style_to_the_kept_relation() {
         );
     }
 }
+
+#[test]
+fn driven_radial_helpers_use_measured_frame_value() {
+    use crate::design::dimensions::{
+        annotation_frame_readings, frame_measures_circle, repeats_a_radial_size,
+        states_size_of_circle,
+    };
+    use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let ExactPair {
+        stream,
+        parameter,
+        owner,
+        ..
+    } = exact_pair();
+    let stale = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
+            id: parameter.id.clone(),
+            byte_offset: 0,
+            class_tag: parameter.class_tag.clone(),
+            record_index: parameter.record_index,
+            source_ordinal: parameter.source_ordinal,
+            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
+                "Radial Dimension-4".into(),
+                Some(owner.record_index()),
+                None,
+            )
+            .unwrap(),
+            expression: "2 mm".into(),
+            expression_offset: 40,
+            source_kind_offset: 60,
+            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
+                value: "mm".into(),
+                offset: 70,
+            }),
+            name: "d4".into(),
+            name_offset: 80,
+            evaluated_value: 0.2,
+            evaluated_value_offset: 90,
+        },
+    )
+    .unwrap()
+    .with_flags(
+        cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
+            driven: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut bytes = vec![0u8; 172];
+    bytes[145..153].copy_from_slice(&0.1_f64.to_le_bytes());
+    bytes[153] = 1;
+    bytes[170] = 1;
+    let frame = annotation_of(stream, bytes);
+    let circle = |record_index: u32, radius: f64| SketchCurveIdentity {
+        id: format!("{stream}:curve#{record_index}"),
+        record_index,
+        owner_reference: Some(100),
+        geometry_group: None,
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "375".to_owned(),
+        )
+        .unwrap(),
+        byte_offset: 0,
+        geometry_offset: 0,
+        entity_genesis: None,
+        primary_id: std::num::NonZeroU64::MIN,
+        secondary_id: 0,
+        geometry: Some(
+            SketchCurveGeometry::arc(
+                Point3::new(f64::from(record_index), 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                radius,
+                0.0,
+                std::f64::consts::TAU,
+            )
+            .unwrap(),
+        ),
+        planar_z_noise: None,
+        tail_marker: Some(0),
+        construction: Some(false),
+        fixed: Some(false),
+    };
+    let (first, second, large) = (circle(1, 1.0), circle(2, 1.0), circle(3, 2.0));
+    let mut parameters = std::collections::HashMap::new();
+    parameters.insert((stream, stale.record_index), &stale);
+    let readings = annotation_frame_readings(
+        std::slice::from_ref(&frame),
+        std::slice::from_ref(&owner),
+        &parameters,
+    );
+    assert!(states_size_of_circle(stream, &stale, &first, &readings));
+    assert!(repeats_a_radial_size(
+        stream,
+        &stale,
+        [&first, &second].into_iter(),
+        &readings,
+    ));
+    assert!(frame_measures_circle(
+        stream, &frame, &stale, &first, &readings
+    ));
+    assert!(!frame_measures_circle(
+        stream, &frame, &stale, &large, &readings
+    ));
+    let empty = std::collections::HashMap::new();
+    assert!(!states_size_of_circle(stream, &stale, &first, &empty));
+    assert!(!repeats_a_radial_size(
+        stream,
+        &stale,
+        [&first, &second].into_iter(),
+        &empty,
+    ));
+    assert!(!frame_measures_circle(
+        stream, &frame, &stale, &first, &empty
+    ));
+}

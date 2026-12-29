@@ -2474,32 +2474,77 @@ pub(crate) fn frame_readings<'a>(
             false,
         ))
     });
-    let annotations = annotation_frames.iter().filter_map(|frame| {
-        let scope = native_stream(&frame.id)?;
-        Some((
+    let mut readings = HashMap::<_, FrameReading>::new();
+    for (scope, record_index, bytes, needs_value) in presentations {
+        record_frame_reading(
+            &mut readings,
+            parameters,
             scope,
-            *owned.get(&(scope, frame.governing_owner_record_index))?,
+            record_index,
+            bytes,
+            needs_value,
+        );
+    }
+    collect_annotation_readings(&mut readings, annotation_frames, &owned, parameters);
+    readings
+}
+
+pub(crate) fn annotation_frame_readings<'a, 'b>(
+    annotation_frames: impl IntoIterator<Item = &'b DesignDimensionAnnotationFrame>,
+    owners: &[DesignParameterOwner],
+    parameters: &HashMap<(&'a str, u32), &DesignParameter>,
+) -> HashMap<(&'a str, u32), FrameReading> {
+    let owned = owned_parameters(owners);
+    let mut readings = HashMap::<_, FrameReading>::new();
+    collect_annotation_readings(&mut readings, annotation_frames, &owned, parameters);
+    readings
+}
+
+fn collect_annotation_readings<'a, 'b>(
+    readings: &mut HashMap<(&'a str, u32), FrameReading>,
+    annotation_frames: impl IntoIterator<Item = &'b DesignDimensionAnnotationFrame>,
+    owned: &HashMap<(&str, u32), u32>,
+    parameters: &HashMap<(&'a str, u32), &DesignParameter>,
+) {
+    for frame in annotation_frames {
+        let Some(scope) = native_stream(&frame.id) else {
+            continue;
+        };
+        let Some(&record_index) = owned.get(&(scope, frame.governing_owner_record_index)) else {
+            continue;
+        };
+        record_frame_reading(
+            readings,
+            parameters,
+            scope,
+            record_index,
             frame.annotation_bytes(),
             is_outside_each_payload(frame),
-        ))
-    });
-    let mut readings = HashMap::<_, FrameReading>::new();
-    for (scope, record_index, bytes, needs_value) in presentations.chain(annotations) {
-        let Some(parameter) = parameters.get(&(scope, record_index)) else {
-            continue;
-        };
-        let Some(style) = text_style(bytes, parameter) else {
-            continue;
-        };
-        let measured = measured_value(bytes, parameter);
-        if needs_value && measured.is_none() {
-            continue;
-        }
-        let reading = readings.entry((scope, record_index)).or_default();
-        reading.driven |= style == DRIVEN_TEXT_STYLE;
-        reading.measured = reading.measured.or(measured);
+        );
     }
-    readings
+}
+
+fn record_frame_reading<'a>(
+    readings: &mut HashMap<(&'a str, u32), FrameReading>,
+    parameters: &HashMap<(&'a str, u32), &DesignParameter>,
+    scope: &str,
+    record_index: u32,
+    bytes: &[u8],
+    needs_value: bool,
+) {
+    let Some((&(scope, _), parameter)) = parameters.get_key_value(&(scope, record_index)) else {
+        return;
+    };
+    let Some(style) = text_style(bytes, parameter) else {
+        return;
+    };
+    let measured = measured_value(bytes, parameter);
+    if needs_value && measured.is_none() {
+        return;
+    }
+    let reading = readings.entry((scope, record_index)).or_default();
+    reading.driven |= style == DRIVEN_TEXT_STYLE;
+    reading.measured = reading.measured.or(measured);
 }
 
 fn measured_value(bytes: &[u8], parameter: &DesignParameter) -> Option<f64> {
@@ -4860,10 +4905,12 @@ fn sizes_circle(
 
 /// Whether the value of a radial `parameter` is the size of `circle`.
 pub(crate) fn states_size_of_circle(
+    scope: &str,
     parameter: &DesignParameter,
     circle: &SketchCurveIdentity,
+    readings: &HashMap<(&str, u32), FrameReading>,
 ) -> bool {
-    let size = parameter.evaluated_value().get() * MM_PER_CM;
+    let size = effective_parameter_value(scope, parameter, readings) * MM_PER_CM;
     sizes_circle(parameter, circle, size, SAME_SIZE)
 }
 
@@ -4871,11 +4918,13 @@ pub(crate) fn states_size_of_circle(
 /// are both the size of `circle`. The value takes no tolerance, so the
 /// projection states the dimension at each linear tolerance.
 pub(crate) fn frame_measures_circle(
+    scope: &str,
     frame: &DesignDimensionAnnotationFrame,
     parameter: &DesignParameter,
     circle: &SketchCurveIdentity,
+    readings: &HashMap<(&str, u32), FrameReading>,
 ) -> bool {
-    let size = parameter.evaluated_value().get() * MM_PER_CM;
+    let size = effective_parameter_value(scope, parameter, readings) * MM_PER_CM;
     design_dimension_unit(parameter)
         && sizes_circle(parameter, circle, size, 0.0)
         && measured_value(frame.annotation_bytes(), parameter)
@@ -4899,11 +4948,13 @@ pub(crate) fn each_names_its_own<T: Eq + std::hash::Hash>(
 /// relates all of them, unless each parameter of that size has a frame that
 /// names a circle of its own (DR-1285).
 pub(crate) fn repeats_a_radial_size<'a>(
+    scope: &str,
     parameter: &DesignParameter,
     curves: impl Iterator<Item = &'a SketchCurveIdentity>,
+    readings: &HashMap<(&str, u32), FrameReading>,
 ) -> bool {
     curves
-        .filter(|curve| states_size_of_circle(parameter, curve))
+        .filter(|curve| states_size_of_circle(scope, parameter, curve, readings))
         .nth(1)
         .is_some()
 }
