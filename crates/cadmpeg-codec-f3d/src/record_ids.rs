@@ -340,4 +340,86 @@ mod tests {
         let merged = ids(stream).map(|id| qualify(&id, key).unwrap());
         assert_eq!(ids(&qualify(stream, key).unwrap()), merged);
     }
+
+    #[test]
+    fn combine_external_body_ids_ignore_guid_case() {
+        use cadmpeg_f3d_native::records::feature::combine::{
+            DesignCombineExternalBodyIdentity, DesignCombineExternalBodyIdentityWire,
+            DesignCombineLegacyExternalBodyIdentity, DesignExternalDocument,
+            DesignExternalSelectorHead, DesignExternalVersion,
+        };
+        use cadmpeg_f3d_native::records::located::Located;
+
+        let guid = |text: &str| text.to_owned().try_into().expect("GUID");
+        let modern = |asset: &str, context: &str, ext_asset: &str, prop: &str| {
+            DesignCombineExternalBodyIdentity::try_from(DesignCombineExternalBodyIdentityWire {
+                selector: DesignExternalSelectorHead {
+                    selector_asset_id: guid(asset),
+                    selector_asset_id_offset: 44,
+                    selector_context_id: guid(context),
+                    selector_context_id_offset: 120,
+                    occurrence_reference: 500,
+                    occurrence_reference_offset: 205,
+                },
+                external_body_reference: 700,
+                external_body_reference_offset: 220,
+                document: DesignExternalDocument {
+                    external_segment: 2,
+                    external_segment_offset: 229,
+                    external_asset_id: guid(ext_asset),
+                    external_asset_id_offset: 237,
+                    external_link_name: "component-body-link".into(),
+                    external_link_name_offset: 314,
+                    external_version: Some(DesignExternalVersion {
+                        property_key: Located::new(guid(prop), 360),
+                        version_urn: Located::new("urn:adsk.wipprod:fs.file:vf.AbC".into(), 440),
+                    }),
+                },
+                tail_values: [0, 0],
+                tail_value_offsets: [506, 518],
+            })
+            .unwrap()
+        };
+        let lower = modern(
+            "11111111-aaaa-4111-8111-111111111111",
+            "22222222-bbbb-4222-8222-222222222222",
+            "11111111-aaaa-4111-8111-111111111111",
+            "33333333-cccc-4333-8333-333333333333",
+        );
+        let upper = modern(
+            "11111111-AAAA-4111-8111-111111111111",
+            "22222222-BBBB-4222-8222-222222222222",
+            "11111111-AAAA-4111-8111-111111111111",
+            "33333333-CCCC-4333-8333-333333333333",
+        );
+        assert_eq!(
+            super::neutral_combine_external_body_id(&lower),
+            super::neutral_combine_external_body_id(&upper)
+        );
+
+        let legacy = |asset: &str, context: &str| DesignCombineLegacyExternalBodyIdentity {
+            selector_asset_id: guid(asset),
+            selector_asset_id_offset: 44,
+            selector_context_id: guid(context),
+            selector_context_id_offset: 120,
+            occurrence_reference: 500,
+            occurrence_reference_offset: 205,
+            browser_node_entity: 303,
+            browser_node_entity_offset: 220,
+            source_occurrence_identity: 1,
+            source_occurrence_identity_offset: 229,
+            tail_values: [0, 0],
+            tail_value_offsets: [285, 297],
+        };
+        assert_eq!(
+            super::neutral_combine_legacy_external_body_id(&legacy(
+                "11111111-aaaa-4111-8111-111111111111",
+                "22222222-bbbb-4222-8222-222222222222",
+            )),
+            super::neutral_combine_legacy_external_body_id(&legacy(
+                "11111111-AAAA-4111-8111-111111111111",
+                "22222222-BBBB-4222-8222-222222222222",
+            ))
+        );
+    }
 }

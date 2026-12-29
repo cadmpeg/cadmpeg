@@ -1114,4 +1114,13 @@ mod tests {
             "zero-length line must be refused instead of fabricating direction (1, 0)"
         );
     }
+
+    #[test]
+    fn point_identity_rejects_out_of_bounds_sketch_index() {
+        let err = point_identity(&[], 0, 0).expect_err("sketch index == len must fail");
+        assert!(
+            matches!(err, CodecError::Malformed(_)),
+            "expected Malformed, got {err:?}"
+        );
+    }
 }

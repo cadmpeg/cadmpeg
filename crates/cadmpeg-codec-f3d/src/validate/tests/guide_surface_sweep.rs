@@ -156,3 +156,92 @@ fn guide_surface_sweep_accepts_body_group_for_join_cut_and_intersect() {
         );
     }
 }
+
+#[test]
+fn sweep_profile_mismatch_emits_native_links_finding() {
+    let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let mut scope = DesignParameterScope::try_empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+        DesignFeatureKind::Sweep,
+        10,
+    )
+    .unwrap();
+    let profile = DesignSketchProfileOperand::try_new(DesignSketchProfileOperandDraft {
+        scope_reference_ordinal: 1,
+        record_index: 20,
+        byte_offset: 2000,
+        class_tag: "308".to_owned().try_into().unwrap(),
+        asset_id: "00000000-0000-0000-0000-000000000001"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        asset_id_offset: 2040,
+        entity_id: "0_1".to_owned().try_into().unwrap(),
+        entity_reference_offset: 2120,
+        compact_tail_flags: None,
+        region_selection: None,
+        text_record_index: None,
+        selection_unread: false,
+        sketch_absent: false,
+        paired_class_tag: "259".to_owned().try_into().unwrap(),
+        paired_byte_offset: 2200,
+    })
+    .unwrap();
+    let DesignScopePayloadMut::Sweep(payload) = scope.payload_mut() else {
+        panic!("Sweep scope");
+    };
+    *payload = Some(DesignSweepScope {
+        sweep_profile: Some(profile),
+        construction: Some(DesignSweepConstruction {
+            operation: DesignExtrudeOperation::NewBody,
+            operation_offset: 25,
+            values: vec![
+                cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
+                cadmpeg_ir::scalar::FiniteReal::new(0.0).unwrap(),
+            ],
+            record_indexes: vec![50, 51],
+            value_offsets: vec![200, 220],
+            orientation: None,
+            chain_selection: None,
+            solid_flag: None,
+            profile_scaling: None,
+        }),
+        ..Default::default()
+    });
+    scope
+        .try_edit(|draft| {
+            draft.byte_offset = 0;
+            draft.frame_length = 200;
+            draft.paired_byte_offset = 200;
+            draft.reference_count_offset = 9;
+            draft.reference_members = ReferenceRun::unlocated(vec![11, 12]);
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let groups = vec![
+        group(11, DesignOperandRole::ROLE_0X5, &[40]),
+        group(12, DesignOperandRole::PROFILE, &[99]),
+    ];
+    let native = F3dNative {
+        design_parameter_scopes: vec![scope],
+        design_construction_operand_groups: groups,
+        ..Default::default()
+    };
+    let mut findings = Vec::new();
+    crate::test_support::with_decode_context(|service_ctx| {
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            service_ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
+        super::super::extrude_operands::validate_extrude_parameter_operands(&ctx, &mut findings);
+    });
+    assert!(
+        findings
+            .iter()
+            .any(|finding| finding.message.contains("Sweep profile conflicts")),
+        "expected Sweep profile mismatch finding, got: {findings:?}"
+    );
+}

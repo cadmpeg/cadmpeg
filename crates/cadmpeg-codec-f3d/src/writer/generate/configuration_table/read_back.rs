@@ -740,4 +740,41 @@ mod tests {
         destination.compare_parameters(&ir, &ir, &mut losses);
         assert!(losses.is_empty(), "unexpected false losses: {losses:#?}");
     }
+
+    #[test]
+    fn compare_parameters_reports_loss_when_read_back_has_no_design_scope() {
+        let scope = ProductDefinitionId::mint("test:design:def#0").unwrap();
+        let param_id = ParameterId::mint("test:design:param#x").unwrap();
+        let mut target = CadIr::empty();
+        target.design.scopes.push(DesignScope::new(scope));
+        let read = CadIr::empty();
+        let mut parameters = BTreeMap::new();
+        parameters.insert(
+            param_id.clone(),
+            ParameterPlacement {
+                id: param_id.clone(),
+                name: "x".to_owned(),
+                expression: "3 mm".to_owned(),
+                value: Some(CellValue::Length(Length::new(3.0).unwrap())),
+            },
+        );
+        let mut configured_parameters = BTreeSet::new();
+        configured_parameters.insert(param_id);
+        let destination = Destination {
+            documents: Cow::Owned(Vec::new()),
+            rows: BTreeMap::new(),
+            test_rows: None,
+            parameters,
+            features: BTreeMap::new(),
+            configured_parameters,
+            part_numbers: BTreeMap::new(),
+            generated: true,
+        };
+        let mut losses = Vec::new();
+        destination.compare_parameters(&target, &read, &mut losses);
+        assert!(
+            !losses.is_empty(),
+            "empty read-back design.scopes must report a loss instead of skipping comparison"
+        );
+    }
 }

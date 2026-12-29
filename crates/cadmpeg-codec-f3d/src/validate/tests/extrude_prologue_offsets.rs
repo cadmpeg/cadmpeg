@@ -92,6 +92,40 @@ fn has_invalid_frame(scope: DesignParameterScope) -> bool {
 }
 
 #[test]
+fn paired_frame_finding_names_the_failing_check() {
+    let mut scope = plain_one_sided_scope(28);
+    scope
+        .try_edit(|draft| {
+            draft.paired_byte_offset = draft.byte_offset + draft.frame_length + 1;
+        })
+        .unwrap();
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    {
+        let mut native = f3d_native_mut(&mut ir);
+        native.design_record_headers.push(DesignRecordHeader {
+            id: format!("{STREAM}:header#{}", scope.record_index),
+            record_index: scope.record_index,
+            class_tag: scope.class_tag.clone(),
+            byte_offset: scope.byte_offset(),
+        });
+        native.design_parameter_scopes.push(scope);
+    }
+    let findings =
+        crate::test_support::with_decode_context(|ctx| crate::validate::validate_native(ctx, &ir))
+            .unwrap();
+    let finding = findings
+        .iter()
+        .find(|finding| finding.entity.as_deref() == Some(SCOPE_ID))
+        .expect("expected finding for invalid paired frame");
+    assert_ne!(
+        finding.message,
+        "Fusion Design parameter scope has an invalid paired frame",
+        "finding message must name the failing check, got: {}",
+        finding.message
+    );
+}
+
+#[test]
 fn scope_frame_rejects_an_opposed_normal_at_another_offset() {
     use cadmpeg_f3d_native::records::feature::extrude::opposed_normal::DesignExtrudeOpposedNormal;
 

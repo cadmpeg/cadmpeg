@@ -545,6 +545,13 @@ fn each_row_outside_the_slice_names_its_reason() {
     );
 }
 
+#[test]
+fn revolve_accepts_negative_full_turn_angle_parameter() {
+    let ir = bound_to(vec![turn_parameter(-360.0)]);
+    let angle = planned_angle(&ir).expect("-360 deg full-turn parameter must be accepted");
+    assert_eq!(angle.name, "Turn");
+}
+
 fn turn_parameter(degrees: f64) -> DesignParameter {
     let mut turn = parameter(
         "turn",
