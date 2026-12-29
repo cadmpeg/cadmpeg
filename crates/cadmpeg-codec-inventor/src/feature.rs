@@ -5431,6 +5431,176 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_incomplete_profile_body_emits_profile_body_undecoded_loss() {
+        use cadmpeg_asm::kernel_header::RefWidth;
+        use cadmpeg_asm::test_support::carrier::{
+            put_double, put_fields, put_header, put_int, put_plain, put_state, put_surface,
+            put_triple, INT, REF,
+        };
+        let width = RefWidth::Eight;
+        let mut raw = Vec::new();
+        put_header(&mut raw, width);
+        // Slot 0: asmheader.
+        put_plain(&mut raw, width, "asmheader", &[]);
+        // Slots 1..=3: body (key 7), lump, shell.
+        put_plain(
+            &mut raw,
+            width,
+            "body",
+            &[
+                (REF, -1),
+                (INT, 7),
+                (REF, -1),
+                (REF, 2),
+                (REF, -1),
+                (REF, -1),
+            ],
+        );
+        put_plain(
+            &mut raw,
+            width,
+            "lump",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, 3),
+                (REF, 1),
+            ],
+        );
+        put_plain(
+            &mut raw,
+            width,
+            "shell",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, 4),
+                (REF, -1),
+                (REF, 2),
+            ],
+        );
+        // Slot 4: face pointing at loop 6 and surface 5.
+        put_fields(
+            &mut raw,
+            width,
+            "face",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, 6),
+                (REF, 3),
+                (REF, -1),
+                (REF, 5),
+            ],
+        );
+        raw.extend_from_slice(&[0x0b, 0x0b, 0x11]);
+        // Slot 5: sphere-surface.
+        put_surface(&mut raw, width, [0.0; 3]);
+        // Slot 6: loop owned by face 4 pointing at coedge 7.
+        put_plain(
+            &mut raw,
+            width,
+            "loop",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, 7),
+                (REF, 4),
+            ],
+        );
+        // Slot 7: coedge pointing at edge 8.
+        put_fields(
+            &mut raw,
+            width,
+            "coedge",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, 7),
+                (REF, 7),
+                (REF, 7),
+                (REF, 8),
+            ],
+        );
+        raw.push(0x0b);
+        put_int(&mut raw, width, REF, 6);
+        put_int(&mut raw, width, INT, 0);
+        put_int(&mut raw, width, REF, -1);
+        raw.push(0x11);
+        // Slot 8: closed edge referencing vertex 9 at both ends.
+        put_fields(
+            &mut raw,
+            width,
+            "edge",
+            &[(REF, -1), (INT, -1), (REF, -1), (REF, 9)],
+        );
+        put_double(&mut raw, 0.0);
+        put_int(&mut raw, width, REF, 9);
+        put_double(&mut raw, std::f64::consts::TAU);
+        put_int(&mut raw, width, REF, 7);
+        put_int(&mut raw, width, REF, 10);
+        raw.extend_from_slice(&[0x0b, 0x11]);
+        // Slot 9: vertex with missing point reference (-1), so emit_edges_dense
+        // keeps edge 8 while emit_vertices_dense drops vertex 9.
+        put_plain(
+            &mut raw,
+            width,
+            "vertex",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, 8),
+                (INT, 0),
+                (REF, -1),
+            ],
+        );
+        // Slot 10: closed circle curve.
+        put_fields(
+            &mut raw,
+            width,
+            "ellipse-curve",
+            &[(REF, -1), (INT, -1), (REF, -1)],
+        );
+        put_triple(&mut raw, 0x13, [0.0; 3]);
+        put_triple(&mut raw, 0x14, [0.0, 0.0, 1.0]);
+        put_triple(&mut raw, 0x14, [1.0, 0.0, 0.0]);
+        put_double(&mut raw, 1.0);
+        raw.extend_from_slice(&[0x0b, 0x0b, 0x11]);
+        put_state(&mut raw, width, (13, -1, -1, 0), &[]);
+        let payload = crate::test_support::history_carrier::framed_carrier(&raw);
+        let bodies = with_record(
+            crate::kernel::KERNEL_RECORD_TYPE_ID,
+            &payload,
+            DecodePolicy::service(),
+            super::profile::decode_profile_bodies,
+        )
+        .expect("profile bodies");
+        assert_eq!((bodies.bodies.len(), bodies.undecoded), (1, 0));
+        assert_eq!(bodies.bodies[0].wires.len(), 1);
+        assert!(bodies.bodies[0].wires[0].edges.is_empty());
+        assert_eq!(bodies.bounded.len(), 1);
+        let loss = &bodies.bounded[0];
+        assert_eq!(
+            loss.code,
+            crate::loss::InventorLossCode::FeatureProfileBodyUndecoded.kind()
+        );
+        assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
+        assert_eq!(loss.count, None);
+        assert_eq!(loss.entity, None);
+    }
+
+    #[test]
     fn feature_parse_issue_refuses_entity_limit_before_push() {
         assert_issue_refused_before_push("admit Inventor PmDc feature issue", |policy| {
             inventory_with_record(END_OF_FEATURES_TYPE, &[], policy).map(|found| found.issues.len())

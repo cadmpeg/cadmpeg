@@ -734,12 +734,7 @@ fn given_up_history_body_emits_one_loss_without_split_base_attribution() {
         notes[0].code,
         InventorLossCode::FeatureHistoryBodyUndecoded.kind()
     );
-    assert!(
-        notes[0]
-            .message
-            .starts_with("1 history state(s) did not materialize or decode"),
-        "{notes:?}"
-    );
+    assert_eq!(notes[0].count, Some(1));
     assert!(!notes[0].message.contains("Split and Base"), "{notes:?}");
 
     let mut both = Built::default();
@@ -754,11 +749,6 @@ fn given_up_history_body_emits_one_loss_without_split_base_attribution() {
     assert!(notes
         .iter()
         .all(|note| note.code == InventorLossCode::FeatureHistoryBodyUndecoded.kind()));
-    assert!(
-        notes[0]
-            .message
-            .starts_with("1 history state(s) did not materialize or decode"),
-        "{notes:?}"
-    );
+    assert_eq!(notes[0].count, Some(1));
     assert_eq!(notes[1].entity.as_deref(), Some(body.as_str()));
 }

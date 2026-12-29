@@ -351,26 +351,6 @@ fn a_profile_face_loop_uses_its_body_key_and_custom_edge_names() {
     assert_eq!(wires.len(), 1);
     assert_eq!(wires[0].key, 7);
     assert!(wires[0].edges.is_empty());
-
-    let token = cadmpeg_ir::identity_key!("segment");
-    assert!(super::incomplete_wire_loss(&token, 4, super::IncompleteWires::default()).is_none());
-    let loss = super::incomplete_wire_loss(
-        &token,
-        4,
-        super::IncompleteWires {
-            missing_coedges: 2,
-            missing_vertices: 1,
-        },
-    )
-    .expect("incomplete wire loss");
-    assert_eq!(
-        loss.code,
-        crate::loss::InventorLossCode::FeatureProfileBodyUndecoded.kind()
-    );
-    assert_eq!(
-        loss.message,
-        "PmDc profile body segment:4: 2 loop(s) lacked a coedge and 1 wire(s) lacked an edge vertex."
-    );
 }
 
 #[test]

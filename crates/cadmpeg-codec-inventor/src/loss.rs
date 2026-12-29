@@ -1189,7 +1189,10 @@ impl InventorLossCode {
         count: usize,
         message: impl FnOnce(usize) -> String,
     ) -> Option<LossNote> {
-        (count != 0).then(|| self.note(message(count)))
+        (count != 0).then(|| {
+            self.note(message(count))
+                .with_count(cadmpeg_core::decode::u64_from_index(count))
+        })
     }
 }
 
