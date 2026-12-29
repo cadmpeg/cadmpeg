@@ -1551,27 +1551,179 @@ fn revolution_circular_arc_start_angle(
         .then_some((usize::from(*definition.transposed()), start_angle))
 }
 
-fn shift_pcurve_axis(
-    geometry: &PcurveGeometry,
-    axis: usize,
+#[derive(Clone, Copy, Debug)]
+struct AxisAffine {
+    source_axis: usize,
+    scale: f64,
     offset: f64,
-) -> Option<PcurveGeometry> {
+}
+
+impl AxisAffine {
+    fn apply(self, point: Point2) -> f64 {
+        let coord = if self.source_axis == 0 {
+            point.u
+        } else {
+            point.v
+        };
+        coord.mul_add(self.scale, self.offset)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PcurveRemap {
+    u: AxisAffine,
+    v: AxisAffine,
+    verify_interior: bool,
+}
+
+impl PcurveRemap {
+    fn axis_shift(axis: usize, offset: f64) -> Self {
+        match axis {
+            0 => Self {
+                u: AxisAffine {
+                    source_axis: 0,
+                    scale: 1.0,
+                    offset,
+                },
+                v: AxisAffine {
+                    source_axis: 1,
+                    scale: 1.0,
+                    offset: 0.0,
+                },
+                verify_interior: false,
+            },
+            _ => Self {
+                u: AxisAffine {
+                    source_axis: 0,
+                    scale: 1.0,
+                    offset: 0.0,
+                },
+                v: AxisAffine {
+                    source_axis: 1,
+                    scale: 1.0,
+                    offset,
+                },
+                verify_interior: false,
+            },
+        }
+    }
+}
+
+/// Legacy Type 120 parameter curves sometimes store the revolution angle
+/// normalized over `[0, 2]` on `u` and the directrix parameter on `v` (swapped
+/// relative to IGES 5.3 §4.18). Returns the affine remap from the already
+/// mapped `(u, v)` coordinates back through raw coordinates to neutral
+/// `(u, v)`.
+fn swapped_normalized_revolution_remap(
+    index: &ModelIndex<'_>,
+    support: &PcurveSupport<'_>,
+) -> Option<PcurveRemap> {
+    let support = parameter_support(index, support);
+    let base_surface_id =
+        offset_base(index, support.surface_id).map_or(support.surface_id, |(base, _)| &base.id);
+    let procedural = index.procedural_surface_for_surface(
+        base_surface_id.as_str(),
+        cadmpeg_ir::index::StandardIndex,
+    )?;
+    let ProceduralSurfaceDefinition::Revolution(definition) = procedural.definition() else {
+        return None;
+    };
+    let [angle_start, angle_end] = definition.angular_interval().endpoints();
+    let angle_span = angle_end - angle_start;
+    if !angle_start.is_finite()
+        || !angle_end.is_finite()
+        || angle_span <= 0.0
+        || angle_span > std::f64::consts::TAU + super::curve_conversion::ANGULAR_TOLERANCE
+    {
+        return None;
+    }
+    let [u_map, v_map] =
+        pcurve_parameter_map(procedural_source_parameter_map(index, &support), &support)?;
+    if !u_map.scale.is_finite()
+        || u_map.scale == 0.0
+        || !v_map.scale.is_finite()
+        || v_map.scale == 0.0
+        || !u_map.unit.is_finite()
+        || u_map.unit <= 0.0
+        || !v_map.unit.is_finite()
+        || v_map.unit <= 0.0
+    {
+        return None;
+    }
+    let transposed = *definition.transposed();
+    let dir_map = if transposed { v_map } else { u_map };
+    // Source u (in [0, 2]) is always on axis 0 (mapped by u_map) and source v is
+    // always on axis 1 (mapped by v_map); the geometry length unit cancels map.unit:
+    //   source_u = (point.u - u_map.offset) / u_map.scale
+    //   source_v = (point.v - v_map.offset) / v_map.scale
+    // Map source_u linearly onto [angle_start, angle_end] and source_v onto the
+    // neutral directrix interval.
+    let dir_scale = dir_map.scale / v_map.scale;
+    let dir_offset = dir_map.offset - dir_scale * v_map.offset;
+    let ang_scale = (angle_span / 2.0) / u_map.scale;
+    let ang_offset = angle_start - ang_scale * u_map.offset;
+    let dir_affine = AxisAffine {
+        source_axis: 1,
+        scale: dir_scale,
+        offset: dir_offset,
+    };
+    let ang_affine = AxisAffine {
+        source_axis: 0,
+        scale: ang_scale,
+        offset: ang_offset,
+    };
+    if !dir_scale.is_finite()
+        || !dir_offset.is_finite()
+        || !ang_scale.is_finite()
+        || !ang_offset.is_finite()
+    {
+        return None;
+    }
+    let (u, v) = if transposed {
+        (ang_affine, dir_affine)
+    } else {
+        (dir_affine, ang_affine)
+    };
+    Some(PcurveRemap {
+        u,
+        v,
+        verify_interior: true,
+    })
+}
+
+fn remap_pcurve(geometry: &PcurveGeometry, remap: PcurveRemap) -> Option<PcurveGeometry> {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return None;
     };
-    let mut shifted = nurbs.clone();
-    shifted
+    let mut remapped = nurbs.clone();
+    remapped
         .try_map_control_points_in_place(|point| {
             let p = point.get();
-            let moved = match axis {
-                0 => Point2::new(p.u + offset, p.v),
-                1 => Point2::new(p.u, p.v + offset),
-                _ => return Err(()),
-            };
+            let moved = Point2::new(remap.u.apply(p), remap.v.apply(p));
             FinitePoint2::new(moved).ok_or(())
         })
         .ok()?;
-    Some(PcurveGeometry::Nurbs { nurbs: shifted })
+    Some(PcurveGeometry::Nurbs { nurbs: remapped })
+}
+
+fn point_to_segment_distance(point: Point3, start: Point3, end: Point3) -> f64 {
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    let dz = end.z - start.z;
+    let len_sq = dx.mul_add(dx, dy.mul_add(dy, dz * dz));
+    if len_sq == 0.0 || !len_sq.is_finite() {
+        return point.distance(start);
+    }
+    let t = ((point.x - start.x).mul_add(
+        dx,
+        (point.y - start.y).mul_add(dy, (point.z - start.z) * dz),
+    ) / len_sq)
+        .clamp(0.0, 1.0);
+    point.distance(Point3::new(
+        start.x + t * dx,
+        start.y + t * dy,
+        start.z + t * dz,
+    ))
 }
 
 pub(super) fn pcurve_bounds_on_support_with_source(
@@ -1660,15 +1812,7 @@ struct ArcShiftSearch<'s, 'a, 'idx, 'entry> {
 }
 
 impl ArcShiftSearch<'_, '_, '_, '_> {
-    fn find_unique(&mut self, ctx: &DecodeContext<'_>) -> Result<Option<(usize, f64)>, CodecError> {
-        let Some((shift_axis, start_angle)) = revolution_circular_arc_start_angle(
-            self.shared_ctx.carrier_index,
-            self.surface_id,
-            self.shared_ctx.entries,
-            self.shared_ctx.records,
-        ) else {
-            return Ok(None);
-        };
+    fn find_unique(&mut self, ctx: &DecodeContext<'_>) -> Result<Option<PcurveRemap>, CodecError> {
         let mut collected_boundaries = Vec::with_capacity(self.boundary_sequences.len());
         for (boundary_index, sequence) in self.boundary_sequences.iter().copied().enumerate() {
             let Some(boundary) = self.shared_ctx.boundaries.get(&sequence) else {
@@ -1705,30 +1849,54 @@ impl ArcShiftSearch<'_, '_, '_, '_> {
             collected_boundaries.push((boundary_index, boundary_tolerance, segments));
         }
 
-        let mut accepted = Vec::new();
-        for turns in [-1_i32, 0, 1] {
-            let offset = -(start_angle + f64::from(turns) * std::f64::consts::TAU);
-            if !offset.is_finite()
-                || offset == 0.0
-                || super::curve_conversion::angularly_equal(offset, 0.0)
-            {
-                continue;
+        if let Some((shift_axis, start_angle)) = revolution_circular_arc_start_angle(
+            self.shared_ctx.carrier_index,
+            self.surface_id,
+            self.shared_ctx.entries,
+            self.shared_ctx.records,
+        ) {
+            let mut accepted = Vec::new();
+            for turns in [-1_i32, 0, 1] {
+                let offset = -(start_angle + f64::from(turns) * std::f64::consts::TAU);
+                if !offset.is_finite()
+                    || offset == 0.0
+                    || super::curve_conversion::angularly_equal(offset, 0.0)
+                {
+                    continue;
+                }
+                let remap = PcurveRemap::axis_shift(shift_axis, offset);
+                if self.remap_matches_all(&collected_boundaries, remap, ctx)? {
+                    accepted.push(remap);
+                }
             }
-            if self.offset_matches_all(&collected_boundaries, shift_axis, offset, ctx)? {
-                accepted.push(offset);
+            if accepted.len() == 1 {
+                return Ok(Some(accepted[0]));
             }
         }
-        Ok((accepted.len() == 1).then(|| (shift_axis, accepted[0])))
+
+        let support = PcurveSupport {
+            surface_id: self.surface_id,
+            geometry: self.support_geometry,
+            factor: self.factor,
+        };
+        if let Some(remap) =
+            swapped_normalized_revolution_remap(self.shared_ctx.carrier_index, &support)
+        {
+            if self.remap_matches_all(&collected_boundaries, remap, ctx)? {
+                return Ok(Some(remap));
+            }
+        }
+        Ok(None)
     }
 
-    fn offset_matches_all(
+    fn remap_matches_all(
         &self,
         boundaries: &[CollectedArcBoundary],
-        shift_axis: usize,
-        offset: f64,
+        remap: PcurveRemap,
         ctx: &DecodeContext<'_>,
     ) -> Result<bool, CodecError> {
         let mut saw_pcurve = false;
+        let mut saw_verified_model = false;
         for (boundary_index, boundary_tolerance, segments) in boundaries {
             for (resolved_index, (segment, raw_pcurves)) in segments.iter().enumerate() {
                 if raw_pcurves.is_empty() {
@@ -1737,7 +1905,7 @@ impl ArcShiftSearch<'_, '_, '_, '_> {
                 saw_pcurve = true;
                 let mut shifted_pcurves = Vec::with_capacity(raw_pcurves.len());
                 for (geometry, range) in raw_pcurves {
-                    let Some(shifted) = shift_pcurve_axis(geometry, shift_axis, offset) else {
+                    let Some(shifted) = remap_pcurve(geometry, remap) else {
                         return Ok(false);
                     };
                     if pcurve_bounds_on_support(
@@ -1795,10 +1963,211 @@ impl ArcShiftSearch<'_, '_, '_, '_> {
                             return Ok(false);
                         }
                     }
+                    if remap.verify_interior
+                        && !self.pcurve_interior_matches_model_curve(
+                            &shifted_pcurves,
+                            model_curve_id,
+                            *boundary_tolerance,
+                            ctx,
+                        )?
+                    {
+                        return Ok(false);
+                    }
+                    saw_verified_model = true;
                 }
             }
         }
-        Ok(saw_pcurve)
+        Ok(saw_pcurve && (!remap.verify_interior || saw_verified_model))
+    }
+
+    fn pcurve_interior_matches_model_curve(
+        &self,
+        pcurves: &[(PcurveGeometry, [f64; 2])],
+        model_curve_id: &CurveId,
+        tolerance: f64,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<bool, CodecError> {
+        const MODEL_SAMPLES: u32 = 256;
+        const EXTRA_KNOT_SAMPLES: usize = 512;
+        const PCURVE_SPAN_SAMPLES: usize = 128;
+        const INV_PHI: f64 = 0.618_033_988_749_894_9;
+        const REFINE_STEPS: u32 = 24;
+
+        let index = self.shared_ctx.carrier_index;
+        let Some(curve) = index.curves(model_curve_id.as_str(), cadmpeg_ir::index::StandardIndex)
+        else {
+            return Ok(false);
+        };
+        let ranges: Vec<[f64; 2]> = self
+            .shared_ctx
+            .edges_by_curve
+            .get(model_curve_id)
+            .into_iter()
+            .flatten()
+            .filter_map(|edge| edge.param_range())
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
+            .collect();
+        let ranges = if ranges.is_empty() {
+            match curve.parameter_range {
+                Some(range) => vec![range.endpoints()],
+                None => return Ok(false),
+            }
+        } else {
+            ranges
+        };
+        let interior_knots: Vec<f64> = match curve.geometry.solved() {
+            Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
+                let mut knots = Vec::new();
+                for &knot in nurbs.knots() {
+                    if knots.last().copied() != Some(knot) {
+                        knots.push(knot);
+                    }
+                    if knots.len() >= EXTRA_KNOT_SAMPLES {
+                        break;
+                    }
+                }
+                knots
+            }
+            _ => Vec::new(),
+        };
+        let mut polylines = Vec::with_capacity(ranges.len());
+        for [start, end] in ranges {
+            let mut params = Vec::with_capacity(257 + interior_knots.len());
+            for step in 0..=MODEL_SAMPLES {
+                params.push(start + (end - start) * (f64::from(step) / f64::from(MODEL_SAMPLES)));
+            }
+            for &knot in &interior_knots {
+                if knot > start && knot < end {
+                    params.push(knot);
+                }
+            }
+            params.sort_by(f64::total_cmp);
+            params.dedup();
+            let mut pts = Vec::with_capacity(params.len());
+            for t in params {
+                if let Some(pt) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                    cadmpeg_ir::eval::decode::curve_point(ctx, &curve.geometry, t),
+                )?)? {
+                    pts.push((t, pt.get()));
+                }
+            }
+            if !pts.is_empty() {
+                polylines.push(pts);
+            }
+        }
+        if polylines.is_empty() {
+            return Ok(false);
+        }
+        let eval_dist = |target: Point3, t: f64| -> Result<f64, CodecError> {
+            Ok(finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                cadmpeg_ir::eval::decode::curve_point(ctx, &curve.geometry, t),
+            )?)?
+            .map_or(f64::INFINITY, |p| target.distance(p.get())))
+        };
+        for (geometry, [t0, t1]) in pcurves {
+            let mut breakpoints = vec![*t0];
+            if let PcurveGeometry::Nurbs { nurbs } = geometry {
+                let mut interior = Vec::new();
+                for &knot in nurbs.knots() {
+                    if knot > *t0 && knot < *t1 && interior.last().copied() != Some(knot) {
+                        interior.push(knot);
+                    }
+                }
+                if interior.len() <= PCURVE_SPAN_SAMPLES {
+                    breakpoints.extend(interior);
+                } else {
+                    let stride = interior.len().div_ceil(PCURVE_SPAN_SAMPLES);
+                    breakpoints.extend(interior.into_iter().step_by(stride));
+                }
+            }
+            breakpoints.push(*t1);
+            let fracs: &[f64] = if breakpoints.len() <= 17 {
+                &[0.25_f64, 0.5, 0.75]
+            } else {
+                &[0.5_f64]
+            };
+            for span in breakpoints.windows(2) {
+                for &frac in fracs {
+                    let t = span[0] + (span[1] - span[0]) * frac;
+                    let Some(pt) = mapped_pcurve_point(
+                        index,
+                        self.surface_id,
+                        geometry,
+                        t,
+                        self.carrier_agreement_tolerance,
+                        ctx,
+                    )?
+                    else {
+                        return Ok(false);
+                    };
+                    let pt = pt.get();
+                    let mut best_vertex = f64::INFINITY;
+                    let mut best_chord = f64::INFINITY;
+                    let mut best_seg: Option<(usize, usize)> = None;
+                    for (poly_idx, pts) in polylines.iter().enumerate() {
+                        if pts.len() == 1 {
+                            best_vertex = best_vertex.min(pt.distance(pts[0].1));
+                            best_chord = best_chord.min(best_vertex);
+                        } else {
+                            for (seg_idx, pair) in pts.windows(2).enumerate() {
+                                best_vertex = best_vertex
+                                    .min(pt.distance(pair[0].1))
+                                    .min(pt.distance(pair[1].1));
+                                let d = point_to_segment_distance(pt, pair[0].1, pair[1].1);
+                                if d < best_chord {
+                                    best_chord = d;
+                                    best_seg = Some((poly_idx, seg_idx));
+                                }
+                            }
+                        }
+                    }
+                    if best_vertex.is_finite() && best_vertex <= tolerance {
+                        continue;
+                    }
+                    if let Some((poly_idx, seg_idx)) = best_seg {
+                        let pts = &polylines[poly_idx];
+                        let lo_seg = if seg_idx > 0 { seg_idx - 1 } else { 0 };
+                        let hi_seg = (seg_idx + 1).min(pts.len() - 2);
+                        for idx in lo_seg..=hi_seg {
+                            let mut lo = pts[idx].0;
+                            let mut hi = pts[idx + 1].0;
+                            let mut m1 = hi - (hi - lo) * INV_PHI;
+                            let mut m2 = lo + (hi - lo) * INV_PHI;
+                            let mut d1 = eval_dist(pt, m1)?;
+                            let mut d2 = eval_dist(pt, m2)?;
+                            best_vertex = best_vertex.min(d1).min(d2);
+                            for _ in 0..REFINE_STEPS {
+                                if best_vertex <= tolerance {
+                                    break;
+                                }
+                                if d1 < d2 {
+                                    hi = m2;
+                                    m2 = m1;
+                                    d2 = d1;
+                                    m1 = hi - (hi - lo) * INV_PHI;
+                                    d1 = eval_dist(pt, m1)?;
+                                    best_vertex = best_vertex.min(d1);
+                                } else {
+                                    lo = m1;
+                                    m1 = m2;
+                                    d1 = d2;
+                                    m2 = lo + (hi - lo) * INV_PHI;
+                                    d2 = eval_dist(pt, m2)?;
+                                    best_vertex = best_vertex.min(d2);
+                                }
+                            }
+                            if best_vertex <= tolerance {
+                                break;
+                            }
+                        }
+                    }
+                    if !best_vertex.is_finite() || best_vertex > tolerance {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+        Ok(true)
     }
 }
 
@@ -3496,7 +3865,7 @@ fn stage_trimmed_entry_reading<'entry>(
     let base_dependencies_len = face_dependencies.len();
     let base_curves_apart = reading.curves_apart;
     let base_dropped_inner = dropped_inner;
-    let mut arc_angle_shift: Option<(usize, f64)> = None;
+    let mut arc_angle_shift: Option<PcurveRemap> = None;
     let mut drafts = Vec::new();
     loop {
         losses.truncate(base_losses_len);
@@ -3652,10 +4021,9 @@ fn stage_trimmed_entry_reading<'entry>(
                 };
                 let mut parameter_curves_authoritative =
                     segment.preference.needs_parameter_curves();
-                if let Some((shift_axis, shift_offset)) = arc_angle_shift {
+                if let Some(remap) = arc_angle_shift {
                     for (geometry, _) in &mut pcurves {
-                        if let Some(shifted) = shift_pcurve_axis(geometry, shift_axis, shift_offset)
-                        {
+                        if let Some(shifted) = remap_pcurve(geometry, remap) {
                             *geometry = shifted;
                         } else {
                             super::push_geometry_loss(
