@@ -403,17 +403,28 @@ fn is_edge(record: &Record) -> bool {
             && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == "edge"))
 }
 
+pub(in crate::feature) struct InventoryLookup<'a> {
+    pub(super) sources: HashMap<String, Option<&'a PmDcFeature>>,
+    pub(super) properties: HashMap<String, Option<&'a PmDcFeatureProperty>>,
+    pub(super) by_ordinal: HashMap<(&'a str, u32), Option<&'a PmDcFeatureProperty>>,
+}
+
+impl<'a> InventoryLookup<'a> {
+    pub(in crate::feature) fn new(inventory: &'a super::FeatureInventory) -> Self {
+        Self {
+            sources: crate::record_identity::records_by_id(&inventory.features),
+            properties: crate::record_identity::records_by_id(&inventory.properties),
+            by_ordinal: crate::record_identity::record_index(&inventory.properties),
+        }
+    }
+}
+
 fn names(
     records: &[Record],
+    matches: &MatchedOwners,
     selectors: &[Selector],
     schema: u32,
 ) -> (HashMap<historical::EdgeKey, Option<EdgeName>>, usize, usize) {
-    let edges: HashSet<_> = records
-        .iter()
-        .filter(|record| is_edge(record))
-        .filter_map(|record| i64::try_from(record.index).ok())
-        .collect();
-    let matches = MatchedOwners::of(records, schema, 0, |owner| edges.contains(&owner));
     let mut generated_names: HashMap<i64, HashSet<EdgeName>> = HashMap::new();
     let mut tail_assumed_owners: HashSet<i64> = HashSet::new();
     for record in records {
@@ -549,8 +560,10 @@ pub(super) fn inventory(
                 };
                 match parsed {
                     Ok(Some(face)) => {
-                        if super::face_selection::links(
-                            &face,
+                        if super::face_selection::selector_links(
+                            [face.body(), face.item(), face.context()],
+                            face.topology(),
+                            super::FACE_ITEM_TYPE,
                             |ordinal| targets.type_at(ordinal),
                             |ordinal| targets.body_source_at(ordinal),
                         ) {
@@ -584,8 +597,10 @@ pub(super) fn inventory(
                         key: stored.key,
                     });
                 }
-                if historical::links(
-                    &stored,
+                if super::face_selection::selector_links(
+                    [stored.body, stored.item, stored.context],
+                    stored.body_source,
+                    super::EDGE_ITEM_TYPE,
                     |ordinal| targets.type_at(ordinal),
                     |ordinal| targets.body_source_at(ordinal),
                 ) {
@@ -652,12 +667,23 @@ pub(super) fn inventory(
         schema: carrier.schema,
     });
     let state_selectors = stored_selectors.clone();
+    let by_index = records_by_index(&records);
+    let edge_matches = MatchedOwners::of(&records, carrier.schema, 0, |owner| {
+        by_index.get(&owner).is_some_and(|record| is_edge(record))
+    });
+    let subtypes = ((archive_complete && !stored_selectors.is_empty()) || sample_geometry)
+        .then(|| SubtypeTable::from_records(&records));
     let historical: HashMap<_, _> = if archive_complete && !stored_selectors.is_empty() {
-        let subtypes = SubtypeTable::from_records(&records);
-        historical::selected(ctx, &records, &subtypes, &stored_selectors, carrier.schema)?
-            .into_iter()
-            .map(|(key, edge)| ((token.clone(), key), edge))
-            .collect()
+        historical::selected_with_index(
+            ctx,
+            &by_index,
+            &edge_matches,
+            subtypes.as_ref().expect("subtypes"),
+            &stored_selectors,
+        )?
+        .into_iter()
+        .map(|(key, edge)| ((token.clone(), key), edge))
+        .collect()
     } else {
         HashMap::new()
     };
@@ -668,7 +694,7 @@ pub(super) fn inventory(
         .map(|(key, selector)| (key, selector.generators.clone()))
         .collect();
     let faces = if archive_complete {
-        super::face_selection::selected(&records, &face_selectors, carrier.schema)
+        super::face_selection::selected(&records, &by_index, &face_selectors, carrier.schema)
             .into_iter()
             .map(|(source, face)| ((token.clone(), source), face))
             .collect()
@@ -695,12 +721,19 @@ pub(super) fn inventory(
         });
     }
     let (names, match_qualifier_assumed, sweep_tail_assumed) =
-        names(&records, &selectors, carrier.schema);
+        names(&records, &edge_matches, &selectors, carrier.schema);
     let geometry = if sample_geometry {
-        geometry::selected(&records, &selectors, &names, carrier.schema)
-            .into_iter()
-            .map(|(edge, geometry)| ((token.clone(), edge), geometry))
-            .collect()
+        geometry::selected(
+            ctx,
+            &by_index,
+            &edge_matches,
+            subtypes.as_ref().expect("subtypes"),
+            &selectors,
+            &names,
+        )?
+        .into_iter()
+        .map(|(edge, geometry)| ((token.clone(), edge), geometry))
+        .collect()
     } else {
         HashMap::new()
     };
@@ -917,15 +950,27 @@ pub(crate) fn count_items<'a>(
     Some(counts)
 }
 
-pub(crate) fn all_items_empty<'a>(
-    collection: &PmDcFeatureProperty,
-    property: &impl Fn(crate::pmdc::PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EmptyCheck {
+    Any,
+    All,
+}
+
+pub(crate) fn collection_empty_items<'a>(
+    kind: &PmDcFeaturePropertyKind,
+    mode: EmptyCheck,
+    property: &impl Fn(crate::pmdc::PmDcReference) -> Option<&'a PmDcFeaturePropertyKind>,
 ) -> bool {
-    collection_items(&collection.kind).is_some_and(|items| {
-        !items.is_empty()
-            && items
-                .iter()
-                .all(|reference| is_empty_item(property(*reference).map(|p| &p.kind)) == Some(true))
+    collection_items(kind).is_some_and(|items| match mode {
+        EmptyCheck::All => {
+            !items.is_empty()
+                && items
+                    .iter()
+                    .all(|reference| is_empty_item(property(*reference)) == Some(true))
+        }
+        EmptyCheck::Any => items
+            .iter()
+            .any(|reference| is_empty_item(property(*reference)) == Some(true)),
     })
 }
 
@@ -937,24 +982,10 @@ pub(crate) fn native_losses(
     let mut losses = empty_item_losses(inventory, nodes);
     losses.extend(empty_set_losses(inventory, operations));
     losses.extend(historical::native_losses(operations));
-    losses.extend(historical::pieces_losses(inventory, operations));
-    losses.extend(historical::ambiguous_owner_losses(inventory, operations));
-    losses.extend(historical::fitted_losses(inventory, operations));
-    losses.extend(historical::qualifier_losses(inventory, operations));
+    losses.extend(historical::joined_losses(inventory, operations));
     losses.extend(InventorLossCode::FeatureEdgeMatchQualifierAssumed.counted(inventory.edge_inputs.match_qualifier_assumed, |count| format!("{count} generated edge name join(s) read a matching attribute whose last integer is not zero; the join assumes that the qualifier does not change the matched edge.")));
     losses.extend(InventorLossCode::FeatureEdgeSweepTailAssumed.counted(inventory.edge_inputs.sweep_tail_assumed, |count| format!("{count} generated edge name join(s) rest on a sweep generated name whose role or trailing integers differ from the verified form; the join assumes that they do not change the named edge.")));
     losses
-}
-
-fn collection_has_empty_item<'a>(
-    kind: &PmDcFeaturePropertyKind,
-    property_at: &impl Fn(crate::pmdc::PmDcReference) -> Option<&'a PmDcFeaturePropertyKind>,
-) -> bool {
-    collection_items(kind).is_some_and(|items| {
-        items
-            .iter()
-            .any(|reference| is_empty_item(property_at(*reference)) == Some(true))
-    })
 }
 
 fn empty_item_losses(
@@ -1030,11 +1061,12 @@ fn empty_item_losses(
                     else {
                         return false;
                     };
-                    property_at(*edges)
-                        .is_some_and(|kind| collection_has_empty_item(kind, &property_at))
+                    property_at(*edges).is_some_and(|kind| {
+                        collection_empty_items(kind, EmptyCheck::Any, &property_at)
+                    })
                 });
             }
-            collection_has_empty_item(kind, &property_at)
+            collection_empty_items(kind, EmptyCheck::Any, &property_at)
         })
         .count();
     if count == 0 {
@@ -1064,50 +1096,47 @@ fn empty_set_losses(
         return Vec::new();
     }
     let properties = crate::record_identity::record_index(&inventory.properties);
-    let projected_sources = || {
-        inventory
-            .features
-            .iter()
-            .filter(|source| projected.contains(source.id().as_str()))
-    };
     let property_of = |source: &super::PmDcFeature| {
-        let token = source.identity.segment_token.clone();
+        let token = source.identity.segment_token.as_str();
         let properties = &properties;
         move |reference: crate::pmdc::PmDcReference| {
             properties
-                .get(&(token.as_str(), reference.record_ordinal()?))?
+                .get(&(token, reference.record_ordinal()?))?
                 .as_ref()
                 .copied()
         }
     };
-    let sets = projected_sources()
-        .filter(|source| super::fillet::empty_sets(source, property_of(source)) > 0)
-        .count();
-    let items = projected_sources()
-        .filter(|source| {
-            let Some(Operation::Fillet { sets }) = operations.get(&source.id()) else {
-                return false;
-            };
-            super::fillet::listed_set_forms(source, property_of(source))
-                .into_iter()
-                .zip(sets)
-                .any(|(partial, set)| partial && !matches!(set.edges, EdgeRead::Native(_)))
-        })
-        .count();
-    let chamfers = projected_sources()
-        .filter(|source| {
-            let property = property_of(source);
-            matches!(
-                operations.get(&source.id()),
-                Some(Operation::Chamfer { edges, .. }) if !matches!(edges, EdgeRead::Native(_))
-            ) && source
-                .properties
-                .references()
-                .first()
-                .and_then(|slot| count_items(property(*slot)?, &property))
-                .is_some_and(|items| items.empty > 0)
-        })
-        .count();
+    let mut sets = 0_usize;
+    let mut items = 0_usize;
+    let mut chamfers = 0_usize;
+    for source in inventory
+        .features
+        .iter()
+        .filter(|source| projected.contains(source.id().as_str()))
+    {
+        let property = property_of(source);
+        match operations.get(&source.id()) {
+            Some(Operation::Fillet { sets: op_sets }) => {
+                let (empty, listed) = super::fillet::edge_set_summary(source, property);
+                sets += usize::from(empty > 0);
+                items +=
+                    usize::from(listed.into_iter().zip(op_sets).any(|(partial, set)| {
+                        partial && !matches!(set.edges, EdgeRead::Native(_))
+                    }));
+            }
+            Some(Operation::Chamfer { edges, .. }) if !matches!(edges, EdgeRead::Native(_)) => {
+                chamfers += usize::from(
+                    source
+                        .properties
+                        .references()
+                        .first()
+                        .and_then(|slot| count_items(property(*slot)?, &property))
+                        .is_some_and(|counts| counts.empty > 0),
+                );
+            }
+            _ => {}
+        }
+    }
     [
         InventorLossCode::FeatureFilletEmptyEdgeSetsOmitted.counted(sets, |sets| {
             format!("{sets} fillet feature(s) omit an edge set whose items all store empty index-reference lists; the set selects no edge.")

@@ -279,37 +279,20 @@ pub(super) fn selector_links(
         && target(context, CONTEXT_TYPE)
 }
 
-pub(super) fn links(
-    selector: &FaceSelector,
-    type_at: impl Fn(u32) -> Option<[u8; 16]>,
-    body_source_at: impl Fn(u32) -> Option<u32>,
-) -> bool {
-    selector_links(
-        [selector.body, selector.item, selector.context],
-        selector.body_source,
-        super::FACE_ITEM_TYPE,
-        type_at,
-        body_source_at,
-    )
-}
-
 fn is_surface(record: &Record, kind: &str) -> bool {
     record.head() == kind
         || (KernelFamily::of_history_section_end(&record.name).is_some()
             && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == kind))
 }
 
-fn surface_record<'a>(
-    face: &Record,
-    by_index: &HashMap<i64, Option<&'a Record>>,
-) -> Option<&'a Record> {
+fn surface_record<'a>(face: &Record, by_index: &HashMap<i64, &'a Record>) -> Option<&'a Record> {
     let Some(Token::Ref(index)) = face.chunk(7) else {
         return None;
     };
-    by_index.get(index).copied().flatten()
+    by_index.get(index).copied()
 }
 
-fn classify_surface(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> Surface {
+fn classify_surface(face: &Record, by_index: &HashMap<i64, &Record>) -> Surface {
     let Some(surface) = surface_record(face, by_index) else {
         return Surface::Other;
     };
@@ -339,7 +322,7 @@ fn classify_surface(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> 
     }
 }
 
-fn sample(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> Option<InlineSurface> {
+fn sample(face: &Record, by_index: &HashMap<i64, &Record>) -> Option<InlineSurface> {
     match classify_surface(face, by_index) {
         Surface::Plane => (),
         Surface::Cone { sine, .. } if sine.abs() <= EPS_EXACT => (),
@@ -377,12 +360,13 @@ const SURFACE_KINDS: [&str; 5] = ["plane", "cone", "sphere", "torus", "spline"];
 
 fn surface_signature<'a>(
     face: &'a Record,
-    by_index: &HashMap<i64, Option<&'a Record>>,
-) -> Option<(&'a str, Vec<&'a Token>)> {
+    by_index: &HashMap<i64, &'a Record>,
+) -> Option<(&'static str, Vec<&'a Token>)> {
     let surface = surface_record(face, by_index)?;
-    if !SURFACE_KINDS.iter().any(|kind| is_surface(surface, kind)) {
-        return None;
-    }
+    let kind = SURFACE_KINDS
+        .iter()
+        .copied()
+        .find(|kind| is_surface(surface, kind))?;
     let sense = face
         .chunk(8)
         .filter(|token| matches!(token, Token::True | Token::False))?;
@@ -391,7 +375,7 @@ fn surface_signature<'a>(
         .skip(3)
         .chain(std::iter::once(sense))
         .collect::<Vec<_>>();
-    (fields.len() > 3).then(|| (surface.head(), fields))
+    (fields.len() > 3).then_some((kind, fields))
 }
 
 fn is_face(record: &Record) -> bool {
@@ -402,17 +386,13 @@ fn is_face(record: &Record) -> bool {
 
 pub(super) fn selected(
     records: &[Record],
+    by_index: &HashMap<i64, &Record>,
     selectors: &[FaceSelector],
     schema: u32,
 ) -> HashMap<u32, SelectedFace> {
     if !super::edge_selection::historical::supported_schema(schema) {
         return HashMap::new();
     }
-    let by_index = unique_index(
-        records
-            .iter()
-            .filter_map(|record| Some((i64::try_from(record.index).ok()?, record))),
-    );
     let matches =
         super::edge_selection::MatchedOwners::of(records, schema, FACE_QUALIFIER, |_| true);
     let mut generated = HashMap::<i64, HashMap<&str, HashSet<u32>>>::new();
@@ -450,8 +430,8 @@ pub(super) fn selected(
         ids.sort_unstable();
         let mut revisions = Vec::new();
         for owner in &ids {
-            match by_index.get(owner) {
-                Some(Some(revision)) if is_face(revision) => revisions.push(*revision),
+            match by_index.get(owner).copied() {
+                Some(revision) if is_face(revision) => revisions.push(revision),
                 _ => break,
             }
         }
@@ -463,11 +443,11 @@ pub(super) fn selected(
         }
         let identical_owners = revisions.len() > 1;
         if identical_owners {
-            let signature = surface_signature(first, &by_index);
+            let signature = surface_signature(first, by_index);
             if signature.is_none()
                 || revisions
                     .iter()
-                    .any(|revision| surface_signature(revision, &by_index) != signature)
+                    .any(|revision| surface_signature(revision, by_index) != signature)
             {
                 continue;
             }
@@ -516,8 +496,8 @@ pub(super) fn selected(
                 } else {
                     SelectorForm::Naming
                 },
-                surface: classify_surface(first, &by_index),
-                sample: sample(first, &by_index),
+                surface: classify_surface(first, by_index),
+                sample: sample(first, by_index),
                 state: selector.state,
                 feature_sources: tagged
                     .get(&ids[0])
@@ -696,9 +676,9 @@ pub(crate) fn project(
     if inventory.edge_inputs.faces.is_empty() {
         return Ok(());
     }
-    let sources = crate::record_identity::records_by_id(&inventory.features);
-    let properties = crate::record_identity::records_by_id(&inventory.properties);
-    let by_ordinal = crate::record_identity::record_index(&inventory.properties);
+    let lookup = super::edge_selection::InventoryLookup::new(inventory);
+    let (sources, properties, by_ordinal) =
+        (&lookup.sources, &lookup.properties, &lookup.by_ordinal);
     for node in nodes {
         let (Some(Some(source)), Some(operation)) = (
             sources.get(&node.record).copied(),
@@ -856,19 +836,27 @@ fn state_admitted(kind: Kind, face: &SelectedFace, own_source: u32) -> bool {
 }
 
 pub(crate) fn native_losses(operations: &Operations) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let count = operations
+    let has_native_face = |faces: &FaceRead| match faces {
+        FaceRead::Native(_) => true,
+        FaceRead::Historical { unresolved, .. } => !unresolved.is_empty(),
+        FaceRead::Empty => false,
+    };
+    let move_count = operations
         .values()
-        .filter(|operation| match operation {
-            Operation::MoveFaces { faces, .. } => match faces {
-                FaceRead::Native(_) => true,
-                FaceRead::Historical { unresolved, .. } => !unresolved.is_empty(),
-                FaceRead::Empty => false,
-            },
-            _ => false,
+        .filter(|operation| {
+            matches!(operation, Operation::MoveFaces { faces, .. } if has_native_face(faces))
+        })
+        .count();
+    let shell_count = operations
+        .values()
+        .filter(|operation| {
+            matches!(operation, Operation::Shell { .. })
+                && operation.all_faces().into_iter().any(has_native_face)
         })
         .count();
     let mut notes = Vec::new();
-    notes.extend(crate::loss::InventorLossCode::FeatureMoveFaceSelectionNative.counted(count, |count| format!("Retained {count} Move Face feature(s) with face operands that do not join exactly one stored face revision.")));
+    notes.extend(crate::loss::InventorLossCode::FeatureMoveFaceSelectionNative.counted(move_count, |count| format!("Retained {count} Move Face feature(s) with face operands that do not join exactly one stored face revision.")));
+    notes.extend(crate::loss::InventorLossCode::FeatureShellOperandsNative.counted(shell_count, |count| format!("Retained native face selections on {count} Shell feature(s) whose removed or override faces do not join stored face revisions.")));
     for operation in operations.values() {
         for end in super::extrusion::terminations(operation) {
             if matches!(

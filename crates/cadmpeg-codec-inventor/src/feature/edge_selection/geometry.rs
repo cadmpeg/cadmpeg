@@ -21,7 +21,7 @@ use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::UnitVector3;
 
 use super::historical::EdgeKey;
-use super::{is_edge, EdgeName, Selector};
+use super::{EdgeName, Selector};
 use crate::units::MM_PER_CM;
 
 use crate::units::{EPS_COARSE, EPS_EXACT, EPS_POINT_MM};
@@ -329,7 +329,7 @@ pub(super) fn line(edge: &Record, records: &HashMap<i64, &Record>) -> Option<Edg
     let (Token::Double(first), Token::Double(last)) = (edge.chunk(4)?, edge.chunk(6)?) else {
         return None;
     };
-    if first == last {
+    if !(first.is_finite() && last.is_finite() && first < last) {
         return None;
     }
     let at = |t: f64| {
@@ -356,15 +356,13 @@ pub(super) fn line(edge: &Record, records: &HashMap<i64, &Record>) -> Option<Edg
 }
 
 pub(super) fn selected(
-    records: &[Record],
+    ctx: &DecodeContext<'_>,
+    by_index: &HashMap<i64, &Record>,
+    matches: &super::MatchedOwners,
+    subtypes: &SubtypeTable,
     selectors: &[Selector],
     names: &HashMap<EdgeKey, Option<EdgeName>>,
-    schema: u32,
-) -> HashMap<EdgeKey, EdgeGeometry> {
-    let by_index = super::records_by_index(records);
-    let matches = super::MatchedOwners::of(records, schema, 0, |owner| {
-        by_index.get(&owner).is_some_and(|record| is_edge(record))
-    });
+) -> Result<HashMap<EdgeKey, EdgeGeometry>, CodecError> {
     let mut out = HashMap::new();
     for selector in selectors {
         if !matches!(names.get(&selector.edge), Some(Some(_))) {
@@ -375,20 +373,29 @@ pub(super) fn selected(
         };
         let mut owners = owners.keys().copied().collect::<Vec<_>>();
         owners.sort_unstable();
-        let samples = owners
-            .iter()
-            .map(|owner| line(by_index.get(owner)?, &by_index))
-            .collect::<Option<Vec<_>>>();
-        let Some(samples) = samples else {
+        let mut samples = Vec::with_capacity(owners.len());
+        let mut complete = true;
+        for owner in &owners {
+            let Some(edge) = by_index.get(owner) else {
+                complete = false;
+                break;
+            };
+            let Some((geometry, _)) = revision(ctx, edge, by_index, subtypes)? else {
+                complete = false;
+                break;
+            };
+            samples.push(geometry);
+        }
+        if !complete {
             continue;
-        };
+        }
         if let Some(first) = samples.first() {
             if samples.iter().all(|sample| first.same_as(sample)) {
                 out.insert(selector.edge, first.clone());
             }
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]

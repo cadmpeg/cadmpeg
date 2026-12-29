@@ -52,10 +52,15 @@ fn snapshot_start(bytes: &[u8], mut start: usize, width: RefWidth) -> Result<usi
     let mut marker =
         state_marker(start).ok_or_else(|| CodecError::malformed("Inventor ASM delta name"))?;
     loop {
-        let (header, boards_end) = read_delta_state(bytes, marker, width, |_| {})
-            .ok()
-            .flatten()
-            .ok_or_else(|| CodecError::malformed("Inventor ASM delta state"))?;
+        let Some((header, boards_end)) = read_delta_state(bytes, marker, width, |_| {})
+            .map_err(|_| CodecError::malformed("Inventor ASM delta state"))?
+        else {
+            // A delta_state marker with no byte after it is not a state (docs/formats/asm.md §3.2).
+            if marker + DELTA_STATE_MARKER.len() >= bytes.len() {
+                return Ok(bytes.len());
+            }
+            return Err(CodecError::malformed("Inventor ASM delta state"));
+        };
         if header.version_flag != 1 || header.state_flag != 0 {
             return Err(CodecError::malformed("Inventor ASM delta form"));
         }

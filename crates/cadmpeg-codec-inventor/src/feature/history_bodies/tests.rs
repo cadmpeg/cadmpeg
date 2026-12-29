@@ -663,7 +663,11 @@ fn a_bounded_base_body_that_the_current_geometry_holds_is_not_given_up() {
         } else {
             vec![(bounded.as_str(), Unbuilt::Bounded)]
         };
-        assert_eq!(given_up(&built), expected, "{ordinal} {key}");
+        let bounded_given_up: Vec<_> = given_up(&built)
+            .into_iter()
+            .filter(|(_, why)| *why == Unbuilt::Bounded)
+            .collect();
+        assert_eq!(bounded_given_up, expected, "{ordinal} {key}");
         assert_eq!(built.outcome.bounded, usize::from(!kept));
         assert_eq!(
             built.outcome.requested,

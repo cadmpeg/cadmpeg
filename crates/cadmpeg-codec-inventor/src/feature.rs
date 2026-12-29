@@ -2443,6 +2443,7 @@ pub(crate) fn project(
     let mut fold_refusals = sheet_metal::fold::Refusals::default();
     let mut face_refusals = BTreeMap::<String, PlateRefusal>::new();
     let mut neutral = 0_usize;
+    let surface_occurrences = SurfaceOccurrenceIndex::new(inventory, &label_of);
     for feature in &inventory.features {
         let token = feature.identity.segment_token.as_str();
         if consumed.contains_key(&(token.to_owned(), feature.identity.record_ordinal)) {
@@ -2450,7 +2451,7 @@ pub(crate) fn project(
         }
         let mut label = label_of(feature.identity.record_ordinal);
         let placed = history.placement(feature.identity.record_ordinal).is_some();
-        if !placed && surface_extrusion_occurrence(feature, label, inventory, &label_of, &index) {
+        if !placed && surface_occurrences.contains(feature, label, &index) {
             neutral += 1;
             continue;
         }
@@ -2879,77 +2880,55 @@ pub(crate) fn project(
             result: value.flatten(),
         });
     }
-    for record in &sketch.sketches {
-        let Some(placement) = history.placement(record.identity.record_ordinal) else {
-            continue;
-        };
-        if placement.kind != history::HistoryNodeKind::Sketch {
-            continue;
+    let mut push_history_node = |identity: &crate::record_identity::RecordIdentity,
+                                 id: String,
+                                 flags: u32,
+                                 kind: node::NodeKind,
+                                 matches: fn(history::HistoryNodeKind) -> bool|
+     -> Result<(), CodecError> {
+        if history
+            .placement(identity.record_ordinal)
+            .is_none_or(|placement| !matches(placement.kind))
+        {
+            return Ok(());
         }
-        let label = label_of(record.identity.record_ordinal);
+        let label = label_of(identity.record_ordinal);
         charge_history_feature(ctx)?;
         projected.push(HistoryItem {
-            record: record.identity.record_ordinal,
-
-            node: node::Node::new(
-                &record.identity,
-                record.id(),
-                record.header.flags,
-                label,
-                node::NodeKind::Sketch,
-            )?,
+            record: identity.record_ordinal,
+            node: node::Node::new(identity, id, flags, label, kind)?,
             label,
             result: None,
             neutral: false,
         });
+        Ok(())
+    };
+    for record in &sketch.sketches {
+        push_history_node(
+            &record.identity,
+            record.id(),
+            record.header.flags,
+            node::NodeKind::Sketch,
+            |kind| kind == history::HistoryNodeKind::Sketch,
+        )?;
     }
     for record in &spatial.records {
-        let Some(placement) = history.placement(record.identity.record_ordinal) else {
-            continue;
-        };
-        if placement.kind != history::HistoryNodeKind::Sketch {
-            continue;
-        }
-        let label = label_of(record.identity.record_ordinal);
-        charge_history_feature(ctx)?;
-        projected.push(HistoryItem {
-            record: record.identity.record_ordinal,
-
-            node: node::Node::new(
-                &record.identity,
-                record.id(),
-                record.header.flags,
-                label,
-                node::NodeKind::Sketch,
-            )?,
-            label,
-            result: None,
-            neutral: false,
-        });
+        push_history_node(
+            &record.identity,
+            record.id(),
+            record.header.flags,
+            node::NodeKind::Sketch,
+            |kind| kind == history::HistoryNodeKind::Sketch,
+        )?;
     }
     for record in &inventory.work_planes {
-        if history
-            .placement(record.identity.record_ordinal)
-            .is_none_or(|placement| placement.kind != history::HistoryNodeKind::WorkPlane)
-        {
-            continue;
-        }
-        let label = label_of(record.identity.record_ordinal);
-        charge_history_feature(ctx)?;
-        projected.push(HistoryItem {
-            record: record.identity.record_ordinal,
-
-            node: node::Node::new(
-                &record.identity,
-                record.id(),
-                record.header.flags,
-                label,
-                node::NodeKind::WorkPlane(work_plane::plane(record)),
-            )?,
-            label,
-            result: None,
-            neutral: false,
-        });
+        push_history_node(
+            &record.identity,
+            record.id(),
+            record.header.flags,
+            node::NodeKind::WorkPlane(work_plane::plane(record)),
+            |kind| kind == history::HistoryNodeKind::WorkPlane,
+        )?;
     }
     for record in &inventory.properties {
         let kind = match &record.kind {
@@ -2961,32 +2940,18 @@ pub(crate) fn project(
             }
             _ => continue,
         };
-        if history
-            .placement(record.identity.record_ordinal)
-            .is_none_or(|placement| {
-                !matches!(
-                    placement.kind,
+        push_history_node(
+            &record.identity,
+            record.id(),
+            record.header.flags,
+            kind,
+            |kind| {
+                matches!(
+                    kind,
                     history::HistoryNodeKind::WorkAxis | history::HistoryNodeKind::WorkPoint
                 )
-            })
-        {
-            continue;
-        }
-        let label = label_of(record.identity.record_ordinal);
-        charge_history_feature(ctx)?;
-        projected.push(HistoryItem {
-            record: record.identity.record_ordinal,
-            node: node::Node::new(
-                &record.identity,
-                record.id(),
-                record.header.flags,
-                label,
-                kind,
-            )?,
-            label,
-            result: None,
-            neutral: false,
-        });
+            },
+        )?;
     }
     for record in &inventory.user_coordinate_systems {
         if history
@@ -3783,97 +3748,132 @@ const SURFACE_EXTRUSION_START_FACE_SLOTS: [usize; 2] = [10, 17];
 /// Those extra bits have no separate reading.
 const SURFACE_EXTRUSION_OCCURRENCE_FLAGS: [u32; 2] = [0x0000_6200, 0x0000_6604];
 
-fn surface_extrusion_occurrence<'a>(
-    feature: &PmDcFeature,
-    label: Option<&PmDcFeatureLabel>,
-    inventory: &FeatureInventory,
-    label_of: &impl Fn(u32) -> Option<&'a PmDcFeatureLabel>,
-    index: &ProjectionIndex<'_>,
-) -> bool {
-    let Some(label) = label else {
-        return false;
-    };
-    let references = feature.properties.references();
-    if label.class_id() != SURFACE_EXTRUSION_CLASS_ID
-        || !label.participants.references().is_empty()
-        || feature.value != 0
-        || !matches!(feature.outline_value, 3 | 4 | 9)
-        || !SURFACE_EXTRUSION_OCCURRENCE_FLAGS.contains(&feature.header.flags)
-        || feature.properties.marker() != 2
-        || !matches!(
-            feature.properties.metadata(),
-            Some(&crate::pmdc::PmDcListMetadata::U32([4, second]))
-                if second == 0 || second == 16
-        )
-        || references.len() != 4
-        || references
-            .iter()
-            .any(|reference| !reference.qualified() || reference.index() == 0)
-    {
-        return false;
+struct SurfaceOccurrenceIndex<'a> {
+    patterns_by_owner: HashMap<(&'a str, u32), Vec<(HashSet<u32>, HashSet<u32>)>>,
+}
+
+impl<'a> SurfaceOccurrenceIndex<'a> {
+    fn new(
+        inventory: &'a FeatureInventory,
+        label_of: &impl Fn(u32) -> Option<&'a PmDcFeatureLabel>,
+    ) -> Self {
+        let mut source_indices = HashMap::new();
+        for record in &inventory.features {
+            source_indices
+                .entry((
+                    record.identity.segment_token.as_str(),
+                    record.identity.record_ordinal,
+                ))
+                .or_insert(record.header.source_index);
+        }
+        for record in &inventory.pattern_features {
+            source_indices
+                .entry((
+                    record.identity.segment_token.as_str(),
+                    record.identity.record_ordinal,
+                ))
+                .or_insert(record.header.source_index);
+        }
+        let mut patterns_by_owner: HashMap<(&'a str, u32), Vec<(HashSet<u32>, HashSet<u32>)>> =
+            HashMap::new();
+        for pattern in &inventory.pattern_features {
+            if pattern.header.source_index == 0 {
+                continue;
+            }
+            let Some(pattern_label) = label_of(pattern.identity.record_ordinal) else {
+                continue;
+            };
+            if pattern_label.class_id() != RECTANGULAR_PATTERN_CLASS_ID {
+                continue;
+            }
+            let token = pattern.identity.segment_token.as_str();
+            let participants = pattern_label
+                .participants
+                .references()
+                .iter()
+                .filter_map(|reference| reference.record_ordinal())
+                .collect::<HashSet<_>>();
+            let seed_sources = pattern
+                .participants
+                .references()
+                .iter()
+                .filter_map(|reference| {
+                    source_indices
+                        .get(&(token, reference.record_ordinal()?))
+                        .copied()
+                })
+                .collect::<HashSet<_>>();
+            patterns_by_owner
+                .entry((token, pattern.header.source_index))
+                .or_default()
+                .push((participants, seed_sources));
+        }
+        Self { patterns_by_owner }
     }
-    let mut words = [0_u32; 3];
-    for (slot, word) in words.iter_mut().enumerate() {
-        let Some(PmDcFeaturePropertyKind::RdxVariable {
-            name_value: 0,
-            nominal_value,
-            model_value,
-            ..
-        }) = slot_property(feature, slot, index).map(|property| &property.kind)
+
+    fn contains(
+        &self,
+        feature: &PmDcFeature,
+        label: Option<&PmDcFeatureLabel>,
+        index: &ProjectionIndex<'_>,
+    ) -> bool {
+        let Some(label) = label else {
+            return false;
+        };
+        let references = feature.properties.references();
+        if label.class_id() != SURFACE_EXTRUSION_CLASS_ID
+            || !label.participants.references().is_empty()
+            || feature.value != 0
+            || !matches!(feature.outline_value, 3 | 4 | 9)
+            || !SURFACE_EXTRUSION_OCCURRENCE_FLAGS.contains(&feature.header.flags)
+            || feature.properties.marker() != 2
+            || !matches!(
+                feature.properties.metadata(),
+                Some(&crate::pmdc::PmDcListMetadata::U32([4, second]))
+                    if second == 0 || second == 16
+            )
+            || references.len() != 4
+            || references
+                .iter()
+                .any(|reference| !reference.qualified() || reference.index() == 0)
+        {
+            return false;
+        }
+        let mut words = [0_u32; 3];
+        for (slot, word) in words.iter_mut().enumerate() {
+            let Some(PmDcFeaturePropertyKind::RdxVariable {
+                name_value: 0,
+                nominal_value,
+                model_value,
+                ..
+            }) = slot_property(feature, slot, index).map(|property| &property.kind)
+            else {
+                return false;
+            };
+            if nominal_value != model_value {
+                return false;
+            }
+            *word = *nominal_value;
+        }
+        let Some(PmDcFeaturePropertyKind::SurfaceBody { body }) =
+            slot_property(feature, 3, index).map(|property| &property.kind)
         else {
             return false;
         };
-        if nominal_value != model_value {
+        if body.qualified() || body.index() == 0 {
             return false;
         }
-        *word = *nominal_value;
-    }
-    let Some(PmDcFeaturePropertyKind::SurfaceBody { body }) =
-        slot_property(feature, 3, index).map(|property| &property.kind)
-    else {
-        return false;
-    };
-    if body.qualified() || body.index() == 0 {
-        return false;
-    }
-    let [_, seed_index, owner_index] = words;
-    let token = feature.identity.segment_token.as_str();
-    inventory.pattern_features.iter().any(|pattern| {
-        pattern.identity.segment_token.as_str() == token
-            && pattern.header.source_index == owner_index
-            && pattern.header.source_index != 0
-            && label_of(pattern.identity.record_ordinal).is_some_and(|pattern_label| {
-                pattern_label.class_id() == RECTANGULAR_PATTERN_CLASS_ID
-                    && pattern_label
-                        .participants
-                        .references()
-                        .iter()
-                        .any(|reference| {
-                            reference.record_ordinal() == Some(feature.identity.record_ordinal)
-                        })
-            })
-            && pattern.participants.references().iter().any(|reference| {
-                reference.record_ordinal().is_some_and(|ordinal| {
-                    record_source_index(inventory, token, ordinal) == Some(seed_index)
+        let [_, seed_index, owner_index] = words;
+        let token = feature.identity.segment_token.as_str();
+        self.patterns_by_owner
+            .get(&(token, owner_index))
+            .is_some_and(|patterns| {
+                patterns.iter().any(|(participants, seed_sources)| {
+                    participants.contains(&feature.identity.record_ordinal)
+                        && seed_sources.contains(&seed_index)
                 })
             })
-    })
-}
-
-fn record_source_index(inventory: &FeatureInventory, token: &str, ordinal: u32) -> Option<u32> {
-    if let Some(record) = inventory.features.iter().find(|record| {
-        record.identity.segment_token.as_str() == token && record.identity.record_ordinal == ordinal
-    }) {
-        return Some(record.header.source_index);
     }
-    inventory
-        .pattern_features
-        .iter()
-        .find(|record| {
-            record.identity.segment_token.as_str() == token
-                && record.identity.record_ordinal == ordinal
-        })
-        .map(|record| record.header.source_index)
 }
 
 fn surface_extrusion_profile(

@@ -755,6 +755,21 @@ fn selected_samples_ellipse_edge_revision() {
             role: 10,
         }),
     )]);
-    let sampled = selected(&records, &[selector], &names, 44);
+    let by_index = super::super::records_by_index(&records);
+    let matches = super::super::MatchedOwners::of(&records, 44, 0, |owner| {
+        by_index
+            .get(&owner)
+            .is_some_and(|record| super::super::is_edge(record))
+    });
+    let subtypes = SubtypeTable::from_records(&records);
+    let sampled = selected(
+        &crate::native::test_ctx(),
+        &by_index,
+        &matches,
+        &subtypes,
+        &[selector],
+        &names,
+    )
+    .expect("no resource refusal");
     assert!(sampled.contains_key(&key));
 }

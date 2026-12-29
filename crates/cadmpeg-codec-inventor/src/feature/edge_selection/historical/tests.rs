@@ -64,13 +64,27 @@ fn native_losses(features: &[Feature]) -> Vec<cadmpeg_ir::report::loss::LossNote
         .into_iter()
         .collect()
 }
+fn joined_loss(
+    inventory: &crate::feature::FeatureInventory,
+    features: &[Feature],
+    code: crate::loss::InventorLossCode,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let kind = code.kind();
+    super::joined_losses(inventory, &operations(features))
+        .into_iter()
+        .find(|loss| loss.code == kind)
+}
 fn ambiguous_owner_losses(
     inventory: &crate::feature::FeatureInventory,
     features: &[Feature],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    super::ambiguous_owner_losses(inventory, &operations(features))
-        .into_iter()
-        .collect()
+    joined_loss(
+        inventory,
+        features,
+        crate::loss::InventorLossCode::FeatureEdgeOwnerIdenticalGeometry,
+    )
+    .into_iter()
+    .collect()
 }
 fn selections(feature: &Feature) -> Vec<&EdgeRead> {
     feature.operation.edges()
@@ -702,15 +716,20 @@ fn fitted_samples_charge_an_assumption_only_for_selected_operands() {
             if !joined {
                 select_another_item(&mut inventory);
             }
-            assert!(
-                super::fitted_losses(&inventory, &operations(std::slice::from_ref(&feature)))
-                    .is_none()
-            );
+            assert!(joined_loss(
+                &inventory,
+                std::slice::from_ref(&feature),
+                crate::loss::InventorLossCode::FeatureEdgeSampleFitted,
+            )
+            .is_none());
             let groups =
                 project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("projection");
             assert_eq!(groups.len(), usize::from(joined));
-            let losses =
-                super::fitted_losses(&inventory, &operations(std::slice::from_ref(&feature)));
+            let losses = joined_loss(
+                &inventory,
+                std::slice::from_ref(&feature),
+                crate::loss::InventorLossCode::FeatureEdgeSampleFitted,
+            );
             assert_eq!(losses.is_some(), fitted && joined);
             if let Some(loss) = losses {
                 assert_eq!(loss.code.local_code(), "feature.edge-sample-fitted");

@@ -193,9 +193,11 @@ fn historical_attachment(
     let mut body = None::<&historical::StoredSelector>;
     let mut edges = Vec::new();
     for collection in collections {
-        let selected = historical::selection_sources(collection, |reference| {
-            resolve_property(token, reference.index(), index)
-        })?;
+        let selected = historical::sources(
+            collection,
+            |reference| resolve_property(token, reference.index(), index),
+            historical::EmptyItems::Reject,
+        )?;
         for (item, source) in selected {
             let selected =
                 EdgeKey::new(item, source).filter(|selected| selectors.insert(*selected))?;

@@ -26,7 +26,8 @@ pub(crate) enum NativeReason {
     Operation,
     Profile,
     Axis,
-    Polarity,
+    Extent,
+    Operands,
 }
 
 impl NativeReason {
@@ -37,7 +38,10 @@ impl NativeReason {
             Self::Operation => "slot 0 requires its Coil operation and input/result body joins",
             Self::Profile => "slot 1 requires its Coil profile selection",
             Self::Axis => "slot 2 requires its Coil axis controls and orientation",
-            Self::Polarity => "slot 3 Boolean construction role and polarity are unresolved",
+            Self::Extent => "slot 5 requires a supported Coil extent enumeration",
+            Self::Operands => {
+                "shape parameters, end options, profile join, or result body are unresolved"
+            }
         }
     }
 
@@ -70,7 +74,10 @@ pub(crate) fn admission<'a>(
             && record.identity.type_id.as_str() == crate::pmdc::type_id_string(expected))
         .then_some(record)
     };
-    if slot(0, super::PART_OPERATION_TYPE).and_then(PmDcFeatureProperty::part_operation) != Some(1)
+    if slot(0, super::PART_OPERATION_TYPE)
+        .and_then(PmDcFeatureProperty::part_operation)
+        .and_then(super::operation::BodyBoolean::from_code)
+        .is_none()
     {
         return Err(NativeReason::Operation);
     }
@@ -98,7 +105,19 @@ pub(crate) fn admission<'a>(
     }) {
         return Err(NativeReason::Axis);
     }
-    Err(NativeReason::Polarity)
+    if !slot(5, EXTENT_TYPE).is_some_and(|record| {
+        matches!(
+            record.kind,
+            PmDcFeaturePropertyKind::Enumeration {
+                family: PmDcFeatureEnumFamily::Auxiliary,
+                type_value: 3,
+                value: 0..=3,
+            }
+        )
+    }) {
+        return Err(NativeReason::Extent);
+    }
+    Err(NativeReason::Operands)
 }
 
 pub(crate) fn native_losses(
@@ -443,7 +462,7 @@ mod tests {
             .err()
             .expect("missing extent refuses coil");
             assert!(
-                !matches!(reason, NativeReason::Polarity | NativeReason::Operation),
+                !matches!(reason, NativeReason::Operands | NativeReason::Operation),
                 "op {op} misreported as {reason:?}"
             );
         }

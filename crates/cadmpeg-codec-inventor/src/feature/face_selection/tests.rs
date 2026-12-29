@@ -189,7 +189,8 @@ fn archive(schema: u32) -> Vec<Record> {
 }
 
 fn run(records: &[Record], schema: u32) -> Option<SelectedFace> {
-    selected(records, &[selector()], schema).remove(&SELECTOR_SOURCE)
+    let by_index = super::super::edge_selection::records_by_index(records);
+    selected(records, &by_index, &[selector()], schema).remove(&SELECTOR_SOURCE)
 }
 
 #[test]
@@ -1024,16 +1025,8 @@ fn surface_signature_matches_live_and_wrapped_history_plane() {
     let mut wrapped_records = live_records.clone();
     let last = wrapped_records.len() - 1;
     wrapped_records[last] = snapshot(&plane(3));
-    let live_index = unique_index(
-        live_records
-            .iter()
-            .map(|r| (i64::try_from(r.index).unwrap(), r)),
-    );
-    let wrapped_index = unique_index(
-        wrapped_records
-            .iter()
-            .map(|r| (i64::try_from(r.index).unwrap(), r)),
-    );
+    let live_index = super::super::edge_selection::records_by_index(&live_records);
+    let wrapped_index = super::super::edge_selection::records_by_index(&wrapped_records);
     let live = surface_signature(&live_records[0], &live_index);
     let wrapped = surface_signature(&wrapped_records[0], &wrapped_index);
     assert_eq!(live, wrapped);
