@@ -2333,7 +2333,7 @@ fn trim_entity_table(payload: &[u8], start: usize, end: usize) -> Option<Feature
     };
     let starts = (first_row..region_end)
         .filter(|&offset| offset == first_row || preceding_byte(payload, offset) == Some(0xe3));
-    let (mut rows, mut solved_external_ids) = trim_entity_rows(payload, starts);
+    let (mut rows, mut solved_external_ids) = trim_entity_rows(payload, starts, region_end);
     if let Some(header) = header {
         if named_trim_entity_prototype_complete(payload, table, region_end, header.classes) {
             if let Some(row) = named_trim_entity_row(payload, prototype, first_row) {
@@ -2356,32 +2356,40 @@ fn trim_entity_table(payload: &[u8], start: usize, end: usize) -> Option<Feature
     })
 }
 
+fn trim_entity_row(payload: &[u8], offset: usize, end: usize) -> Option<FeatureTrimEntity> {
+    let mut cursor = offset;
+    let fields: [_; 5] = std::array::from_fn(|_| next_segment_int(payload, &mut cursor));
+    let [Some(external_id), mode, Some(start_vertex), Some(end_vertex), center_vertex] = fields
+    else {
+        return None;
+    };
+    if external_id == 0 || cursor >= end || payload.get(cursor) != Some(&0) {
+        return None;
+    }
+    Some(FeatureTrimEntity {
+        external_id,
+        mode,
+        vertices: [start_vertex, end_vertex],
+        kind: center_vertex.map_or(TrimEntityKind::Line, |center_vertex| TrimEntityKind::Arc {
+            center_vertex,
+        }),
+        offset,
+    })
+}
+
 fn trim_entity_rows(
     payload: &[u8],
     starts: impl Iterator<Item = usize>,
+    end: usize,
 ) -> (Vec<FeatureTrimEntity>, Vec<u32>) {
     let mut rows = Vec::new();
     let mut external_ids = BTreeSet::new();
     for offset in starts {
-        let mut cursor = offset;
-        let fields: [_; 5] = std::array::from_fn(|_| next_segment_int(payload, &mut cursor));
-        let [Some(external_id), mode, Some(start_vertex), Some(end_vertex), center_vertex] = fields
-        else {
+        let Some(row) = trim_entity_row(payload, offset, end) else {
             continue;
         };
-        if external_id == 0 || payload.get(cursor) != Some(&0) {
-            continue;
-        }
-        external_ids.insert(external_id);
-        rows.push(FeatureTrimEntity {
-            external_id,
-            mode,
-            vertices: [start_vertex, end_vertex],
-            kind: center_vertex.map_or(TrimEntityKind::Line, |center_vertex| TrimEntityKind::Arc {
-                center_vertex,
-            }),
-            offset,
-        });
+        external_ids.insert(row.external_id);
+        rows.push(row);
     }
     let mut solved_external_ids = Vec::new();
     solved_external_ids.extend(external_ids);
@@ -2592,14 +2600,7 @@ fn trim_bucket_entry_count(
 }
 
 fn complete_trim_entity_entry(payload: &[u8], offset: usize, end: usize) -> bool {
-    let mut cursor = offset;
-    for _ in 0..5 {
-        let Some(next) = trim_entry_field(payload, cursor, end) else {
-            return false;
-        };
-        cursor = next;
-    }
-    cursor < end && payload.get(cursor) == Some(&0)
+    trim_entity_row(payload, offset, end).is_some()
 }
 
 fn trim_vertex_entry_bounds(
@@ -2866,7 +2867,7 @@ fn positional_trim_entity_table(
         region_end..region_end
     };
     let starts = starts.filter(|&offset| preceding_byte(payload, offset) == Some(0xe3));
-    let (rows, solved_external_ids) = trim_entity_rows(payload, starts);
+    let (rows, solved_external_ids) = trim_entity_rows(payload, starts, region_end);
     let buckets = trim_buckets(
         payload,
         header.offset,

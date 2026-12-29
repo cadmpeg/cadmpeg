@@ -522,6 +522,15 @@ fn trim_entry_field_and_segment_slots_accept_c0_to_ff_nulls() {
         .expect("trim entity table");
     assert!(table.has_complete_bucket_frame());
 
+    // Trailing structural tokens after e3 that end in 0 must not count as a row.
+    let mut with_structural = payload.to_vec();
+    with_structural.extend_from_slice(b"\xe3\xf4\x04\xf7\x42\xf6\x00");
+    let table =
+        crate::feature::definitions::trim_entity_table(&with_structural, 0, with_structural.len())
+            .expect("trim entity table with trailing structural bytes");
+    assert!(table.has_complete_bucket_frame());
+    assert_eq!(table.buckets[0].decoded_entry_count, Some(2));
+
     let mut cursor = 0;
     let slots = crate::feature::definitions::segment_slots(&[0xe1, 0x07], &mut cursor, 2)
         .expect("segment slots should treat e1 as null");
