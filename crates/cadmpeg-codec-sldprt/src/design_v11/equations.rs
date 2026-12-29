@@ -20,7 +20,7 @@
 //! the literal's value where the line is one literal.
 
 mod line;
-pub(crate) mod stored;
+mod stored;
 mod translate;
 
 use cadmpeg_core::bytes::find_from;

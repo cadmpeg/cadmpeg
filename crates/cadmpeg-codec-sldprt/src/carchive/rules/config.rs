@@ -429,7 +429,7 @@ fn visual_tail(r: &mut Reader<'_>, second_word: bool) -> Res<()> {
 
 pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
     let v = version(r)?;
-    let (colour, material_range, end) = crate::appearance::visual_head(r.b, r.p)
+    let (colour, material_range, end) = crate::framed_string::visual_head(r.b, r.p)
         .ok_or_else(|| bad(format!("visual properties head at +{}", r.p)))?;
     let material = r.retained_utf16(material_range, "retain SLDPRT visual material")?;
     r.p = end;
@@ -535,12 +535,8 @@ pub(crate) fn unit(r: &mut Reader<'_>) -> Res<V> {
         }
         "moLengthUserUnits_c" => {
             let fields = r.b.get(start..).ok_or(Stop::End(start))?;
-            crate::design_v11::units::length_unit_at(
-                fields,
-                block::DISPLAY_DECIMALS,
-                block::UNIT_CODE,
-            )
-            .ok_or(Stop::End(r.p))?;
+            crate::word::length_unit_at(fields, block::DISPLAY_DECIMALS, block::UNIT_CODE)
+                .ok_or(Stop::End(r.p))?;
             r.skip(std::mem::size_of::<u16>());
             r.ptr(None)?;
         }
@@ -1176,7 +1172,7 @@ fn token(r: &mut Reader<'_>) -> Res<()> {
 /// `moRelOperator_c`, `moRelValue_c` and `moRelComment_c`: a counted string
 /// and four u32.
 pub(crate) fn wordtoken(r: &mut Reader<'_>) -> Res<V> {
-    let (range, _, end) = crate::design_v11::equations::stored::token_body_at(r.b, r.p)
+    let (range, _, end) = crate::equation::token_body_at(r.b, r.p)
         .ok_or_else(|| bad(format!("relation word token at +{}", r.p)))?;
     let text = r.retained_utf16(range, "retain SLDPRT relation token")?;
     r.p = end;

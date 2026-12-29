@@ -17,11 +17,10 @@ use cadmpeg_core::decode::View;
 
 use super::line::{Line, Segment};
 use super::STRING;
-use crate::equation::quoted;
+use crate::equation::{quoted, token_body_at};
 use crate::framed_string::text_at;
 use crate::layout::equation_dimension_reference_token as reference;
 use crate::layout::equation_expression_separator as separator;
-use crate::layout::equation_token_words as words;
 use crate::word::is_class_token;
 use cadmpeg_core::bytes::find_from;
 
@@ -156,17 +155,6 @@ fn class_end(payload: &[u8], at: usize) -> Option<usize> {
         return (at + NEW_CLASS.len() + 2).checked_add(usize::from(length));
     }
     repeat_token(payload, at).map(|_| at + 2)
-}
-
-/// Reads a token's UTF-16LE text byte range, lead word, and end offset after `equation_token_words`.
-pub(crate) fn token_body_at(
-    payload: &[u8],
-    at: usize,
-) -> Option<(std::ops::Range<usize>, u32, usize)> {
-    let range = crate::framed_string::text_range(payload, at)?;
-    let lead = View::u32_le_at(payload, range.end)?;
-    let after = range.end.checked_add(words::LEN)?;
-    (after <= payload.len()).then_some((range, lead, after))
 }
 
 /// The token at `at`, after its class tag if it has one: its text, its lead

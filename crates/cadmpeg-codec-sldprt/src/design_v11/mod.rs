@@ -23,7 +23,7 @@ mod convert;
 mod corner_relief;
 mod driven;
 mod edge_flange;
-pub(crate) mod equations;
+mod equations;
 mod hem;
 mod imported;
 mod mirrored;
@@ -45,7 +45,7 @@ mod swept;
 pub(crate) mod tests;
 mod tree;
 mod typed;
-pub(crate) mod units;
+mod units;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 

@@ -3,7 +3,6 @@
 //! the `moUnitsTable_c` each configuration's `moPart_c` writes in
 //! `Contents/Config-N` (`docs/formats/sldprt.md`).
 
-use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::units::UnitSymbol;
 
 use crate::container::{is_configuration, ContainerScan, Section};
@@ -13,6 +12,7 @@ use crate::layout::{
     units_length_unit_compound_three_word as three_word,
 };
 use crate::sole::sole;
+use crate::word::length_unit_at;
 
 const TABLE_CLASS: &[u8] = b"moUnitsTable_c";
 const LENGTH_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x13\x00moLengthUserUnits_c";
@@ -41,18 +41,6 @@ const BLOCK_BASES: [Base; 1] = [Base {
     display_decimals: block::DISPLAY_DECIMALS,
     unit_code: block::UNIT_CODE,
 }];
-
-/// Reads `(display_decimals, unit_code)` from a `moLengthUserUnits_c` body at the given offsets.
-pub(crate) fn length_unit_at(
-    fields: &[u8],
-    display_decimals: usize,
-    unit_code: usize,
-) -> Option<(u32, u16)> {
-    Some((
-        View::u32_le_at(fields, display_decimals)?,
-        View::u16_le_at(fields, unit_code)?,
-    ))
-}
 
 pub(crate) fn length_settings(scan: &ContainerScan) -> (Option<UnitSymbol>, Option<u32>) {
     let mut agreed_unit: Option<Option<UnitSymbol>> = None;

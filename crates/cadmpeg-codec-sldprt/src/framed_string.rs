@@ -60,6 +60,16 @@ pub(crate) fn text_at(bytes: &[u8], at: usize) -> Option<(String, usize)> {
     Some((utf16le(bytes.get(range)?)?, end))
 }
 
+/// Reads the packed colour and material-name byte range of a `moVisualProperties_c` body:
+/// packed colour (`u32`), two `u32` words, a leading `CString`, then the material `CString`.
+pub(crate) fn visual_head(bytes: &[u8], at: usize) -> Option<(u32, Range<usize>, usize)> {
+    let packed_color = View::u32_le_at(bytes, at)?;
+    let leading = text_range(bytes, at.checked_add(12)?)?;
+    let name = text_range(bytes, leading.end)?;
+    let end = name.end;
+    Some((packed_color, name, end))
+}
+
 pub(crate) fn string_at(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
