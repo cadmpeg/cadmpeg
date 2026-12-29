@@ -730,7 +730,7 @@ fn free_carrier_fallback_keeps_procedural_surface_link_and_exactness() {
             .draft
             .commit(&mut base, &mut annotations, expand.ctx())
             .expect("commit")
-            .expect("draft commit")
+            .expect("draft commit");
     });
     assert_eq!(
         annotations

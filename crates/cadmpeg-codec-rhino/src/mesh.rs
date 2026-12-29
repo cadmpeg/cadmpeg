@@ -958,7 +958,7 @@ pub(crate) fn read_compressed_buffer<'a>(
         }
         1 => {
             let chunk = crate::chunks::anonymous_chunk(
-                &reader,
+                reader,
                 archive,
                 "compressed buffer is not anonymous",
             )?;

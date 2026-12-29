@@ -776,10 +776,9 @@ impl<'a> DecodeContext<'a> {
                 self.decode_scaled_native(
                     source_order,
                     object,
-                    "NURBS cage",
-                    None,
+                    ("NURBS cage", None),
                     crate::cage::decode,
-                    |builder, cage| builder.cage(cage),
+                    NativeObject::cage,
                     |_| &[],
                 )?;
                 continue;
@@ -788,10 +787,12 @@ impl<'a> DecodeContext<'a> {
                 self.decode_scaled_native(
                     source_order,
                     object,
-                    "morph control",
-                    Some(RhinoLossCode::MorphDeformationNotApplied),
+                    (
+                        "morph control",
+                        Some(RhinoLossCode::MorphDeformationNotApplied),
+                    ),
                     crate::morph::decode,
-                    |builder, morph| builder.morph(morph),
+                    NativeObject::morph,
                     |morph| &morph.captive_ids,
                 )?;
                 continue;
@@ -1142,8 +1143,7 @@ impl<'a> DecodeContext<'a> {
         &mut self,
         source_order: usize,
         object: &ObjectDescriptor,
-        label: &str,
-        retention_loss: Option<RhinoLossCode>,
+        (label, retention_loss): (&str, Option<RhinoLossCode>),
         decode_payload: impl FnOnce(
             crate::mesh::MeshExpand<'_>,
             std::ops::Range<usize>,

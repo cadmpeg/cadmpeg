@@ -1168,7 +1168,7 @@ fn scan_with_record_limit<'a>(
         tables.push(table);
         offset = chunk.next_offset();
     }
-    if !saw_eof && !(saw_settings && saw_objects) {
+    if !(saw_eof || saw_settings && saw_objects) {
         return Err(CodecError::Malformed(
             "missing end-of-file chunk".to_string(),
         ));

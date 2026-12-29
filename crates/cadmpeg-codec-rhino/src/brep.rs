@@ -1787,6 +1787,11 @@ fn legacy_vertex(
     Ok(index)
 }
 
+struct MeshSlotsRead {
+    slots: Vec<Option<RawBrepMesh>>,
+    children: Vec<Range<usize>>,
+}
+
 fn read_mesh_slot_loop(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -1795,7 +1800,7 @@ fn read_mesh_slot_loop(
     face_count: usize,
     legacy: bool,
     warnings: &mut Diagnostics,
-) -> Result<(Vec<Option<RawBrepMesh>>, Vec<Range<usize>>), GeometryError> {
+) -> Result<MeshSlotsRead, GeometryError> {
     let mut slots = ctx.alloc_filled(
         face_count,
         None,
@@ -1825,7 +1830,7 @@ fn read_mesh_slot_loop(
             *slot = read_mesh_slot(bytes, &object, archive, label, warnings)?;
         }
     }
-    Ok((slots, children))
+    Ok(MeshSlotsRead { slots, children })
 }
 
 fn read_legacy_mesh_sides(
@@ -1838,12 +1843,12 @@ fn read_legacy_mesh_sides(
 ) -> Result<(Vec<Option<RawBrepMesh>>, Range<usize>), GeometryError> {
     let start = reader.position();
     let parsed = read_mesh_slot_loop(ctx, bytes, reader, archive, face_count, true, warnings);
-    if let Some((slots, _)) = warnings.optional(
+    if let Some(read) = warnings.optional(
         parsed,
         crate::loss::RhinoLossCode::BrepMeshCacheDegraded,
         "legacy Brep mesh cache degraded",
     )? {
-        return Ok((slots, start..reader.position()));
+        return Ok((read.slots, start..reader.position()));
     }
     reader.skip_remaining()?;
     let degraded = ctx.alloc_filled(face_count, None, "Rhino legacy Brep degraded mesh slots")?;
@@ -2239,10 +2244,10 @@ fn read_mesh_sides(
     let chunk = anonymous_chunk(bytes, reader, archive)?;
     let mut child = body_reader(bytes, &chunk)?;
     let parsed: Result<(Vec<Option<RawBrepMesh>>, Range<usize>), GeometryError> = (|| {
-        let (result, children) =
+        let MeshSlotsRead { slots, children } =
             read_mesh_slot_loop(ctx, bytes, &mut child, archive, face_count, false, warnings)?;
         finish_anonymous_direct_chunk(reader, &chunk, &child, &children, "Brep", warnings)?;
-        Ok((result, chunk.range()))
+        Ok((slots, chunk.range()))
     })();
     if let Some(result) = warnings.optional(
         parsed,

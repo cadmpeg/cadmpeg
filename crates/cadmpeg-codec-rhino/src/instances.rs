@@ -503,7 +503,7 @@ pub(crate) fn file_reference<'a>(
     let content_time = hash_payload.u64()?;
     let mut read_sha1 =
         |payload: &mut BoundedReader<'a>| -> Result<([u8; 20], Range<usize>), FramingError> {
-            let digest = crate::chunks::anonymous_chunk(&payload, archive, "missing SHA-1 chunk")?;
+            let digest = crate::chunks::anonymous_chunk(payload, archive, "missing SHA-1 chunk")?;
             crate::chunks::warn_checksum(data, &digest, &[], "SHA-1 hash", warnings)?;
             let mut bytes = BoundedReader::new(data, digest.body().start, digest.body().end)?;
             let digest_major = bytes.i32()?;
