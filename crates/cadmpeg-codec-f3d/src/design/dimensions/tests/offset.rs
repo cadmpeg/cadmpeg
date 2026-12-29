@@ -331,7 +331,7 @@ fn counted_offset_accepts_concentric_full_circles() {
 }
 
 #[test]
-fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs() {
+fn spatial_counted_offset_projects_matching_curve_pairs() {
     let stream = "f3d:synthetic";
     let sketch_id = SpatialSketchId::mint("synthetic:test:spatial-sketch#offset").unwrap();
     let entity = |record_index, geometry| {
@@ -344,39 +344,13 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
         .with_native_ref(Some(format!("{stream}:sketch-curve#{record_index}")))
     };
     let sources = [
-        SpatialSketchGeometry::line(Point3::new(-20.0, 5.0, 8.0), Point3::new(-15.0, 5.0, 8.0))
-            .unwrap(),
-        SpatialSketchGeometry::arc(
-            Point3::new(30.0, -12.0, 9.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Length::new(2.0).unwrap(),
-            [
-                Angle::new(0.0).unwrap(),
-                Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-            ],
-        )
-        .unwrap(),
-        SpatialSketchGeometry::circle(
-            Point3::new(50.0, 40.0, -7.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Length::new(4.0).unwrap(),
-        )
-        .unwrap(),
-        SpatialSketchGeometry::nurbs(
-            cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-                1,
-                vec![0.0, 0.0, 1.0, 1.0],
-                vec![Point3::new(70.0, -5.0, 3.0), Point3::new(74.0, -2.0, 6.0)],
-                None,
-                false,
-            )
-            .unwrap(),
-        )
-        .unwrap(),
+        (Point3::new(0.0, -3.0, 0.0), Point3::new(10.0, -3.0, 0.0)),
+        (Point3::new(13.0, 0.0, 0.0), Point3::new(13.0, 10.0, 0.0)),
+        (Point3::new(10.0, 13.0, 0.0), Point3::new(0.0, 13.0, 0.0)),
+        (Point3::new(-3.0, 10.0, 0.0), Point3::new(-3.0, 0.0, 0.0)),
     ]
     .into_iter()
+    .map(|(start, end)| SpatialSketchGeometry::line(start, end).unwrap())
     .enumerate()
     .map(|(index, geometry)| {
         entity(
@@ -492,6 +466,7 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
         &sketch_id,
         std::slice::from_ref(&sketch),
         &by_record,
+        TEST_LINEAR_TOLERANCE,
     )
     .expect("counted spatial offset");
     assert!(matches!(
@@ -515,7 +490,8 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
         (&parameter, 3.0, -3.0),
         &sketch_id,
         std::slice::from_ref(&sketch),
-        &by_record
+        &by_record,
+        TEST_LINEAR_TOLERANCE,
     )
     .is_none());
     assert!(spatial_counted_offset_dimension_definition(
@@ -523,7 +499,8 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
         (&parameter, 3.0, -2.0),
         &sketch_id,
         std::slice::from_ref(&sketch),
-        &by_record
+        &by_record,
+        TEST_LINEAR_TOLERANCE,
     )
     .is_none());
     let outside_source = entity(
@@ -541,7 +518,8 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
         (&parameter, 3.0, -3.0),
         &sketch_id,
         std::slice::from_ref(&sketch),
-        &by_record
+        &by_record,
+        TEST_LINEAR_TOLERANCE,
     )
     .is_none());
     let mut wrong_operand_kind = operands.clone();
@@ -551,7 +529,8 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
         (&parameter, 3.0, -3.0),
         &sketch_id,
         std::slice::from_ref(&sketch),
-        &by_record
+        &by_record,
+        TEST_LINEAR_TOLERANCE,
     )
     .is_none());
     let mut ambiguous_sketch = sketch.clone();
@@ -561,7 +540,8 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
         (&parameter, 3.0, -3.0),
         &sketch_id,
         std::slice::from_ref(&ambiguous_sketch),
-        &by_record
+        &by_record,
+        TEST_LINEAR_TOLERANCE,
     )
     .is_none());
 }
@@ -896,6 +876,520 @@ fn conflicting_dimension_loci_clear_owner_reference_and_emit_loss() {
     assert!(losses
         .iter()
         .any(|loss| loss.code == crate::loss::F3dLossCode::SketchOwnerConflict.kind()));
+}
+
+#[test]
+fn spatial_counted_offset_accepts_single_curve_pair() {
+    let stream = "f3d:synthetic";
+    let sketch_id = SpatialSketchId::mint("synthetic:test:spatial-sketch#single-offset").unwrap();
+    let entity = |record_index, geometry| {
+        SpatialSketchEntity::new(
+            SpatialSketchEntityId::mint(format!("synthetic:test:spatial-curve#{record_index}"))
+                .unwrap(),
+            sketch_id.clone(),
+            geometry,
+        )
+        .with_native_ref(Some(format!("{stream}:sketch-curve#{record_index}")))
+    };
+    let source = entity(
+        1,
+        SpatialSketchGeometry::line(Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0))
+            .unwrap(),
+    );
+    let result = entity(
+        2,
+        SpatialSketchGeometry::line(Point3::new(0.0, 3.0, 0.0), Point3::new(10.0, 3.0, 0.0))
+            .unwrap(),
+    );
+    let profile = SpatialSketchProfile::new(
+        Point3::new(0.0, 3.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        vec![SpatialSketchEntityUse {
+            entity: result.id().clone(),
+            reversed: false,
+        }],
+    )
+    .unwrap();
+    let sketch = SpatialSketch {
+        id: sketch_id.clone(),
+        name: None,
+        visible: None,
+        profiles: vec![profile],
+        native_ref: None,
+    };
+    let operand =
+        |name: &'static str, role, record, native_kind: &'static str| SketchNativeOperand {
+            native_kind: cadmpeg_core::text::NonBlankString::new(native_kind).unwrap(),
+            field: Some(crate::design::sketches::NativeOperandField {
+                name: cadmpeg_core::text::NonBlankString::new(name).unwrap(),
+                role,
+            }),
+            object_index: Some(record),
+            native_ref: Some(format!("{stream}:sketch-curve#{record}")),
+        };
+    let operands = vec![
+        operand("locus", Some(1), 1, "curve"),
+        operand("locus", Some(0), 2, "curve"),
+        operand("owner", Some(0), 100, "record"),
+        operand("return", None, 1, "curve"),
+        operand("return", None, 2, "curve"),
+    ];
+    let by_record = HashMap::from([((stream, 1), &source), ((stream, 2), &result)]);
+    let parameter =
+        ParameterId::mint("synthetic:test:parameter#single-offset").expect("identity grammar");
+    assert!(spatial_counted_offset_dimension_definition(
+        ("Linear Dimension-1", Some(0x20), &operands),
+        (&parameter, 3.0, 3.0),
+        &sketch_id,
+        std::slice::from_ref(&sketch),
+        &by_record,
+        TEST_LINEAR_TOLERANCE,
+    )
+    .is_some());
+}
+
+#[test]
+fn spatial_counted_offset_rejects_mismatched_curve_pair() {
+    let stream = "f3d:synthetic";
+    let sketch_id = SpatialSketchId::mint("synthetic:test:spatial-sketch#bad-offset").unwrap();
+    let entity = |record_index, geometry| {
+        SpatialSketchEntity::new(
+            SpatialSketchEntityId::mint(format!("synthetic:test:spatial-curve#{record_index}"))
+                .unwrap(),
+            sketch_id.clone(),
+            geometry,
+        )
+        .with_native_ref(Some(format!("{stream}:sketch-curve#{record_index}")))
+    };
+    let sources = [
+        entity(
+            1,
+            SpatialSketchGeometry::line(Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0))
+                .unwrap(),
+        ),
+        entity(
+            2,
+            SpatialSketchGeometry::line(Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 10.0, 0.0))
+                .unwrap(),
+        ),
+    ];
+    let results = [
+        entity(
+            11,
+            SpatialSketchGeometry::line(Point3::new(0.0, 7.0, 0.0), Point3::new(10.0, 9.0, 0.0))
+                .unwrap(),
+        ),
+        entity(
+            12,
+            SpatialSketchGeometry::line(Point3::new(5.0, 0.0, 0.0), Point3::new(5.0, 10.0, 0.0))
+                .unwrap(),
+        ),
+    ];
+    let profile = SpatialSketchProfile::new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        results
+            .iter()
+            .map(|entity| SpatialSketchEntityUse {
+                entity: entity.id().clone(),
+                reversed: false,
+            })
+            .collect(),
+    )
+    .unwrap();
+    let sketch = SpatialSketch {
+        id: sketch_id.clone(),
+        name: None,
+        visible: None,
+        profiles: vec![profile],
+        native_ref: None,
+    };
+    let operand =
+        |name: &'static str, role, record, native_kind: &'static str| SketchNativeOperand {
+            native_kind: cadmpeg_core::text::NonBlankString::new(native_kind).unwrap(),
+            field: Some(crate::design::sketches::NativeOperandField {
+                name: cadmpeg_core::text::NonBlankString::new(name).unwrap(),
+                role,
+            }),
+            object_index: Some(record),
+            native_ref: Some(format!("{stream}:sketch-curve#{record}")),
+        };
+    let operands = vec![
+        operand("locus", Some(1), 1, "curve"),
+        operand("locus", Some(1), 2, "curve"),
+        operand("locus", Some(0), 11, "curve"),
+        operand("locus", Some(0), 12, "curve"),
+        operand("owner", Some(0), 100, "record"),
+        operand("return", None, 1, "curve"),
+        operand("return", None, 11, "curve"),
+        operand("return", None, 2, "curve"),
+        operand("return", None, 12, "curve"),
+    ];
+    let by_record = sources
+        .iter()
+        .chain(&results)
+        .map(|entity| {
+            let record = entity
+                .native_ref
+                .as_deref()
+                .unwrap()
+                .rsplit_once('#')
+                .unwrap()
+                .1
+                .parse()
+                .unwrap();
+            ((stream, record), entity)
+        })
+        .collect::<HashMap<_, _>>();
+    let parameter =
+        ParameterId::mint("synthetic:test:parameter#bad-offset").expect("identity grammar");
+    assert!(spatial_counted_offset_dimension_definition(
+        ("Linear Dimension-1", Some(0x20), &operands),
+        (&parameter, 3.0, 3.0),
+        &sketch_id,
+        std::slice::from_ref(&sketch),
+        &by_record,
+        TEST_LINEAR_TOLERANCE,
+    )
+    .is_none());
+}
+
+#[test]
+fn spatial_counted_offset_supports_arc_circle_ellipse_and_nurbs_pairs() {
+    let stream = "f3d:synthetic";
+    let sketch_id = SpatialSketchId::mint("synthetic:test:spatial-sketch#mixed-offset").unwrap();
+    let entity = |record_index, geometry| {
+        SpatialSketchEntity::new(
+            SpatialSketchEntityId::mint(format!("synthetic:test:spatial-curve#{record_index}"))
+                .unwrap(),
+            sketch_id.clone(),
+            geometry,
+        )
+        .with_native_ref(Some(format!("{stream}:sketch-curve#{record_index}")))
+    };
+    let line_nurbs = |y: f64| {
+        SpatialSketchGeometry::nurbs(
+            cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![Point3::new(0.0, y, 0.0), Point3::new(10.0, y, 0.0)],
+                None,
+                false,
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let arc_source = SpatialSketchGeometry::arc(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        Length::new(5.0).unwrap(),
+        [
+            Angle::new(0.0).unwrap(),
+            Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+        ],
+    )
+    .unwrap();
+    let arc_result = SpatialSketchGeometry::arc(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        Length::new(8.0).unwrap(),
+        [
+            Angle::new(0.0).unwrap(),
+            Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+        ],
+    )
+    .unwrap();
+    let circle_source = SpatialSketchGeometry::circle(
+        Point3::new(20.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        Length::new(4.0).unwrap(),
+    )
+    .unwrap();
+    let circle_result = SpatialSketchGeometry::circle(
+        Point3::new(20.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        Length::new(7.0).unwrap(),
+    )
+    .unwrap();
+    let ellipse_source = SpatialSketchGeometry::ellipse(
+        Point3::new(40.0, 0.0, 0.0),
+        [Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0)],
+        [
+            Length::new(5.0).unwrap().try_into().unwrap(),
+            Length::new(5.0).unwrap().try_into().unwrap(),
+        ],
+        Some([
+            Angle::new(0.0).unwrap(),
+            Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+        ]),
+    )
+    .unwrap();
+    // Bounded quarter-circle ellipse at (40, 0, 0) r=5 -> offset r=8 as clamped quadratic NURBS.
+    let mid = 8.0 * std::f64::consts::SQRT_2 * 0.5;
+    let ellipse_nurbs_result = SpatialSketchGeometry::nurbs(
+        cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point3::new(48.0, 0.0, 0.0),
+                Point3::new(48.0, 8.0, 0.0),
+                Point3::new(40.0, 8.0, 0.0),
+            ],
+            Some(vec![1.0, mid / 8.0, 1.0]),
+            false,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let sources = [
+        entity(1, arc_source),
+        entity(2, circle_source),
+        entity(3, ellipse_source),
+        entity(4, line_nurbs(0.0)),
+    ];
+    let results = [
+        entity(11, arc_result),
+        entity(12, circle_result),
+        entity(13, ellipse_nurbs_result),
+        entity(14, line_nurbs(3.0)),
+    ];
+    let profile = SpatialSketchProfile::new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        results
+            .iter()
+            .map(|entity| SpatialSketchEntityUse {
+                entity: entity.id().clone(),
+                reversed: false,
+            })
+            .collect(),
+    )
+    .unwrap();
+    let sketch = SpatialSketch {
+        id: sketch_id.clone(),
+        name: None,
+        visible: None,
+        profiles: vec![profile],
+        native_ref: None,
+    };
+    let operand =
+        |name: &'static str, role, record, native_kind: &'static str| SketchNativeOperand {
+            native_kind: cadmpeg_core::text::NonBlankString::new(native_kind).unwrap(),
+            field: Some(crate::design::sketches::NativeOperandField {
+                name: cadmpeg_core::text::NonBlankString::new(name).unwrap(),
+                role,
+            }),
+            object_index: Some(record),
+            native_ref: Some(format!("{stream}:sketch-curve#{record}")),
+        };
+    let operands = vec![
+        operand("locus", Some(1), 1, "curve"),
+        operand("locus", Some(1), 2, "curve"),
+        operand("locus", Some(1), 3, "curve"),
+        operand("locus", Some(1), 4, "curve"),
+        operand("locus", Some(0), 11, "curve"),
+        operand("locus", Some(0), 12, "curve"),
+        operand("locus", Some(0), 13, "curve"),
+        operand("locus", Some(0), 14, "curve"),
+        operand("owner", Some(0), 100, "record"),
+        operand("return", None, 1, "curve"),
+        operand("return", None, 11, "curve"),
+        operand("return", None, 2, "curve"),
+        operand("return", None, 12, "curve"),
+        operand("return", None, 3, "curve"),
+        operand("return", None, 13, "curve"),
+        operand("return", None, 4, "curve"),
+        operand("return", None, 14, "curve"),
+    ];
+    let by_record = sources
+        .iter()
+        .chain(&results)
+        .map(|entity| {
+            let record = entity
+                .native_ref
+                .as_deref()
+                .unwrap()
+                .rsplit_once('#')
+                .unwrap()
+                .1
+                .parse()
+                .unwrap();
+            ((stream, record), entity)
+        })
+        .collect::<HashMap<_, _>>();
+    let parameter =
+        ParameterId::mint("synthetic:test:parameter#mixed-offset").expect("identity grammar");
+    assert!(spatial_counted_offset_dimension_definition(
+        ("Linear Dimension-1", Some(0x20), &operands),
+        (&parameter, 3.0, 3.0),
+        &sketch_id,
+        std::slice::from_ref(&sketch),
+        &by_record,
+        TEST_LINEAR_TOLERANCE,
+    )
+    .is_some());
+}
+
+#[test]
+fn spatial_counted_offset_checks_reversed_arc_orientation_and_endpoints() {
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_6};
+
+    let source = SpatialSketchGeometry::arc(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        Length::new(5.0).unwrap(),
+        [Angle::new(0.0).unwrap(), Angle::new(FRAC_PI_4).unwrap()],
+    )
+    .unwrap();
+    let profile = SpatialSketchProfile::new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        vec![SpatialSketchEntityUse {
+            entity: SpatialSketchEntityId::mint("synthetic:test:spatial-curve#profile").unwrap(),
+            reversed: false,
+        }],
+    )
+    .unwrap();
+    let reversed = |start: f64, end: f64| {
+        SpatialSketchGeometry::arc(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, -1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Length::new(8.0).unwrap(),
+            [Angle::new(start).unwrap(), Angle::new(end).unwrap()],
+        )
+        .unwrap()
+    };
+    // About -Z, [-pi/6, -pi/2] runs +30° -> +90° (CCW about +Z), overlapping [0, +45°].
+    assert_eq!(
+        crate::design::curve_offset::spatial_curve_offset(
+            &source,
+            &reversed(-FRAC_PI_6, -FRAC_PI_2),
+            &profile,
+            TEST_LINEAR_TOLERANCE,
+        ),
+        Some(3.0)
+    );
+    // Opposite sweep orientation (CW about +Z): rejected.
+    assert!(crate::design::curve_offset::spatial_curve_offset(
+        &source,
+        &reversed(-FRAC_PI_2, -FRAC_PI_6),
+        &profile,
+        TEST_LINEAR_TOLERANCE,
+    )
+    .is_none());
+    // Same CCW orientation, non-overlapping asymmetric endpoints [+90°, +135°]: rejected.
+    assert!(crate::design::curve_offset::spatial_curve_offset(
+        &source,
+        &reversed(-FRAC_PI_2, -3.0 * FRAC_PI_4),
+        &profile,
+        TEST_LINEAR_TOLERANCE,
+    )
+    .is_none());
+    // Zero-sweep arc: rejected.
+    let zero_sweep = SpatialSketchGeometry::Arc {
+        center: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        normal: UnitVector3::new(Vector3::new(0.0, 0.0, -1.0)).unwrap(),
+        reference_direction: UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        radius: Length::new(8.0).unwrap().try_into().unwrap(),
+        start_angle: Angle::new(0.0).unwrap(),
+        end_angle: Angle::new(0.0).unwrap(),
+    };
+    assert!(crate::design::curve_offset::spatial_curve_offset(
+        &source,
+        &zero_sweep,
+        &profile,
+        TEST_LINEAR_TOLERANCE,
+    )
+    .is_none());
+}
+
+#[test]
+fn spatial_counted_offset_accepts_flipped_ellipse_to_nurbs_both_ways() {
+    use std::f64::consts::{FRAC_PI_2, SQRT_2};
+
+    let profile = SpatialSketchProfile::new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        vec![SpatialSketchEntityUse {
+            entity: SpatialSketchEntityId::mint("synthetic:test:spatial-curve#ellipse-profile")
+                .unwrap(),
+            reversed: false,
+        }],
+    )
+    .unwrap();
+    let flipped_ellipse = |major: f64, minor: f64| {
+        SpatialSketchGeometry::ellipse(
+            Point3::new(0.0, 0.0, 0.0),
+            [Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, -1.0, 0.0)],
+            [
+                Length::new(major).unwrap().try_into().unwrap(),
+                Length::new(minor).unwrap().try_into().unwrap(),
+            ],
+            Some([Angle::new(0.0).unwrap(), Angle::new(FRAC_PI_2).unwrap()]),
+        )
+        .unwrap()
+    };
+    let quad = |a: Point3, b: Point3, c: Point3| {
+        SpatialSketchGeometry::nurbs(
+            cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![a, b, c],
+                Some(vec![1.0, SQRT_2 * 0.5, 1.0]),
+                false,
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let outer = quad(
+        Point3::new(8.0, 0.0, 0.0),
+        Point3::new(8.0, -6.0, 0.0),
+        Point3::new(0.0, -6.0, 0.0),
+    );
+    let outer_rev = quad(
+        Point3::new(0.0, -6.0, 0.0),
+        Point3::new(8.0, -6.0, 0.0),
+        Point3::new(8.0, 0.0, 0.0),
+    );
+    let inner = quad(
+        Point3::new(5.0, 0.0, 0.0),
+        Point3::new(5.0, -3.0, 0.0),
+        Point3::new(0.0, -3.0, 0.0),
+    );
+    let wrong = quad(
+        Point3::new(9.0, 0.0, 0.0),
+        Point3::new(9.0, -6.0, 0.0),
+        Point3::new(0.0, -6.0, 0.0),
+    );
+    let offset = |source, result| {
+        crate::design::curve_offset::spatial_curve_offset(
+            source,
+            result,
+            &profile,
+            TEST_LINEAR_TOLERANCE,
+        )
+    };
+    // Outward (forward and reversed NURBS) and inward anti-parallel offsets of 3.0.
+    let small = flipped_ellipse(5.0, 3.0);
+    let large = flipped_ellipse(8.0, 6.0);
+    assert!(offset(&small, &outer).is_some_and(|d| (d - 3.0).abs() <= TEST_DISTANCE_EPSILON));
+    assert!(offset(&small, &outer_rev).is_some_and(|d| (d - 3.0).abs() <= TEST_DISTANCE_EPSILON));
+    assert!(offset(&large, &inner).is_some_and(|d| (d - 3.0).abs() <= TEST_DISTANCE_EPSILON));
+    // Unequal endpoint offsets (4.0 at major end, 3.0 at minor end): rejected.
+    assert!(offset(&small, &wrong).is_none());
 }
 
 mod counted_role_relation;
