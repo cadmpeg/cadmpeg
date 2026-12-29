@@ -3,7 +3,7 @@
 use super::block_reference::{BlockReferencePosition, FeatureBlockConstructionReference};
 use super::body_scalar_triple::FeatureOperationBodyScalarTriple;
 use super::extrude_32::{FeatureExtrude32Construction, FeatureExtrudePayload32Branch};
-use super::named_interval::{bit_identical_point_groups, name_intervals, named_point};
+use super::named_interval::name_intervals;
 use super::object_frame::DataBlockObjectFrame;
 use super::payload_content::blocks_share_one_store;
 use super::payload_content::FeaturePayloadContent;
@@ -255,10 +255,10 @@ pub(in crate::native) fn feature_projected_curve_construction_strings(
 
 fn collect_operation_payload_headers<P, R>(
     container: &Container,
-    id_kind: &str,
+    id_kind: &'static str,
     offset_err: &'static str,
     read: impl Fn(crate::om::operation_record::OperationPayload<'_>) -> Option<(P, usize)>,
-    mut build: impl FnMut(&crate::container::IndexedOmSections<'_>, String, String, P, u64) -> R,
+    mut build: impl FnMut(&[(usize, crate::om::IndexedSection<'_>)], String, String, P, u64) -> R,
 ) -> Result<Vec<R>, CodecError> {
     let indexed = container.indexed_om_sections();
     collect_operation_records(
@@ -691,7 +691,7 @@ pub(in crate::native) fn feature_surface_construction_strings(
 
 fn collect_operation_indexed_references<F, Item, R>(
     container: &Container,
-    id_kind: &str,
+    id_kind: &'static str,
     read: impl Fn(crate::om::operation_record::OperationPayload<'_>, u64) -> Option<F>,
     mut items: impl FnMut(F) -> Vec<(usize, Item)>,
     token_of: impl Fn(&Item) -> u32,

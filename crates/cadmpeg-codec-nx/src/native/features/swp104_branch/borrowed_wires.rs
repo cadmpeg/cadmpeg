@@ -30,7 +30,7 @@ impl Serialize for FeatureSwp104LeadingBranch {
             "members",
             &ReferenceMembersView {
                 members: self.members.as_slice(),
-                offsets: self.member_offsets(),
+                offsets: || self.member_offsets(),
             },
         )?;
         wire.serialize_entry(

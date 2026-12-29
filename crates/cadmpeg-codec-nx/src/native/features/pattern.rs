@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 
 use crate::container::Container;
 
+use super::borrowed_wires::Binary64LaneWire;
 use super::payload_content::blocks_share_one_store;
 use super::payload_content::FeaturePayloadContent;
 use super::FeatureConstructionOwner;
@@ -232,7 +233,7 @@ struct FeaturePatternConstructionBinary64LaneWire {
     /// Zero-based lane order within the payload.
     ordinal: u32,
     #[serde(flatten)]
-    lane: borrowed_wires::Binary64LaneWire,
+    lane: Binary64LaneWire,
 }
 
 #[cfg(test)]
@@ -243,7 +244,7 @@ impl From<FeaturePatternConstructionBinary64Lane> for FeaturePatternConstruction
             operation_label: record.operation_label,
             construction_payload: record.construction_payload,
             ordinal: record.ordinal,
-            lane: borrowed_wires::Binary64LaneWire::from_lane(record.lane, record.source_offset),
+            lane: Binary64LaneWire::from_lane(record.lane, record.source_offset),
         }
     }
 }

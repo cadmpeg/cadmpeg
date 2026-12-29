@@ -116,7 +116,7 @@ pub(super) struct TerminalFrameWire {
 
 fn serialize_frame_suffix<M: SerializeMap>(
     wire: &mut M,
-    suffix: &crate::om::operation_common_frame::OperationFrameSuffix<Option<String>>,
+    suffix: &CommonFrameSuffix<Option<String>>,
 ) -> Result<(), M::Error> {
     wire.serialize_entry("local_ordinal", &suffix.local_ordinal())?;
     wire.serialize_entry(

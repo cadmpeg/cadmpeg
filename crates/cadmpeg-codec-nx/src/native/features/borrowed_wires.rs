@@ -16,7 +16,6 @@ use super::{
     FeatureSketchPointUse, OffsetStoreNamedPoint,
 };
 use crate::om::reference_index::PayloadIndexToken;
-use crate::om::scalar::ShiftedBinary64;
 use crate::om::scalar_run::{FramedScalarRun, ScalarFrame};
 use cadmpeg_core::iter_wire::IterWire;
 use serde::Deserialize;
@@ -33,14 +32,15 @@ pub(super) struct ReferenceView<'a> {
 }
 
 /// Borrowed reference-member slice serialized as ordinal-indexed `ReferenceView` entries.
-pub(super) struct ReferenceMembersView<'a, I> {
+pub(super) struct ReferenceMembersView<'a, F> {
     pub(super) members: &'a [(PayloadIndexToken, Option<String>)],
-    pub(super) offsets: I,
+    pub(super) offsets: F,
 }
 
-impl<I> Serialize for ReferenceMembersView<'_, I>
+impl<F, I> Serialize for ReferenceMembersView<'_, F>
 where
-    I: Iterator<Item = u64> + Clone,
+    F: Fn() -> I,
+    I: Iterator<Item = u64>,
 {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serialize_references(
@@ -48,7 +48,7 @@ where
             self.members.len(),
             self.members
                 .iter()
-                .zip(self.offsets.clone())
+                .zip((self.offsets)())
                 .map(|((token, data_block), offset)| (token, data_block.as_deref(), offset)),
         )
     }
@@ -63,18 +63,17 @@ pub(super) fn serialize_feature_header<M: SerializeMap>(
     wire.serialize_entry("operation_label", operation_label)
 }
 
-pub(super) fn serialize_column<M, I, T, V>(
+pub(super) fn serialize_column<M, T, V>(
     wire: &mut M,
     key: &str,
-    items: I,
-    map: impl Fn(T) -> V,
+    items: &[T],
+    map: impl Fn(&T) -> V + Clone,
 ) -> Result<(), M::Error>
 where
     M: SerializeMap,
-    I: IntoIterator<Item = T>,
     V: Serialize,
 {
-    wire.serialize_entry(key, &IterWire(items.into_iter().map(map)))
+    wire.serialize_entry(key, &IterWire(items.iter().map(map)))
 }
 
 pub(super) fn serialize_token_pair<M: SerializeMap>(

@@ -58,7 +58,6 @@ pub(crate) mod pair_wire {
         raw_values: [cadmpeg_ir::native::bytes::NativeBytes<[u8; 7]>; 2],
     }
 
-    #[cfg(test)]
     pub(crate) fn serialize<S: Serializer>(
         values: &[Q155; 2],
         serializer: S,

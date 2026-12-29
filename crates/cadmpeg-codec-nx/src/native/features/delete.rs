@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::payload_content::FeaturePayloadBlock;
+use super::payload_content::{FeaturePayloadBlock, FeaturePayloadContent};
 use super::{collect_operation_lanes, offset_data_block_bytes};
 use crate::container::Container;
 use crate::om::branch_items::BranchItems;

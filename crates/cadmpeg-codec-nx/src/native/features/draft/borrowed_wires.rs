@@ -134,10 +134,14 @@ impl Serialize for FeatureDraftConstructionTerminalLane {
         serialize_located_tokens(
             &mut wire,
             ("indices", "raw_indices", None, None),
-            self.lane
-                .indices()
-                .iter()
-                .map(|token| (token.atom.value(), token.atom.raw(), None, token.offset)),
+            self.lane.indices().iter().map(|token| {
+                (
+                    token.atom.value(),
+                    token.atom.raw().as_slice(),
+                    None,
+                    token.offset,
+                )
+            }),
         )?;
         wire.serialize_entry("tail", &NativeBytes::from(self.lane.tail()))?;
         wire.serialize_entry(

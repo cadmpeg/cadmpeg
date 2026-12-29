@@ -3642,22 +3642,6 @@ pub(super) fn feature_history_sections<'a>(
     }))
 }
 
-fn visit_feature_history_records<'a, R, I>(
-    container: &'a Container,
-    mut records_for_section: impl FnMut(&'a crate::om::Section<'a>) -> I,
-    mut visit: impl FnMut(&crate::om::Section<'_>, &str, u64, usize, R) -> Result<(), CodecError>,
-) -> Result<(), CodecError>
-where
-    I: IntoIterator<Item = (usize, R)>,
-{
-    visit_feature_history_sections(container, |section, key, entry_offset| {
-        for (ordinal, record) in records_for_section(section) {
-            visit(section, key, entry_offset, ordinal, record)?;
-        }
-        Ok(())
-    })
-}
-
 fn try_visit_feature_history_operation_records(
     container: &Container,
     mut visit: impl FnMut(
@@ -3668,10 +3652,8 @@ fn try_visit_feature_history_operation_records(
         crate::om::operation_record::OperationRecord<'_>,
     ) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
-    visit_feature_history_records(
-        container,
-        crate::om::Section::operation_records_with_label_ordinals,
-        |section, key, entry_offset, ordinal, record| {
+    visit_feature_history_sections(container, |section, key, entry_offset| {
+        for (ordinal, record) in section.operation_records_with_label_ordinals() {
             let record = if let Some(core) =
                 crate::om::operation_core::core_for_decode(record.payload_view(), &section.types)
             {
@@ -3684,9 +3666,10 @@ fn try_visit_feature_history_operation_records(
             } else {
                 record
             };
-            visit(section, key, entry_offset, ordinal, record)
-        },
-    )
+            visit(section, key, entry_offset, ordinal, record)?;
+        }
+        Ok(())
+    })
 }
 
 fn visit_feature_history_operation_records(
@@ -3710,7 +3693,7 @@ fn visit_feature_history_operation_records(
 
 fn visit_feature_history_unlabeled_operation_records(
     container: &Container,
-    visit: impl FnMut(
+    mut visit: impl FnMut(
         &crate::om::Section<'_>,
         &str,
         u64,
@@ -3718,11 +3701,12 @@ fn visit_feature_history_unlabeled_operation_records(
         crate::om::UnlabeledOperationRecord<'_>,
     ) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
-    visit_feature_history_records(
-        container,
-        crate::om::Section::unlabeled_operation_records_with_ordinals,
-        visit,
-    )
+    visit_feature_history_sections(container, |section, key, entry_offset| {
+        for (ordinal, record) in section.unlabeled_operation_records_with_ordinals() {
+            visit(section, key, entry_offset, ordinal, record)?;
+        }
+        Ok(())
+    })
 }
 
 pub(super) fn canonical_feature_history_links(mut links: Vec<SegmentOmLink>) -> Vec<SegmentOmLink> {
@@ -5009,8 +4993,8 @@ pub(super) fn feature_payload_strings(
 
 fn collect_feature_body_references<I>(
     container: &Container,
-    id_kind: &str,
-    mut extract: impl FnMut(crate::om::operation_record::OperationBody<'_>) -> I,
+    id_kind: &'static str,
+    mut extract: impl FnMut(crate::om::operation_record::OperationBodyInput<'_>) -> I,
 ) -> Result<Vec<FeatureBodyReference>, cadmpeg_core::CodecError>
 where
     I: IntoIterator<Item = (Option<usize>, crate::om::OperationBodyReference)>,
@@ -5430,7 +5414,7 @@ fn collect_column_row_uses<'a, T, C, Out>(
         &[DataBlockTargetIndexRow],
         &[DataBlockColumnIndexTable],
     ),
-    id_prefix: &str,
+    id_prefix: &'static str,
     owner_id: impl Fn(&'a T) -> &'a str,
     mut entries: impl FnMut(&'a T) -> C,
     mut build: impl FnMut(String, &'a T, Option<DatumCsysSlot>, &str, &ColumnSlot<'_>, u64) -> Out,
@@ -5515,7 +5499,7 @@ pub(super) fn feature_datum_csys_column_row_uses(
                 .into_iter()
                 .zip(construction.frame.references())
                 .map(|(slot, (_, data_block, source_offset))| {
-                    (Some(slot), data_block, source_offset)
+                    (Some(slot), data_block.as_str(), source_offset)
                 })
         },
         |id, construction, construction_slot, data_block, slot, construction_source_offset| {
@@ -5709,16 +5693,17 @@ pub(super) fn feature_datum_plane_payloads(
     Ok(output)
 }
 
-pub(super) fn build_construction_payloads<S, B, R>(
+pub(super) fn build_construction_payloads<S, B, C, R>(
     container: &Container,
     sources: &[S],
     id_replace: (&str, &str),
     source_id: impl Fn(&S) -> &str,
     mut block_ids: impl FnMut(&S) -> Option<B>,
-    mut build: impl FnMut(&S, String, FeaturePayloadContent) -> R,
+    mut build: impl FnMut(&S, String, FeaturePayloadContent<C>) -> R,
 ) -> Result<Vec<R>, CodecError>
 where
     B: IntoIterator<Item = String>,
+    C: AsRef<[FeaturePayloadBlock]> + TryFrom<Vec<FeaturePayloadBlock>>,
 {
     let blocks = offset_data_block_bytes(container)?;
     let mut output = Vec::new();
@@ -5735,11 +5720,14 @@ where
     Ok(output)
 }
 
-pub(super) fn single_store_payload_content<'a>(
+pub(super) fn single_store_payload_content<'a, C>(
     operation_label: &'a str,
     maybe_blocks: impl IntoIterator<Item = Option<&'a str>>,
     blocks: &OffsetDataBlocks<'_>,
-) -> Result<Option<(&'a str, FeaturePayloadContent)>, CodecError> {
+) -> Result<Option<(&'a str, FeaturePayloadContent<C>)>, CodecError>
+where
+    C: AsRef<[FeaturePayloadBlock]> + TryFrom<Vec<FeaturePayloadBlock>>,
+{
     let Some(data_blocks) = maybe_blocks
         .into_iter()
         .map(|block| block.map(ToOwned::to_owned))
@@ -5807,7 +5795,7 @@ pub(super) fn ordered_by_ordinal<'a, T>(
 
 pub(super) fn collect_operation_records<R>(
     container: &Container,
-    id_kind: &str,
+    id_kind: &'static str,
     mut decode: impl FnMut(
         &crate::om::Section<'_>,
         crate::om::operation_record::OperationRecord<'_>,
@@ -5834,7 +5822,7 @@ pub(super) fn collect_operation_records<R>(
 
 pub(super) fn collect_parameter_class_envelopes<F, R>(
     container: &Container,
-    id_kind: &str,
+    id_kind: &'static str,
     parameter_class: &str,
     read: impl Fn(
         crate::om::operation_record::OperationPayload<'_>,
@@ -5888,7 +5876,7 @@ pub(super) fn collect_operation_lanes<Raw, Out>(
 
 pub(super) fn collect_resolved_feature_references<E, R>(
     container: &Container,
-    id_kind: &str,
+    id_kind: &'static str,
     ordinal_err: &'static str,
     decode: impl Fn(
         crate::om::operation_record::OperationPayload<'_>,
@@ -6094,7 +6082,7 @@ where
 pub(super) fn construction_printable_strings<P, R>(
     container: &Container,
     payloads: &[P],
-    mut build: impl FnMut(&P, PayloadString, cadmpeg_core::printable::PrintableString) -> R,
+    mut build: impl FnMut(&P, PayloadString, cadmpeg_core::printable::PrintableString<String>) -> R,
 ) -> Result<Vec<R>, CodecError>
 where
     P: PayloadBlocks,
@@ -6124,6 +6112,7 @@ fn construction_payload_positioned_pairs<P, S, F, R>(
 ) -> Result<Vec<R>, CodecError>
 where
     P: PayloadBlocks,
+    F: crate::om::scalar_pair::PairForm,
 {
     construction_payload_children(
         container,

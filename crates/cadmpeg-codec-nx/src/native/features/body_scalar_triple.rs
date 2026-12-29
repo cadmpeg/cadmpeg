@@ -2,6 +2,8 @@
 //! Native body scalar triples with derived contiguous positions.
 
 use crate::om::body_scalar_triple::ScalarTriple;
+use crate::om::scalar::{PayloadScalarAtom, PayloadScalarEncoding};
+use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 
 /// Three typed scalars anchored to an ordered operation body reference.

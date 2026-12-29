@@ -28,11 +28,13 @@ use serde::Serialize;
 
 use super::offset_data_block_bytes;
 
+use super::borrowed_wires::Binary64LaneWire;
 use super::build_construction_payloads;
 use super::collect_resolved_feature_references;
 use super::construction_payload_scalar_lanes;
 use super::construction_printable_strings;
 use super::construction_records::format_offset_data_block_id;
+use super::construction_records::unique_offset_data_store;
 use super::format_feature_history_id;
 use super::visit_feature_history_operation_records;
 
@@ -226,7 +228,7 @@ pub(in crate::native) struct FeatureDraftConstructionGraphPayload {
     construction_references: [String; 4],
     /// Ordered source blocks and the hash of their concatenated bytes.
     #[serde(flatten)]
-    content: FeaturePayloadContent<[FeaturePayloadBlock; 4]>,
+    pub(super) content: FeaturePayloadContent<[FeaturePayloadBlock; 4]>,
 }
 
 /// Complete shifted-binary64 lane in a reconstructed draft graph payload.
@@ -258,7 +260,7 @@ struct FeatureDraftConstructionBinary64LaneWire {
     /// Zero-based lane order in the reconstructed payload.
     ordinal: u32,
     #[serde(flatten)]
-    lane: borrowed_wires::Binary64LaneWire,
+    lane: Binary64LaneWire,
 }
 
 #[cfg(test)]
@@ -269,7 +271,7 @@ impl From<FeatureDraftConstructionBinary64Lane> for FeatureDraftConstructionBina
             operation_label: record.operation_label,
             graph_payload: record.graph_payload,
             ordinal: record.ordinal,
-            lane: borrowed_wires::Binary64LaneWire::from_lane(record.lane, record.source_offset),
+            lane: Binary64LaneWire::from_lane(record.lane, record.source_offset),
         }
     }
 }

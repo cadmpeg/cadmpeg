@@ -22,17 +22,25 @@ impl Serialize for FeaturePatternCountedReferenceLane {
             "declared_count",
             &usize::from(self.references.declared_count()),
         )?;
-        serialize_located_tokens(
-            &mut wire,
-            (
-                "object_indices",
-                "raw_object_indices",
-                Some("data_blocks"),
-                None,
+        wire.serialize_entry(
+            "object_indices",
+            &IterWire(self.references.iter().map(|(_, token, _)| token.value())),
+        )?;
+        wire.serialize_entry(
+            "raw_object_indices",
+            &IterWire(
+                self.references
+                    .iter()
+                    .map(|(_, token, _)| NativeBytes::from(token.raw())),
             ),
-            self.references.iter().map(|(offset, token, target)| {
-                (token.value(), token.raw(), target.as_deref(), offset)
-            }),
+        )?;
+        wire.serialize_entry(
+            "data_blocks",
+            &IterWire(
+                self.references
+                    .iter()
+                    .map(|(_, _, target)| target.as_deref()),
+            ),
         )?;
         wire.serialize_entry("source_offset", &self.references.offset())?;
         wire.serialize_entry(

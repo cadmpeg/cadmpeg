@@ -29,18 +29,24 @@ impl Serialize for FeatureSimpleHoleRepeatedScalarLane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
         serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
-        serialize_column(&mut wire, "values", &self.values, |t| {
+        serialize_column(&mut wire, "values", self.values.as_slice(), |t| {
             t.scalar.value().get()
         })?;
-        serialize_column(&mut wire, "raw_values", &self.values, |t| {
+        serialize_column(&mut wire, "raw_values", self.values.as_slice(), |t| {
             cadmpeg_ir::native::bytes::NativeBytes::from(t.scalar.raw())
         })?;
-        serialize_column(&mut wire, "first_witness_offsets", &self.values, |t| {
-            t.witness_offsets[0]
-        })?;
-        serialize_column(&mut wire, "second_witness_offsets", &self.values, |t| {
-            t.witness_offsets[1]
-        })?;
+        serialize_column(
+            &mut wire,
+            "first_witness_offsets",
+            self.values.as_slice(),
+            |t| t.witness_offsets[0],
+        )?;
+        serialize_column(
+            &mut wire,
+            "second_witness_offsets",
+            self.values.as_slice(),
+            |t| t.witness_offsets[1],
+        )?;
         wire.end()
     }
 }
@@ -108,13 +114,13 @@ impl Serialize for FeatureSimpleHoleConstructionGroup {
         wire.serialize_entry("id", &self.id)?;
         wire.serialize_entry("first_data_blocks", &self.first_data_blocks)?;
         wire.serialize_entry("second_data_blocks", &self.second_data_blocks)?;
-        serialize_column(&mut wire, "operation_labels", &self.members, |i| {
+        serialize_column(&mut wire, "operation_labels", &*self.members, |i| {
             i.operation_label.as_str()
         })?;
-        serialize_column(&mut wire, "scalar_lanes", &self.members, |i| {
+        serialize_column(&mut wire, "scalar_lanes", &*self.members, |i| {
             i.scalar_lane.as_str()
         })?;
-        serialize_column(&mut wire, "block_references", &self.members, |i| {
+        serialize_column(&mut wire, "block_references", &*self.members, |i| {
             i.block_reference.as_str()
         })?;
         wire.end()

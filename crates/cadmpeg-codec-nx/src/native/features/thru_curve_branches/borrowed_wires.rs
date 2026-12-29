@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed `THRU_CURVE` branch group serialization.
 
-use super::super::borrowed_wires::{serialize_references, ReferenceView};
+use super::super::borrowed_wires::ReferenceView;
 use super::FeatureThruCurveConstructionBranchGroup;
 use crate::om::thru_curve_branches::ThruCurveBranch;
 use crate::om::thru_curve_state::ThruCurveBranchItems;
@@ -51,10 +51,11 @@ impl Serialize for BranchView<'_> {
             "members",
             &super::super::borrowed_wires::ReferenceMembersView {
                 members: self.branch.members.as_slice(),
-                offsets: self
-                    .branch
-                    .member_positions()
-                    .map(|position| self.offset + position),
+                offsets: || {
+                    self.branch
+                        .member_positions()
+                        .map(|position| self.offset + position)
+                },
             },
         )?;
         wire.serialize_entry(

@@ -23,7 +23,7 @@ impl Serialize for FeatureSurfaceConstructionBranch {
             "members",
             &ReferenceMembersView {
                 members: branch.members().as_slice(),
-                offsets: branch.member_offsets(),
+                offsets: || branch.member_offsets(),
             },
         )?;
         wire.serialize_entry(
