@@ -164,9 +164,15 @@ fn relation_signature_whitespace_and_void_output_rules_agree() {
     assert_eq!(signature(mixed), None, "{mixed}");
     assert_eq!(legacy(mixed), None, "{mixed}");
     let void_without_output = "(#1_ : #In Real) : VoidType";
-    assert_eq!(legacy(void_without_output), None, "{void_without_output}");
+    let (_, legacy_output, legacy_result) =
+        legacy(void_without_output).expect("legacy accepts VoidType without #Out");
+    assert_eq!(legacy_output, None);
+    assert_eq!(legacy_result, "VoidType");
     assert!(
         signature(void_without_output).is_some(),
         "{void_without_output}"
     );
+    let two_outputs = "(#1_ : #Out Real,#2_ : #Out Real) : VoidType";
+    assert_eq!(legacy(two_outputs), None, "{two_outputs}");
+    assert!(signature(two_outputs).is_some(), "{two_outputs}");
 }

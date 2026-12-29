@@ -616,10 +616,8 @@ pub(crate) fn derive(
             };
             let mut fields = payload_fields(payload, catalog);
             let mut segments = Vec::new();
-            let mut first_unresolvable: Option<usize> = None;
             for field in fields.by_ref() {
                 let Some(entry) = token_entry(catalog, field.token) else {
-                    first_unresolvable.get_or_insert(field.offset);
                     continue;
                 };
                 let value = match field.value {
@@ -647,7 +645,6 @@ pub(crate) fn derive(
                         field: selected,
                     } => {
                         let Some(selected_entry) = token_entry(catalog, selected) else {
-                            first_unresolvable.get_or_insert(field.offset);
                             continue;
                         };
                         CatiaSegmentValue::FieldOf {
@@ -674,11 +671,7 @@ pub(crate) fn derive(
                 entity_id,
                 class: design_class(class),
                 segments,
-                unsegmented_payload_offset: first_unresolvable
-                    .into_iter()
-                    .chain(fields.uncovered())
-                    .min()
-                    .map(u64_from_index),
+                unsegmented_payload_offset: fields.uncovered().map(u64_from_index),
             });
         }
     }

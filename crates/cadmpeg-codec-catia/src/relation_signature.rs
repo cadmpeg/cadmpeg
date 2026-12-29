@@ -51,13 +51,8 @@ impl<'a> RelationSignature<'a> {
         Some(signature)
     }
 
-    pub(crate) fn outputs_match_result(&self, legacy: bool) -> bool {
-        match (self.result_type, self.outputs.as_slice()) {
-            ("VoidType", [_]) => true,
-            ("VoidType", [_, ..] | []) => !legacy,
-            (_, []) => true,
-            (_, [_, ..]) => false,
-        }
+    pub(crate) fn outputs_match_result(&self) -> bool {
+        self.outputs.is_empty() || self.result_type == "VoidType"
     }
 }
 

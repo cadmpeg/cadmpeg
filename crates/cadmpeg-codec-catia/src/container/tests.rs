@@ -1595,3 +1595,26 @@ fn declared_product_container_wins_over_cgmgeom_and_transfers_instances() {
 }
 
 mod product_losses;
+
+#[test]
+fn malformed_vertex_table_headers_do_not_hide_later_tables() {
+    let mut data = Vec::new();
+    // Repeated decoy headers whose declared row count fits `data.len()` but whose
+    // first row fails `vertex_row_point` (NaN coordinate).
+    let mut bad_row = vec![0u8; crate::wire::records::VERTEX_ROW_BYTES];
+    bad_row[0..4].copy_from_slice(&f32::NAN.to_le_bytes());
+    for _ in 0..8 {
+        data.extend_from_slice(&crate::wire::records::VERTEX_TABLE);
+        data.extend_from_slice(&[0x80]);
+        data.extend_from_slice(&3_u32.to_le_bytes());
+        data.extend_from_slice(&bad_row);
+    }
+    crate::test_support::test_topology::push_vertex_table(
+        &mut data,
+        &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+    );
+    let (tables, truncated) = super::counted_vertex_tables(&data);
+    assert!(!truncated);
+    assert_eq!(tables.len(), 1);
+    assert_eq!(tables[0].len(), 3);
+}

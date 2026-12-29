@@ -316,21 +316,3 @@ fn a_relation_whose_parameter_is_a_field_of_a_record_stays_native() {
     assert_eq!(relation(&[0x09, 0x87, PAD], &[0x05, 0x87]), None);
     assert_eq!(relation(&[0x05, 0x87], &[0x09, 0x87, PAD]), None);
 }
-
-#[test]
-fn an_unresolvable_field_tag_marks_unsegmented_payload_offset() {
-    let mut payload = vec![0x90, 0x85];
-    payload.push(0xfe);
-    let mut records = part();
-    records.push((
-        9,
-        compact(
-            0x08,
-            crate::test_support::test_feature_tree::MECHANICAL_TOOL,
-        ),
-        payload,
-    ));
-    let native = CatiaNative::decode(&stream(&records));
-    let tool = container(&native, 9);
-    assert_eq!(tool.unsegmented_payload_offset, Some(0));
-}

@@ -1467,15 +1467,57 @@ fn vertex_row_point(row: &[u8]) -> Option<FinitePoint3> {
 
 /// The points of the counted `01 06` vertex table at `position`, and the end of
 /// the table. Each row states finite coordinates.
-pub(crate) fn vertex_table(bytes: &[u8], position: usize) -> Option<(Vec<FinitePoint3>, usize)> {
-    let mut start = position.checked_add(VERTEX_TABLE.len())?;
-    if bytes.get(position..start)? != VERTEX_TABLE {
-        return None;
+pub(crate) enum VertexTableRead {
+    Points(Vec<FinitePoint3>, usize),
+    Rejected,
+    Exhausted,
+}
+
+pub(crate) fn vertex_table_charged(
+    bytes: &[u8],
+    position: usize,
+    budget: &cadmpeg_core::decode::WorkBudget,
+) -> VertexTableRead {
+    let Some(mut start) = position.checked_add(VERTEX_TABLE.len()) else {
+        return VertexTableRead::Rejected;
+    };
+    if bytes.get(position..start) != Some(&VERTEX_TABLE) {
+        return VertexTableRead::Rejected;
     }
-    let count = super::bytes::parse_count(bytes, &mut start)?;
-    let end = start.checked_add(count.checked_mul(VERTEX_ROW_BYTES)?)?;
-    let rows = bytes.get(start..end)?.chunks_exact(VERTEX_ROW_BYTES);
-    Some((rows.map(vertex_row_point).collect::<Option<_>>()?, end))
+    let Some(count) = super::bytes::parse_count(bytes, &mut start) else {
+        return VertexTableRead::Rejected;
+    };
+    if !budget.charge_by((start - position).max(1)) {
+        return VertexTableRead::Exhausted;
+    }
+    let Some(len) = count.checked_mul(VERTEX_ROW_BYTES) else {
+        return VertexTableRead::Rejected;
+    };
+    let Some(end) = start.checked_add(len) else {
+        return VertexTableRead::Rejected;
+    };
+    let Some(rows) = bytes.get(start..end) else {
+        return VertexTableRead::Rejected;
+    };
+    let mut points = Vec::new();
+    for row in rows.chunks_exact(VERTEX_ROW_BYTES) {
+        if !budget.charge_by(VERTEX_ROW_BYTES) {
+            return VertexTableRead::Exhausted;
+        }
+        let Some(point) = vertex_row_point(row) else {
+            return VertexTableRead::Rejected;
+        };
+        points.push(point);
+    }
+    VertexTableRead::Points(points, end)
+}
+
+pub(crate) fn vertex_table(bytes: &[u8], position: usize) -> Option<(Vec<FinitePoint3>, usize)> {
+    let budget = cadmpeg_core::decode::WorkBudget::new(usize::MAX);
+    match vertex_table_charged(bytes, position, &budget) {
+        VertexTableRead::Points(points, end) => Some((points, end)),
+        VertexTableRead::Rejected | VertexTableRead::Exhausted => None,
+    }
 }
 
 #[cfg(test)]

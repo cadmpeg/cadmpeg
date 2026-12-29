@@ -123,3 +123,67 @@ fn a_shape_aspect_that_contains_itself_ends() {
     let (targets, _) = aspect_targets(&grouped, |graph| selected(graph, &[(90, &["a"])]));
     assert_eq!(targets, [face("a")]);
 }
+
+#[test]
+fn parameter_key_rejects_ambiguous_dual_15_and_11_byte_suffix() {
+    use crate::native::entity_record::CatiaEntityRecordBody;
+
+    let bytes = fixture(Options::default());
+    let mut native = CatiaNative::decode_with_record_ranges(&bytes, &[]);
+    // 15 bytes before [0x03, 0x81] where BOTH the 15-byte window (key 0x8000_0000)
+    // and the 11-byte window (key 0x0000_0080) decode cleanly.
+    let dual_suffix: [u8; 17] = [
+        0x80, 0x00, 0x00, 0x00, 0x80, 0x80, 0x00, 0x00, 0x00, 0x80, 0x80, 0x00, 0x00, 0x00, 0x81,
+        0x03, 0x81,
+    ];
+    let target_entity = native
+        .entity_records
+        .iter_mut()
+        .find(|entity| matches!(&entity.body, CatiaEntityRecordBody::Nested { .. }))
+        .expect("nested entity record");
+    let target_id = target_entity.entity_id;
+    let target_graph_id = target_entity.object_graph.clone();
+    let mut patched = bytes.clone();
+    if let CatiaEntityRecordBody::Nested {
+        definition_prefix,
+        definition_suffix,
+        ..
+    } = &mut target_entity.body
+    {
+        assert_eq!(definition_suffix.len(), 13);
+        let old_len = definition_suffix.len();
+        *definition_suffix = dual_suffix.to_vec();
+        let start = usize::try_from(target_entity.byte_offset).expect("offset");
+        let def_len_at = start + 1 + 2;
+        let new_def_len =
+            u32::try_from(definition_prefix.len() + definition_suffix.len() + 11).expect("def len");
+        let tail_start = start + 1 + 2 + 4 + definition_prefix.len() + 1 + 4 + old_len;
+        let mut rebuilt = Vec::with_capacity(patched.len() + 4);
+        rebuilt.extend_from_slice(&patched[..def_len_at]);
+        rebuilt.extend_from_slice(&new_def_len.to_le_bytes());
+        rebuilt.extend_from_slice(&patched[def_len_at + 4..tail_start - old_len]);
+        rebuilt.extend_from_slice(definition_suffix);
+        rebuilt.extend_from_slice(&patched[tail_start..]);
+        patched = rebuilt;
+    }
+    let root = native
+        .object_graphs
+        .iter()
+        .find(|graph| graph.id == target_graph_id)
+        .expect("graph");
+    let catalog = native.catalogs.first().expect("catalog");
+    let entities = native
+        .entity_records
+        .iter()
+        .filter(|entity| entity.object_graph == target_graph_id)
+        .collect::<Vec<_>>();
+    let graph = super::super::Graph {
+        root,
+        catalog,
+        entities,
+        source: View::over_retained(&patched),
+        targets: &SelectedTargets::default(),
+    };
+    assert_eq!(graph.parameter_key(target_id, Some(0x0000_0080)), None);
+    assert_eq!(graph.parameter_key(target_id, Some(0x8000_0000)), None);
+}

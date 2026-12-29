@@ -3679,7 +3679,7 @@ fn relation_expression(
 
 fn relation_type_signature(source: &str) -> Option<CatiaRelationTypeSignature> {
     let signature = RelationSignature::parse(source)
-        .filter(|signature| signature.exact && signature.outputs_match_result(false))?;
+        .filter(|signature| signature.exact && signature.outputs_match_result())?;
     let stated = |clauses: Vec<Clause<'_>>| {
         clauses
             .into_iter()
@@ -4993,12 +4993,16 @@ fn legacy_relation_roles(
     String,
 )> {
     let signature = RelationSignature::parse(source)
-        .filter(|signature| signature.exact && signature.outputs_match_result(true))?;
+        .filter(|signature| signature.exact && signature.outputs_match_result())?;
     let stated = |clause: Clause<'_>| CatiaLegacyRelationParameter {
         parameter: clause.parameter.to_owned(),
         value_type: clause.value_type.to_owned(),
     };
-    let output = signature.outputs.first().copied().map(stated);
+    let output = match signature.outputs.as_slice() {
+        [] => None,
+        [only] => Some(stated(*only)),
+        [_, _, ..] => return None,
+    };
     Some((
         signature.inputs.into_iter().map(stated).collect(),
         output,
@@ -5680,7 +5684,10 @@ impl CatiaNative {
             &DesignSource::new(&ctx, bytes, &runs, None).expect("restate the legacy runs"),
             &sources,
             &runs,
-            &crate::families::consolidated::records::EdgeBlockCache::default(),
+            (
+                &crate::families::consolidated::records::EdgeBlockCache::default(),
+                None,
+            ),
             &mut crate::nurbs::LaneRefusals::new(),
         )
         .expect("decode the records")
@@ -5692,7 +5699,10 @@ impl CatiaNative {
         design: &DesignSource<'_>,
         sources: &[Vec<crate::wire::records::SourceExtent>],
         legacy: &[StoredRun<'_>],
-        edge_blocks: &crate::families::consolidated::records::EdgeBlockCache,
+        (edge_blocks, pre_scanned): (
+            &crate::families::consolidated::records::EdgeBlockCache,
+            Option<object_graph::InventoryScan>,
+        ),
         refusal: &mut crate::nurbs::LaneRefusals,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         let consolidated_records = crate::wire::records::consolidated_records_in_sources(
@@ -5705,7 +5715,7 @@ impl CatiaNative {
             design,
             &consolidated_records,
             legacy,
-            edge_blocks,
+            (edge_blocks, pre_scanned),
             refusal,
         )?;
         native.sampled_parameter_maps =
@@ -5719,7 +5729,10 @@ impl CatiaNative {
         design: &DesignSource<'_>,
         consolidated_records: &[ConsolidatedRecord],
         legacy: &[StoredRun<'_>],
-        edge_blocks: &crate::families::consolidated::records::EdgeBlockCache,
+        (edge_blocks, pre_scanned): (
+            &crate::families::consolidated::records::EdgeBlockCache,
+            Option<object_graph::InventoryScan>,
+        ),
         refusal: &mut crate::nurbs::LaneRefusals,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         let outer_directory = container::parse_outer_stream_directory(bytes);
@@ -5754,6 +5767,10 @@ impl CatiaNative {
                 run.container(outer_directory.as_ref()?, &outer_container_declarations)?;
             Some(CatiaOuterContainerBinding::from_source(declaration))
         });
+        let inventory = match pre_scanned {
+            Some(inventory) => inventory,
+            None => object_graph::InventoryScan::read(ctx, design.bytes())?,
+        };
         let ObjectLayer {
             catalogs,
             object_graphs,
@@ -5763,7 +5780,7 @@ impl CatiaNative {
             bounded_graphs,
             assumed_heads,
             unread_entity_tables,
-        } = ObjectLayer::read(ctx, design.bytes(), |byte_offset, byte_len| {
+        } = ObjectLayer::from_scan(ctx, inventory, |byte_offset, byte_len| {
             if let Some(run) = design.run_of(byte_offset) {
                 return GraphPlace {
                     finjpl_segment: None,

@@ -1165,6 +1165,7 @@ impl<'a> V5OuterStreamView<'a> {
             data,
             outer.as_ref(),
             &inventory.declared_classes,
+            None,
             || {
                 nested_store::select(data, outer.as_ref())
                     .as_ref()
@@ -1329,6 +1330,7 @@ fn classify_v5_with_outer<S: AsRef<str>>(
     data: &[u8],
     outer: Option<&InnerDir>,
     declared_classes: &[S],
+    preloaded_data: Option<&[u8]>,
     nested_part: impl FnOnce() -> bool,
 ) -> Result<V5DocumentKind, CodecError> {
     const UTF16_SURFACIC_REPS: &[u8] = b"S\0u\0r\0f\0a\0c\0i\0c\0R\0e\0p\0s\0";
@@ -1346,23 +1348,29 @@ fn classify_v5_with_outer<S: AsRef<str>>(
         if has_stream("SceneGraph") && !has_stream("Data") && !has_stream(STREAM_MAIN_DATA) {
             return Ok(V5DocumentKind::Cgr);
         }
-        let data_stream = match ctx {
-            Some(ctx) => {
-                let descriptor =
-                    unique_largest_descriptor(dir.descriptors.iter().filter(|d| d.name == "Data"));
-                match descriptor.and_then(|d| d.logical_extents(dir.inner, data.len())) {
-                    Some(extents) => {
-                        let bytes =
-                            extents.read_retained(ctx, data, "catia_classify_data_stream")?;
-                        (!bytes.is_empty()).then_some(bytes)
+        let owned_data;
+        let data_bytes: Option<&[u8]> = if let Some(bytes) = preloaded_data {
+            (!bytes.is_empty()).then_some(bytes)
+        } else {
+            owned_data = match ctx {
+                Some(ctx) => {
+                    let descriptor = unique_largest_descriptor(
+                        dir.descriptors.iter().filter(|d| d.name == "Data"),
+                    );
+                    match descriptor.and_then(|d| d.logical_extents(dir.inner, data.len())) {
+                        Some(extents) => {
+                            let bytes =
+                                extents.read_retained(ctx, data, "catia_classify_data_stream")?;
+                            (!bytes.is_empty()).then_some(bytes)
+                        }
+                        None => None,
                     }
-                    None => None,
                 }
-            }
-            None => stream_bytes_from_outer(data, dir, "Data"),
+                None => stream_bytes_from_outer(data, dir, "Data"),
+            };
+            owned_data.as_deref()
         };
-        if let Some(data_stream) = data_stream {
-            let ds = data_stream.as_ref();
+        if let Some(ds) = data_bytes {
             for rule in &DATA_KIND_ORDER {
                 let class_hit = rule
                     .indices
@@ -1469,15 +1477,17 @@ pub(crate) fn has_main_data_stream_name(data: &[u8]) -> bool {
         || find(data, UTF16_MAIN_DATA_STREAM).is_some()
 }
 
-/// Every complete counted `05 08 01` vertex table, in file order.
+/// Every complete counted `05 08 01` vertex table, in file order, and
+/// whether the scan stopped at its local work budget.
 ///
 /// Each table is the vertex list of one stored result population.
-pub(crate) fn counted_vertex_tables(data: &[u8]) -> Vec<Vec<FinitePoint3>> {
+pub(crate) fn counted_vertex_tables(data: &[u8]) -> (Vec<Vec<FinitePoint3>>, bool) {
     let Some(limit) = data.len().checked_mul(4) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     let budget = cadmpeg_core::decode::WorkBudget::new(limit);
     let mut tables = Vec::new();
+    let mut truncated = false;
     let mut search = 0;
     while let Some(relative) = data
         .get(search..)
@@ -1485,30 +1495,21 @@ pub(crate) fn counted_vertex_tables(data: &[u8]) -> Vec<Vec<FinitePoint3>> {
     {
         let header = search + relative;
         search = header + 1;
-        let mut count_at = header + VERTEX_TABLE.len();
-        let Some(count) = crate::wire::bytes::parse_count(data, &mut count_at) else {
-            continue;
-        };
-        let Some(bytes) = count.checked_mul(crate::wire::records::VERTEX_ROW_BYTES) else {
-            continue;
-        };
-        let Some(remaining) = data.len().checked_sub(count_at) else {
-            continue;
-        };
-        if bytes > remaining {
-            continue;
-        }
-        if !budget.charge_by(bytes.max(1)) {
-            break;
-        }
-        if let Some((points, end)) = vertex_table(data, header) {
-            if !points.is_empty() {
-                search = end;
-                tables.push(points);
+        match crate::wire::records::vertex_table_charged(data, header, &budget) {
+            crate::wire::records::VertexTableRead::Points(points, end) => {
+                if !points.is_empty() {
+                    search = end;
+                    tables.push(points);
+                }
+            }
+            crate::wire::records::VertexTableRead::Rejected => {}
+            crate::wire::records::VertexTableRead::Exhausted => {
+                truncated = true;
+                break;
             }
         }
     }
-    tables
+    (tables, truncated)
 }
 
 pub(crate) fn count_subslice(haystack: &[u8], needle: &[u8]) -> usize {
@@ -1752,20 +1753,20 @@ fn container_inventory(data: &[u8], outer: Option<&InnerDir>) -> OuterContainerI
     }
 }
 
-fn outer_container_inventory_charged(
+fn outer_container_inventory_charged<'a>(
     ctx: Option<&DecodeContext<'_>>,
-    data: &[u8],
+    data: &'a [u8],
     outer: &InnerDir,
-) -> Result<OuterContainerInventory, CodecError> {
+) -> Result<(OuterContainerInventory, Option<Cow<'a, [u8]>>), CodecError> {
     let mut data_descriptors = outer
         .descriptors
         .iter()
         .filter(|descriptor| descriptor.name == "Data");
     let Some(data_descriptor) = data_descriptors.next() else {
-        return Ok(OuterContainerInventory::default());
+        return Ok((OuterContainerInventory::default(), None));
     };
     if data_descriptors.next().is_some() {
-        return Ok(OuterContainerInventory::default());
+        return Ok((OuterContainerInventory::default(), None));
     }
     let names = declared_contents::DirectoryNames::new(data, outer);
     let logical = match (
@@ -1778,15 +1779,18 @@ fn outer_container_inventory_charged(
         (Some(extents), None) => extents.read_all(data).unwrap_or(Cow::Borrowed(&[])),
         (None, _) => Cow::Borrowed(&[][..]),
     };
-    Ok(parse_outer_container_declarations(&logical, |name| {
+    let inventory = parse_outer_container_declarations(&logical, |name| {
         names
             .as_ref()
             .and_then(|names| declared_contents::resolve(data, outer, names, name))
-    }))
+    });
+    Ok((inventory, Some(logical)))
 }
 
 fn outer_container_inventory(data: &[u8], outer: &InnerDir) -> OuterContainerInventory {
-    outer_container_inventory_charged(None, data, outer).unwrap_or_default()
+    outer_container_inventory_charged(None, data, outer)
+        .map(|(inventory, _)| inventory)
+        .unwrap_or_default()
 }
 
 #[must_use]
@@ -2167,9 +2171,9 @@ pub(crate) fn scan_bytes<'a>(
     let (preview, preview_unreadable) = preview_image_status(&data, outer.as_ref());
     let (summary, summary_ambiguous) = summary_information_status(&data, outer.as_ref());
     let outer_stream_ambiguities = outer_stream_ambiguities(ctx, &data, outer.as_ref())?;
-    let outer_container_inventory = match outer.as_ref() {
+    let (outer_container_inventory, preloaded_data) = match outer.as_ref() {
         Some(outer) => outer_container_inventory_charged(Some(ctx), &data, outer)?,
-        None => container_inventory(&data, None),
+        None => (container_inventory(&data, None), None),
     };
 
     let mut census = Census {
@@ -2194,6 +2198,7 @@ pub(crate) fn scan_bytes<'a>(
         &data,
         outer.as_ref(),
         &outer_container_inventory.declared_classes,
+        preloaded_data.as_deref(),
         || inner.as_ref().is_some_and(catalogs_part_stream),
     )?;
     let mut scan_notes = Vec::new();
