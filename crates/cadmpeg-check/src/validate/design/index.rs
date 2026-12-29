@@ -318,17 +318,15 @@ impl<'a> DesignIndex<'a> {
         let wanted: Vec<&str> = wanted.into_iter().collect();
         if let Some((container, cutoff)) = self.ordered_cutoff(at) {
             if let Some(timeline) = self.container_timeline(container) {
+                if cutoff >= timeline.invalid_from {
+                    return None;
+                }
                 let dense = self.dense_features();
                 let mut out = Vec::with_capacity(wanted.len());
                 for id in wanted {
                     let present = match dense.index.get(id) {
                         Some(&idx) => timeline.contains(cutoff, idx)?,
-                        None => {
-                            if cutoff >= timeline.invalid_from {
-                                return None;
-                            }
-                            false
-                        }
+                        None => false,
                     };
                     out.push(present);
                 }
@@ -448,6 +446,10 @@ impl<'a> DesignIndex<'a> {
                 invalid_from = cutoff;
                 break;
             };
+            if cutoff_u32 == u32::MAX {
+                invalid_from = cutoff;
+                break;
+            }
             member_found.clear();
             if self.add_member(member, &mut member_found).is_none() {
                 invalid_from = cutoff;

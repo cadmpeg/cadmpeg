@@ -49,11 +49,33 @@ impl Compared {
         caches: bool,
         schedule: Option<cadmpeg_core::parallelism::Schedule>,
     ) -> Result<Self, CodecError> {
+        Self::evaluate(ctx, document, base, now, (caches, false), schedule)
+    }
+
+    fn of_region(
+        ctx: &DecodeContext<'_>,
+        document: NativeView<'_>,
+        base: impl FnOnce() -> Topology,
+        now: Topology,
+        caches: bool,
+        schedule: Option<cadmpeg_core::parallelism::Schedule>,
+    ) -> Result<Self, CodecError> {
+        Self::evaluate(ctx, document, base, now, (caches, true), schedule)
+    }
+
+    fn evaluate(
+        ctx: &DecodeContext<'_>,
+        document: NativeView<'_>,
+        base: impl FnOnce() -> Topology,
+        now: Topology,
+        (caches, skip_base_on_limit): (bool, bool),
+        schedule: Option<cadmpeg_core::parallelism::Schedule>,
+    ) -> Result<Self, CodecError> {
         let rules = nested::NestRules::All { caches };
         let check =
             |topology| nested::check_with_schedule(ctx, document, topology, None, rules, schedule);
         let found = check(now)?;
-        let inherited = if found.is_empty() || has_work_limit(&found) {
+        let inherited = if found.is_empty() || (skip_base_on_limit && has_work_limit(&found)) {
             Vec::new()
         } else {
             check(base())?
@@ -90,10 +112,16 @@ struct Job<'a> {
     region: RegionRecords<'a>,
 }
 
+enum DoneOutcome {
+    Ok(Vec<Finding>),
+    Limited,
+    Failed,
+}
+
 struct Done {
     sent: usize,
     at: usize,
-    findings: Option<Vec<Finding>>,
+    outcome: DoneOutcome,
     trace: DecodeTrace,
 }
 
@@ -109,7 +137,7 @@ fn run_job(
         ..cadmpeg_core::parallelism::Schedule::default()
     };
     let compared = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        Compared::of(
+        Compared::of_region(
             &ctx,
             document,
             || job.region.base_topology(),
@@ -117,22 +145,23 @@ fn run_job(
             job.caches,
             Some(serial_schedule),
         )
-    }))
-    .ok()
-    .and_then(Result::ok);
-    let findings = compared.and_then(|compared| {
-        if compared.limited() {
-            None
-        } else {
-            let mut reported = Vec::new();
-            compared.report(job.holder, &mut reported);
-            Some(reported)
+    }));
+    let outcome = match compared {
+        Ok(Ok(compared)) => {
+            if compared.limited() {
+                DoneOutcome::Limited
+            } else {
+                let mut reported = Vec::new();
+                compared.report(job.holder, &mut reported);
+                DoneOutcome::Ok(reported)
+            }
         }
-    });
+        Ok(Err(_)) | Err(_) => DoneOutcome::Failed,
+    };
     Done {
         sent: job.sent,
         at: job.at,
-        findings,
+        outcome,
         trace: ctx.take_trace(),
     }
 }
@@ -251,7 +280,7 @@ impl<'a> Checks<'_, '_, '_, 'a> {
                 workers: 1,
                 ..cadmpeg_core::parallelism::Schedule::default()
             };
-            let mut compared = Compared::of(
+            let mut compared = Compared::of_region(
                 rules.ctx,
                 rules.document,
                 || region.base_topology(),
@@ -386,26 +415,33 @@ impl<'c, 'd> StateRules<'c, 'd> {
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
         done.sort_by_key(|done| done.sent);
+        if done
+            .iter()
+            .any(|done| matches!(done.outcome, DoneOutcome::Failed))
+        {
+            return WorkerOutcome::Fallback;
+        }
         if !done
             .iter()
-            .filter(|done| done.findings.is_some())
+            .filter(|done| matches!(done.outcome, DoneOutcome::Ok(_)))
             .all(|done| self.ctx.accept_trace(&done.trace))
         {
             return WorkerOutcome::Fallback;
         }
-        let mut failed = HashSet::new();
+        let mut limited = HashSet::new();
         for done in done {
-            match done.findings {
-                Some(mut reported) => found[done.at].append(&mut reported),
-                None => {
-                    failed.insert(done.at);
+            match done.outcome {
+                DoneOutcome::Ok(mut reported) => found[done.at].append(&mut reported),
+                DoneOutcome::Limited => {
+                    limited.insert(done.at);
                 }
+                DoneOutcome::Failed => return WorkerOutcome::Fallback,
             }
         }
-        if failed.is_empty() {
+        if limited.is_empty() {
             WorkerOutcome::Done(walked)
         } else {
-            WorkerOutcome::Partial(walked, failed)
+            WorkerOutcome::Partial(walked, limited)
         }
     }
 }

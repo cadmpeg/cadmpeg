@@ -78,6 +78,8 @@ pub(super) struct StateTopology<'a> {
     pub(super) vertex_faces: HashMap<&'a str, Vec<&'a str>, FastBuildHasher>,
     pub(super) edge_loops: HashMap<&'a str, Vec<&'a str>, FastBuildHasher>,
     pub(super) loop_edges: HashMap<&'a str, Vec<&'a str>, FastBuildHasher>,
+    face_edges: OnceCell<HashMap<&'a str, Vec<&'a str>, FastBuildHasher>>,
+    face_vertices: OnceCell<HashMap<&'a str, Vec<&'a str>, FastBuildHasher>>,
 }
 
 #[derive(Default)]
@@ -236,6 +238,8 @@ impl<'a> Collected<'a> {
             vertex_faces,
             edge_loops,
             loop_edges,
+            face_edges: OnceCell::new(),
+            face_vertices: OnceCell::new(),
         }
     }
 }
@@ -349,6 +353,20 @@ impl<'a> ReverseTopology<'a> {
                 this.add_topology(&content.delta.records);
             }
         }
+        let dedup_map = |map: &mut HashMap<&'a str, Vec<&'a str>, FastBuildHasher>| {
+            for ids in map.values_mut() {
+                if ids.len() > 1 {
+                    ids.sort_unstable();
+                    ids.dedup();
+                }
+            }
+        };
+        dedup_map(&mut this.shells_by_edge);
+        dedup_map(&mut this.shells_by_vertex);
+        dedup_map(&mut this.loops_by_vertex);
+        dedup_map(&mut this.coedges_by_edge);
+        dedup_map(&mut this.coedges_by_loop);
+        dedup_map(&mut this.edges_by_vertex);
         this
     }
 
@@ -742,9 +760,6 @@ pub(super) struct Matcher<'a> {
     state: StateKey<'a>,
     caches: Rc<MatcherCaches<'a>>,
     name_index: OnceCell<Rc<NameIndex<'a>>>,
-    face_edges: OnceCell<HashMap<&'a str, Vec<&'a str>, FastBuildHasher>>,
-    face_vertices: OnceCell<HashMap<&'a str, Vec<&'a str>, FastBuildHasher>>,
-    topology: OnceCell<Option<Rc<StateTopology<'a>>>>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -775,9 +790,6 @@ impl<'a> Matcher<'a> {
             state: key,
             caches,
             name_index: OnceCell::new(),
-            face_edges: OnceCell::new(),
-            face_vertices: OnceCell::new(),
-            topology: OnceCell::new(),
         })
     }
 
@@ -843,48 +855,44 @@ impl<'a> Matcher<'a> {
             .as_ref()
     }
 
-    pub(super) fn topology(&self) -> Option<&StateTopology<'a>> {
-        self.topology
-            .get_or_init(|| {
-                {
-                    let mut cache = self.caches.topologies.borrow_mut();
-                    if let Some(pos) = cache
-                        .iter()
-                        .position(|(cached_key, _)| cached_key == &self.state)
-                    {
-                        let entry = cache.remove(pos);
-                        let found = entry.1.clone();
-                        cache.push(entry);
-                        return found;
-                    }
-                }
-                let built = match &self.state {
-                    StateKey::Extents(extents) => {
-                        let extents: HashSet<_> = extents.iter().copied().collect();
-                        let extents: Vec<&Extent<'a>> = self
-                            .states
-                            .extents
-                            .iter()
-                            .filter(|extent| extents.contains(&std::sync::Arc::as_ptr(extent)))
-                            .map(std::sync::Arc::as_ref)
-                            .collect();
-                        Some(Rc::new(StateTopology::of_extents(
-                            self.states.geometry(),
-                            &extents,
-                        )))
-                    }
-                    StateKey::Evaluation(evaluation) => {
-                        StateTopology::of_evaluation(&self.states, evaluation).map(Rc::new)
-                    }
-                };
-                let mut cache = self.caches.topologies.borrow_mut();
-                if cache.len() >= TOPOLOGY_CACHE_LIMIT {
-                    cache.remove(0);
-                }
-                cache.push((self.state.clone(), built.clone()));
-                built
-            })
-            .as_deref()
+    pub(super) fn topology(&self) -> Option<Rc<StateTopology<'a>>> {
+        {
+            let mut cache = self.caches.topologies.borrow_mut();
+            if let Some(pos) = cache
+                .iter()
+                .position(|(cached_key, _)| cached_key == &self.state)
+            {
+                let entry = cache.remove(pos);
+                let found = entry.1.clone();
+                cache.push(entry);
+                return found;
+            }
+        }
+        let built = match &self.state {
+            StateKey::Extents(extents) => {
+                let extents: HashSet<_> = extents.iter().copied().collect();
+                let extents: Vec<&Extent<'a>> = self
+                    .states
+                    .extents
+                    .iter()
+                    .filter(|extent| extents.contains(&std::sync::Arc::as_ptr(extent)))
+                    .map(std::sync::Arc::as_ref)
+                    .collect();
+                Some(Rc::new(StateTopology::of_extents(
+                    self.states.geometry(),
+                    &extents,
+                )))
+            }
+            StateKey::Evaluation(evaluation) => {
+                StateTopology::of_evaluation(&self.states, evaluation).map(Rc::new)
+            }
+        };
+        let mut cache = self.caches.topologies.borrow_mut();
+        if cache.len() >= TOPOLOGY_CACHE_LIMIT {
+            cache.remove(0);
+        }
+        cache.push((self.state.clone(), built.clone()));
+        built
     }
 
     pub(super) fn matches_any(&self, name: &TopoName) -> bool {
@@ -917,13 +925,17 @@ impl<'a> Matcher<'a> {
         match name {
             TopoName::Bounded { faces, .. } => {
                 if let Some(topology) = self.topology() {
-                    candidates.extend(self.incident(faces, &topology.edge_faces, &self.face_edges));
+                    candidates.extend(self.incident(
+                        faces,
+                        &topology.edge_faces,
+                        &topology.face_edges,
+                    ));
                 }
             }
             TopoName::Meeting { faces, .. } => {
                 if let Some(topology) = self.topology() {
                     candidates.extend(
-                        self.incident(faces, &topology.vertex_faces, &self.face_vertices)
+                        self.incident(faces, &topology.vertex_faces, &topology.face_vertices)
                             .into_iter()
                             .filter(|vertex| topology.vertices.contains_key(vertex)),
                     );

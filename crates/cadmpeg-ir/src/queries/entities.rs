@@ -621,67 +621,57 @@ impl<'t> ReachGraph<'t> {
                 } else {
                     let chunk_len = frontier.len().div_ceil(workers);
                     let active_workers = frontier.len().div_ceil(chunk_len);
-                    let error: std::sync::OnceLock<EditError> = std::sync::OnceLock::new();
-                    let chunks = Schedule::at_once(workers).map(active_workers, |w| {
-                        let start = w * chunk_len;
-                        let end = (start + chunk_len).min(frontier.len());
-                        let arena = cadmpeg_core::decode::DecodeArena::new();
-                        let policy = cadmpeg_core::decode::DecodePolicy::default();
-                        let (ctx, _) = match DecodeContext::from_root_bytes(&[], &arena, &policy)
-                            .map_err(malformed)
-                        {
-                            Ok(pair) => pair,
-                            Err(err) => {
-                                error.get_or_init(|| err);
-                                return Vec::new();
-                            }
-                        };
-                        let mut local = Vec::new();
-                        for &slot in &frontier[start..end] {
-                            let Ok(idx) = usize::try_from(slot) else {
-                                error.get_or_init(|| malformed("dense index out of range"));
-                                return local;
-                            };
-                            let mut edge = head[idx];
-                            while edge != u32::MAX {
-                                let Ok(e_idx) = usize::try_from(edge) else {
-                                    error.get_or_init(|| malformed("dense index out of range"));
-                                    return local;
-                                };
-                                try_visit(child_slots[e_idx], &mut local);
-                                edge = next[e_idx];
-                            }
-                            let Indexed { record, parent } = indexed[idx];
-                            if let Err(err) = record
-                                .names(&ctx, &mut |text| {
-                                    if parent == Some(text) {
-                                        return Ok(());
-                                    }
-                                    if let Some(&named_slot) = slots.get(text) {
-                                        if replaced.is_empty()
-                                            || !replaced.contains(&(slot, named_slot))
-                                        {
-                                            try_visit(named_slot, &mut local);
+                    let chunks: Vec<Result<Vec<u32>, EditError>> =
+                        Schedule::at_once(workers).map(active_workers, |w| {
+                            let start = w * chunk_len;
+                            let end = (start + chunk_len).min(frontier.len());
+                            let arena = cadmpeg_core::decode::DecodeArena::new();
+                            let policy = cadmpeg_core::decode::DecodePolicy::default();
+                            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)
+                                .map_err(malformed)?;
+                            let mut local = Vec::new();
+                            for &slot in &frontier[start..end] {
+                                let idx = usize::try_from(slot)
+                                    .map_err(|_| malformed("dense index out of range"))?;
+                                let mut edge = head[idx];
+                                while edge != u32::MAX {
+                                    let e_idx = usize::try_from(edge)
+                                        .map_err(|_| malformed("dense index out of range"))?;
+                                    try_visit(child_slots[e_idx], &mut local);
+                                    edge = next[e_idx];
+                                }
+                                let Indexed { record, parent } = indexed[idx];
+                                record
+                                    .names(&ctx, &mut |text| {
+                                        if parent == Some(text) {
+                                            return Ok(());
                                         }
-                                    }
-                                    Ok(())
-                                })
-                                .map_err(malformed)
-                            {
-                                error.get_or_init(|| err);
-                                return local;
+                                        if let Some(&named_slot) = slots.get(text) {
+                                            if replaced.is_empty()
+                                                || !replaced.contains(&(slot, named_slot))
+                                            {
+                                                try_visit(named_slot, &mut local);
+                                            }
+                                        }
+                                        Ok(())
+                                    })
+                                    .map_err(malformed)?;
                             }
-                        }
-                        local
-                    });
-                    if let Some(err) = error.into_inner() {
-                        return Err(err);
+                            Ok(local)
+                        });
+                    let mut collected = Vec::with_capacity(chunks.len());
+                    let mut total = 0_usize;
+                    for chunk in chunks {
+                        let chunk = chunk?;
+                        total = total
+                            .checked_add(chunk.len())
+                            .ok_or_else(|| malformed("reach frontier overflow"))?;
+                        collected.push(chunk);
                     }
-                    let total: usize = chunks.iter().map(Vec::len).sum();
                     frontier.clear();
                     frontier.reserve(total);
                     reached.reserve(total);
-                    for chunk in chunks {
+                    for chunk in collected {
                         reached.extend_from_slice(&chunk);
                         frontier.extend(chunk);
                     }

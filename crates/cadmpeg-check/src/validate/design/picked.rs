@@ -798,7 +798,7 @@ impl<'a> Probe<'_, 'a> {
                     })
                     .collect();
                 if let Some(full) = state.matcher.topology() {
-                    if pieces(full, sheet, &picked) != 2 {
+                    if pieces(&full, sheet, &picked) != 2 {
                         undivided.insert(*sheet);
                     }
                 }

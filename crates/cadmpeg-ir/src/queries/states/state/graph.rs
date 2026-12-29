@@ -26,7 +26,7 @@ const INDEX_SHARDS: usize = 16;
 
 #[inline]
 fn index_shard(hash: u64) -> usize {
-    usize::try_from((hash >> 56) & 15).unwrap_or(0)
+    usize::try_from((hash >> 48) & 15).unwrap_or(0)
 }
 
 pub struct RefGraph<'a> {

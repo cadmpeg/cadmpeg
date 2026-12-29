@@ -849,35 +849,39 @@ impl<'a> States<'a> {
                 }
             }
         }
+        if pending.is_empty() {
+            if !self.has_evaluation(evaluation) {
+                return None;
+            }
+            return Some(out);
+        }
         let bottom = self.chains.start(last).ok()?;
-        if !pending.is_empty() {
-            if let Some(extent) = bottom {
-                let extent = self.extents[extent].as_ref();
-                let geom = &self.ir.geometry;
-                for (id, mut mask) in pending {
-                    let Some(&(arena, offset)) = self.geometry.get(id) else {
-                        continue;
-                    };
-                    if let Some(offset) = offset {
-                        if is_topology_arena(arena)
-                            && (is_carry_arena(arena) || extent.records.contains(id))
-                        {
-                            let bit = arena_bit(arena);
-                            if mask & bit == 0 {
-                                out.push((arena, geom, offset));
-                            }
+        if let Some(extent) = bottom {
+            let extent = self.extents[extent].as_ref();
+            let geom = &self.ir.geometry;
+            for (id, mut mask) in pending {
+                let Some(&(arena, offset)) = self.geometry.get(id) else {
+                    continue;
+                };
+                if let Some(offset) = offset {
+                    if is_topology_arena(arena)
+                        && (is_carry_arena(arena) || extent.records.contains(id))
+                    {
+                        let bit = arena_bit(arena);
+                        if mask & bit == 0 {
+                            out.push((arena, geom, offset));
                         }
-                    } else {
-                        let before = out.len();
-                        scan_topology_id(geom, id, &mut mask, &mut out);
-                        if !extent.records.contains(id) {
-                            let mut idx = before;
-                            while idx < out.len() {
-                                if is_carry_arena(out[idx].0) {
-                                    idx += 1;
-                                } else {
-                                    out.swap_remove(idx);
-                                }
+                    }
+                } else {
+                    let before = out.len();
+                    scan_topology_id(geom, id, &mut mask, &mut out);
+                    if !extent.records.contains(id) {
+                        let mut idx = before;
+                        while idx < out.len() {
+                            if is_carry_arena(out[idx].0) {
+                                idx += 1;
+                            } else {
+                                out.swap_remove(idx);
                             }
                         }
                     }
