@@ -38,6 +38,7 @@ use cadmpeg_ir::transform::Transform;
 
 const DISAGREES: F3dLossCode = F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees;
 const MOVED: F3dLossCode = F3dLossCode::FeaturePatternAxisComponentAssumed;
+const CONTROLS: F3dLossCode = F3dLossCode::FeatureCircularPatternControlsAssumed;
 const META: &str = "f3d:Design/MetaStream.dat";
 const X: [f64; 3] = [1.0, 0.0, 0.0];
 const Y: [f64; 3] = [0.0, 1.0, 0.0];
@@ -394,6 +395,28 @@ fn a_direction_states_the_component_that_holds_its_entity() {
     assert!(matches!(pick.context, Some(PickContext::Definition(_))));
     assert!(!twice.noted(DISAGREES));
     assert!(twice.noted(MOVED));
+}
+
+/// f3d/08-sweep-surface-and-recipes.md, "Occurrences of a suppressed item".
+#[test]
+fn a_suppressed_occurrence_is_no_second_place_of_a_component() {
+    let to_the_axis = Transform::affine([
+        [1.0, 0.0, 0.0, -10.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]);
+    for (scope, stands) in [
+        (pattern(16, X, WORK_AXIS), turned()),
+        (circular(WORK_AXIS, 0.0), to_the_axis),
+    ] {
+        for (suppressed, assumed) in [(Some(true), false), (None, true)] {
+            let mut document = across_document(scope.clone(), false, None, &["part", "second"]);
+            document.occurrences[0].transform = stands;
+            document.occurrences[1].suppressed = suppressed;
+            let stated = document.stated();
+            assert_eq!(stated.noted(MOVED) || stated.noted(CONTROLS), assumed);
+        }
+    }
 }
 
 #[test]
