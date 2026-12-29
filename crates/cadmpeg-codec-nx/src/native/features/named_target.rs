@@ -273,13 +273,10 @@ impl FeatureConstructionNamedTarget {
     }
 }
 
-fn unique_entry<'a, K: Ord, Q: Ord + ?Sized, V>(
+fn unique_entry<'a, K: Ord + std::borrow::Borrow<Q>, Q: Ord + ?Sized, V>(
     map: &'a BTreeMap<K, Option<V>>,
     key: &Q,
-) -> Result<&'a V, cadmpeg_ir::native::NativeConvertError>
-where
-    K: std::borrow::Borrow<Q>,
-{
+) -> Result<&'a V, cadmpeg_ir::native::NativeConvertError> {
     use cadmpeg_ir::native::NativeConvertError;
     match map.get(key) {
         Some(Some(value)) => Ok(value),

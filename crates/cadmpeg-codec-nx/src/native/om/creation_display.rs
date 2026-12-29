@@ -3,9 +3,11 @@
 
 use super::{rmfastload_target_object_id, RmFastLoadObjectId};
 use crate::container::Container;
+use crate::om::column_row::scan::{linked_rows, target_rows};
 use crate::om::column_row::{IndexRow, LinkedRow, TargetRow};
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
+use RmCreationDisplayDataEncoding::{Linked, Target};
 
 mod borrowed_wires;
 mod wire;
@@ -120,8 +122,6 @@ pub(in crate::native) fn rm_creation_display_data_relations(
                 &entry.name,
             );
         }
-        use crate::om::column_row::scan::{linked_rows, target_rows};
-        use RmCreationDisplayDataEncoding::{Linked, Target};
         let rows = linked_rows(record_area)
             .into_iter()
             .map(|r| {

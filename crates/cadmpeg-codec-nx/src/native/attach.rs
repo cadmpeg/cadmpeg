@@ -305,8 +305,7 @@ fn retain_unreadable_asset(
     losses: &mut Vec<LossNote>,
     stream: &StreamHandle,
     (id, note, label): (UnknownId, &str, &'static str),
-    (source_offset, bytes): (u64, &[u8]),
-    message: String,
+    (source_offset, bytes, message): (u64, &[u8], String),
 ) -> Result<(), CodecError> {
     annotations.note(&id, stream, source_offset, Some(note));
     annotations.exactness(&id, Exactness::ByteExact);
@@ -1066,8 +1065,7 @@ fn attach_jpeg_family(
             retain_unreadable_asset(
                 ctx, annotations, unknowns, losses, &stream,
                 (preview, invalid_note, invalid_label),
-                (source_offset, bytes),
-                format!("JPEG preview/model-view image '{}' could not be decoded and was retained as an unknown record.", entry.name),
+                (source_offset, bytes, format!("JPEG preview/model-view image '{}' could not be decoded and was retained as an unknown record.", entry.name)),
             )?;
             continue;
         }
@@ -1139,8 +1137,7 @@ fn attach_material_texture_assets(
                 "INVALID_MATERIAL_TEXTURE_ASSET",
                 "retain unreadable NX TIFF material texture",
             ),
-            (source_offset, bytes),
-            format!("TIFF material texture '{}' could not be decoded and was retained as an unknown record.", entry.name),
+            (source_offset, bytes, format!("TIFF material texture '{}' could not be decoded and was retained as an unknown record.", entry.name)),
         )?;
     }
     let mut sources = Vec::new();
