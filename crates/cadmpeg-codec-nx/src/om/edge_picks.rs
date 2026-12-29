@@ -107,9 +107,7 @@ fn record(bytes: &[u8], at: &mut usize, holder: usize) -> Option<usize> {
 
 /// The one value that `read` gives for the start offsets of `bytes`.
 fn only<T>(bytes: &[u8], read: impl Fn(usize) -> Option<T>) -> Option<T> {
-    let mut values = (0..bytes.len()).filter_map(read);
-    let value = values.next()?;
-    values.next().is_none().then_some(value)
+    super::unique_candidate((0..bytes.len()).filter_map(read))
 }
 
 /// The name records that a `BLEND` payload in the object `holder` lists.
