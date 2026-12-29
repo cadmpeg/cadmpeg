@@ -6,11 +6,13 @@ mod volume;
 
 use crate::FastMap;
 use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::{Body, Sense, Shell};
+use cadmpeg_ir::topology::{Body, Face, Sense, Shell};
 
 use crate::cached_values::Placement;
+use crate::canonical::Carrier;
 use crate::failure::Outcome;
 use volume::{Member, VolumeInput};
 
@@ -24,7 +26,7 @@ use crate::reason::{CaveatCode, UnavailableReason};
 use crate::report::{
     BodyBox, BodyMeasures, BodyOrientation, CaveatCount, ShellMeasures, ShellRole, StatusTally,
 };
-use crate::tolerance::model_tolerance;
+use crate::tolerance::{model_tolerance, TANGENT_WITNESS_ANGLE};
 use crate::value::{
     measured, BoxKind, BoxValue, Candidate, Errors, Method, Quantity, Scalar, Unavailable, Unit,
 };
@@ -408,62 +410,93 @@ impl Closure<'_> {
     }
 }
 
-/// The edges with several uses in one sense that bound a face the shell states
-/// twice: two faces on one surface with the same edges in the same senses.
-fn repeated_face_edges<'ir>(
+/// Whether material and empty space alternate around an edge that several
+/// faces use, seen at its middle: the faces leave it in different directions,
+/// and their coedge senses alternate from each to the next.
+///
+/// A face stated twice, two solids that overlap from the edge on, and faces
+/// tangent to each other there leave in one direction. `false` also where a
+/// direction has no closed form.
+fn sectors_alternate<'ir>(
     owners: &Owners<'_, 'ir>,
-    uses: &BTreeMap<&'ir str, (usize, usize)>,
-    mut boundaries: Vec<(Vec<(&'ir str, bool)>, &'ir str)>,
-) -> BTreeSet<&'ir str> {
-    let several = |edge: &str| {
-        uses.get(edge)
-            .is_some_and(|(forward, reversed)| *forward > 1 || *reversed > 1)
+    edge: &EdgeGeometry<'_>,
+    uses: &[(&'ir Face, Sense)],
+) -> bool {
+    let Some(mut directions) = directions_around(owners, edge, uses) else {
+        return false;
     };
-    boundaries.retain(|(boundary, _)| boundary.iter().any(|(edge, _)| several(edge)));
-    boundaries.sort_unstable();
-    let same_surface = |a: &str, b: &str| {
-        a == b
-            || matches!(
-                (owners.surface(a), owners.surface(b)),
-                (Some(a), Some(b)) if a.geometry == b.geometry
-            )
+    directions.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+    let Some(&(first, sense)) = directions.first() else {
+        return false;
     };
-    boundaries
-        .chunk_by(|(a, _), (b, _)| a == b)
-        .filter(|faces| {
-            faces.iter().enumerate().any(|(index, (_, surface))| {
-                faces[index + 1..]
-                    .iter()
-                    .any(|(_, other)| same_surface(surface, other))
-            })
+    let next = directions
+        .iter()
+        .copied()
+        .skip(1)
+        .chain([(first + TAU, sense)]);
+    directions
+        .iter()
+        .zip(next)
+        .all(|(&(angle, sense), next)| next.0 - angle > TANGENT_WITNESS_ANGLE && next.1 != sense)
+}
+
+/// The direction in which each face leaves the edge at its middle, as an angle
+/// around the edge, with the sense of the face's coedge.
+fn directions_around<'ir>(
+    owners: &Owners<'_, 'ir>,
+    edge: &EdgeGeometry<'_>,
+    uses: &[(&'ir Face, Sense)],
+) -> Option<Vec<(f64, Sense)>> {
+    let curve = edge.curve.as_ref().ok()?;
+    let [start, end] = *edge.interval.as_ref().ok()?;
+    let (point, tangent) = curve.closed_point_and_tangent(0.5 * (start + end))?;
+    let tangent = tangent.unit()?;
+    let mut axes = None;
+    uses.iter()
+        .map(|&(face, sense)| {
+            let carrier =
+                Carrier::resolve(owners.surface(face.surface.as_str())?, curve.body).ok()?;
+            let chart = carrier.chart().ok()?;
+            let [u, v] = chart.closed_invert(point)?;
+            let partials = chart.closed_partials(u, v)?;
+            let normal = partials.du.cross(partials.dv).unit()?;
+            if normal.dot(tangent).abs() > TANGENT_WITNESS_ANGLE {
+                return None;
+            }
+            // A loop runs counterclockwise around the face normal, so the face
+            // lies to the left of its coedge.
+            let left = normal.cross(tangent).unit()?;
+            let inward = if face.sense == sense {
+                left
+            } else {
+                left.scale(-1.0)
+            };
+            let (x, y) = *axes.get_or_insert((inward, tangent.cross(inward)));
+            Some((inward.dot(y).atan2(inward.dot(x)), sense))
         })
-        .flat_map(|faces| faces[0].0.iter().map(|(edge, _)| *edge))
-        .filter(|edge| several(edge))
         .collect()
 }
 
 /// The closure of a shell: every edge its coedges use, except degenerate
 /// edges, is used by as many of them in each sense, and no face's region
-/// reaches a natural domain edge. A solid that touches itself along an edge
-/// uses it twice in each sense; a shell that states a face twice does so too,
-/// and its edges stay open.
+/// reaches a natural domain edge. Around an edge with several uses in each
+/// sense, along which a solid touches itself, material and empty space
+/// alternate.
 pub(crate) fn closure<'ir>(
     owners: &Owners<'_, 'ir>,
     faces: &FastMap<&'ir str, FaceResult<'_>>,
     edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
     shell: &Shell,
 ) -> Closure<'ir> {
-    let mut uses: BTreeMap<&'ir str, (usize, usize)> = BTreeMap::new();
-    let mut boundaries = Vec::new();
+    let mut uses: BTreeMap<&'ir str, Vec<(&'ir Face, Sense)>> = BTreeMap::new();
     let mut natural_edge_faces = Vec::new();
-    for face in owners.stated_shell_faces(&shell.id) {
+    for &face in owners.stated_shell_faces(&shell.id) {
         if faces
             .get(face.id.as_str())
             .is_some_and(|result| result.natural)
         {
             natural_edge_faces.push(face.id.as_str().to_owned());
         }
-        let mut boundary = Vec::new();
         for loop_id in face.loops.stated() {
             let Some(face_loop) = owners.loop_(loop_id.as_str()) else {
                 continue;
@@ -472,23 +505,25 @@ pub(crate) fn closure<'ir>(
                 let Some(coedge) = owners.coedge(coedge.as_str()) else {
                     continue;
                 };
-                boundary.push((coedge.edge.as_str(), coedge.sense == Sense::Forward));
-                let entry = uses.entry(coedge.edge.as_str()).or_insert((0, 0));
-                match coedge.sense {
-                    Sense::Forward => entry.0 += 1,
-                    Sense::Reversed => entry.1 += 1,
-                }
+                uses.entry(coedge.edge.as_str())
+                    .or_default()
+                    .push((face, coedge.sense));
             }
         }
-        boundary.sort_unstable();
-        boundaries.push((boundary, face.surface.as_str()));
     }
-    let repeated = repeated_face_edges(owners, &uses, boundaries);
     let open = uses
         .iter()
-        .filter(|(edge, (forward, reversed))| {
-            let degenerate = edges.get(*edge).is_some_and(|geometry| geometry.degenerate);
-            !degenerate && (forward != reversed || repeated.contains(*edge))
+        .filter(|(edge, uses)| {
+            let geometry = edges.get(*edge);
+            let forward = uses
+                .iter()
+                .filter(|(_, sense)| *sense == Sense::Forward)
+                .count();
+            !geometry.is_some_and(|geometry| geometry.degenerate)
+                && (2 * forward != uses.len()
+                    || (forward > 1
+                        && !geometry
+                            .is_some_and(|geometry| sectors_alternate(owners, geometry, uses))))
         })
         .map(|(edge, _)| *edge)
         .collect();

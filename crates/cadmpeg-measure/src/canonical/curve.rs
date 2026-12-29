@@ -391,15 +391,12 @@ impl<'ir> CurveChart<'ir> {
         self.point_and_tangent_with_local(eval, t, &mut local)
     }
 
-    fn point_and_tangent_with_local(
-        &self,
-        eval: &Eval<'_, '_>,
-        t: f64,
-        local: &mut Option<super::column::CurveSpanPower>,
-    ) -> Measure<(Point3, Vector3)> {
+    /// The point and tangent at `t` of a line, a circle or an ellipse, which
+    /// need no evaluator. The tangent of a degenerate curve is zero.
+    pub(crate) fn closed_point_and_tangent(&self, t: f64) -> Option<(Point3, Vector3)> {
         match &self.shape {
             CurveShape::Line { origin, direction } => {
-                Ok((offset(*origin, direction.scale(t)), *direction))
+                Some((offset(*origin, direction.scale(t)), *direction))
             }
             CurveShape::Conic {
                 center,
@@ -409,7 +406,7 @@ impl<'ir> CurveChart<'ir> {
                 minor,
             } => {
                 let (sine, cosine) = t.sin_cos();
-                Ok((
+                Some((
                     offset(
                         *center,
                         combine(&[(major * cosine, *e1), (minor * sine, *e2)]),
@@ -417,7 +414,21 @@ impl<'ir> CurveChart<'ir> {
                     combine(&[(-major * sine, *e1), (minor * cosine, *e2)]),
                 ))
             }
-            CurveShape::Degenerate { point } => Ok((*point, Vector3::new(0.0, 0.0, 0.0))),
+            CurveShape::Degenerate { point } => Some((*point, Vector3::new(0.0, 0.0, 0.0))),
+            CurveShape::Evaluated | CurveShape::Unsupported(_) => None,
+        }
+    }
+
+    fn point_and_tangent_with_local(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+        local: &mut Option<super::column::CurveSpanPower>,
+    ) -> Measure<(Point3, Vector3)> {
+        if let Some(closed) = self.closed_point_and_tangent(t) {
+            return Ok(closed);
+        }
+        match &self.shape {
             CurveShape::Evaluated => {
                 if let Some(evaluated) = self.cached_nurbs_point_and_tangent(eval, t, local)? {
                     return Ok(evaluated);
@@ -425,6 +436,7 @@ impl<'ir> CurveChart<'ir> {
                 Ok((self.point(eval, t)?, self.tangent(eval, t)?))
             }
             CurveShape::Unsupported(reason) => Err(self.unsupported(*reason)),
+            _ => Err(self.unsupported(UnavailableReason::LengthDerivativeUnavailable)),
         }
     }
 

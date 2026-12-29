@@ -2,14 +2,18 @@
 //! Body volume, centroid, closure and orientation readings, with
 //! expectations from geometry.
 
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::{BodyKind, Sense};
+use cadmpeg_ir::CadIr;
 
 use crate::reason::{Category, UnavailableReason};
 use crate::report::BodyMeasures;
 use crate::select::Selection;
 use crate::test_support::builders::{
-    assert_measured, cuboids_in_one_shell, cuboids_sharing_an_edge, measure, plate_with_hole,
-    Builder, TEST_ABSOLUTE_FLOOR,
+    assert_measured, cuboid_stated_twice_with_split_edges, cuboids_in_one_shell,
+    cuboids_sharing_an_edge, measure, plate_with_hole, Builder, TEST_ABSOLUTE_FLOOR,
 };
 use crate::value::{Quantity, Reading};
 
@@ -176,15 +180,45 @@ fn a_box_stated_twice_in_one_shell_stays_open() {
         face.surface = surface;
     }
     for boxes in [twice, one_surface] {
-        let report = measure(&boxes, &Selection::default());
-        let body = only_body(&report);
-        assert!(!*body.shells()[0].closed());
-        assert_eq!(*body.shells()[0].open_edge_count(), 12);
-        let Quantity::Unavailable(volume) = body.volume().as_ref().expect("volume") else {
-            panic!("the volume is unavailable");
-        };
-        assert_eq!(volume.reason(), UnavailableReason::VolumeShellOpen);
+        assert_open(&boxes, 12);
     }
+}
+
+#[test]
+fn a_box_stated_twice_in_another_way_stays_open() {
+    // The nine edges both statements use; the split ones have two uses each.
+    assert_open(&cuboid_stated_twice_with_split_edges(), 9);
+    // The second six planes with another origin and another axis.
+    let mut turned = cuboids_in_one_shell(&[([0.0; 3], [1.0; 3]); 2]);
+    for surface in &mut turned.geometry.surfaces[6..] {
+        let Some(SolvedSurfaceGeometry::Plane(plane)) = surface.geometry.solved() else {
+            panic!("a box has planes");
+        };
+        let normal = *plane.frame().axis().as_raw();
+        let axis = Vector3::new(normal.y, normal.z, normal.x);
+        let origin = plane.origin().get().translated(axis, 0.25);
+        surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(origin, normal, axis).expect("plane"),
+        ));
+    }
+    assert_open(&turned, 12);
+}
+
+#[test]
+fn boxes_that_overlap_from_a_shared_edge_on_stay_open() {
+    let boxes = cuboids_in_one_shell(&[([0.0; 3], [1.0; 3]), ([0.0; 3], [0.5, 1.0, 1.0])]);
+    assert_open(&boxes, 4);
+}
+
+fn assert_open(ir: &CadIr, open_edges: usize) {
+    let report = measure(ir, &Selection::default());
+    let body = only_body(&report);
+    assert!(!*body.shells()[0].closed());
+    assert_eq!(*body.shells()[0].open_edge_count(), open_edges);
+    let Quantity::Unavailable(volume) = body.volume().as_ref().expect("volume") else {
+        panic!("the volume is unavailable");
+    };
+    assert_eq!(volume.reason(), UnavailableReason::VolumeShellOpen);
 }
 
 #[test]

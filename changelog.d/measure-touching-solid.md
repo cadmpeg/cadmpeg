@@ -1,3 +1,3 @@
 ### Fixed
 
-- Measurement: a solid that touches itself along an edge counts as closed and gets its volume. A shell that states a face twice stays open.
+- Measurement: a solid that touches itself along a line, a circle or an ellipse between analytic faces counts as closed and gets its volume. A shell whose faces coincide or overlap at such an edge stays open.

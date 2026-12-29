@@ -968,7 +968,14 @@ fn placed_cuboid(
     turn: impl Fn([f64; 3]) -> [f64; 3],
 ) -> CadIr {
     let mut builder = Builder::new();
-    add_cuboid(&mut builder, &mut Shared::default(), min, max, place, turn);
+    add_cuboid(
+        &mut builder,
+        &mut Shared::default(),
+        (min, max),
+        &[],
+        place,
+        turn,
+    );
     builder.finish(BodyKind::Solid)
 }
 
@@ -1012,12 +1019,12 @@ pub(crate) fn cuboids_sharing_an_edge() -> CadIr {
 pub(crate) fn cuboids_in_one_shell(boxes: &[([f64; 3], [f64; 3])]) -> CadIr {
     let mut builder = Builder::new();
     let mut shared = Shared::default();
-    for &(min, max) in boxes {
+    for &corners in boxes {
         add_cuboid(
             &mut builder,
             &mut shared,
-            min,
-            max,
+            corners,
+            &[],
             |point| point,
             |direction| direction,
         );
@@ -1025,11 +1032,31 @@ pub(crate) fn cuboids_in_one_shell(boxes: &[([f64; 3], [f64; 3])]) -> CadIr {
     builder.finish(BodyKind::Solid)
 }
 
+/// The unit box stated twice in one shell. The second statement splits three
+/// edges in their middle, so that no two faces have the same boundary.
+pub(crate) fn cuboid_stated_twice_with_split_edges() -> CadIr {
+    let mut builder = Builder::new();
+    let mut shared = Shared::default();
+    // Bottom and front, right and top, back and left.
+    for split in [&[][..], &[0, 5, 11]] {
+        add_cuboid(
+            &mut builder,
+            &mut shared,
+            ([0.0; 3], [1.0; 3]),
+            split,
+            |point| point,
+            |direction| direction,
+        );
+    }
+    builder.finish(BodyKind::Solid)
+}
+
+/// Adds the box between two corners. Each edge in `split` is two lines.
 fn add_cuboid(
     builder: &mut Builder,
     shared: &mut Shared,
-    min: [f64; 3],
-    max: [f64; 3],
+    (min, max): ([f64; 3], [f64; 3]),
+    split: &[usize],
     place: impl Fn([f64; 3]) -> [f64; 3],
     turn: impl Fn([f64; 3]) -> [f64; 3],
 ) {
@@ -1049,7 +1076,7 @@ fn add_cuboid(
             shared.vertex(builder, place([x, y, z]))
         })
         .collect();
-    let edges: Vec<EdgeId> = [
+    let edges: Vec<Vec<EdgeId>> = [
         (0, 1),
         (1, 2),
         (2, 3),
@@ -1064,7 +1091,20 @@ fn add_cuboid(
         (3, 7),
     ]
     .iter()
-    .map(|(start, end)| shared.line(builder, &corners[*start], &corners[*end]))
+    .enumerate()
+    .map(|(index, (start, end))| {
+        let (start, end) = (&corners[*start], &corners[*end]);
+        if !split.contains(&index) {
+            return vec![shared.line(builder, start, end)];
+        }
+        let (a, b) = (builder.position(start), builder.position(end));
+        let middle = [0.5 * (a.x + b.x), 0.5 * (a.y + b.y), 0.5 * (a.z + b.z)];
+        let middle = shared.vertex(builder, middle);
+        vec![
+            shared.line(builder, start, &middle),
+            shared.line(builder, &middle, end),
+        ]
+    })
     .collect();
     let x_axis = [1.0, 0.0, 0.0];
     let faces: [BoxFace; 6] = [
@@ -1109,13 +1149,15 @@ fn add_cuboid(
         let surface = builder.plane(place(origin), turn(normal), turn(u_axis));
         let ring: Vec<(EdgeId, Sense)> = ring
             .iter()
-            .map(|(edge, forward)| {
+            .flat_map(|(edge, forward)| {
+                let mut lines = edges[*edge].clone();
                 let sense = if *forward {
                     Sense::Forward
                 } else {
+                    lines.reverse();
                     Sense::Reversed
                 };
-                (edges[*edge].clone(), sense)
+                lines.into_iter().map(move |line| (line, sense))
             })
             .collect();
         builder.face(&surface, Sense::Forward, &[ring], true);
