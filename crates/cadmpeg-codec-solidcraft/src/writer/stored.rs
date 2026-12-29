@@ -70,16 +70,7 @@ pub(super) fn import(
         .scope
         .ok_or_else(|| refuse("stored feature has no design scope"))?;
     let mut losses = Vec::new();
-    let topology = source_topology(
-        &ctx.policy().limits,
-        request.ir,
-        scope,
-        request.configuration,
-        request.feature_id,
-        request.bodies,
-        request.has_later_features,
-        &mut losses,
-    )?;
+    let topology = source_topology(&ctx.policy().limits, request, scope, &mut losses)?;
     let subset = selected_bodies(ctx, &topology, request.bodies)?;
     let names = request
         .body_counter
@@ -104,17 +95,20 @@ pub(super) fn import(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn source_topology(
     limits: &ResourceLimits,
-    ir: &CadIr,
+    request: &StoredRequest<'_>,
     scope: &ProductDefinitionId,
-    configuration: Option<&ConfigurationId>,
-    feature_id: &FeatureId,
-    bodies: &[BodyId],
-    has_later_features: bool,
     losses: &mut Vec<LossNote>,
 ) -> Result<Topology, CodecError> {
+    let StoredRequest {
+        ir,
+        configuration,
+        feature_id,
+        bodies,
+        has_later_features,
+        ..
+    } = *request;
     let position = Position::After(Member::Feature(feature_id.clone()));
     if let Some((_, state)) = ir
         .usable_state_at(scope, configuration, [&position], limits)

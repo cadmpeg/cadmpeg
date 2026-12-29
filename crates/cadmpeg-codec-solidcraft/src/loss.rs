@@ -100,6 +100,8 @@ pub(crate) enum SolidcraftLossCode {
     HistoryUnitParamAssumed,
     /// An unparenthesized unary minus before a power operator was grouped as `(-a)^b`.
     HistoryPowerSignAssumed,
+    /// A partial revolve's profile spanned the axis, so its side used the curve-endpoint mean.
+    HistoryRevolveSideAssumed,
 }
 
 impl SolidcraftLossCode {
@@ -178,6 +180,7 @@ impl SolidcraftLossCode {
         Self::HistoryPatternCountRounded,
         Self::HistoryUnitParamAssumed,
         Self::HistoryPowerSignAssumed,
+        Self::HistoryRevolveSideAssumed,
     ];
 
     #[must_use]
@@ -258,6 +261,7 @@ impl SolidcraftLossCode {
             Self::HistoryPatternCountRounded => "history.pattern-count-rounded",
             Self::HistoryUnitParamAssumed => "history.unit-param-assumed",
             Self::HistoryPowerSignAssumed => "history.power-sign-assumed",
+            Self::HistoryRevolveSideAssumed => "history.revolve-side-assumed",
         }
     }
 
@@ -335,7 +339,8 @@ impl SolidcraftLossCode {
             | Self::WriterTextParameterOmitted
             | Self::HistoryPatternCountRounded
             | Self::HistoryUnitParamAssumed
-            | Self::HistoryPowerSignAssumed => Severity::Warning,
+            | Self::HistoryPowerSignAssumed
+            | Self::HistoryRevolveSideAssumed => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
     }
@@ -371,6 +376,7 @@ impl SolidcraftLossCode {
             | Self::HistoryPatternCountRounded
             | Self::HistoryUnitParamAssumed
             | Self::HistoryPowerSignAssumed
+            | Self::HistoryRevolveSideAssumed
             | Self::WriterPlaneComponentOmitted
             | Self::WriterStoredCurrentAssumed => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved
@@ -516,6 +522,7 @@ mod tests {
                 "history.pattern-count-rounded",
                 "history.unit-param-assumed",
                 "history.power-sign-assumed",
+                "history.revolve-side-assumed",
             ]
         );
     }

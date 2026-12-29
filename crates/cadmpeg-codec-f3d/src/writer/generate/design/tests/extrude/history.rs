@@ -911,15 +911,16 @@ fn a_restated_evaluation_past_the_chain_ceiling_refuses_the_session() {
     let items = decision.items();
     assert!(!items.is_empty(), "{decision:?}");
     let mut losses = Vec::new();
+    let zero = ResourceLimits {
+        max_state_chain_depth: 0,
+        ..ResourceLimits::desktop()
+    };
     let refused = crate::writer::generate::design::restated(
         &decoded,
         scope,
         items,
         &sketches,
-        &ResourceLimits {
-            max_state_chain_depth: 0,
-            ..ResourceLimits::desktop()
-        },
+        &zero,
         &mut losses,
     );
     let Err(CodecError::ResourceLimit(limit)) = &refused else {
@@ -928,16 +929,36 @@ fn a_restated_evaluation_past_the_chain_ceiling_refuses_the_session() {
     assert_eq!(limit.scope, LimitScope::Session);
     assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
     assert_eq!((limit.limit, limit.additional), (0, 1));
+    let plan_refused = crate::writer::generate::design::plan(
+        &decoded,
+        MissingStateForm::HistoryTrue,
+        &zero,
+        &crate::writer::generate::design::Fallback::default(),
+    );
+    let Err(CodecError::ResourceLimit(plan_limit)) = &plan_refused else {
+        panic!("design::plan must propagate a ResourceLimit from restated: {plan_refused:?}");
+    };
+    assert_eq!(plan_limit.scope, LimitScope::Session);
+    assert_eq!(plan_limit.dimension, ResourceDimension::RecursionDepth);
+    assert_eq!((plan_limit.limit, plan_limit.additional), (0, 1));
+    let one = ResourceLimits {
+        max_state_chain_depth: 1,
+        ..ResourceLimits::desktop()
+    };
     assert!(crate::writer::generate::design::restated(
         &decoded,
         scope,
         items,
         &sketches,
-        &ResourceLimits {
-            max_state_chain_depth: 1,
-            ..ResourceLimits::desktop()
-        },
+        &one,
         &mut losses,
+    )
+    .is_ok());
+    assert!(crate::writer::generate::design::plan(
+        &decoded,
+        MissingStateForm::HistoryTrue,
+        &one,
+        &crate::writer::generate::design::Fallback::default(),
     )
     .is_ok());
 }

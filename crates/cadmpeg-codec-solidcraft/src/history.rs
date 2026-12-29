@@ -103,6 +103,7 @@ struct Tally {
     rounded_counts: usize,
     unit_param_assumed: bool,
     power_sign_assumed: bool,
+    revolve_side_assumed: bool,
     omitted: Vec<Omitted>,
 }
 
@@ -388,6 +389,12 @@ impl Tally {
                     .note("an unparenthesized minus before a power operator was read as (-a)^b"),
             );
         }
+        if self.revolve_side_assumed {
+            losses.push(SolidcraftLossCode::HistoryRevolveSideAssumed.note(
+                "a partial revolve profile spanned the axis, so its side was chosen from the \
+                 mean of its bounding curve endpoints",
+            ));
+        }
         losses
     }
 }
@@ -568,6 +575,7 @@ impl Walk<'_, '_> {
                 &self.sketches,
                 &self.bodies,
                 &self.ir.design.sketch_entities,
+                &mut self.tally.revolve_side_assumed,
             ),
             "box" | "cylinder" | "cone" | "sphere" | "torus" => {
                 primitive(kind, record, &self.scope, &self.bodies)
@@ -1877,6 +1885,7 @@ fn revolve(
     sketches: &BTreeMap<u64, SketchUse>,
     bodies: &bind::BodyNames,
     sketch_entities: &[SketchEntity<Planar>],
+    revolve_side_assumed: &mut bool,
 ) -> Option<FeatureOperation> {
     let sketch = record.get("sketch")?.as_u64()?;
     let SketchUse {
@@ -1908,28 +1917,45 @@ fn revolve(
         let angle = rounded_turn(angle);
         (angle > 0.0 && angle <= TAU).then(|| linked_angle(scope, expr, angle))?
     };
-    let span = if record.get("symmetric").and_then(Value::as_bool) == Some(true) {
-        Span::symmetric(turn(angle_expr, angle)?, SymmetricMeasure::Total)
+    let (span, total_turn) = if record.get("symmetric").and_then(Value::as_bool) == Some(true) {
+        (
+            Span::symmetric(turn(angle_expr, angle)?, SymmetricMeasure::Total),
+            rounded_turn(angle),
+        )
     } else if let Some(second) = second {
-        let start = turn(second, scope.eval_json(second, Kind::Angle)?)?;
-        Span::between(
-            Limit::Amount(start),
-            Limit::Amount(turn(angle_expr, angle)?),
+        let start_angle = scope.eval_json(second, Kind::Angle)?;
+        let start = turn(second, start_angle)?;
+        (
+            Span::between(
+                Limit::Amount(start),
+                Limit::Amount(turn(angle_expr, angle)?),
+            ),
+            rounded_turn(start_angle + angle),
         )
     } else {
-        Span::one_side(Limit::Amount(turn(angle_expr, angle)?))
+        (
+            Span::one_side(Limit::Amount(turn(angle_expr, angle)?)),
+            rounded_turn(angle),
+        )
     };
+    let spans_axis = ranges
+        .iter()
+        .flatten()
+        .any(|&value| value < -PROFILE_ON_AXIS_MM)
+        && ranges
+            .iter()
+            .flatten()
+            .any(|&value| value > PROFILE_ON_AXIS_MM);
+    let profile = decode_profile(record, sketch, sketch_entities)?;
+    let axis = make::axis(origin, if reversed { axis.map(|c| -c) } else { axis })?;
+    if spans_axis && total_turn < TAU {
+        *revolve_side_assumed = true;
+    }
     Some(FeatureOperation::Revolve(Box::new(Revolve {
         loops: operations::loop_nesting(record),
-        axis: Some(make::axis(
-            origin,
-            if reversed { axis.map(|c| -c) } else { axis },
-        )?),
+        axis: Some(axis),
         span: Some(span),
-        ..Revolve::new(
-            decode_profile(record, sketch, sketch_entities)?,
-            make::output(record, bodies),
-        )
+        ..Revolve::new(profile, make::output(record, bodies))
     })))
 }
 
