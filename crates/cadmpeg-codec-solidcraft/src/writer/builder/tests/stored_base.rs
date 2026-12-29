@@ -445,7 +445,7 @@ fn a_stored_feature_without_a_prior_state_fails_closed() {
 
 /// A stored feature whose state is not current, and a copy of its body, behind
 /// which the writer does not count bodies.
-fn push_unexportable_base_and_copy(ir: &mut CadIr, component: Option<ProductDefinitionId>) {
+fn push_unexportable_base_and_copy(ir: &mut CadIr, component: Option<&ProductDefinitionId>) {
     let body = ir.geometry.bodies[0].id.clone();
     design::push_feature(ir, "Base", stored(vec![body]));
     remember_after(ir, "Base");
@@ -461,7 +461,7 @@ fn push_unexportable_base_and_copy(ir: &mut CadIr, component: Option<ProductDefi
     design::push_feature(ir, "Copy", copy);
     remember_after(ir, "Copy");
     for name in ["Base", "Copy"] {
-        design::feature(ir, name).component.clone_from(&component);
+        design::feature(ir, name).component = component.cloned();
     }
 }
 
@@ -484,7 +484,7 @@ fn a_component_stays_live_beside_a_stored_feature_that_cannot_be_exported() {
     let (mut ir, part) = assembly_cube(false);
     add_root_cube(&mut ir);
     let root = ir.geometry.bodies[1].id.clone();
-    push_unexportable_base_and_copy(&mut ir, Some(part));
+    push_unexportable_base_and_copy(&mut ir, Some(&part));
     design::push_feature(&mut ir, "Late", stored(vec![root]));
     remember_after(&mut ir, "Late");
     let built = built_document(&ir, Encoding::Json, Some(exporter())).unwrap();
@@ -498,7 +498,7 @@ fn a_component_without_an_import_stays_live_where_an_earlier_one_can_be_frozen()
 
     let (mut ir, part) = assembly_cube(false);
     add_root_cube(&mut ir);
-    push_unexportable_base_and_copy(&mut ir, Some(part));
+    push_unexportable_base_and_copy(&mut ir, Some(&part));
     design::push_sketch(
         &mut ir,
         "Sketch",
