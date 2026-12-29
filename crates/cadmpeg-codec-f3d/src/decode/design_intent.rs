@@ -2439,6 +2439,11 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &mut design.design_parameter_scopes,
         opposed_normals,
     );
+    crate::design::decode::operands::limit_places::combine_tools::bind(
+        scan,
+        &mut design.design_parameter_scopes,
+        &design.design_body_recipe_operands,
+    )?;
     crate::history::extrude_target::absent_sketch::state(
         &mut design.design_parameter_scopes,
         cap_profiles,
