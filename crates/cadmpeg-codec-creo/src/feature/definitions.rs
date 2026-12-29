@@ -81,12 +81,6 @@ pub(crate) struct FeaturePlacementInstruction {
     pub(crate) offset: usize,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct PlacementInstructionScan {
-    pub(crate) instructions: Vec<FeaturePlacementInstruction>,
-    pub(crate) missing_rows: usize,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OutlinePhase {
     PreRollback,
@@ -1895,14 +1889,6 @@ pub(crate) fn equation_table(
 pub(crate) fn placement_instructions(
     definition: &FeatureDefinition,
 ) -> impl Iterator<Item = FeaturePlacementInstruction> + '_ {
-    placement_instruction_scan(definition)
-        .instructions
-        .into_iter()
-}
-
-pub(crate) fn placement_instruction_scan(
-    definition: &FeatureDefinition,
-) -> PlacementInstructionScan {
     placement_instruction_rows(&definition.body, definition.offset)
 }
 
@@ -1943,40 +1929,34 @@ fn placement_instruction_offset(
     }
 }
 
-fn parse_placement_instruction_fields(
+fn placement_instruction_rows(
     payload: &[u8],
-    marker: usize,
-    mut cursor: usize,
     definition_offset: usize,
-    cache: &scalar::ScalarCache,
-) -> Option<(FeaturePlacementInstruction, Option<usize>)> {
-    let kind = next_solver_int(payload, &mut cursor)?;
-    let Some((offset_value, after_offset)) = placement_instruction_offset(payload, cursor, cache)
-    else {
-        return Some((
-            FeaturePlacementInstruction {
-                kind,
-                offset_value: PlacementInstructionOffset::Unread,
-                dimension_id: None,
-                reference_id: None,
-                geometry1_id: None,
-                geometry2_id: None,
-                member1: 0,
-                member2: 0,
-                offset: definition_offset + marker,
-            },
-            None,
-        ));
-    };
-    cursor = after_offset;
-    let dimension_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
-    let reference_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
-    let geometry1_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
-    let geometry2_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
-    let member1 = next_segment_int(payload, &mut cursor)?;
-    let member2 = next_segment_int(payload, &mut cursor)?;
-    Some((
-        FeaturePlacementInstruction {
+) -> impl Iterator<Item = FeaturePlacementInstruction> + '_ {
+    let table_class = named_array_class(payload, b"place_instruction_ptrs\0", 0, payload.len());
+    let cache = scalar::ScalarCache::default();
+    (0..payload.len()).filter_map(move |marker| {
+        let table_class = table_class?;
+        if payload.get(marker..marker + 2) != Some(&[0xf1, psb::token::ENTITY_REF]) {
+            return None;
+        }
+        let Ok((class, after_class)) = psb::reference_id(payload, marker + 2) else {
+            return None;
+        };
+        if class != table_class || payload.get(after_class) != Some(&psb::token::COMPOUND_CLOSE) {
+            return None;
+        }
+        let mut cursor = after_class + 1;
+        let kind = next_solver_int(payload, &mut cursor)?;
+        let (offset_value, after_offset) = placement_instruction_offset(payload, cursor, &cache)?;
+        cursor = after_offset;
+        let dimension_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
+        let reference_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
+        let geometry1_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
+        let geometry2_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
+        let member1 = next_segment_int(payload, &mut cursor)?;
+        let member2 = next_segment_int(payload, &mut cursor)?;
+        Some(FeaturePlacementInstruction {
             kind,
             offset_value,
             dimension_id,
@@ -1986,461 +1966,8 @@ fn parse_placement_instruction_fields(
             member1,
             member2,
             offset: definition_offset + marker,
-        },
-        Some(cursor),
-    ))
-}
-
-fn parse_placement_instruction_row(
-    payload: &[u8],
-    marker: usize,
-    table_class: u32,
-    definition_offset: usize,
-    cache: &scalar::ScalarCache,
-) -> Option<(FeaturePlacementInstruction, Option<usize>)> {
-    if payload.get(marker..marker + 2) != Some(&[0xf1, psb::token::ENTITY_REF]) {
-        return None;
-    }
-    let (class, after_class) = psb::reference_id(payload, marker + 2).ok()?;
-    if class != table_class || payload.get(after_class) != Some(&psb::token::COMPOUND_CLOSE) {
-        return None;
-    }
-    parse_placement_instruction_fields(payload, marker, after_class + 1, definition_offset, cache)
-}
-
-fn is_f2_f7_class(payload: &[u8], pos: usize, table_class: u32) -> bool {
-    payload.get(pos..pos + 2) == Some(&[0xf2, psb::token::ENTITY_REF])
-        && psb::reference_id(payload, pos + 2).is_ok_and(|(class, _)| class == table_class)
-}
-
-fn match_fb_e3_header(payload: &[u8], pos: usize, table_class: u32) -> Option<(usize, usize)> {
-    if payload.get(pos) != Some(&psb::token::ARRAY_OPEN) {
-        return None;
-    }
-    let (count, Some((class, _)), after_ref) = array_count_and_entity_ref(payload, pos)? else {
-        return None;
-    };
-    if class != table_class
-        || payload.get(after_ref..after_ref + 2)
-            != Some(&[psb::token::ARRAY_CLOSE, psb::token::COMPOUND_CLOSE])
-    {
-        return None;
-    }
-    let count = usize::try_from(count).ok()?;
-    Some((after_ref + 2, count))
-}
-
-fn next_fb_e3_block_start(
-    payload: &[u8],
-    after_prev: usize,
-    table_class: u32,
-) -> Option<(usize, usize)> {
-    if let Some(header) = match_fb_e3_header(payload, after_prev, table_class) {
-        return Some(header);
-    }
-    // In multi-record definitions (`def=917`, `def=923`, `def=1234`), each
-    // subsequent `place_instruction_ptrs` sub-array follows the parent
-    // record's `[0xf6, 0x00]` or `[0xf6, 0x01]` field tail.
-    let mut pos = after_prev;
-    while pos + 2 < payload.len() {
-        if payload[pos] == psb::token::ARRAY_OPEN {
-            if let Some((_, Some((class, _)), after_ref)) = array_count_and_entity_ref(payload, pos)
-            {
-                if class == table_class
-                    && payload.get(after_ref..after_ref + 2)
-                        == Some(&[psb::token::ARRAY_CLOSE, 0xe2])
-                {
-                    return None;
-                }
-            }
-        }
-        if matches!(payload.get(pos..pos + 2), Some([0xf6, 0x00 | 0x01])) {
-            if let Some(header) = match_fb_e3_header(payload, pos + 2, table_class) {
-                return Some(header);
-            }
-        }
-        pos += 1;
-    }
-    None
-}
-
-fn walk_uv_pair(payload: &[u8], cursor: usize, cache: &scalar::ScalarCache) -> Option<usize> {
-    if payload.get(cursor..cursor + 2) == Some(&[0x18, 0xe4]) {
-        return Some(cursor + 2);
-    }
-    let (first, after_first) = placement_instruction_offset(payload, cursor, cache)?;
-    if matches!(first, PlacementInstructionOffset::Unread) || after_first <= cursor {
-        return None;
-    }
-    if payload.get(after_first) == Some(&0xe4) {
-        return Some(after_first + 1);
-    }
-    let (second, after_second) = placement_instruction_offset(payload, after_first, cache)?;
-    if matches!(second, PlacementInstructionOffset::Unread) || after_second <= after_first {
-        return None;
-    }
-    Some(after_second)
-}
-
-fn walk_compact_int_list(payload: &[u8], mut cursor: usize) -> Option<usize> {
-    match payload.get(cursor)? {
-        &psb::token::ARRAY_OPEN => {
-            let (count, next) = psb::compact_int(payload, cursor + 1)?;
-            cursor = next;
-            for _ in 0..count {
-                let (_, next) = psb::compact_int(payload, cursor)?;
-                cursor = next;
-            }
-            Some(cursor)
-        }
-        0xf5 => payload.get(cursor + 1).map(|_| cursor + 2),
-        _ => next_nullable_segment_int(payload, &mut cursor)
-            .ok()
-            .map(|_| cursor),
-    }
-}
-
-fn walk_plin_info_item(
-    payload: &[u8],
-    mut cursor: usize,
-    cache: &scalar::ScalarCache,
-) -> Option<usize> {
-    // First item may open with `f7 <slot>`; subsequent items open with `e3`.
-    match *payload.get(cursor)? {
-        psb::token::ENTITY_REF => {
-            let (_, next) = psb::reference_id(payload, cursor + 1).ok()?;
-            cursor = next;
-        }
-        psb::token::COMPOUND_CLOSE => cursor += 1,
-        _ => {}
-    }
-    let (item_type, after_type) = psb::compact_int(payload, cursor)?;
-    cursor = after_type;
-    // Inline named sub-schema (`e0 ...`) ends with `f2 f7 <plin_class>`.
-    if payload.get(cursor) == Some(&0xe0) {
-        while cursor < payload.len() {
-            if payload.get(cursor..cursor + 2) == Some(&[0xf2, psb::token::ENTITY_REF]) {
-                let (_, after_ref) = psb::reference_id(payload, cursor + 2).ok()?;
-                return Some(after_ref);
-            }
-            cursor += 1;
-        }
-        return None;
-    }
-    // Optional inner struct tag `f7 <slot> e3` or bare `e3`.
-    match payload.get(cursor) {
-        Some(&psb::token::ENTITY_REF) => {
-            let (_, after_ref) = psb::reference_id(payload, cursor + 1).ok()?;
-            if payload.get(after_ref) == Some(&psb::token::COMPOUND_CLOSE) {
-                cursor = after_ref + 1;
-            }
-        }
-        Some(&psb::token::COMPOUND_CLOSE) => cursor += 1,
-        _ => {}
-    }
-    let next = match item_type {
-        0x01 => {
-            next_nullable_segment_int(payload, &mut cursor).ok()?;
-            next_nullable_segment_int(payload, &mut cursor).ok()?;
-            let (off, next) = placement_instruction_offset(payload, cursor, cache)?;
-            if matches!(off, PlacementInstructionOffset::Unread) || next <= cursor {
-                return None;
-            }
-            next
-        }
-        0x02 | 0x3f | 0x7c => {
-            next_nullable_segment_int(payload, &mut cursor).ok()?;
-            cursor
-        }
-        0x06 => {
-            if matches!(payload.get(cursor), Some(0xf5 | 0xf8)) {
-                walk_compact_int_list(payload, cursor)?
-            } else {
-                cursor
-            }
-        }
-        0x35 => {
-            if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-                let (count, next) = psb::compact_int(payload, cursor + 1)?;
-                if count != 2 {
-                    return None;
-                }
-                walk_uv_pair(payload, next, cache)?
-            } else {
-                walk_uv_pair(payload, cursor, cache)?
-            }
-        }
-        _ => return None,
-    };
-    if payload.get(next..next + 2) == Some(&[0xf2, psb::token::ENTITY_REF]) {
-        if let Ok((_, after_ref)) = psb::reference_id(payload, next + 2) {
-            return Some(after_ref);
-        }
-    }
-    Some(next)
-}
-
-fn walk_placement_row_tail(
-    payload: &[u8],
-    mut cursor: usize,
-    table_class: u32,
-    cache: &scalar::ScalarCache,
-) -> Option<usize> {
-    // 1. `attr`: up to 4 solver ints or repeat tokens ending at `f8`.
-    for _ in 0..4 {
-        if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-            break;
-        }
-        match payload.get(cursor)? {
-            0xe4..=0xe6 => cursor += 1,
-            _ => {
-                next_solver_int(payload, &mut cursor)?;
-            }
-        }
-    }
-    // 2. `plin_info_arr`: `f8 <count> f7 <plin_class> fb e3` followed by `<count>` items.
-    let (plin_count, Some(_), after_ref) = array_count_and_entity_ref(payload, cursor)? else {
-        return None;
-    };
-    if payload.get(after_ref..after_ref + 2)
-        != Some(&[psb::token::ARRAY_CLOSE, psb::token::COMPOUND_CLOSE])
-    {
-        return None;
-    }
-    cursor = after_ref + 2;
-    for _ in 0..plin_count {
-        cursor = walk_plin_info_item(payload, cursor, cache)?;
-    }
-    // 3. Trailing single `attr` byte (`0x00`/`0x01`), optional `f3 f7 <slot>`, and `uv` pair.
-    if matches!(payload.get(cursor), Some(0x00 | 0x01)) {
-        cursor += 1;
-    }
-    if payload.get(cursor..cursor + 2) == Some(&[0xf3, psb::token::ENTITY_REF]) {
-        let (_, after_ref) = psb::reference_id(payload, cursor + 2).ok()?;
-        cursor = after_ref;
-    }
-    cursor = walk_uv_pair(payload, cursor, cache)?;
-    // 4. `e3` (next row), `f1 f7 <table_class> e3` (row 1 after row 0), or `f2 f7 <table_class>`.
-    let is_row1 = payload.get(cursor..cursor + 2) == Some(&[0xf1, psb::token::ENTITY_REF])
-        && psb::reference_id(payload, cursor + 2).is_ok_and(|(class, _)| class == table_class);
-    if payload.get(cursor) == Some(&psb::token::COMPOUND_CLOSE)
-        || is_row1
-        || is_f2_f7_class(payload, cursor, table_class)
-    {
-        Some(cursor)
-    } else {
-        None
-    }
-}
-
-fn skip_named_prototype(payload: &[u8], mut cursor: usize, table_class: u32) -> Option<usize> {
-    while cursor < payload.len() {
-        if is_f2_f7_class(payload, cursor, table_class) {
-            return Some(cursor);
-        }
-        if payload.get(cursor..cursor + 2) == Some(&[0xf1, psb::token::ENTITY_REF])
-            && psb::reference_id(payload, cursor + 2).is_ok_and(|(class, _)| class == table_class)
-        {
-            return Some(cursor);
-        }
-        cursor += 1;
-    }
-    None
-}
-
-fn walk_fb_e3_block(
-    payload: &[u8],
-    mut cursor: usize,
-    block_count: usize,
-    table_class: u32,
-    definition_offset: usize,
-    cache: &scalar::ScalarCache,
-    instructions: &mut Vec<FeaturePlacementInstruction>,
-) -> (usize, usize) {
-    if block_count <= 1 {
-        return (0, cursor);
-    }
-    let mut remaining = block_count - 1;
-
-    // Row 0 is either a named prototype (`e0 ...`) or a positional row (`f7 <slot>`).
-    if payload.get(cursor) == Some(&0xe0) {
-        let Some(after_proto) = skip_named_prototype(payload, cursor, table_class) else {
-            return (remaining, cursor);
-        };
-        cursor = after_proto;
-    } else if payload.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        let Ok((_, after_slot)) = psb::reference_id(payload, cursor + 1) else {
-            return (remaining, cursor);
-        };
-        let Some((_, Some(after_row0))) = parse_placement_instruction_fields(
-            payload,
-            cursor,
-            after_slot,
-            definition_offset,
-            cache,
-        ) else {
-            return (remaining, cursor);
-        };
-        let Some(after_tail0) = walk_placement_row_tail(payload, after_row0, table_class, cache)
-        else {
-            return (remaining, after_row0);
-        };
-        cursor = after_tail0;
-    }
-
-    if is_f2_f7_class(payload, cursor, table_class) {
-        let end = psb::reference_id(payload, cursor + 2).map_or(cursor, |(_, next)| next);
-        return (remaining, end);
-    }
-
-    // Row 1 begins `f1 f7 <table_class> e3`.
-    let Some((row1, next_cursor)) =
-        parse_placement_instruction_row(payload, cursor, table_class, definition_offset, cache)
-    else {
-        return (remaining, cursor);
-    };
-    instructions.push(row1);
-    remaining -= 1;
-    let Some(mut row_end) = next_cursor else {
-        return (remaining, cursor);
-    };
-
-    // Continuation rows `2..count-1` omit `f1 f7 <table_class>` and begin with bare `e3`.
-    while remaining > 0 {
-        let next_pos = if payload.get(row_end) == Some(&psb::token::COMPOUND_CLOSE) {
-            row_end
-        } else if is_f2_f7_class(payload, row_end, table_class) {
-            row_end = psb::reference_id(payload, row_end + 2).map_or(row_end, |(_, next)| next);
-            break;
-        } else {
-            let Some(pos) = walk_placement_row_tail(payload, row_end, table_class, cache) else {
-                break;
-            };
-            if is_f2_f7_class(payload, pos, table_class) {
-                row_end = psb::reference_id(payload, pos + 2).map_or(pos, |(_, next)| next);
-                break;
-            }
-            pos
-        };
-        if payload.get(next_pos) != Some(&psb::token::COMPOUND_CLOSE) {
-            break;
-        }
-        let Some((row, next_after_row)) = parse_placement_instruction_fields(
-            payload,
-            next_pos,
-            next_pos + 1,
-            definition_offset,
-            cache,
-        ) else {
-            break;
-        };
-        instructions.push(row);
-        remaining -= 1;
-        let Some(next) = next_after_row else {
-            break;
-        };
-        row_end = next;
-    }
-
-    // Advance over an explicit closing tail (or `f2 f7 <table_class>`) when
-    // the final row carries one.
-    if remaining == 0 {
-        if is_f2_f7_class(payload, row_end, table_class) {
-            row_end = psb::reference_id(payload, row_end + 2).map_or(row_end, |(_, next)| next);
-        } else if let Some(end_pos) = walk_placement_row_tail(payload, row_end, table_class, cache)
-        {
-            row_end = if is_f2_f7_class(payload, end_pos, table_class) {
-                psb::reference_id(payload, end_pos + 2).map_or(end_pos, |(_, next)| next)
-            } else {
-                end_pos
-            };
-        }
-    }
-    (remaining, row_end)
-}
-
-fn placement_instruction_rows(
-    payload: &[u8],
-    definition_offset: usize,
-) -> PlacementInstructionScan {
-    let Some((array_offset, count, table_class, after_ref)) =
-        named_array_header(payload, b"place_instruction_ptrs\0", 0, payload.len())
-    else {
-        return PlacementInstructionScan {
-            instructions: Vec::new(),
-            missing_rows: 0,
-        };
-    };
-    let Ok(table_count) = usize::try_from(count) else {
-        return PlacementInstructionScan {
-            instructions: Vec::new(),
-            missing_rows: 0,
-        };
-    };
-    let cache = scalar::ScalarCache::default();
-    let mut instructions = Vec::new();
-    let mut missing_rows = 0usize;
-
-    // Flat positional tables open with `fb e2` and hold `table_count` contiguous
-    // `f1 f7 <class> e3` rows immediately after the header.
-    if payload.get(after_ref..after_ref + 2) == Some(&[psb::token::ARRAY_CLOSE, 0xe2]) {
-        let mut cursor = after_ref + 2;
-        let mut remaining = table_count;
-        while remaining > 0 && cursor < payload.len() {
-            let Some((row, next_cursor)) = parse_placement_instruction_row(
-                payload,
-                cursor,
-                table_class,
-                definition_offset,
-                &cache,
-            ) else {
-                break;
-            };
-            instructions.push(row);
-            remaining -= 1;
-            let Some(next) = next_cursor else {
-                break;
-            };
-            cursor = next;
-        }
-        return PlacementInstructionScan {
-            instructions,
-            missing_rows: remaining,
-        };
-    }
-
-    // Real definitions open each `place_instruction_ptrs` sub-array with
-    // `f8 <count> f7 <class> fb e3`. Walk the first block from its header,
-    // then accept subsequent blocks only back-to-back or after `[0xf6, 0x00|0x01]`.
-    if payload.get(after_ref..after_ref + 2)
-        != Some(&[psb::token::ARRAY_CLOSE, psb::token::COMPOUND_CLOSE])
-    {
-        return PlacementInstructionScan {
-            instructions,
-            missing_rows: 0,
-        };
-    }
-    let mut next_block = Some((after_ref + 2, table_count));
-    while let Some((body_start, block_count)) = next_block {
-        let (missing, block_end) = walk_fb_e3_block(
-            payload,
-            body_start,
-            block_count,
-            table_class,
-            definition_offset,
-            &cache,
-            &mut instructions,
-        );
-        if let Some(next_missing) = missing_rows.checked_add(missing) {
-            missing_rows = next_missing;
-        }
-        let search_from = block_end.max(array_offset + 1);
-        next_block = next_fb_e3_block_start(payload, search_from, table_class);
-    }
-    PlacementInstructionScan {
-        instructions,
-        missing_rows,
-    }
+        })
+    })
 }
 
 fn segment_table(payload: &[u8], start: usize, end: usize) -> Option<FeatureSegmentTable> {
@@ -4835,23 +4362,14 @@ fn feature_skamps(payload: &[u8], start: usize, end: usize) -> (Vec<FeatureSkamp
     (rows, Some(rows_end))
 }
 
-fn named_array_header(
-    payload: &[u8],
-    label: &[u8],
-    start: usize,
-    end: usize,
-) -> Option<(usize, u32, u32, usize)> {
+fn named_array_class(payload: &[u8], label: &[u8], start: usize, end: usize) -> Option<u32> {
     let label = find_bytes(payload, label, start, end)? + label.len();
     let array =
         (label..end).find(|offset| payload.get(*offset) == Some(&psb::token::ARRAY_OPEN))?;
-    let (count, Some((class, _)), after_ref) = array_count_and_entity_ref(payload, array)? else {
+    let (_, Some((class, _)), _) = array_count_and_entity_ref(payload, array)? else {
         return None;
     };
-    Some((array, count, class, after_ref))
-}
-
-fn named_array_class(payload: &[u8], label: &[u8], start: usize, end: usize) -> Option<u32> {
-    named_array_header(payload, label, start, end).map(|(_, _, class, _)| class)
+    Some(class)
 }
 
 fn named_solver_table_header(

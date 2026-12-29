@@ -733,13 +733,8 @@ pub(super) fn emit_geometry_arenas(
         CreoArena::FeatureSectionTransforms,
         &feature_section_transforms,
     )?;
-    let (feature_placement_instructions, missing_placement_definitions) =
-        feature_placement_instruction_records(scan);
-    push_unread_placement_instruction_losses(
-        &feature_placement_instructions,
-        &missing_placement_definitions,
-        &mut losses,
-    );
+    let feature_placement_instructions = feature_placement_instruction_records(scan);
+    push_unread_placement_instruction_losses(&feature_placement_instructions, &mut losses);
     store_arena(
         ctx,
         token,
@@ -1131,7 +1126,6 @@ pub(super) fn emit_geometry_arenas(
 
 fn push_unread_placement_instruction_losses(
     records: &[super::super::records::CreoFeaturePlacementInstructionRecord<'_>],
-    missing_definitions: &[String],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     let unread: Vec<String> = records
@@ -1148,12 +1142,6 @@ fn push_unread_placement_instruction_losses(
         crate::loss::CreoLossCode::FeatureConstructionIncomplete.notes_naming(
             "Feature placement instructions whose scalar offset could not be decoded",
             &unread,
-        ),
-    );
-    losses.extend(
-        crate::loss::CreoLossCode::FeatureConstructionIncomplete.notes_naming(
-            "Feature definitions with fewer decoded placement instructions than declared",
-            missing_definitions,
         ),
     );
 }
@@ -1178,10 +1166,7 @@ mod tests {
         ]);
         let mut stray_def = crate::test_support::blank_definition(42, Some(42));
         stray_def.body = stray;
-        let stray_scan = crate::feature::definitions::placement_instruction_scan(&stray_def);
-        let stray_records: Vec<_> = stray_scan
-            .instructions
-            .iter()
+        let stray_records: Vec<_> = crate::feature::definitions::placement_instructions(&stray_def)
             .map(|row| {
                 placement_instruction_test_record(
                     &format!("creo:featdefs:placement_instruction#42:{}", row.offset),
@@ -1190,35 +1175,9 @@ mod tests {
             })
             .collect();
         let mut stray_losses = Vec::new();
-        push_unread_placement_instruction_losses(&stray_records, &[], &mut stray_losses);
-        assert!(stray_scan.instructions.is_empty());
-        assert_eq!(stray_scan.missing_rows, 0);
+        push_unread_placement_instruction_losses(&stray_records, &mut stray_losses);
+        assert!(stray_records.is_empty());
         assert!(stray_losses.is_empty());
-
-        let mut truncated = b"place_instruction_ptrs\0\xf8\x01\xf7\x42\xfb\xe2".to_vec();
-        truncated.extend_from_slice(&[
-            0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0xed, 1, 2, 3, 4, 5, 6, 7, 8,
-        ]);
-        let mut truncated_def = crate::test_support::blank_definition(42, Some(42));
-        truncated_def.body = truncated;
-        let truncated_scan =
-            crate::feature::definitions::placement_instruction_scan(&truncated_def);
-        assert!(truncated_scan.instructions.is_empty());
-        assert_eq!(truncated_scan.missing_rows, 1);
-        let missing = [format!(
-            "creo:featdefs:definition#42 ({} missing)",
-            truncated_scan.missing_rows
-        )];
-        let mut missing_losses = Vec::new();
-        push_unread_placement_instruction_losses(&[], &missing, &mut missing_losses);
-        assert_eq!(missing_losses.len(), 1);
-        assert_eq!(
-            missing_losses[0].code,
-            CreoLossCode::FeatureConstructionIncomplete.kind()
-        );
-        assert!(missing_losses[0]
-            .message
-            .contains("creo:featdefs:definition#42"));
 
         let mut real = b"place_instruction_ptrs\0\xf8\x01\xf7\x42\xfb\xe2".to_vec();
         real.extend_from_slice(&[
@@ -1227,10 +1186,7 @@ mod tests {
         ]);
         let mut real_def = crate::test_support::blank_definition(42, Some(42));
         real_def.body = real;
-        let real_scan = crate::feature::definitions::placement_instruction_scan(&real_def);
-        let records: Vec<_> = real_scan
-            .instructions
-            .iter()
+        let records: Vec<_> = crate::feature::definitions::placement_instructions(&real_def)
             .map(|row| {
                 placement_instruction_test_record(
                     &format!("creo:featdefs:placement_instruction#42:{}", row.offset),
@@ -1239,8 +1195,7 @@ mod tests {
             })
             .collect();
         let mut losses = Vec::new();
-        push_unread_placement_instruction_losses(&records, &[], &mut losses);
-        assert_eq!(real_scan.missing_rows, 0);
+        push_unread_placement_instruction_losses(&records, &mut losses);
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0].code,

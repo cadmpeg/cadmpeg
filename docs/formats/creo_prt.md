@@ -6920,20 +6920,7 @@ column uses the unit-token table: `18` is `0.0`, `0d` is `0.25`, `0e` is `0.5`,
 `0f` is `1.0`, and `10` is `-1.0` (not the row lane where `0d` is `-1.0` and
 `0f` is `0.0`). Repeat tokens `e4`, `e5`, and `e6` have no preceding offset
 scalar in this single-column field and are unread. Other forms use the variable
-scalar lane. `f6` is null in an identifier lane. Each `place_instruction_ptrs`
-sub-array opens `f8 <count> f7 <declared-class> fb e3`: a count of `1` holds
-only the prototype row, while a count of `2` or more declares `count - 1`
-instantiated rows walked sequentially from the header with one cursor. Row 0
-is either the named prototype (`e0 ...`) or a positional row (`f7 <slot>`).
-Row 1 begins `f1 f7 <declared-class> e3`; continuation rows `2..count-1` omit
-`f1 f7 <declared-class>` and begin with bare `e3`, inheriting the block's
-class. Each row's tail holds `attr` (up to four ints or repeat tokens before
-`f8`), `plin_info_arr` (`f8 <n> f7 <plin-class> fb e3` with `<n>` typed items),
-an optional single `attr` byte (`00`/`01`), and a `uv` scalar pair (`18 e4` or
-two variable scalars). The block ends where the walk stops or at
-`f2 f7 <declared-class>`. A subsequent `fb e3` block of the same class starts
-either immediately after the previous block ends or after a parent sub-record
-tail `f6 00` or `f6 01`. Instruction type 20127 with exact zero offset, null
+scalar lane. `f6` is null in an identifier lane. Instruction type 20127 with exact zero offset, null
 offset, null dimension and reference, the `gsec3d` reference datum as its first
 geometry operand, null second geometry operand, and zero membership selectors
 places the section at zero offset from the standard datum parallel to the

@@ -1605,19 +1605,10 @@ pub(super) fn feature_section_transform_records<'a>(
 
 pub(super) fn feature_placement_instruction_records<'a>(
     scan: &'a ContainerScan,
-) -> (Vec<CreoFeaturePlacementInstructionRecord<'a>>, Vec<String>) {
+) -> Vec<CreoFeaturePlacementInstructionRecord<'a>> {
     let mut records = Vec::new();
-    let mut missing_definitions = Vec::new();
     for definition in &scan.features.definitions {
-        let parsed = crate::feature::definitions::placement_instruction_scan(definition);
-        if parsed.missing_rows > 0 {
-            missing_definitions.push(format!(
-                "creo:featdefs:definition#{} ({} missing)",
-                definition.identity.id(),
-                parsed.missing_rows
-            ));
-        }
-        for instruction in parsed.instructions {
+        for instruction in crate::feature::definitions::placement_instructions(definition) {
             let id = format!(
                 "creo:featdefs:placement_instruction#{}:{}",
                 definition.identity.id(),
@@ -1640,7 +1631,7 @@ pub(super) fn feature_placement_instruction_records<'a>(
             });
         }
     }
-    (records, missing_definitions)
+    records
 }
 
 #[cfg(test)]
