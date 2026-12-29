@@ -39,7 +39,7 @@ pub(crate) fn effective_faces(
 }
 
 #[inline]
-fn trailing_hash_slot(id: &str) -> Option<i64> {
+pub(super) fn trailing_hash_slot(id: &str) -> Option<i64> {
     let bytes = id.as_bytes();
     let mut i = bytes.len();
     while i > 0 {

@@ -68,7 +68,7 @@ fn member_edge(
             .iter()
             .flat_map(|reference| &reference.candidate_edges)
             .filter(|edge| {
-                super::stable_edge_slot(edge).is_some_and(|slot| boundary_edges.contains(&slot))
+                super::stable_slot(edge.as_str()).is_some_and(|slot| boundary_edges.contains(&slot))
             });
         let edge = candidates.next()?;
         return candidates.next().is_none().then(|| edge.clone());
@@ -126,7 +126,7 @@ fn support_edges(
     for reference in lane {
         let mut named = FastSet::default();
         for face in &reference.candidate_faces {
-            let slot = face.as_str().rsplit_once('#')?.1.parse::<i64>().ok()?;
+            let slot = crate::design::face_resolve::trailing_hash_slot(face.as_str())?;
             if !named.insert(slot) {
                 return None;
             }

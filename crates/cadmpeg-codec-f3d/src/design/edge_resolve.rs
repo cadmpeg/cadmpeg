@@ -119,7 +119,7 @@ fn surface_patch_edges(
     };
     let mut edge_slots = Vec::new();
     for edge in &edges {
-        let Some(slot) = stable_edge_slot(edge) else {
+        let Some(slot) = stable_slot(edge.as_str()) else {
             return fallback();
         };
         edge_slots.push(slot);
@@ -127,9 +127,8 @@ fn surface_patch_edges(
     GroupEdges::state(state_id, edge_slots)
 }
 
-fn stable_edge_slot(edge: &cadmpeg_ir::ids::EdgeId) -> Option<i64> {
-    edge.as_str()
-        .rsplit_once('#')?
+fn stable_slot(id: &str) -> Option<i64> {
+    id.rsplit_once('#')?
         .1
         .split(':')
         .next()?
@@ -2681,14 +2680,7 @@ fn secondary_side_neighbor_edge(operand: &DesignEdgeOperand) -> Option<i64> {
     let [face] = common.preceding_faces.as_slice() else {
         return None;
     };
-    let face = face
-        .as_str()
-        .rsplit_once('#')?
-        .1
-        .split(':')
-        .next()?
-        .parse::<i64>()
-        .ok()?;
+    let face = stable_slot(face.as_str())?;
     let mut selected = candidates.into_iter().filter(|edge| {
         operand
             .changed_boundary_edge_contexts
