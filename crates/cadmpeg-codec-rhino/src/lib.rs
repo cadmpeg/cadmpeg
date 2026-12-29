@@ -230,6 +230,7 @@ impl EncoderBackend for RhinoCodec {
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
+    const APPLIES_DEACTIVATION: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = cadmpeg_ir::write_catalog!(RhinoArchiveVersion::TARGETS, Some(3));
 

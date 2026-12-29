@@ -971,6 +971,7 @@ impl<'a> WritableModel<'a> {
                         });
                         Some(admit_pcurve(
                             edge_domain,
+                            use_,
                             pcurve,
                             against_coedge != face_reversed,
                         )?)
@@ -1066,6 +1067,7 @@ impl<'a> WritableModel<'a> {
                     u_axis,
                 } = surfaces[face.surface]
                 {
+                    let edge_tolerance = stated_write_tolerance(edges[edge].source.tolerance, ir);
                     let projected = generated_projected_brep_c2_curve(
                         &vertices,
                         &edges[edge],
@@ -1073,6 +1075,7 @@ impl<'a> WritableModel<'a> {
                         origin,
                         normal,
                         u_axis,
+                        face_tolerance.max(edge_tolerance),
                     )?;
                     let uv_samples = if need_uv {
                         sample_plane_edge_uv(ctx, &edges[edge], reversed, origin, normal, u_axis)?

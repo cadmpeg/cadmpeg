@@ -462,6 +462,46 @@ fn suppressed_external_and_cyclic_occurrences_report_omissions() {
 }
 
 #[test]
+fn inactive_prototype_is_not_double_reported_as_unwritable_deactivation() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    clear_face_names(&mut ir);
+    let body_id = ir.geometry.bodies[0].id.clone();
+
+    let inactive_id = ProductDefinitionId::mint("cadir:model:product#inactive").expect("id");
+    let root_id = ProductDefinitionId::mint("cadir:model:product#root").expect("id");
+    let occ_id = OccurrenceId::mint("cadir:model:occurrence#inactive-place").expect("id");
+
+    let mut inactive = empty_definition(inactive_id.clone(), "InactivePart");
+    inactive.active = Some(false);
+    inactive.bodies = vec![body_id];
+
+    let mut root = ProductDefinition::root(root_id, ExternalDocument::default());
+    root.occurrences = vec![occ_id.clone()];
+
+    ir.model.product_definitions = vec![inactive, root];
+    ir.model.occurrences = vec![Occurrence::new(occ_id, inactive_id, None)];
+    ir.finalize();
+
+    let plan = RhinoCodec
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
+                RhinoArchiveVersion::V8.descriptor().id.as_str(),
+            )),
+        )
+        .expect("plan inactive assembly");
+    let losses = &plan.report().losses;
+    assert!(losses
+        .iter()
+        .any(|l| l.message.contains("suppressed occurrences")));
+    assert!(
+        !losses
+            .iter()
+            .any(|l| l.message.contains("cannot store the deactivation")),
+        "unexpected duplicate deactivation loss: {losses:?}"
+    );
+}
+
+#[test]
 fn an_occurrence_placed_after_the_rollback_is_not_written() {
     for built in [false, true] {
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");

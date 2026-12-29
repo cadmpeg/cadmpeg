@@ -14,7 +14,7 @@ use crate::math::{Point3, Vector3};
 use crate::scalar::NonZeroReal;
 use crate::scalar::{FinitePoint3, UnitVector3};
 
-const AXIS_POLE_DISTANCE_SQUARED: f64 = 1.0e-24;
+const AXIS_POLE_RELATIVE_TOLERANCE: f64 = 1.0e-12;
 
 impl NurbsCurve {
     /// The distances along `direction` over which this curve sweeps past each
@@ -69,11 +69,26 @@ impl NurbsSurface {
     ) -> Result<Self, NurbsError> {
         let axis = *axis.as_raw();
         let arc: Vec<ArcPole> = turn.poles().collect();
+        let max_origin_distance = |points: &[FinitePoint3]| {
+            points
+                .iter()
+                .map(|point| point.get().vector_from(origin).norm())
+                .fold(0.0_f64, f64::max)
+        };
+        let profile_scale = match profile.pole_rows() {
+            NurbsPoles3::Polynomial { points } => max_origin_distance(points),
+            NurbsPoles3::Rational { points } => points
+                .iter()
+                .map(|pole| pole.point.get().vector_from(origin).norm())
+                .fold(0.0_f64, f64::max),
+        };
+        let axis_tol = AXIS_POLE_RELATIVE_TOLERANCE * profile_scale;
+        let axis_tol_squared = axis_tol * axis_tol;
         let row = |pole: FinitePoint3, weight: NonZeroReal| {
             let pole = pole.get();
             let center = origin.translated(axis, pole.vector_from(origin).dot(axis));
             let radial = pole.vector_from(center);
-            let radial = if radial.dot(radial) <= AXIS_POLE_DISTANCE_SQUARED {
+            let radial = if radial.dot(radial) <= axis_tol_squared {
                 Vector3::new(0.0, 0.0, 0.0)
             } else {
                 radial

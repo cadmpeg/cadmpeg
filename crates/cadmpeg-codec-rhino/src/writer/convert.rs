@@ -792,17 +792,9 @@ fn parameter_hull(splines: &[HomogeneousSpline]) -> Option<([f64; 2], [f64; 2])>
 pub(super) fn nurbs_surface_domain(
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
 ) -> Option<([f64; 2], [f64; 2])> {
-    let u_degree = usize::try_from(surface.u_degree()).ok()?;
-    let v_degree = usize::try_from(surface.v_degree()).ok()?;
     Some((
-        [
-            *surface.u_knots().get(u_degree)?,
-            *surface.u_knots().get(surface.u_count())?,
-        ],
-        [
-            *surface.v_knots().get(v_degree)?,
-            *surface.v_knots().get(surface.v_count())?,
-        ],
+        nurbs_domain_knots(surface.u_degree(), surface.u_knots(), surface.u_count())?,
+        nurbs_domain_knots(surface.v_degree(), surface.v_knots(), surface.v_count())?,
     ))
 }
 
@@ -2003,12 +1995,20 @@ pub(super) fn convert_scope(
                     PcurveForm::AsIs | PcurveForm::Patch(_) => None,
                 })
                 .collect::<Vec<_>>();
-            let written = face_surface(
-                &surface.geometry,
-                &splines,
-                projected.hulls.get(face.id.as_str()).copied(),
-            )
-            .map_err(|reason| format!("surface {}: {reason}", face.surface.as_str()))?;
+            let stated_hull = projected.hulls.get(face.id.as_str()).copied().or_else(|| {
+                (rule == PcurveRule::Rebuilt)
+                    .then(|| {
+                        ring_band::sphere_cap_hull(
+                            &surface.geometry,
+                            face.sense,
+                            &face_pcurves,
+                            &loop_ranges,
+                        )
+                    })
+                    .flatten()
+            });
+            let written = face_surface(&surface.geometry, &splines, stated_hull)
+                .map_err(|reason| format!("surface {}: {reason}", face.surface.as_str()))?;
             let plane = match &written {
                 FaceSurface::AsIs => matches!(
                     &surface.geometry,

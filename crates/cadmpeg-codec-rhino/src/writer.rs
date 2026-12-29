@@ -425,6 +425,11 @@ fn retain_stored(geometry: &mut cadmpeg_ir::brep::Topology) {
             (geometry.coedges.iter())
                 .flat_map(|coedge| coedge.pcurves.iter().map(|use_| use_.pcurve.as_str())),
         )
+        .chain((geometry.loops.iter()).flat_map(|loop_| {
+            loop_
+                .vertex_pcurves()
+                .chain(loop_.vertices().map(cadmpeg_ir::ids::VertexId::as_str))
+        }))
         .chain((geometry.edges.iter()).flat_map(|edge| {
             let ends = edge.vertices().map(cadmpeg_ir::ids::VertexId::as_str);
             ends.chain(edge.curve().map(cadmpeg_ir::ids::CurveId::as_str))
@@ -449,6 +454,14 @@ fn retain_stored(geometry: &mut cadmpeg_ir::brep::Topology) {
     geometry
         .points
         .retain(|record| points.contains(record.id.as_str()));
+}
+
+fn topology_and_pcurve_ids(geometry: &cadmpeg_ir::brep::Topology) -> impl Iterator<Item = &str> {
+    geometry
+        .bodies
+        .iter()
+        .map(|record| record.id.as_str())
+        .chain(geometry.topology_and_pcurve_ids())
 }
 
 fn brep_scope<'a>(
@@ -480,15 +493,8 @@ fn brep_scope<'a>(
         scoped.geometry.shells.push(shell);
     }
     let geometry = &scoped.geometry;
-    let held = ids(&geometry.bodies)
-        .chain(ids(&geometry.regions))
-        .chain(ids(&geometry.shells))
-        .chain(ids(&geometry.faces))
-        .chain(ids(&geometry.loops))
-        .chain(ids(&geometry.coedges))
-        .chain(ids(&geometry.edges))
-        .chain(ids(&geometry.vertices))
-        .chain(ids(&geometry.pcurves))
+    let held = topology_and_pcurve_ids(geometry)
+        .map(str::to_owned)
         .collect();
     BrepScope {
         identity,
@@ -973,14 +979,13 @@ fn placed_brep(
     };
     use cadmpeg_ir::queries::body_placement::stretch_tolerances;
 
-    let orientation = transform
-        .orientation()
-        .filter(|sign| *sign != 0.0)
-        .ok_or_else(|| {
-            CodecError::NotImplemented(
-                "the body placement is singular, and a 3DM Brep holds no placement".into(),
-            )
-        })?;
+    let linear = cadmpeg_ir::geometry::placement::Linear::of(transform);
+    if linear.singular() {
+        return Err(CodecError::NotImplemented(
+            "the body placement is singular, and a 3DM Brep holds no placement".into(),
+        ));
+    }
+    let reflected = linear.reflects();
     let rigid = transform.is_proper_rigid();
     let unplaceable =
         || CodecError::NotImplemented("the placed body leaves the finite range".into());
@@ -1100,7 +1105,7 @@ fn placed_brep(
             .retain(|pcurve| used.contains(pcurve.id.as_str()));
     }
     let unwritable = stretch_tolerances(geometry, |_| Some(transform));
-    if orientation < 0.0 {
+    if reflected {
         for face in &mut geometry.faces {
             face.sense = face.sense.reversed();
         }
@@ -1399,18 +1404,7 @@ fn push_final_losses(ir: &CadIr, summary: WriteSummaries, losses: &mut Vec<LossN
             "{id} is not written, with the records only it uses: {reason}"
         )));
     }
-    let unheld = geometry
-        .bodies
-        .iter()
-        .map(|record| record.id.as_str())
-        .chain(geometry.regions.iter().map(|record| record.id.as_str()))
-        .chain(geometry.shells.iter().map(|record| record.id.as_str()))
-        .chain(geometry.faces.iter().map(|record| record.id.as_str()))
-        .chain(geometry.loops.iter().map(|record| record.id.as_str()))
-        .chain(geometry.coedges.iter().map(|record| record.id.as_str()))
-        .chain(geometry.edges.iter().map(|record| record.id.as_str()))
-        .chain(geometry.vertices.iter().map(|record| record.id.as_str()))
-        .chain(geometry.pcurves.iter().map(|record| record.id.as_str()))
+    let unheld = topology_and_pcurve_ids(geometry)
         .filter(|id| !summary.held.contains(*id))
         .collect::<Vec<_>>();
     if !unheld.is_empty() {
@@ -2588,7 +2582,19 @@ fn generated_projected_brep_c2_curve(
     origin: cadmpeg_ir::math::Point3,
     normal: cadmpeg_ir::math::Vector3,
     u_axis: cadmpeg_ir::math::Vector3,
+    tolerance: f64,
 ) -> Result<([u8; 16], Vec<u8>), CodecError> {
+    let off_plane = |point: cadmpeg_ir::math::Point3| {
+        let distance = point.vector_from(origin).dot(normal).abs();
+        if !distance.is_finite() || distance > tolerance {
+            Err(CodecError::NotImplemented(format!(
+                "edge curve {} leaves its planar face by {distance}, exceeding tolerance {tolerance}",
+                edge.curve_id
+            )))
+        } else {
+            Ok(())
+        }
+    };
     Ok(match edge.curve {
         WritableEdgeCurve::Line(_) => {
             let (from, to) = if reversed {
@@ -2598,6 +2604,8 @@ fn generated_projected_brep_c2_curve(
             };
             let from = vertices[from].point;
             let to = vertices[to].point;
+            off_plane(from)?;
+            off_plane(to)?;
             (
                 LINE_CLASS,
                 bounded_line_payload(
@@ -2613,6 +2621,13 @@ fn generated_projected_brep_c2_curve(
             projected
                 .try_map_control_points(|_, point| {
                     let mut point = point.get();
+                    let distance = point.vector_from(origin).dot(normal).abs();
+                    if !distance.is_finite() || distance > tolerance {
+                        return Err(cadmpeg_ir::geometry::nurbs::NurbsError::Structure(format!(
+                            "edge curve {} leaves its planar face by {distance}, exceeding tolerance {tolerance}",
+                            edge.curve_id
+                        )));
+                    }
                     let uv = plane_uv(point, origin, normal, u_axis);
                     point = cadmpeg_ir::math::Point3::new(uv[0], uv[1], 0.0);
                     cadmpeg_ir::scalar::FinitePoint3::new(point).ok_or_else(|| {
@@ -2661,34 +2676,24 @@ fn canonicalize_native_curve_knots(
     Ok(())
 }
 
-fn admit_pcurve(
+fn admit_pcurve<'a>(
     edge_domain: Option<[f64; 2]>,
-    pcurve: &cadmpeg_ir::geometry::pcurve::Pcurve,
+    use_: &cadmpeg_ir::topology::PcurveUse,
+    pcurve: &'a cadmpeg_ir::geometry::pcurve::Pcurve,
     reversed: bool,
-) -> Result<WritablePcurve<'_>, CodecError> {
+) -> Result<WritablePcurve<'a>, CodecError> {
     let unsupported =
         |what: &str| CodecError::NotImplemented(format!("pcurve {} {what}", pcurve.id.as_str()));
     if pcurve.native_tail_flags().is_some() {
         return Err(unsupported("has tail flags"));
     }
-    let knot_domain = match &pcurve.geometry {
-        cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } => {
-            let degree = usize::try_from(nurbs.degree())
-                .map_err(|_| CodecError::Malformed("Rhino count exceeds address space".into()))?;
-            let knots = nurbs.knots();
-            match (knots.get(degree), knots.get(nurbs.pole_rows().count())) {
-                (Some(lo), Some(hi)) => Some([*lo, *hi]),
-                _ => None,
-            }
-        }
-        _ => None,
+    let domain = convert::use_interval(use_, pcurve, edge_domain)
+        .map_err(|_| unsupported("states no parameter interval"))?;
+    let domain = if domain[0] > domain[1] {
+        [domain[1], domain[0]]
+    } else {
+        domain
     };
-    let domain = pcurve
-        .parameter_range()
-        .map(cadmpeg_ir::scalar::FiniteVector::get)
-        .or(knot_domain)
-        .or(edge_domain)
-        .ok_or_else(|| unsupported("states no parameter interval"))?;
     if domain[0].partial_cmp(&domain[1]) != Some(std::cmp::Ordering::Less) {
         return Err(unsupported("has an empty or decreasing parameter interval"));
     }

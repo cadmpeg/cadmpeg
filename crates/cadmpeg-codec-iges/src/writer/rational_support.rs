@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::bezier::binomial;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
-use cadmpeg_ir::geometry::periods::{band_above, ring_band, LoopWalk, RingBand};
+use cadmpeg_ir::geometry::periods::{band_above, ring_band, LoopWalk, RingBand, RING_BAND_SLACK};
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedPatch, RevolvedProfile};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::PcurveId;
@@ -35,8 +35,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 const RATIONAL_SLOPE_DEGREE: i32 = 6;
-
-const ONE_HEIGHT: f64 = 1e-9 * TAU;
 
 /// The number of times the writer halves a piece of a rational image whose
 /// Bernstein weights are not all positive.
@@ -261,7 +259,7 @@ pub(super) fn face_sides(
                 let [high, _] = loops[*upper].extent[axis];
                 if periodic {
                     let RingBand::Above { turns, .. } =
-                        ring_band([low, high], [Some(true), Some(false)], TAU, ONE_HEIGHT)
+                        ring_band([low, high], [Some(true), Some(false)], TAU, RING_BAND_SLACK)
                     else {
                         return None;
                     };

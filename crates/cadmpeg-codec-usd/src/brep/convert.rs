@@ -2853,7 +2853,7 @@ fn planar_pcurve(
     if surface.kind != SurfaceKind::Plane {
         return None;
     }
-    let (origin, x_axis, y_axis, _) = axes(&surface.frame);
+    let (origin, x_axis, y_axis, z_axis) = axes(&surface.frame);
     let curve = converted.nurbs_curves.get(oriented.edge)?;
     let range = converted.edges.get(oriented.edge)?.range;
     let project = |point: V3| {
@@ -2862,11 +2862,18 @@ fn planar_pcurve(
             dot(sub(point, origin), y_axis),
         ]
     };
+    let in_plane = |point: V3| {
+        let distance = dot(sub(point, origin), z_axis).abs();
+        distance.is_finite() && distance <= converted.tolerance
+    };
     let domain = [
         *curve.knots.get(curve.order - 1)?,
         *curve.knots.get(curve.points.len())?,
     ];
     let projected = if range == domain {
+        if !curve.points.iter().all(|point| in_plane(*point)) {
+            return None;
+        }
         NurbsCurveRecord {
             order: curve.order,
             points: curve.points.iter().map(|point| project(*point)).collect(),
@@ -2875,12 +2882,24 @@ fn planar_pcurve(
             form: curve.form,
         }
     } else {
-        traced(
-            &|t| evaluate(curve, t).map(project),
+        let mut off_plane = false;
+        let traced = traced(
+            &|t| {
+                let point = evaluate(curve, t)?;
+                if !in_plane(point) {
+                    off_plane = true;
+                    return None;
+                }
+                Some(project(point))
+            },
             range[0],
             range[1],
             tolerance,
-        )?
+        )?;
+        if off_plane {
+            return None;
+        }
+        traced
     };
     Some(if oriented.orientation {
         projected

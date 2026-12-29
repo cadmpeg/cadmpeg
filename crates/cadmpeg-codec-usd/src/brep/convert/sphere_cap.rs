@@ -8,9 +8,7 @@
 //! agrees with the outward normal of the sphere, and to the right where it
 //! does not.
 
-use std::f64::consts::FRAC_PI_2;
-
-use super::{span, whole_turns, LoopTrace};
+use super::{whole_turns, LoopTrace};
 use crate::brep::{AnalyticSurface, SurfaceKind};
 
 fn travel(loop_: &LoopTrace) -> [f64; 2] {
@@ -37,14 +35,17 @@ pub(super) fn pole_cap(
     if !(whole_turns(u, 1.0) || whole_turns(u, -1.0)) || !whole_turns(v, 0.0) {
         return Ok(None);
     }
-    let pole = if (u > 0.0) == same_sense {
-        FRAC_PI_2
-    } else {
-        -FRAC_PI_2
-    };
-    let Some(range) = span(cap.v_span.into_iter().chain([pole])) else {
+    let Some(range) = cadmpeg_ir::geometry::periods::sphere_pole_cap(
+        [u, v],
+        cap.v_span,
+        same_sense,
+        super::FULL_TURN * std::f64::consts::TAU,
+    ) else {
         return Ok(None);
     };
+    if !range[0].is_finite() || !range[1].is_finite() {
+        return Ok(None);
+    }
     if loops
         .iter()
         .any(|loop_| loop_.v_span[0] < range[0] || loop_.v_span[1] > range[1])

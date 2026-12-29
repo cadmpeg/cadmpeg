@@ -13,7 +13,7 @@ use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
+use cadmpeg_ir::numeric::minimum::{refine_sampled, Minimum};
 use cadmpeg_ir::scalar::parameter_in_domain;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_lower::point_uses::{departure_from_point, span_samples, Departure};
@@ -120,7 +120,6 @@ fn trim_fault(
     along: impl Fn(f64) -> Result<Option<Point3>, CodecError>,
     image: impl Fn(Point2) -> Result<Result<Point3, TrimFault>, CodecError>,
 ) -> Result<Option<TrimFault>, CodecError> {
-    let within = |distance: f64| distance.is_finite() && distance <= trim.tolerance;
     let off_end = |point: Point3, end: TrimEnd| {
         let distance = point.distance(end.point);
         (!distance.is_finite() || distance > trim.tolerance.max(end.reach)).then_some(distance)
@@ -145,7 +144,14 @@ fn trim_fault(
             &mut closest_sample,
             &mut sample_distances,
         )?;
-        if !within(distance) {
+        let allowed = if index == 0 {
+            trim.tolerance.max(trim.ends[0].reach)
+        } else if index == last {
+            trim.tolerance.max(trim.ends[1].reach)
+        } else {
+            trim.tolerance
+        };
+        if !distance.is_finite() || distance > allowed {
             return Ok(Some(TrimFault::OffEdge(distance)));
         }
         if index == 0 {
@@ -247,20 +253,10 @@ pub(super) fn validate_singular_trim(
 }
 
 fn surface_domain(surface: &NurbsSurface) -> Result<[[f64; 2]; 2], CodecError> {
-    let degree = |degree: u32| {
-        usize::try_from(degree)
-            .map_err(|_| CodecError::Malformed("Rhino count exceeds address space".into()))
-    };
-    Ok([
-        [
-            surface.u_knots()[degree(surface.u_degree())?],
-            surface.u_knots()[surface.u_count()],
-        ],
-        [
-            surface.v_knots()[degree(surface.v_degree())?],
-            surface.v_knots()[surface.v_count()],
-        ],
-    ])
+    let (u, v) = super::convert::nurbs_surface_domain(surface).ok_or_else(|| {
+        CodecError::NotImplemented("NURBS surface has no active knot domain".into())
+    })?;
+    Ok([u, v])
 }
 
 fn surface_image(
@@ -367,41 +363,9 @@ pub(super) fn refine_closest<E>(
     parameters: &[f64],
     distances: &[f64],
     enough: f64,
-    mut distance: impl FnMut(f64) -> Result<f64, E>,
+    distance: impl FnMut(f64) -> Result<f64, E>,
 ) -> Result<Option<Minimum>, E> {
-    let Some((closest, least)) = distances
-        .iter()
-        .copied()
-        .enumerate()
-        .min_by(|left, right| left.1.total_cmp(&right.1))
-    else {
-        return Ok(None);
-    };
-    let beside = |index: Option<usize>| {
-        index
-            .and_then(|index| parameters.get(index))
-            .copied()
-            .unwrap_or(parameters[closest])
-    };
-    let start = Minimum {
-        parameter: parameters[closest],
-        value: least,
-    };
-    let bracket = [
-        beside(closest.checked_sub(1)),
-        beside(closest.checked_add(1)),
-    ];
-    let least = narrowed(bracket, start, CLOSEST_POINT_STEPS, enough, &mut distance)?;
-    // On a closed curve the first and the last sample are one point, and the
-    // closest point may lie beside the other of the two.
-    let last = distances.len() - 1;
-    let far_side = match closest {
-        0 if last > 1 && distances[last] < distances[1] => [last - 1, last],
-        _ if closest == last && last > 1 && distances[0] < distances[last - 1] => [0, 1],
-        _ => return Ok(Some(least)),
-    };
-    let bracket = far_side.map(|index| beside(Some(index)));
-    narrowed(bracket, least, CLOSEST_POINT_STEPS, enough, distance).map(Some)
+    refine_sampled(parameters, distances, CLOSEST_POINT_STEPS, enough, distance)
 }
 
 #[cfg(test)]
@@ -428,5 +392,70 @@ mod tests {
             .expect("a closest point");
             assert!(found.value <= 1.0e-9, "{nearest}: {found:?}");
         }
+    }
+
+    #[test]
+    fn vertex_tolerance_covers_pcurve_endpoint_gap_before_off_edge_check() {
+        use super::{trim_fault, EdgeSamples, Trim, TrimEnd};
+        use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+        use cadmpeg_ir::math::{Point2, Point3};
+
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let line = PcurveGeometry::Line(
+            LinePcurve::try_new(Point2::new(0.0, 0.015), Point2::new(1.0, 0.0)).expect("line"),
+        );
+        let along = |t: f64| Ok(Some(Point3::new(t, 0.0, 0.0)));
+        let edge = EdgeSamples::of([0.0, 1.0], &[], along)
+            .expect("edge")
+            .expect("samples");
+        let trim = Trim {
+            pcurve: &line,
+            interval: [0.0, 1.0],
+            ends: [
+                TrimEnd {
+                    point: Point3::new(0.0, 0.0, 0.0),
+                    reach: 0.02,
+                },
+                TrimEnd {
+                    point: Point3::new(1.0, 0.0, 0.0),
+                    reach: 0.02,
+                },
+            ],
+            tolerance: 0.001,
+        };
+        let image = |uv: Point2| Ok(Ok(Point3::new(uv.u, uv.v, 0.0)));
+        // The interior still misses the edge at 0.015 > 0.001, so check a line
+        // that leaves the edge only at its start end (0.015 at u=0, 0 at u=1).
+        let fault = trim_fault(&ctx, &trim, &edge, along, image).expect("run");
+        assert!(matches!(fault, Some(super::TrimFault::OffEdge(_))));
+        let sloped = PcurveGeometry::Line(
+            LinePcurve::try_new(Point2::new(0.0, 0.015), Point2::new(1.0, -0.015)).expect("line"),
+        );
+        let start_only = Trim {
+            pcurve: &sloped,
+            ends: [
+                TrimEnd {
+                    point: Point3::new(0.0, 0.0, 0.0),
+                    reach: 0.02,
+                },
+                TrimEnd {
+                    point: Point3::new(1.0, 0.0, 0.0),
+                    reach: 0.001,
+                },
+            ],
+            ..trim
+        };
+        // Only the end-point check should allow 0.015 within reach 0.02.
+        let mut seen = Vec::new();
+        let res = trim_fault(&ctx, &start_only, &edge, along, |uv| {
+            seen.push(uv.u);
+            Ok(Ok(Point3::new(uv.u, uv.v, 0.0)))
+        })
+        .expect("run");
+        assert!(matches!(res, Some(super::TrimFault::OffEdge(_))));
+        assert!(
+            seen.len() >= 2,
+            "start sample must pass within vertex reach: {seen:?}"
+        );
     }
 }

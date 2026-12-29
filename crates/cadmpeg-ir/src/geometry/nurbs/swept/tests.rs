@@ -73,6 +73,35 @@ fn a_profile_pole_on_the_axis_stays_one_point() {
 }
 
 #[test]
+fn revolved_axis_snapping_scales_with_profile_magnitude() {
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let turn = RationalArc::circular([0.0, PI], [0.0, 1.0]).expect("a half turn");
+
+    // Micro-scale profile at radius 5e-13 must not collapse to the axis.
+    let micro = segment([
+        Point3::new(5.0e-13, 0.0, 0.0),
+        Point3::new(5.0e-13, 0.0, 1.0e-12),
+    ]);
+    let micro_surface = NurbsSurface::revolved(&micro, origin, UnitVector3::Z_AXIS, turn, false)
+        .expect("micro revolution");
+    let micro_pole = micro_surface.pole(0, 0).expect("pole").get();
+    assert!((micro_pole.x - 5.0e-13).abs() < 1.0e-20, "{micro_pole:?}");
+
+    // Large-scale pole at z = 1e8 with 1e-9 drift snaps onto the axis.
+    let large = segment([
+        Point3::new(1.0e-9, 0.0, 1.0e8),
+        Point3::new(1.0, 0.0, 1.0e8 + 1.0),
+    ]);
+    let large_surface = NurbsSurface::revolved(&large, origin, UnitVector3::Z_AXIS, turn, false)
+        .expect("large revolution");
+    for v in 0..large_surface.v_count() {
+        let pole = large_surface.pole(0, v).expect("pole").get();
+        assert_eq!(pole.x, 0.0);
+        assert_eq!(pole.y, 0.0);
+    }
+}
+
+#[test]
 fn an_extruded_point_is_the_profile_point_moved_along_the_direction() {
     let direction = Vector3::new(0.5, 0.0, 2.0);
     for weights in [None, Some(vec![1.0, 0.5, 2.0])] {

@@ -804,4 +804,20 @@ impl Topology {
     pub fn child_lists(&self) -> ChildLists<'_> {
         ChildLists::of(&self.bodies, &self.regions, &self.shells, &self.faces)
     }
+
+    /// Identifiers of all region-through-pcurve topology records in this
+    /// geometry (`regions`, `shells`, `faces`, `loops`, `coedges`, `edges`,
+    /// `vertices`, and `pcurves`).
+    pub fn topology_and_pcurve_ids(&self) -> impl Iterator<Item = &str> {
+        self.regions
+            .iter()
+            .map(|record| record.id.as_str())
+            .chain(self.shells.iter().map(|record| record.id.as_str()))
+            .chain(self.faces.iter().map(|record| record.id.as_str()))
+            .chain(self.loops.iter().map(|record| record.id.as_str()))
+            .chain(self.coedges.iter().map(|record| record.id.as_str()))
+            .chain(self.edges.iter().map(|record| record.id.as_str()))
+            .chain(self.vertices.iter().map(|record| record.id.as_str()))
+            .chain(self.pcurves.iter().map(|record| record.id.as_str()))
+    }
 }
