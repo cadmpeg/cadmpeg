@@ -158,7 +158,7 @@ impl Trace {
             Path::Line(line) => line.shift(shift),
             Path::Projected { projection, .. } => projection.shift(shift[0]),
             Path::Traced { spline, .. } | Path::Stated(spline) => {
-                super::shift_spline(spline, shift)
+                super::shift_spline(spline, shift);
             }
         }
     }
@@ -224,7 +224,7 @@ fn patch_pcurves(surface: &str, traces: &[Trace]) -> Result<(Hull, Vec<PatchPcur
                     };
                     pcurves.push((trace.coedge.clone(), edge.clone(), spline));
                 }
-                Path::Line(_) | Path::Stated(_) => continue,
+                Path::Line(_) | Path::Stated(_) => {}
             }
         }
         let mut reach = u;
