@@ -1832,6 +1832,15 @@ fn decode_positional_torus_local_system_slots(
     })
 }
 
+/// Result of [`decode_shared_local_system_token`].
+pub(crate) enum SharedLocalSystemToken {
+    Matched(&'static [f64], usize),
+    /// A truncated `[0x18, 0xe5]` with fewer than three remaining slots must
+    /// refuse the whole `local_sys` prefix instead of falling through.
+    Refuse,
+    NoMatch,
+}
+
 /// Shared special-token dispatch for sequential 12-slot `local_sys` prefixes:
 /// trailing `0x18 -> 0`, `[0x18, 0xe5] -> [0, 1, 0]`, `0x18` before
 /// `0x10 | 0xe4 | 0xe6` (or `0xe7` in named bodies) or a valid coordinate
@@ -1843,25 +1852,31 @@ pub(crate) fn decode_shared_local_system_token(
     allow_trailing_zero: bool,
     remaining_slots: usize,
     next_is_valid_coordinate: impl FnOnce() -> bool,
-) -> Option<(&'static [f64], usize)> {
-    let head = *body.get(cursor)?;
+) -> SharedLocalSystemToken {
+    let Some(&head) = body.get(cursor) else {
+        return SharedLocalSystemToken::NoMatch;
+    };
     if allow_trailing_zero && head == 0x18 && cursor + 1 == body.len() {
-        return Some((&[0.0], cursor + 1));
+        return SharedLocalSystemToken::Matched(&[0.0], cursor + 1);
     }
-    if body.get(cursor..cursor + 2) == Some(&[0x18, 0xe5]) && remaining_slots >= 3 {
-        return Some((&[0.0, 1.0, 0.0], cursor + 2));
+    if body.get(cursor..cursor + 2) == Some(&[0x18, 0xe5]) {
+        return if remaining_slots >= 3 {
+            SharedLocalSystemToken::Matched(&[0.0, 1.0, 0.0], cursor + 2)
+        } else {
+            SharedLocalSystemToken::Refuse
+        };
     }
     if head == 0x18
         && (body.get(cursor + 1).is_some_and(|byte| {
             matches!(byte, 0x10 | 0xe4 | 0xe6) || (allow_inherited_lookahead && *byte == 0xe7)
         }) || next_is_valid_coordinate())
     {
-        return Some((&[0.0], cursor + 1));
+        return SharedLocalSystemToken::Matched(&[0.0], cursor + 1);
     }
     if head == 0x10 {
-        return Some((&[0.0], cursor + 1));
+        return SharedLocalSystemToken::Matched(&[0.0], cursor + 1);
     }
-    None
+    SharedLocalSystemToken::NoMatch
 }
 
 fn decode_local_system_slot_prefix(
@@ -1910,7 +1925,7 @@ fn decode_local_system_slot_prefix(
             cursor += 2;
             continue;
         }
-        if let Some((token_values, next)) = decode_shared_local_system_token(
+        match decode_shared_local_system_token(
             body,
             cursor,
             false,
@@ -1937,15 +1952,19 @@ fn decode_local_system_slot_prefix(
                     }
             },
         ) {
-            if body[cursor] == 0x18 && token_values.len() == 1 {
-                saw_zero_slot_prefix = true;
+            SharedLocalSystemToken::Matched(token_values, next) => {
+                if body[cursor] == 0x18 && token_values.len() == 1 {
+                    saw_zero_slot_prefix = true;
+                }
+                values
+                    .get_mut(count..count + token_values.len())?
+                    .copy_from_slice(token_values);
+                count += token_values.len();
+                cursor = next;
+                continue;
             }
-            values
-                .get_mut(count..count + token_values.len())?
-                .copy_from_slice(token_values);
-            count += token_values.len();
-            cursor = next;
-            continue;
+            SharedLocalSystemToken::Refuse => return None,
+            SharedLocalSystemToken::NoMatch => {}
         }
         let row = decode_in_row_lane(body, cursor, cache);
         let (value, next) = match (variant, count) {

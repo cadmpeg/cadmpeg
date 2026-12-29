@@ -102,29 +102,21 @@ pub(crate) fn bounded_rotation_cylinder_frame(
         [corners[0], corners[1], corners[2]],
         [corners[3], corners[4], corners[5]],
     ];
-    frame
-        .patch_box_agrees(bounds, corners_2, |coordinate| {
-            if coordinate == axis_index {
-                super::PatchBoxRelation::InlineClose
-            } else {
-                super::PatchBoxRelation::ComputedInside(
-                    EPS_SURFACE_AGREEMENT * origin[coordinate].abs().max(radius).max(1.0),
-                )
+    let axes = frame.patch_box_intervals(bounds, corners_2)?;
+    axes.into_iter()
+        .enumerate()
+        .all(|(i, [stored, computed])| {
+            if i == axis_index {
+                return super::inline_close(stored[0], computed[0])
+                    && super::inline_close(stored[1], computed[1]);
             }
+            let tol = EPS_SURFACE_AGREEMENT * origin[i].abs().max(radius).max(1.0);
+            stored[0] >= origin[i] - radius - tol
+                && stored[1] <= origin[i] + radius + tol
+                && stored[0] <= computed[0] + tol
+                && stored[1] >= computed[1] - tol
         })
         .then_some(())?;
-    for coordinate in 0..3 {
-        if coordinate != axis_index {
-            let tolerance = EPS_SURFACE_AGREEMENT * origin[coordinate].abs().max(radius).max(1.0);
-            [corners[coordinate], corners[coordinate + 3]]
-                .into_iter()
-                .all(|value| {
-                    value >= origin[coordinate] - radius - tolerance
-                        && value <= origin[coordinate] + radius + tolerance
-                })
-                .then_some(())?;
-        }
-    }
     frame.parameter_bounds = Some(bounds);
     Some(frame)
 }
@@ -151,9 +143,7 @@ pub(crate) fn bounded_rotation_parameter_bounds(
     .then_some(())?;
     let u = frame.frame().ref_direction();
     let n = frame.frame().axis();
-    let v = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(n).cross(cadmpeg_ir::math::Vector3::from(u)),
-    );
+    let v = crate::vecmath::cross(n, u);
     let o = frame.frame().origin();
     let slots = cadmpeg_ir::scalar::FiniteVector::new([
         u[0], v[0], n[0], u[1], v[1], n[1], u[2], v[2], n[2], o[0], o[1], o[2],
@@ -762,11 +752,7 @@ fn decode_xz_axis_y_radial_cylinder_frame(
 
     let [first_axial, auxiliary, second_axial, x0, y0, z0, x1, y1, z1] = values;
     let axis_vector = [x1 - x0, 0.0, z1 - z0];
-    let length = axis_vector
-        .iter()
-        .map(|value| value * value)
-        .sum::<f64>()
-        .sqrt();
+    let length = crate::vecmath::dot(axis_vector, axis_vector).sqrt();
     let radius = 0.5 * (y1 - y0).abs();
     let scale = values
         .into_iter()
@@ -1359,11 +1345,7 @@ fn decode_local_system_cylinder_frame(
     let (axis_index, _, sign) = solve_six_scalar_envelope(envelope, origin, radius, false, close)?;
     let mut axis = [0.0; 3];
     axis[axis_index] = sign;
-    let magnitude = support
-        .iter()
-        .map(|value| value * value)
-        .sum::<f64>()
-        .sqrt();
+    let magnitude = crate::vecmath::dot(support, support).sqrt();
     (magnitude.is_finite() && magnitude > 0.0).then_some(())?;
     (support[axis_index].abs() <= EPS_SURFACE_AGREEMENT * magnitude).then_some(())?;
     let ref_direction = support.map(|value| sign * value / magnitude);
@@ -1803,15 +1785,18 @@ fn cylinder_frame_from_local_system(
     slots: &[f64; 12],
     radius: f64,
 ) -> Option<PositionalCylinderFrame> {
+    let unit = |vector: [f64; 3]| {
+        let magnitude = crate::vecmath::dot(vector, vector).sqrt();
+        (magnitude.is_finite() && magnitude > 0.0)
+            .then(|| (vector.map(|value| value / magnitude), magnitude))
+    };
     let [stored_first, stored_second, _, origin] = local_system_lanes(*slots);
-    let (first_dir, first_magnitude) = crate::vecmath::normalize_with_length(stored_first)?;
-    let (second_dir, second_magnitude) = crate::vecmath::normalize_with_length(stored_second)?;
-    let first: [f64; 3] = (*first_dir.as_raw()).into();
-    let second: [f64; 3] = (*second_dir.as_raw()).into();
+    let (first, first_magnitude) = unit(stored_first)?;
+    let (second, second_magnitude) = unit(stored_second)?;
     let scale = first_magnitude.max(second_magnitude).max(1.0);
     ((first_magnitude - second_magnitude).abs() <= EPS_SURFACE_AGREEMENT * scale).then_some(())?;
     (crate::vecmath::dot(first, second).abs() <= EPS_SUPPORT_ORTHOGONALITY).then_some(())?;
-    let axis = crate::vecmath::normalize(crate::vecmath::cross(first, second))?;
+    let (axis, _) = unit(crate::vecmath::cross(first, second))?;
     PositionalCylinderFrame::new(origin, axis, first, radius, None)
 }
 

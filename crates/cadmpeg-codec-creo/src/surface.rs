@@ -319,6 +319,9 @@ impl SurfacePrototypeRecord {
         if self.family != SurfacePrototypeFamily::Extrusion(ExtrusionLabel::TabulatedCylinder) {
             return None;
         }
+        if let Some(slots) = self.field("local_sys")?.value.local_system_slots() {
+            return Some([slots[9], slots[10], slots[11]]);
+        }
         let SurfaceNamedValue::ScalarArray(array) = &self.field("local_sys")?.value else {
             return None;
         };
@@ -326,9 +329,6 @@ impl SurfacePrototypeRecord {
             return None;
         }
         let values = array.values();
-        if values.iter().all(|value| value.is_some_and(f64::is_finite)) {
-            return Some([values[9]?, values[10]?, values[11]?]);
-        }
         let compact_chart = values[..7]
             .iter()
             .all(|value| value.is_some_and(|value| value == 0.0))
@@ -881,52 +881,22 @@ impl PositionalCylinderFrame {
         })
     }
 
-    pub(super) fn patch_box_agrees(
+    pub(super) fn patch_box_intervals(
         &self,
         bounds: [[f64; 2]; 2],
         corners: [[f64; 3]; 2],
-        relation: impl Fn(usize) -> PatchBoxRelation,
-    ) -> bool {
-        self.patch_box(bounds)
-            .into_iter()
-            .enumerate()
-            .all(|(axis, computed)| {
-                if computed.into_iter().any(|value| !value.is_finite()) {
-                    return false;
-                }
-                let stored = [
-                    corners[0][axis].min(corners[1][axis]),
-                    corners[0][axis].max(corners[1][axis]),
-                ];
-                match relation(axis) {
-                    PatchBoxRelation::Equal(tol) => {
-                        (stored[0] - computed[0]).abs() <= tol
-                            && (stored[1] - computed[1]).abs() <= tol
-                    }
-                    PatchBoxRelation::InlineClose => {
-                        inline_close(stored[0], computed[0]) && inline_close(stored[1], computed[1])
-                    }
-                    PatchBoxRelation::StoredInside(tol) => {
-                        stored[0] >= computed[0] - tol && stored[1] <= computed[1] + tol
-                    }
-                    PatchBoxRelation::ComputedInside(tol) => {
-                        stored[0] <= computed[0] + tol && stored[1] >= computed[1] - tol
-                    }
-                }
-            })
+    ) -> Option<[[[f64; 2]; 2]; 3]> {
+        let boxes = self.patch_box(bounds);
+        boxes
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite())
+            .then_some(())?;
+        Some(std::array::from_fn(|i| {
+            let [a, b] = [corners[0][i], corners[1][i]];
+            [[a.min(b), a.max(b)], boxes[i]]
+        }))
     }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(super) enum PatchBoxRelation {
-    /// Stored and computed patch-box intervals agree within an absolute tolerance.
-    Equal(f64),
-    /// Stored and computed patch-box endpoints satisfy [`inline_close`].
-    InlineClose,
-    /// Stored interval lies inside the computed patch-box interval within an absolute tolerance.
-    StoredInside(f64),
-    /// Computed patch-box interval lies inside the stored interval within an absolute tolerance.
-    ComputedInside(f64),
 }
 
 fn arc_extreme_angles(u: f64, v: f64, bounds: [f64; 2]) -> impl Iterator<Item = f64> {
@@ -5746,45 +5716,47 @@ pub(crate) fn parameter_records_for_rows_cached(
                 .filter(|next| next.offset < frame_end)
                 .map_or(frame_end, |next| next.offset);
             if *body_start < contour_row_end {
-                let (spline_close, row_inline, row_envelope_close) =
-                    if fillet_body_end.is_none() && named_envelope.is_none() {
-                        (row_spline_close, inline, envelope_close)
-                    } else {
-                        let span = *body_start..contour_row_end;
-                        let spline = positional_spline_close(
-                            payload,
-                            rows,
+                let (spline_close, row_inline, row_envelope_close) = if fillet_body_end.is_none()
+                    && named_envelope.is_none()
+                    && next_row == contour_row_end
+                {
+                    (row_spline_close, inline, envelope_close)
+                } else {
+                    let span = *body_start..contour_row_end;
+                    let spline = positional_spline_close(
+                        payload,
+                        rows,
+                        row,
+                        span,
+                        prototypes,
+                        &mut spline_replays,
+                        cache,
+                    )?;
+                    let row_inline = if spline.is_none() {
+                        inline_surface_body(
+                            ctx,
                             row,
-                            span,
-                            prototypes,
-                            &mut spline_replays,
+                            &payload[*body_start..contour_row_end],
                             cache,
-                        )?;
-                        let row_inline = if spline.is_none() {
-                            inline_surface_body(
-                                ctx,
-                                row,
-                                &payload[*body_start..contour_row_end],
-                                cache,
-                                losses,
-                            )?
-                        } else {
-                            None
-                        };
-                        let row_env = if spline.is_none() && row_inline.is_none() {
-                            surface_row_compound_close(
-                                ctx,
-                                row,
-                                &payload[*body_start..contour_row_end],
-                                cache,
-                                losses,
-                            )?
-                            .map(|relative| body_start + relative)
-                        } else {
-                            None
-                        };
-                        (spline, row_inline, row_env)
+                            losses,
+                        )?
+                    } else {
+                        None
                     };
+                    let row_env = if spline.is_none() && row_inline.is_none() {
+                        surface_row_compound_close(
+                            ctx,
+                            row,
+                            &payload[*body_start..contour_row_end],
+                            cache,
+                            losses,
+                        )?
+                        .map(|relative| body_start + relative)
+                    } else {
+                        None
+                    };
+                    (spline, row_inline, row_env)
+                };
                 let contour_start = if let Some(close) = spline_close {
                     close.checked_add(1)
                 } else if let Some(layout) = row_inline {
@@ -5804,7 +5776,8 @@ pub(crate) fn parameter_records_for_rows_cached(
                 } else {
                     None
                 };
-                if let Some(contour_start) = contour_start {
+                if let Some(contour_start) = contour_start.filter(|&start| start < contour_row_end)
+                {
                     match parse_surface_contour_chain(
                         payload,
                         contour_start,
@@ -5977,28 +5950,6 @@ pub(crate) fn parameter_records_for_rows_cached(
             .sort_by_key(|left| left.offset);
     }
     Ok(records)
-}
-
-#[cfg(test)]
-pub(crate) fn contour_records_for_rows_cached(
-    ctx: &DecodeContext<'_>,
-    cache: &scalar::ScalarCache,
-    payload: &[u8],
-    rows: &[SurfaceRow],
-    prototypes: &[SurfacePrototypeRecord],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Vec<SurfaceContourRecord>, CodecError> {
-    let mut contours = Vec::new();
-    parameter_records_for_rows_cached(
-        ctx,
-        cache,
-        payload,
-        rows,
-        prototypes,
-        Some(&mut contours),
-        losses,
-    )?;
-    Ok(contours)
 }
 
 enum ContourChainParse {
@@ -6521,146 +6472,26 @@ pub(crate) fn tabulated_cylinder_curve_replays(
     payload: &[u8],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<TabulatedCylinderCurveReplay> {
-    const SIGNATURE: &[u8] = &[
-        0x13, 0xe2, 0x01, 0x00, 0x03, 0x18, 0xe6, 0x0f, 0xe6, 0xf8, 0x04, 0xf7,
-    ];
     let cache = scalar::ScalarCache::from_section(payload);
     let surface_rows = rows(payload);
     let mut signatures = Vec::new();
     let mut search = 0;
-    while let Some(offset) = find(payload, SIGNATURE, search) {
+    while let Some(offset) = find(payload, TABULATED_REPLAY_SIGNATURE, search) {
         signatures.push(offset);
-        search = offset + SIGNATURE.len();
+        search = offset + TABULATED_REPLAY_SIGNATURE.len();
     }
     let mut replays = Vec::new();
     for (index, signature) in signatures.iter().copied().enumerate() {
-        let owner_lower_bound = index
-            .checked_sub(1)
-            .and_then(|previous| signatures.get(previous).copied())
-            .unwrap_or(0);
+        let lower = index.checked_sub(1).map_or(0, |prev| signatures[prev]);
         let limit = signatures.get(index + 1).copied().unwrap_or(payload.len());
-        let parsed = (|| -> Result<TabulatedCylinderCurveReplay, &'static str> {
-            let (curve_id, replay_offset) =
-                id_ending_at(payload, signature).ok_or("missing curve identifier")?;
-            let (control_point_start, after_cp) =
-                psb::reference_id(payload, signature + SIGNATURE.len())
-                    .map_err(|_| "invalid control-point reference")?;
-            if payload.get(after_cp..after_cp + 3) != Some(&[0xfb, 0xe2, 0xf7]) {
-                return Err("missing control-point header separator");
-            }
-            let (successor_reference, control_body_start) =
-                psb::reference_id(payload, after_cp + 3)
-                    .map_err(|_| "invalid successor reference")?;
-            let separator_limit = limit
-                .checked_sub(3)
-                .ok_or("truncated before first separator")?;
-            let mut first_separators = (control_body_start..separator_limit).filter_map(|offset| {
-                (payload.get(offset..offset + 3) == Some(&[0x18, 0xf1, 0xf7]))
-                    .then(|| {
-                        let (reference, after) = psb::reference_id(payload, offset + 3).ok()?;
-                        (reference == control_point_start && payload.get(after) == Some(&0xe2))
-                            .then_some((offset, after + 1))
-                    })
-                    .flatten()
-            });
-            let (first_separator, first_body_start) =
-                first_separators.next().ok_or("missing first separator")?;
-            if first_separators.next().is_some() {
-                return Err("ambiguous first separator");
-            }
-            let terminal_limit = limit
-                .checked_sub(4)
-                .ok_or("truncated before terminal marker")?;
-            let mut terminals = (first_body_start..terminal_limit).filter_map(|offset| {
-                (payload.get(offset..offset + 3) == Some(&[0x18, 0xf2, 0xf7]))
-                    .then(|| {
-                        let (reference, after) = psb::reference_id(payload, offset + 3).ok()?;
-                        (payload.get(after..after + 2) == Some(&[0xf6, 0xe3])).then_some((
-                            offset,
-                            after + 2,
-                            reference,
-                        ))
-                    })
-                    .flatten()
-            });
-            let (terminal, terminal_end, terminal_reference) =
-                terminals.next().ok_or("missing terminal marker")?;
-            if terminals.next().is_some() {
-                return Err("ambiguous terminal marker");
-            }
-            let mut middle_separators = (first_body_start..terminal)
-                .filter(|offset| payload.get(*offset..*offset + 2) == Some(&[0x18, 0xe2]));
-            let (Some(second_separator), Some(third_separator), None) = (
-                middle_separators.next(),
-                middle_separators.next(),
-                middle_separators.next(),
-            ) else {
-                return Err("expected two middle separators");
-            };
-            let bodies = [
-                &payload[control_body_start..first_separator],
-                &payload[first_body_start..second_separator],
-                &payload[second_separator + 2..third_separator],
-                &payload[third_separator + 2..terminal],
-            ];
-            if bodies.iter().any(|body| body.is_empty()) {
-                return Err("empty control-point body");
-            }
-            let owner = surface_rows
-                .iter()
-                .rev()
-                .find(|row| row.offset > owner_lower_bound && row.offset < replay_offset)
-                .ok_or("missing owning surface row")?;
-            if owner.kind != SurfaceKind::Extrusion(ExtrusionVariant::TabulatedCylinder) {
-                return Err("owning surface row is not a tabulated cylinder");
-            }
-            let owner_frame =
-                decode_tabulated_cylinder_frame(&payload[owner.offset..replay_offset], &cache)
-                    .map(|(frame, _)| frame);
-            let decode_point = |body: &[u8]| {
-                let (first, after_first) =
-                    scalar::decode_tabulated_cylinder_first_coordinate(body, 0, &cache)?;
-                let (second, end) = owner_frame
-                    .as_ref()
-                    .and_then(|frame| paired_short_second_coordinate(body, after_first, frame))
-                    .or_else(|| {
-                        scalar::decode_tabulated_cylinder_second_coordinate(
-                            body,
-                            after_first,
-                            &cache,
-                        )
-                    })?;
-                (end == body.len() && first.is_finite() && second.is_finite())
-                    .then_some([first, second])
-            };
-            let control_points = std::array::from_fn(|index| decode_point(bodies[index]));
-            let last_control_point = control_point_start
-                .checked_add(3)
-                .ok_or("control-point id overflow")?;
-            Ok(TabulatedCylinderCurveReplay {
-                body: payload[replay_offset..terminal_end].to_vec(),
-                surface_id: owner.id,
-                curve_id,
-                curve_type: 0x13,
-                flip: 0x01,
-                tangent_condition: 0x00,
-                degree: 3,
-                parameter_body: [0x18, 0xe6, 0x0f, 0xe6].to_vec(),
-                control_point_ids: [
-                    control_point_start,
-                    control_point_start + 1,
-                    control_point_start + 2,
-                    last_control_point,
-                ],
-                successor_reference,
-                control_point_bodies: bodies.map(|body| body.to_vec().into()),
-                control_points,
-                terminal_reference,
-                offset: replay_offset,
-                surface_row_offset: owner.offset,
-            })
-        })();
-        match parsed {
+        match parse_tabulated_cylinder_replay(
+            payload,
+            signature,
+            lower,
+            limit,
+            &surface_rows,
+            &cache,
+        ) {
             Ok(replay) => replays.push(replay),
             Err(reason) => losses.push(
                 crate::loss::CreoLossCode::TabulatedCylinderReplayUnresolved.note(format!(
@@ -6671,6 +6502,132 @@ pub(crate) fn tabulated_cylinder_curve_replays(
     }
     replays.as_mut_slice().sort_by_key(|left| left.offset);
     replays
+}
+
+const TABULATED_REPLAY_SIGNATURE: &[u8] = &[
+    0x13, 0xe2, 0x01, 0x00, 0x03, 0x18, 0xe6, 0x0f, 0xe6, 0xf8, 0x04, 0xf7,
+];
+
+fn parse_tabulated_cylinder_replay(
+    payload: &[u8],
+    signature: usize,
+    owner_lower_bound: usize,
+    limit: usize,
+    surface_rows: &[SurfaceRow],
+    cache: &scalar::ScalarCache,
+) -> Result<TabulatedCylinderCurveReplay, &'static str> {
+    let (curve_id, replay_offset) =
+        id_ending_at(payload, signature).ok_or("missing curve identifier")?;
+    let (control_point_start, after_cp) =
+        psb::reference_id(payload, signature + TABULATED_REPLAY_SIGNATURE.len())
+            .map_err(|_| "invalid control-point reference")?;
+    if payload.get(after_cp..after_cp + 3) != Some(&[0xfb, 0xe2, 0xf7]) {
+        return Err("missing control-point header separator");
+    }
+    let (successor_reference, control_body_start) =
+        psb::reference_id(payload, after_cp + 3).map_err(|_| "invalid successor reference")?;
+    let separator_limit = limit
+        .checked_sub(3)
+        .ok_or("truncated before first separator")?;
+    let mut first_separators = (control_body_start..separator_limit).filter_map(|offset| {
+        (payload.get(offset..offset + 3) == Some(&[0x18, 0xf1, 0xf7]))
+            .then(|| {
+                let (reference, after) = psb::reference_id(payload, offset + 3).ok()?;
+                (reference == control_point_start && payload.get(after) == Some(&0xe2))
+                    .then_some((offset, after + 1))
+            })
+            .flatten()
+    });
+    let (first_separator, first_body_start) =
+        first_separators.next().ok_or("missing first separator")?;
+    if first_separators.next().is_some() {
+        return Err("ambiguous first separator");
+    }
+    let terminal_limit = limit
+        .checked_sub(4)
+        .ok_or("truncated before terminal marker")?;
+    let mut terminals = (first_body_start..terminal_limit).filter_map(|offset| {
+        (payload.get(offset..offset + 3) == Some(&[0x18, 0xf2, 0xf7]))
+            .then(|| {
+                let (reference, after) = psb::reference_id(payload, offset + 3).ok()?;
+                (payload.get(after..after + 2) == Some(&[0xf6, 0xe3])).then_some((
+                    offset,
+                    after + 2,
+                    reference,
+                ))
+            })
+            .flatten()
+    });
+    let (terminal, terminal_end, terminal_reference) =
+        terminals.next().ok_or("missing terminal marker")?;
+    if terminals.next().is_some() {
+        return Err("ambiguous terminal marker");
+    }
+    let mut middle_separators = (first_body_start..terminal)
+        .filter(|offset| payload.get(*offset..*offset + 2) == Some(&[0x18, 0xe2]));
+    let (Some(second_separator), Some(third_separator), None) = (
+        middle_separators.next(),
+        middle_separators.next(),
+        middle_separators.next(),
+    ) else {
+        return Err("expected two middle separators");
+    };
+    let bodies = [
+        &payload[control_body_start..first_separator],
+        &payload[first_body_start..second_separator],
+        &payload[second_separator + 2..third_separator],
+        &payload[third_separator + 2..terminal],
+    ];
+    if bodies.iter().any(|body| body.is_empty()) {
+        return Err("empty control-point body");
+    }
+    let owner = surface_rows
+        .iter()
+        .rev()
+        .find(|row| row.offset > owner_lower_bound && row.offset < replay_offset)
+        .ok_or("missing owning surface row")?;
+    if owner.kind != SurfaceKind::Extrusion(ExtrusionVariant::TabulatedCylinder) {
+        return Err("owning surface row is not a tabulated cylinder");
+    }
+    let owner_frame = decode_tabulated_cylinder_frame(&payload[owner.offset..replay_offset], cache)
+        .map(|(frame, _)| frame);
+    let decode_point = |body: &[u8]| {
+        let (first, after_first) =
+            scalar::decode_tabulated_cylinder_first_coordinate(body, 0, cache)?;
+        let (second, end) = owner_frame
+            .as_ref()
+            .and_then(|frame| paired_short_second_coordinate(body, after_first, frame))
+            .or_else(|| {
+                scalar::decode_tabulated_cylinder_second_coordinate(body, after_first, cache)
+            })?;
+        (end == body.len() && first.is_finite() && second.is_finite()).then_some([first, second])
+    };
+    let control_points = std::array::from_fn(|index| decode_point(bodies[index]));
+    let last_control_point = control_point_start
+        .checked_add(3)
+        .ok_or("control-point id overflow")?;
+    Ok(TabulatedCylinderCurveReplay {
+        body: payload[replay_offset..terminal_end].to_vec(),
+        surface_id: owner.id,
+        curve_id,
+        curve_type: 0x13,
+        flip: 0x01,
+        tangent_condition: 0x00,
+        degree: 3,
+        parameter_body: [0x18, 0xe6, 0x0f, 0xe6].to_vec(),
+        control_point_ids: [
+            control_point_start,
+            control_point_start + 1,
+            control_point_start + 2,
+            last_control_point,
+        ],
+        successor_reference,
+        control_point_bodies: bodies.map(|body| body.to_vec().into()),
+        control_points,
+        terminal_reference,
+        offset: replay_offset,
+        surface_row_offset: owner.offset,
+    })
 }
 
 /// The close of one positional row body. A complete plane row states where its
@@ -7584,7 +7541,7 @@ fn sequential_named_local_system_prefix(
             cursor += 3;
             continue;
         }
-        if let Some((token_values, next)) = scalar::decode_shared_local_system_token(
+        match scalar::decode_shared_local_system_token(
             body,
             cursor,
             true,
@@ -7602,9 +7559,13 @@ fn sequential_named_local_system_prefix(
                     .is_some()
             },
         ) {
-            slots.extend(token_values.iter().copied().map(Some));
-            cursor = next;
-            continue;
+            scalar::SharedLocalSystemToken::Matched(token_values, next) => {
+                slots.extend(token_values.iter().copied().map(Some));
+                cursor = next;
+                continue;
+            }
+            scalar::SharedLocalSystemToken::Refuse => return None,
+            scalar::SharedLocalSystemToken::NoMatch => {}
         }
         if let Some((value, next)) =
             scalar::decode_named_local_system_coordinate(body, cursor, slots.len(), cache)
@@ -8172,11 +8133,7 @@ fn plane_reading_reproduces_envelope(
     envelope: &[f64; 10],
 ) -> bool {
     let (origin, first, normal) = chart;
-    let second = [
-        normal[1] * first[2] - normal[2] * first[1],
-        normal[2] * first[0] - normal[0] * first[2],
-        normal[0] * first[1] - normal[1] * first[0],
-    ];
+    let second = cross(normal, first);
     scalar::sheet_frames::chart_reproduces_envelope(envelope, origin, first, second)
 }
 
@@ -8380,15 +8337,7 @@ fn named_plane_outline(
                 .map_or(prototype, <[u8]>::len)
         });
     let start = find_in(payload, NAMED_OUTLINE, row.offset, named_end)? + NAMED_OUTLINE.len();
-    let Some(field) = payload.get(start..named_end) else {
-        losses.push(
-            crate::loss::CreoLossCode::PlaneEnvelopeUnresolved.note(format!(
-                "Plane {} named outline at byte {start} is out of bounds; its bytes remain native",
-                row.id
-            )),
-        );
-        return None;
-    };
+    let field = &payload[start..named_end];
     let field =
         named_record_boundary(SurfaceKind::Plane, field, cache).map_or(field, |end| &field[..end]);
     let Some(slots) = scalar_slots_with_tokens_and_end(field, 6, cache)

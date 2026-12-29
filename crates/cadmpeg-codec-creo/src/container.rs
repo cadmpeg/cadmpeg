@@ -1598,22 +1598,22 @@ fn surface_prototype_records(
     records
 }
 
-type SectionSurfaceParameters = (
-    Vec<Vec<SurfaceParameterRecord>>,
-    Vec<SurfaceParameterRecord>,
-    Vec<SurfaceContourRecord>,
-);
-
 fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
     ctx: &DecodeContext<'_>,
     sections: impl Iterator<Item = &'a ScannedSection<'data>>,
     section_rows: &[Vec<SurfaceRow>],
     section_prototypes: &[Vec<SurfacePrototypeRecord>],
+    all_contours: &mut Vec<SurfaceContourRecord>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<SectionSurfaceParameters, CodecError> {
+) -> Result<
+    (
+        Vec<Vec<SurfaceParameterRecord>>,
+        Vec<SurfaceParameterRecord>,
+    ),
+    CodecError,
+> {
     let mut per_section = Vec::new();
     let mut all_records = Vec::new();
-    let mut all_contours = Vec::new();
     for ((section, rows), prototypes) in sections.zip(section_rows).zip(section_prototypes) {
         let base = section.section.offset();
         let mut section_contours = Vec::new();
@@ -1645,7 +1645,7 @@ fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
     all_contours
         .as_mut_slice()
         .sort_by_key(|contour| contour.offset);
-    Ok((per_section, all_records, all_contours))
+    Ok((per_section, all_records))
 }
 
 fn loop_array_scan(sections: &[ScannedSection<'_>]) -> LoopArrayScan {
@@ -3039,49 +3039,45 @@ pub(crate) fn scan_bytes<'a>(
     )?;
     let cross_prototypes_per_section =
         surface_prototypes_per_section(ctx, cross_sections(sections), &mut prototype_refusals)?;
-    let (nonvisible_params_per_section, nonvisible_surface_parameters, nonvisible_surface_contours) =
+    let mut nonvisible_surface_contours = Vec::new();
+    let (nonvisible_params_per_section, nonvisible_surface_parameters) =
         surface_parameters_and_contours_for_section_rows(
             ctx,
             nonvisible_geometry_sections.iter(),
             &nonvisible_rows_per_section,
             &nonvisible_prototypes_per_section,
+            &mut nonvisible_surface_contours,
             &mut local_work_cap_losses,
         )?;
-    let (model_params_per_section, surface_parameters, surface_contours) =
+    let mut surface_contours = Vec::new();
+    let (model_params_per_section, surface_parameters) =
         surface_parameters_and_contours_for_section_rows(
             ctx,
             model_geometry_sections.iter(),
             &model_rows_per_section,
             &model_prototypes_per_section,
+            &mut surface_contours,
             &mut local_work_cap_losses,
         )?;
-    let (
-        cross_params_per_section,
-        cross_section_surface_parameters,
-        cross_section_surface_contours,
-    ) = surface_parameters_and_contours_for_section_rows(
-        ctx,
-        cross_sections(sections),
-        &cross_rows_per_section,
-        &cross_prototypes_per_section,
-        &mut local_work_cap_losses,
-    )?;
-    let mut tabulated_cylinder_curve_replays = Vec::new();
-    for section in &model_geometry_sections {
-        let base = section.section.offset();
-        tabulated_cylinder_curve_replays.extend(
-            surface::tabulated_cylinder_curve_replays(section.region, &mut local_work_cap_losses)
-                .into_iter()
-                .map(|mut replay| {
-                    replay.offset += base;
-                    replay.surface_row_offset += base;
-                    replay
-                }),
-        );
-    }
-    tabulated_cylinder_curve_replays
-        .as_mut_slice()
-        .sort_by_key(|replay| replay.offset);
+    let mut cross_section_surface_contours = Vec::new();
+    let (cross_params_per_section, cross_section_surface_parameters) =
+        surface_parameters_and_contours_for_section_rows(
+            ctx,
+            cross_sections(sections),
+            &cross_rows_per_section,
+            &cross_prototypes_per_section,
+            &mut cross_section_surface_contours,
+            &mut local_work_cap_losses,
+        )?;
+    let tabulated_cylinder_curve_replays = collect_section_records(
+        model_geometry_sections.iter(),
+        |bytes| surface::tabulated_cylinder_curve_replays(bytes, &mut local_work_cap_losses),
+        |r| r.offset,
+        |r, b| {
+            r.offset += b;
+            r.surface_row_offset += b;
+        },
+    );
     let plane_local_systems = plane_local_systems_for_section_data(
         ctx,
         model_geometry_sections.iter(),

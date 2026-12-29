@@ -2,7 +2,7 @@
 //! Cylinder rows whose angular range ends at a right angle: the quarter turn,
 //! which starts at zero, and the bend, which starts above it.
 
-use super::{PatchBoxRelation, PositionalCylinderFrame, EPS_SURFACE_AGREEMENT};
+use super::{PositionalCylinderFrame, EPS_SURFACE_AGREEMENT};
 use crate::vecmath::{cross, local_system_lanes};
 use crate::{psb, scalar};
 use cadmpeg_core::decode::View;
@@ -93,10 +93,16 @@ impl Envelope {
             .chain([frame.radius().get()])
             .map(f64::abs)
             .fold(1.0, f64::max);
+        let tol = EPS_SURFACE_AGREEMENT * scale;
         on_model_axes
-            && frame.patch_box_agrees([self.angular, self.axial], self.corners, |_| {
-                PatchBoxRelation::Equal(EPS_SURFACE_AGREEMENT * scale)
-            })
+            && frame
+                .patch_box_intervals([self.angular, self.axial], self.corners)
+                .is_some_and(|axes| {
+                    axes.into_iter().all(|[stored, computed]| {
+                        (stored[0] - computed[0]).abs() <= tol
+                            && (stored[1] - computed[1]).abs() <= tol
+                    })
+                })
     }
 
     fn inline_frame(

@@ -137,13 +137,15 @@ fn contour_records_report_a_loss_for_a_truncated_contour_chain() {
     let parsed_rows = rows(&payload);
     assert_eq!(parsed_rows.len(), 1);
     let mut losses = Vec::new();
-    let contours = super::with_decode_ctx(&payload, |ctx| {
-        crate::surface::contour_records_for_rows_cached(
+    let mut contours = Vec::new();
+    super::with_decode_ctx(&payload, |ctx| {
+        crate::surface::parameter_records_for_rows_cached(
             ctx,
             &crate::scalar::ScalarCache::from_section(&payload),
             &payload,
             &parsed_rows,
             &[],
+            Some(&mut contours),
             &mut losses,
         )
     });
@@ -154,6 +156,51 @@ fn contour_records_report_a_loss_for_a_truncated_contour_chain() {
         ),
         "truncated contour chain must push SurfaceContourChainUnresolved"
     );
+}
+
+#[test]
+fn contour_records_use_frame_bounded_row_end_when_parameter_pass_spans_past_frame() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(&[0x18, 0xe3, 0x18, 0xe3]);
+    // Complete contour chain inside the first frame: curve id 1, trv = 0x01, 4 zero scalars, 0xe1.
+    payload.extend_from_slice(&[0x80, 0x01, 0x01, 0x18, 0x18, 0x18, 0x18, 0xe1]);
+    // Second frame causes headers' next_row to point past the first frame's end.
+    payload.extend_from_slice(b"srf_array\0\xf8\x01");
+    payload.extend_from_slice(&[8, 0x22, 4, 0x01, 0, 0, 0x18, 0xe3]);
+
+    let parsed_rows = rows(&payload);
+    assert_eq!(parsed_rows.len(), 2);
+    let mut losses = Vec::new();
+    let mut contours = Vec::new();
+    super::with_decode_ctx(&payload, |ctx| {
+        crate::surface::parameter_records_for_rows_cached(
+            ctx,
+            &crate::scalar::ScalarCache::from_section(&payload),
+            &payload,
+            &parsed_rows,
+            &[],
+            Some(&mut contours),
+            &mut losses,
+        )
+    });
+    assert_eq!(contours.len(), 1);
+    assert_eq!(contours[0].surface_id, 7);
+    assert_eq!(contours[0].curve_header_id, 1);
+    assert_eq!(contours[0].trv, 0x01);
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CreoLossCode::SurfaceContourChainUnresolved.kind()));
+}
+
+#[test]
+fn shared_local_system_token_refuses_truncated_zero_unit_y_pair() {
+    let result =
+        crate::scalar::decode_shared_local_system_token(&[0x18, 0xe5], 0, false, true, 2, || false);
+    assert!(matches!(
+        result,
+        crate::scalar::SharedLocalSystemToken::Refuse
+    ));
 }
 
 #[test]

@@ -4,8 +4,8 @@
 pub(crate) mod complete_rows;
 
 use super::{
-    InlineSurfaceBody, InlineSurfaceCarrier, PatchBoxRelation, PositionalCylinderFrame,
-    SurfaceParameterRecord, SurfacePrototypeRecord, SurfaceRow, EPS_INLINE_WITNESS,
+    InlineSurfaceBody, InlineSurfaceCarrier, PositionalCylinderFrame, SurfaceParameterRecord,
+    SurfacePrototypeRecord, SurfaceRow, EPS_INLINE_WITNESS,
 };
 use crate::scalar::revolution_frames;
 use crate::vecmath::dot;
@@ -150,12 +150,18 @@ fn agrees(envelope: Envelope, frame: PositionalCylinderFrame, exact: bool) -> bo
         .chain(frame.frame().origin())
         .map(f64::abs)
         .fold(frame.radius().get().max(1.0), f64::max);
-    frame.patch_box_agrees(envelope.bounds, envelope.corners, |coordinate| {
-        if exact || axis[coordinate].abs() >= 1.0 - super::EPS_INLINE_FRAME {
-            PatchBoxRelation::Equal(EPS_INLINE_WITNESS * scale)
-        } else {
-            PatchBoxRelation::StoredInside(ENVELOPE_EXTENT_TOLERANCE * scale)
-        }
+    let Some(axes) = frame.patch_box_intervals(envelope.bounds, envelope.corners) else {
+        return false;
+    };
+    axes.into_iter().enumerate().all(|(i, [stored, computed])| {
+        let ext = ENVELOPE_EXTENT_TOLERANCE * scale;
+        let tol = EPS_INLINE_WITNESS * scale;
+        let equal = exact || axis[i].abs() >= 1.0 - super::EPS_INLINE_FRAME;
+        stored[0] >= computed[0] - ext
+            && stored[1] <= computed[1] + ext
+            && (!equal
+                || ((stored[0] - computed[0]).abs() <= tol
+                    && (stored[1] - computed[1]).abs() <= tol))
     })
 }
 
