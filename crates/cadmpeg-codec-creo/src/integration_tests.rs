@@ -6,6 +6,7 @@ use cadmpeg_test_support::bytes::{push_fields, set_fields};
 mod construction_planes;
 mod cylinder_rows;
 mod general_tolerance;
+mod hole_places;
 mod pmi;
 mod revolved_rows;
 mod row_owners;
