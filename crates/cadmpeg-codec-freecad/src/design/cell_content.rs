@@ -241,12 +241,17 @@ impl Unit {
     }
 }
 
+enum UnitPower {
+    None,
+    Value(i8),
+    Invalid,
+}
+
 trait UnitSource {
     fn open_group(&mut self) -> Option<bool>;
     fn close_group(&mut self, inner: Option<Unit>) -> Option<Unit>;
     fn atom(&mut self) -> Option<(Unit, bool)>;
-    /// `Some(None)` means no `^`; `None` means a malformed exponent.
-    fn power(&mut self) -> Option<Option<i8>>;
+    fn power(&mut self) -> UnitPower;
     fn operator(&mut self) -> Option<i8>;
 }
 
@@ -257,11 +262,16 @@ fn parse_unit_term<S: UnitSource>(source: &mut S) -> Option<(Unit, bool)> {
     } else {
         source.atom()?
     };
-    while let Some(power) = source.power()? {
-        unit = unit.power(power)?;
-        bare = false;
+    loop {
+        match source.power() {
+            UnitPower::None => return Some((unit, bare)),
+            UnitPower::Invalid => return None,
+            UnitPower::Value(power) => {
+                unit = unit.power(power)?;
+                bare = false;
+            }
+        }
     }
-    Some((unit, bare))
 }
 
 fn parse_unit_expression<S: UnitSource>(source: &mut S) -> Option<Unit> {
@@ -447,12 +457,12 @@ impl UnitSource for Cursor<'_> {
         self.word().map(|unit| (unit, false))
     }
 
-    fn power(&mut self) -> Option<Option<i8>> {
+    fn power(&mut self) -> UnitPower {
         let before = self.at;
         self.skip_space();
         if !self.eat('^') {
             self.at = before;
-            return Some(None);
+            return UnitPower::None;
         }
         self.skip_space();
         let negative = self.eat('-');
@@ -461,12 +471,17 @@ impl UnitSource for Cursor<'_> {
         }
         let digits_start = self.at;
         self.digits();
-        let power = self.text[digits_start..self.at].parse::<i8>().ok()?;
-        Some(Some(if negative {
-            power.checked_neg()?
+        let Some(power) = self.text[digits_start..self.at].parse::<i8>().ok() else {
+            return UnitPower::Invalid;
+        };
+        let Some(power) = (if negative {
+            power.checked_neg()
         } else {
-            power
-        }))
+            Some(power)
+        }) else {
+            return UnitPower::Invalid;
+        };
+        UnitPower::Value(power)
     }
 
     fn operator(&mut self) -> Option<i8> {

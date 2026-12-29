@@ -649,7 +649,9 @@ fn agrees(
 
 fn place_point(placements: &HashMap<&str, Transform>, id: &str, point: Point3) -> Option<Point3> {
     match placements.get(id) {
-        Some(transform) => transform.apply_point(point).map(|p| p.get()),
+        Some(transform) => transform
+            .apply_point(point)
+            .map(cadmpeg_ir::scalar::FinitePoint3::get),
         None => Some(point),
     }
 }

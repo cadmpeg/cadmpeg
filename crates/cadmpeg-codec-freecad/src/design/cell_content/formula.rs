@@ -5,7 +5,9 @@
 
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
-use super::{parse_unit_expression, parse_unit_term, unit_word, Cursor, Unit, UnitSource};
+use super::{
+    parse_unit_expression, parse_unit_term, unit_word, Cursor, Unit, UnitPower, UnitSource,
+};
 
 // resource-cap: MAX_TOKENS = 2
 const MAX_TOKENS: usize = 1024;
@@ -1272,9 +1274,9 @@ impl UnitSource for Parser<'_> {
         Some(result)
     }
 
-    fn power(&mut self) -> Option<Option<i8>> {
+    fn power(&mut self) -> UnitPower {
         if !self.eat('^') {
-            return Some(None);
+            return UnitPower::None;
         }
         let negative = matches!(self.peek(), Some(Token::Minus));
         if negative {
@@ -1287,15 +1289,17 @@ impl UnitSource for Parser<'_> {
             ..
         }) = self.peek()
         else {
-            return None;
+            return UnitPower::Invalid;
         };
-        let power = if negative {
-            power.checked_neg()?
+        let Some(power) = (if negative {
+            power.checked_neg()
         } else {
-            *power
+            Some(*power)
+        }) else {
+            return UnitPower::Invalid;
         };
         self.at += 1;
-        Some(Some(power))
+        UnitPower::Value(power)
     }
 
     fn operator(&mut self) -> Option<i8> {
