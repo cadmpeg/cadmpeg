@@ -21,8 +21,8 @@ use cadmpeg_ir::design::ops::shared::{Cam, CamFollower, Coupling, DriveAxis, Joi
 use cadmpeg_ir::design::selection::{
     OrderedSelection, PickContext, PickTarget, Picked, Picks, StepRef,
 };
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
-use cadmpeg_ir::units::FinitePoint3;
 use serde_json::{Map, Value};
 
 use super::assembly::joint_origin;

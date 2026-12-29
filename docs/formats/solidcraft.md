@@ -593,7 +593,9 @@ true and the set is not `suppressed`. `intended_contacts` lists pairs of
 occurrences or bodies that touch by design, each with a `reason`.
 
 A record that does not read stays in the retained document, and
-`solidcraft/assembly.motion-undecoded` names it. The other members of the
+`solidcraft/assembly.motion-undecoded` names it. A study does not read where one
+of its keys names a joint, a configuration, or a parameter that does not read. A
+cam link without a `lift` has a lift that is not computed. The other members of the
 section (`origins`, `exploded`, `rigid_groups`, `item_numbers`, `poses`,
 `mirrors`) have no neutral form here, and
 `solidcraft/assembly.links-undecoded` names them.
@@ -651,7 +653,8 @@ A route has an `id`, a `name`, an `od` or a `section` of kind `ribbon` with a
 has the `point` in the frame of the part at the path `occurrence`, a bend
 `radius`, the flags `round` and `slides`, a `direction`, and the `normal` of a
 ribbon's face. `component` repeats the component of the last occurrence.
-`accepted` holds the `spans`, `anchors`, and `directions` of the shape that the
+`lengths` that do not have one length for each span stay a native option of the
+route. `accepted` holds the `spans`, `anchors`, and `directions` of the shape that the
 user accepted. A route that does not read stays in the retained section, and
 `solidcraft/history.cable-route-undecoded` names it.
 

@@ -11,7 +11,7 @@ use super::options::NativeOptions;
 use super::selection::OccurrencePath;
 use crate::ids::{Identity, ProductDefinitionId};
 use crate::scalar::PositiveLength;
-use crate::units::{FinitePoint3, UnitVector3};
+use crate::scalar::{FinitePoint3, UnitVector3};
 
 /// A cable, wire, or hose led through points of placed parts. It follows the
 /// parts as they move.

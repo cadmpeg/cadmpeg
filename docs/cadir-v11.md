@@ -5974,7 +5974,7 @@ pub enum MaterialValue {
     ThermalExpansion { axes: MaterialAxes, expansion: [FiniteReal; 3] },
     SpecificHeat { heat: PositiveReal },
     BreakElongation { strain: NonNegativeReal },
-    ProofStress { pressure: PositiveReal, offset_strain: Option<PositiveReal> },
+    ProofStress { pressure: PositiveReal },
     Hardness { scale: HardnessScale, number: PositiveReal },
     HeatDeflection { temperature: PositiveReal, load: Option<PositiveReal> },
     FlexuralStrength { pressure: PositiveReal },

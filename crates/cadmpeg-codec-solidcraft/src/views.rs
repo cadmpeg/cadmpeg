@@ -13,8 +13,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, IdentityKey, ProductDefinitionId, SavedViewId};
 use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::scalar::{InteriorAngle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::views::{SavedView, SectionPlane, ViewCamera, ViewProjection, ViewSection};
 use serde_json::{Map, Value};
 

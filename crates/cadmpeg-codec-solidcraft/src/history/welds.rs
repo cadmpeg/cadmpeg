@@ -13,8 +13,8 @@ use cadmpeg_ir::design::weld::{
     WeldKind, WeldOperand, WeldPenetration, WeldPreparation, WeldProcedure, WeldRoot, WeldRun,
     WeldSide, WeldSize, WeldSymbol,
 };
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, Fraction, NonNegativeLength, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::FinitePoint3;
 use serde_json::{Map, Value};
 
 use super::fields::Fields;

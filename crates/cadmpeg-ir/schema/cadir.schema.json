@@ -33370,7 +33370,7 @@
           ]
         },
         {
-          "description": "Proof stress at a stated offset strain.",
+          "description": "Stress under the proof load of a fastener.",
           "type": "object",
           "properties": {
             "kind": {
@@ -33379,10 +33379,6 @@
             },
             "pressure": {
               "description": "Stress in pascals.",
-              "$ref": "#/$defs/PositiveReal"
-            },
-            "offset_strain": {
-              "description": "Offset strain as a ratio.",
               "$ref": "#/$defs/PositiveReal"
             }
           },

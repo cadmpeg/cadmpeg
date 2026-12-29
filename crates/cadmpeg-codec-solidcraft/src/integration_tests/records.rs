@@ -445,6 +445,58 @@ fn a_written_mechanism_reads_as_the_mechanism_it_was() {
     assert_eq!(again.design.contact_sets, ir.design.contact_sets);
 }
 
+/// §3.15: the lift is absent where the document does not hold it.
+#[test]
+fn a_cam_without_a_lift_reads_and_writes_the_same() {
+    let with_lift = design_ir(&mechanism());
+    let mut document = mechanism();
+    let link = document["assembly"]["links"][4].as_object_mut().unwrap();
+    link.remove("lift");
+    let ir = design_ir(&document);
+    assert_eq!(couplings(&ir).len(), couplings(&with_lift).len());
+    let Coupling::Cam(cam) = couplings(&ir)[4] else {
+        panic!("a cam: {:?}", couplings(&ir))
+    };
+    assert!(cam.lift.is_empty());
+    let (document, losses) = written("a_cam_without_a_lift_reads_and_writes_the_same", &ir);
+    assert_eq!(charged(&losses, SolidcraftLossCode::WriterMotionOmitted), 0);
+    assert_eq!(couplings(&design_ir(&document)), couplings(&ir));
+}
+
+/// SC-07: a study that names a joint without a neutral form does not read.
+#[test]
+fn a_study_with_a_key_that_does_not_read_is_reported_whole() {
+    for (list, key) in [
+        (
+            "keys",
+            json!({"joint": 99, "index": 0, "points": [[0.0, 0.0]]}),
+        ),
+        ("configs", json!({"step": 500, "config": "Long"})),
+        (
+            "params",
+            json!({"step": 10, "name": "Missing", "value": "3 mm"}),
+        ),
+    ] {
+        let mut document = mechanism();
+        document["assembly"]["traces"] = json!([]);
+        let study = &mut document["assembly"]["studies"][0];
+        if study.get(list).is_none() {
+            study[list] = json!([]);
+        }
+        study[list].as_array_mut().unwrap().push(key);
+        assert!(
+            design_ir(&document).design.motion_studies.is_empty(),
+            "{list}"
+        );
+        let losses = losses(&document);
+        assert_eq!(
+            charged(&losses, SolidcraftLossCode::MotionUndecoded),
+            1,
+            "{list}"
+        );
+    }
+}
+
 #[test]
 fn a_study_key_of_a_configuration_is_reported() {
     let mut document = mechanism();
@@ -499,6 +551,21 @@ fn a_cable_route_keeps_its_section_anchors_and_installed_shape() {
         design_ir(&document).design.cable_routes,
         ir.design.cable_routes
     );
+}
+
+#[test]
+fn route_lengths_of_another_count_stay_a_native_option() {
+    let mut document = cabled();
+    document["cable_routes"][0]["lengths"] = json!([40.0, 50.0]);
+    let ir = design_ir(&document);
+    let route = &ir.design.cable_routes[0];
+    assert!(route.span_lengths.is_empty());
+    let kept = route
+        .native_options
+        .keys()
+        .any(|name| name.as_str().ends_with("lengths"));
+    let reported = charged(&losses(&document), SolidcraftLossCode::NativeValueOmitted) > 0;
+    assert!(kept || reported, "{:?}", route.native_options);
 }
 
 #[test]
