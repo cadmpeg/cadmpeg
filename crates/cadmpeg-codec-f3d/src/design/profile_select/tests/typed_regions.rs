@@ -9,6 +9,7 @@ mod compact_exterior;
 mod kind_zero_rings;
 mod lengthened_lines;
 mod lost_member_binding;
+mod moved_divider;
 mod new_body_sections;
 mod own_rings;
 mod placed_profile;
@@ -414,6 +415,14 @@ fn a_selection_with_a_curve_without_an_entity_names_its_other_curves() {
 fn typed_region_scope(
     regions: &[serde_json::Value],
 ) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
+    typed_part_scope(regions, &[])
+}
+
+/// As [`typed_region_scope`], where the regions are divided into `parts`.
+fn typed_part_scope(
+    regions: &[serde_json::Value],
+    parts: &[serde_json::Value],
+) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
     use cadmpeg_f3d_native::records::feature::scope::{
         DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
     };
@@ -425,7 +434,7 @@ fn typed_region_scope(
             "entity_reference_offset": 100, "paired_class_tag": "265", "paired_byte_offset": 200,
             "region_selection": {
                 "record_index": 13, "byte_offset": 300, "class_tag": "302", "region_count_offset": 336,
-                "regions": regions,
+                "regions": regions, "atomic_regions": parts,
                 "companion_class_tag": "260", "companion_byte_offset": 700,
             }
         }),
