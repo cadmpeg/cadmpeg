@@ -986,6 +986,14 @@ fn product_package_emits_preview_asset_and_save_attributes() {
 }
 
 #[test]
+fn data_stream_fallback_prefers_geometry_marker_over_catprodcont() {
+    let data_payload = b"CATProdCont\0CGMGeom\0";
+    let file = outer_package_catpart(&[("Data", data_payload)]);
+    let kind = crate::container::classify_v5_document(&file);
+    assert_eq!(kind, crate::container::V5DocumentKind::CatPart);
+}
+
+#[test]
 fn scan_parses_outer_directory_with_absolute_extents() {
     let bytes = outer_directory_catpart();
     let directory_offset =

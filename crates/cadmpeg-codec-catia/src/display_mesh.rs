@@ -2331,4 +2331,27 @@ mod tests {
         );
         assert_eq!(ir.model.tessellations.len(), 2);
     }
+
+    #[test]
+    fn a_point_run_whose_trim_does_not_close_counts_its_faces() {
+        let mut body = point_run_body(1, 0.0);
+        // Break the trim handle count/value so display_run succeeds via plane/points
+        // while parse_trim_chain(bytes, range.start, 1, 1) fails to close.
+        let trim_offset = body
+            .windows(4)
+            .position(|window| window == [0x30, 0x04, 0x04, 0xff])
+            .expect("point run trim packet");
+        body[trim_offset + 4] = 0x09;
+        let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
+        let mut bytes = mode1(&points);
+        bytes.extend_from_slice(&body);
+        let (ir, report, _) = attached(&bytes);
+        assert!(ir.model.tessellations.is_empty());
+        let loss = report
+            .losses
+            .iter()
+            .find(|loss| loss.code == CatiaLossCode::GeometryDisplayMeshFacesUnmapped.kind())
+            .expect("omitted point-run face");
+        assert_eq!(loss.count, Some(1));
+    }
 }

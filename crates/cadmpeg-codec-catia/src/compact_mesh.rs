@@ -1046,6 +1046,130 @@ mod tests {
     }
 
     #[test]
+    fn emit_node_uses_face_record_ordinal_after_skipped_false_start() {
+        let mut bytes = prefix_count_first(256 * 3, 0x01);
+        bytes.extend(vec![0u8; 256 * 3 * 4]);
+        let mut first = vec![0x30, 0x04, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00, 0x51];
+        first.extend_from_slice(&1u32.to_le_bytes());
+        first.extend_from_slice(&[0x02, 0x00, 0x33, 0x32]);
+        first.extend_from_slice(&[0; 40]);
+        first.extend_from_slice(&[0x00, 0x03, 0x01, 0x01, 0x00]);
+        first.extend_from_slice(&[0; 8]);
+        let push = |out: &mut Vec<u8>, value: u16| out.extend_from_slice(&value.to_be_bytes());
+        push(&mut first, 0);
+        push(&mut first, 1);
+        push(&mut first, 2);
+        push(&mut first, 60);
+        for index in 0..60u16 {
+            let value = match index {
+                0 => 0x0051,
+                24 => 0x0003,
+                _ => 1,
+            };
+            push(&mut first, value);
+        }
+        bytes.extend(first);
+        let mut second = vec![0x30, 0x04, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00, 0x51];
+        second.extend_from_slice(&2u32.to_le_bytes());
+        second.extend_from_slice(&[0x02, 0x00, 0x33, 0x32]);
+        second.extend_from_slice(&[0; 40]);
+        second.extend_from_slice(&[0x00, 0x03, 0x01, 0x00, 0x00]);
+        second.extend_from_slice(&[0; 8]);
+        push(&mut second, 3);
+        push(&mut second, 4);
+        push(&mut second, 5);
+        bytes.extend(second);
+        let mut ir = CadIr::empty();
+        let mut report = report();
+        attach_bytes(&bytes, &mut ir, &mut report);
+        assert!(no_unread_face(&report), "{:?}", report.losses);
+        assert_eq!(ir.model.tessellations.len(), 1);
+        let names = ir.model.tessellations[0]
+            .triangle_groups()
+            .iter()
+            .map(|group| group.name.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(names, vec![Some("0"), Some("1")]);
+    }
+
+    #[test]
+    fn model_surfaces_bounds_index_prunes_disjoint_nurbs_and_offset_surfaces() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+        use cadmpeg_ir::geometry::procedural_surfaces::{
+            ProceduralSurface, ProceduralSurfaceDefinition,
+        };
+        use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
+        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+        use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::scalar::FiniteReal;
+
+        let mut ir = CadIr::empty();
+        let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+        let patch = |x0: f64| {
+            let row = |x: f64| vec![Point3::new(x, -5.0, 0.0), Point3::new(x, 5.0, 0.0)];
+            NurbsSurface::new(
+                axis(),
+                axis(),
+                NurbsPoleGrid::Polynomial {
+                    rows: vec![row(x0), row(x0 + 10.0)],
+                },
+                false,
+            )
+            .expect("nurbs patch")
+        };
+        for (index, x0) in [(0, 0.0), (1, 100.0), (2, 200.0)] {
+            ir.geometry.surfaces.push(Surface::new(
+                SurfaceId::mint(format!("catia:test:nurbs#{index}")).expect("surface id"),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(patch(x0))),
+            ));
+        }
+        let support = SurfaceId::mint("catia:test:nurbs#support").expect("support id");
+        ir.geometry.surfaces.push(Surface::new(
+            support.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(patch(300.0))),
+        ));
+        let offset_id = SurfaceId::mint("catia:test:offset#0").expect("offset id");
+        ir.geometry.surfaces.push(Surface::new(
+            offset_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        ));
+        ir.geometry
+            .add_procedural_surface(
+                &offset_id,
+                ProceduralSurface::new(
+                    ProceduralSurfaceId::mint("catia:test:offset#proc").expect("proc id"),
+                    ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+                        support,
+                        FiniteReal::new(2.0).expect("offset"),
+                    )),
+                ),
+            )
+            .expect("attach offset");
+        crate::test_support::with_service_context(|ctx| {
+            let surfaces = super::ModelSurfaces::new(ctx, &ir, false).expect("model surfaces");
+            assert!(surfaces.unbounded.is_empty());
+            assert_eq!(surfaces.bounded.len(), 5);
+            let mut last = None;
+            assert!(surfaces
+                .hold(ctx, Point3::new(205.0, 0.0, 0.0), 1e-4, &mut last)
+                .expect("hold nurbs"));
+            assert!(surfaces
+                .hold(ctx, Point3::new(305.0, 0.0, 2.0), 1e-4, &mut last)
+                .expect("hold offset"));
+            assert!(!surfaces
+                .hold(ctx, Point3::new(50.0, 0.0, 0.0), 1e-4, &mut last)
+                .expect("gap 50"));
+            assert!(!surfaces
+                .hold(ctx, Point3::new(150.0, 0.0, 0.0), 1e-4, &mut last)
+                .expect("gap 150"));
+            assert!(!surfaces
+                .hold(ctx, Point3::new(500.0, 0.0, 0.0), 1e-4, &mut last)
+                .expect("gap 500"));
+        });
+    }
+
+    #[test]
     fn a_face_record_stores_fan_lengths_after_its_strip_indices() {
         const CORNERS: [f32; 11] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
         let mut bytes = prefix(33, 0x01);
