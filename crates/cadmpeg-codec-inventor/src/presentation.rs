@@ -1113,7 +1113,7 @@ fn parse_rendering_style<'a>(
         None
     };
     let suffix = cursor.rest("presentation suffix")?;
-    let colors = if extension.is_some() {
+    let colors = if version >= 16 {
         suffix_colors(suffix)
     } else {
         None
@@ -2285,5 +2285,77 @@ mod tests {
             ),
         ]);
         assert!(run(&bad_flag, 25).is_empty());
+    }
+
+    #[test]
+    fn rendering_style_reads_suffix_colors_at_version_16() {
+        let build_v16 = |suffix: &[u8]| {
+            let mut bytes = Vec::new();
+            bytes.extend_from_slice(&0_u32.to_le_bytes()); // header_value
+            bytes.extend_from_slice(&1_u16.to_le_bytes()); // header_id
+            bytes.push(0); // state
+            bytes.extend_from_slice(&4_u16.to_le_bytes()); // flags
+            bytes.extend_from_slice(&0_u16.to_le_bytes()); // value 0
+            bytes.extend_from_slice(&0_u16.to_le_bytes()); // value 1
+            bytes.extend_from_slice(&1_u32.to_le_bytes()); // default_state
+            bytes.extend_from_slice(&0_u32.to_le_bytes()); // value
+            bytes.extend_from_slice(&0x8000_0001_u32.to_le_bytes()); // name_reference
+            for text in ["Metal", "", "1:Metal\n"] {
+                let units = text.encode_utf16().collect::<Vec<_>>();
+                bytes.extend_from_slice(
+                    &u32::try_from(units.len())
+                        .expect("text length fits u32")
+                        .to_le_bytes(),
+                );
+                for unit in units {
+                    bytes.extend_from_slice(&unit.to_le_bytes());
+                }
+                if text.is_empty() {
+                    bytes.extend_from_slice(&0_u16.to_le_bytes()); // comment state
+                }
+            }
+            bytes.extend_from_slice(suffix);
+            bytes
+        };
+        let rgba: [[f32; 4]; 4] = [
+            [0.2, 0.3, 0.4, 1.0],
+            [0.5, 0.6, 0.25, 0.9],
+            [0.7, 0.8, 0.9, 1.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let mut suffix = Vec::new();
+        for value in rgba.iter().flatten() {
+            suffix.extend_from_slice(&value.to_le_bytes());
+        }
+        let bytes = build_v16(&suffix);
+        let arena = DecodeArena::new();
+        let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+            .expect("synthetic v16 rendering style");
+        let parsed = super::parse_rendering_style(&ctx, view, 16).expect("parse v16 style");
+        assert!(parsed.extension.is_none());
+        let colors = parsed.colors.expect("v16 suffix colors");
+        assert_eq!(
+            colors[1].map(cadmpeg_ir::scalar::FiniteBinary32::get),
+            rgba[1]
+        );
+
+        let short_bytes = build_v16(&suffix[..60]);
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&short_bytes, &arena, &DecodePolicy::service())
+                .expect("short v16 rendering style");
+        let parsed = super::parse_rendering_style(&ctx, view, 16).expect("parse short v16 style");
+        assert!(parsed.colors.is_none());
+
+        let mut nan_suffix = suffix.clone();
+        nan_suffix[16..20].copy_from_slice(&f32::NAN.to_le_bytes());
+        let nan_bytes = build_v16(&nan_suffix);
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&nan_bytes, &arena, &DecodePolicy::service())
+                .expect("nan v16 rendering style");
+        let parsed = super::parse_rendering_style(&ctx, view, 16).expect("parse nan v16 style");
+        assert!(parsed.colors.is_none());
+
+        let v15 = super::parse_rendering_style(&ctx, view, 15);
+        assert!(v15.is_err() || v15.unwrap().colors.is_none());
     }
 }

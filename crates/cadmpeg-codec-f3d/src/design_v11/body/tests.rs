@@ -270,7 +270,7 @@ impl Document {
                 record_index: record,
                 scope_record_index: SCOPE,
                 local_ordinal,
-                evaluated_value: value,
+                evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(value).unwrap(),
                 evaluated_value_offset: 160,
                 parameter_record_index: record - 1,
                 owned_ordinal: 0,
@@ -544,7 +544,7 @@ pub(in crate::design_v11) fn names<O: MemberOrder>(selection: &Selection<O>) -> 
     records(picks(selection))
 }
 
-pub(super) fn records(picks: &[Picked]) -> Vec<i64> {
+pub(in crate::design_v11) fn records(picks: &[Picked]) -> Vec<i64> {
     picks
         .iter()
         .map(|pick| match &pick.native.as_ref().unwrap().value {

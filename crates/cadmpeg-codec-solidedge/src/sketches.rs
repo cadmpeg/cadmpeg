@@ -19,8 +19,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sketch::{
-    EllipseAxes, EntityDefinition, Planar, PlanarCurve, Sketch, SketchEntity, SketchPlane,
-    SketchSolve,
+    EllipseAxes, EntityDefinition, EntityForm, Planar, PlanarCurve, Sketch, SketchEntity,
+    SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
@@ -68,9 +68,9 @@ const POINT_2D_CLASS: &str = "CLSID_JPoint2d";
 const CURVE_FLAG_CONSTRUCTION: u32 = 0x8000_0016;
 const CURVE_FLAG_CENTERLINE: u32 = 0x8000_0018;
 /// Direction of an arc that runs clockwise from its start angle.
-const CLOCKWISE: u8 = 0;
+pub(super) const CLOCKWISE: u8 = 0;
 /// Direction of an arc that runs counterclockwise from its start angle.
-const COUNTERCLOCKWISE: u8 = 1;
+pub(super) const COUNTERCLOCKWISE: u8 = 1;
 const SPLINE_CLASS: &str = "CLSID_JBspCurve2d";
 const KEYPOINT_CLASS: &str = "CLSID_JKeyPoint2d";
 /// The class of a hole position of a profile (§7.2), stated as a sketch point.
@@ -592,7 +592,7 @@ fn point_2d(bytes: &[u8]) -> Option<PlanarCurve> {
 /// The two angles of a counterclockwise range, with the start below the end. A
 /// range through angle zero keeps its sweep also for a reader that subtracts the
 /// start from the end.
-fn increasing([start, end]: [Angle; 2]) -> Option<[Angle; 2]> {
+pub(super) fn increasing([start, end]: [Angle; 2]) -> Option<[Angle; 2]> {
     if end.get() >= start.get() {
         return Some([start, end]);
     }
@@ -1934,7 +1934,22 @@ pub(crate) fn project(
         })
         .collect();
     let listed_index = crate::feature_list::ListedIndex::from_listed(listed);
-    let projected = relations::project(ctx, cluster, types, &listed_index, &relation_contexts)?;
+    let mut projected = relations::project(ctx, cluster, types, &listed_index, &relation_contexts)?;
+    for entity in &mut entities {
+        if let Some(derivation) = projected.derived.remove(&entity.id) {
+            if let EntityDefinition::Free(curve) = std::mem::replace(
+                &mut entity.definition,
+                EntityDefinition::Defined {
+                    form: Box::new(EntityForm::Derived(Box::new(derivation))),
+                    solved: None,
+                },
+            ) {
+                if let EntityDefinition::Defined { solved, .. } = &mut entity.definition {
+                    *solved = Some(curve);
+                }
+            }
+        }
+    }
     for ((class, reason), count) in projected.unread {
         losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
             "{count} profile member(s) of class {class} are not read: {reason}"
