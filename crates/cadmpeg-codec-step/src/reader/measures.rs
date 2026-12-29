@@ -219,7 +219,7 @@ fn derived_element(exchange: &Exchange, element: &Value) -> Option<(u64, f64)> {
     let exponent = element.parameters.get(1)?.number()?;
     exponent
         .is_finite()
-        .then(|| (element.parameters.first()?.reference()?, exponent))
+        .then(|| Some((element.parameters.first()?.reference()?, exponent)))
         .flatten()
 }
 
