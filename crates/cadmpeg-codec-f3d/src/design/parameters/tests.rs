@@ -977,7 +977,9 @@ fn breaking_a_parameter_dependency_cycle_emits_a_loss_note() {
         "expected cycle-closing edge to be dropped: {stated:?}"
     );
     assert!(
-        !losses.is_empty(),
-        "expected a loss note when a cyclic parameter dependency is dropped"
+        losses.iter().any(|loss| {
+            loss.code == crate::loss::F3dLossCode::ParameterDependencyCycleBroken.kind()
+        }),
+        "expected ParameterDependencyCycleBroken loss note when a cyclic parameter dependency is dropped: {losses:?}"
     );
 }
