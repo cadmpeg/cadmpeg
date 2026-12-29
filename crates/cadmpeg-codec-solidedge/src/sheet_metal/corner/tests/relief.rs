@@ -262,7 +262,7 @@ fn a_square_with_a_zero_offset_keeps_its_kind_and_a_native_side() {
 
 #[test]
 fn square_centring_uses_the_specified_distance_tolerance() {
-    for (shift_mm, centred) in [(0.0000005, true), (0.000002, false)] {
+    for (shift_mm, centred) in [(0.000_000_5, true), (0.000_002, false)] {
         let mut input = slots(222.0);
         let offset_m = 0.008 * std::f64::consts::FRAC_1_SQRT_2 + shift_mm / 1000.0;
         *input.iter_mut().find(|(at, _)| *at == 364).unwrap() = (364, Slot::Double(offset_m));
