@@ -43,6 +43,15 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `occurrence_ground_pin_suppressed.f3d` | `isGroundToParent` of both occurrences turned off, `isGrounded` of `B:1` turned on, and its timeline item `Pin1` suppressed; the API reads `isGrounded` false |
 | `occurrence_ground_pin_nested.f3d` | `A:1`, and component `S` with `S:1` at `(0, 60, 0) mm` that holds `P:1` and `Q:1`. `A:1` and `P:1` are pinned, `Q:1` is grounded to its parent, and a rigid as-built joint connects `P:1` to `Q:1`. A rigid joint that needs `S:1` to move by `30 mm` fails with a conflict |
 
+### Assembly constraints
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` is a `40 × 30 × 10 mm` box with occurrence `A:1` at identity; component `B` is a `10 mm` cube with occurrence `B:1` at `(50, 0, 0) mm`. One constraint relates the bottom face of `B:1`, picked first, to the top face of `A:1`. The API read back the parameter of the constraint and the solved occurrence transforms.
+
+| File | Description |
+| --- | --- |
+| `assembly_constraint_angle.f3d` | Angle of `0 deg`; the outward normals of the faces are opposed and no occurrence moves |
+| `assembly_constraint_mate_offset.f3d` | Offset of `5 mm`; `B:1` moves to `(0, 0, 15) mm` |
+
 ### Rigid as-built joint and rigid group
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` is a `40 × 30 × 10 mm` box with occurrence `A:1` at identity; component `B` is a `10 mm` cube with occurrence `B:1` at `(50, 0, 0) mm`. The API read back the joint, the group, and its members.
@@ -627,6 +636,13 @@ Built through the Fusion API in Fusion `2706.1.17`. Each file pastes `10 × 10 m
 | `copy_paste_three_bodies.f3d` | Three boxes from one component | 6 | `3600` | 36 |
 
 `cut_paste_body_into_component.f3d` moves the `20 × 20 × 10 mm` box `P2` of the root into the component `K` with one `Cut/Paste Bodies`. The occurrence `K:1` is at `y = +40 mm`. `P2` keeps its place in the root and is a body of `K` after the paste; the box `P1` stays in the root.
+
+`cut_paste_between_turned_components.f3d` moves an L-shaped body of the component `Src` into the component `Tgt` with one `Cut/Paste Bodies`. The occurrence `Src:1` is turned by `90°` about `Z` and is at `(30, 10, 0) mm`. The occurrence `Tgt:1` is turned by `90°` about `X` and is at `(0, 50, 20) mm`. `cut_paste_between_turned_components_exchanged.f3d` has the two placements exchanged. In both files the body keeps its place in the root. The body spans `(0, 0, 0)..(10, 7, 2) mm` in `Src`. In `Tgt` it has these vertices, with `(x, y, z)` in `Src`:
+
+| File | Vertex in `Tgt`, mm |
+|---|---|
+| `cut_paste_between_turned_components.f3d` | `(30 − y, z − 20, 40 − x)` |
+| `cut_paste_between_turned_components_exchanged.f3d` | `(40 − z, 30 − x, y + 20)` |
 
 ### Revolve of a root Sketch in a component that moves
 

@@ -1621,11 +1621,8 @@ impl EdgeEnds {
 
     /// The first and the last vertex of a use of the edge in `sense`.
     #[must_use]
-    pub const fn along(&self, sense: Sense) -> (&VertexId, &VertexId) {
-        match sense {
-            Sense::Forward => (&self.start, &self.end),
-            Sense::Reversed => (&self.end, &self.start),
-        }
+    pub fn along(&self, sense: Sense) -> (&VertexId, &VertexId) {
+        sense.along([&self.start, &self.end]).into()
     }
 }
 
@@ -1810,6 +1807,18 @@ impl Pcurve {
         use_.parameter_range
             .map(crate::scalar::DirectedParameterRange::endpoints)
             .or_else(|| self.parameter_range().map(FiniteVector::get))
+    }
+
+    /// [`Self::stated_range_of`] in the direction of a coedge in `sense`.
+    pub fn directed_range_of(
+        &self,
+        use_: &PcurveUse,
+        sense: Sense,
+    ) -> Option<crate::scalar::DirectedParameterRange> {
+        use_.parameter_range.or_else(|| {
+            let range = self.parameter_range()?.get();
+            crate::scalar::DirectedParameterRange::new(sense.along(range)).ok()
+        })
     }
 
     /// [`Self::stated_range_of`], else the domain of a spline.

@@ -269,6 +269,7 @@ fn generated_f3d_rewrites_fixed_delta_state_header() {
         assert!(history.states()[0].byte_offset > 0);
         history.preamble = Some(cadmpeg_f3d_native::history_records::AsmPreamble {
             stream_size: 8,
+            larger_duplicate: Some(11),
             history_entry_count: 120,
         });
         history.states_mut()[0].state_id = 8;
@@ -302,6 +303,10 @@ fn generated_f3d_rewrites_fixed_delta_state_header() {
     assert_eq!(
         f3d_native(round_trip.ir()).asm_histories[0].stream_size(),
         Some(8)
+    );
+    assert_eq!(
+        f3d_native(round_trip.ir()).asm_histories[0].larger_stream_size(),
+        Some(11)
     );
     assert_eq!(
         f3d_native(round_trip.ir()).asm_histories[0].history_entry_count(),

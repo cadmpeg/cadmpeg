@@ -101,6 +101,7 @@ impl Serialize for DesignParameterScope {
         emit_some!("profile_regions", self.profile_regions);
         emit_some!("group_profiles", self.group_profiles);
         emit_some!("operand_places", self.operand_places);
+        emit_some!("combine_tool_entities", self.combine_tool_entities);
         emit!("id", &self.id);
         emit!("byte_offset", self.byte_offset);
         emit!("class_tag", self.class_tag.as_str());
@@ -142,6 +143,7 @@ impl Serialize for DesignParameterScope {
             );
             emit_some!("extrude_profile_places", extrude.extrude_profile_places);
             emit_some!("extrude_profile_faces", extrude.extrude_profile_faces);
+            emit_opt!("extrude_cap_profile", extrude.extrude_cap_profile.as_ref());
         }
         if let Some(coil) = self.coil() {
             if let Some(value) = coil.operation.as_ref() {

@@ -31,7 +31,8 @@ use crate::feature_list::{
     SHEET_CUTOUT_FUNCTION,
 };
 use crate::layout::{
-    folder_object, function_object, group_feature_object, navigator_prefix, part_owner_bodies,
+    construction_object, folder_object, function_object, group_feature_object, navigator_prefix,
+    part_owner_bodies,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::part_groups;
@@ -857,6 +858,8 @@ fn listed(cluster: &Cluster<'_>, types: &TypeTable, entries: &[u32]) -> Vec<List
         };
         let suppressed = match class {
             PART_CLASS => part_state(&object).map(PartState::is_inactive),
+            CONSTRUCTION_CLASS => View::u32_le_at(object.bytes, construction_object::STATE)
+                .map(|state| state & SUPPRESSED_BIT != 0),
             GROUP_CLASS => View::u32_le_at(object.bytes, group_feature_object::SUPPRESSED)
                 .and_then(|state| match state {
                     0 => Some(false),
@@ -915,6 +918,7 @@ fn function_family(function: &str) -> Option<OperationFamily> {
         | "JMMultiFlangeFunction"
         | "JMBaseContourFlangeFunction"
         | crate::sketches::LOFTED_FLANGE_FUNCTION
+        | "JMContourFlangeFunction"
         | "JMHemAssocFunction"
         | "JMUnfoldFunction"
         | "JMRefoldFunction" => OperationFamily::SheetMetal,
@@ -1659,7 +1663,16 @@ pub(crate) fn project<'a>(
     crate::sheet_metal::project_insert_bends(cluster, types, &listed, ir, losses);
     crate::sheet_metal::flange::project(cluster, types, &listed, ir, losses);
     crate::sheet_metal::hem::project(cluster, types, &listed, ir, losses);
-    crate::sheet_metal::contour::project(cluster, types, &listed, ir, losses);
+    let sheet_variables = crate::sheet_metal::document_variables(ctx, snapshot)?;
+    crate::sheet_metal::contour::project(cluster, types, &listed, &sheet_variables, ir, losses);
+    crate::sheet_metal::attached_contour::project(
+        cluster,
+        types,
+        &listed,
+        &sheet_variables,
+        ir,
+        losses,
+    );
     crate::sheet_metal::unfold::project(cluster, types, &listed, ir, losses);
     crate::sheet_metal::corner::project(cluster, types, &listed, ir, losses);
     crate::sheet_metal::lofted::project(cluster, types, &listed, ir, losses);
@@ -1685,6 +1698,19 @@ pub(crate) fn project<'a>(
     if targets_at_end {
         let records = crate::body_records::body_records(cluster, types).unwrap_or_default();
         part_copy::state_bodies(&listed, &records, &stored.keys, ir, losses);
+        let constructions = crate::body_records::recorded_bodies(
+            cluster,
+            types,
+            crate::body_records::KIND_CONSTRUCTION,
+        )
+        .unwrap_or_default();
+        crate::construction_features::state_result_bodies(
+            &listed,
+            &constructions,
+            &stored.keys,
+            ir,
+            losses,
+        );
         let one_design_body = match design_entries {
             DesignEntries::Sole => true,
             DesignEntries::Absent => stored.sole,
@@ -1699,7 +1725,9 @@ pub(crate) fn project<'a>(
             ir,
             losses,
         );
-        if one_design_body && crate::body_records::older::stores_no_record(cluster, types) {
+        if !one_design_body {
+            crate::body_targets::recorded::project(cluster, types, &listed, ir, losses);
+        } else if crate::body_records::older::stores_no_record(cluster, types) {
             crate::body_targets::unrecorded::project(&listed, ir, losses);
         }
     }

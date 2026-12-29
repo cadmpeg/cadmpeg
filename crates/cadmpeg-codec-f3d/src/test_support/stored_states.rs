@@ -32,6 +32,7 @@ pub(crate) fn base(suffixes: &[i64]) -> FeatureOperation {
     FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "Base Feature").unwrap(),
         marker: None,
+        geometry: None,
         native_options: [(
             cadmpeg_ir::codec_name!("f3d:body_entity_suffixes"),
             NativeOption::List(

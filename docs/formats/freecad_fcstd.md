@@ -803,6 +803,13 @@ Where that object has no property `property` and the owning object has a propert
 one of that property: `Length.Value` in a formula of a box is the box's own length although an object
 `Length` exists.
 
+CADIR decision: a native CAM property bag states `geometry: None` when its full property list
+has no shape, geometry, object-link, unknown-type, or unreadable property. A shape-list property
+also prevents this statement, and so does a geometry property whose archive member does not open. A
+native object with a `Part::PropertyPartShape` property whose payload is missing, does not open, or
+is unread states `geometry: Unread`. A decoded shape leaves the field absent.
+Object labels and the object type alone establish neither value.
+
 `Placement.Base.x`, `.y`, and `.z` identify the translation components of a
 `PropertyPlacement`; each component is a length in millimetres. An expression target
 `.Placement.Base.<axis>` binds the matching component of the owning object. A reference
@@ -1422,11 +1429,20 @@ angle is the identity and a nonzero angle rotates about Z. A nonzero finite axis
 Missing or non-finite components in the selected representation, duplicate values, invalid
 rotation norms, and zero quaternions are malformed.
 A nested scalar link selects the first linked object with its own shape or container content;
-its content chain also supplies each enabled placement and scale, in link order. A link in the
+its content chain also supplies each enabled placement and each scale, in link order. With
+`LinkTransform` false, a link leaves out the placement of its immediate linked object only. The
+scale of that object, the placement and scale of each array element, and the placements further
+along the chain still apply. A link in the
 chain that has its own shape supplies the root location of that shape as its placement, and the
-chain ends there. CADIR decision: a link to an array link or to a link that selects
-subelements, without its own shape, keeps the definition of that link, which states no content, and
-emits `feature.link-content-unresolved`.
+chain ends there. CADIR decision: the content of an array link is a definition with one occurrence
+per element. A link to that array places the definition once, with the array's scale, and with the
+array's placement when the link follows it. In `corpus/freecad_fcstd/fixtures/link_arrays.FCStd`,
+`ArrayLists` has placement (10, 0, 0) and scale 2, its third element has placement (7, 6, 0) and
+scale 3, and the prototype has placement (5, 0, 0). FreeCAD 1.1.4 places that element at (54, 12, 0)
+in the array, at (54, 32, 0) in `FollowsLists`, and at (44, 32, 0) in `OverridesLists`, whose
+`LinkTransform` is false. `ArrayObjects` states the same elements as objects. CADIR decision: a link
+to numbered subelements uses a definition that holds the selected shape only. The numbering is
+recorded in [AP-5233A](freecad_fcstd-open-items.md#ap-5233a-numbered-link-subelements).
 For nested links, `prototype_transform` records the linked placement chain selected by
 `LinkTransform`; the evaluated occurrence is container × local × prototype, each exactly once.
 The chain resolves each local product target through its unique product record. A local target with
@@ -1440,7 +1456,9 @@ CADIR decision: a scalar link whose `LinkTransform` is true and whose linked obj
 occurrence in the document's scope emits `feature.link-placement-unresolved`; its v11 `Place`
 states no placement. The occurrence's transform holds the link's placement and scale composed
 after the linked object's placement where the document holds that object, and the link's
-placement and scale alone where the object is in a document that was not read.
+placement and scale alone where the object is in a document that was not read. A scalar link whose
+`LinkTransform` is false emits the same loss, and its `Place` states no placement, when the scale or
+the content placement of the link it targets is part of the occurrence's transform.
 
 Component identity keeps the stable source object name separately from its user-visible label,
 description, part number, and additional named BOM fields. Generated BOM spreadsheets remain
@@ -1496,7 +1514,8 @@ the number of copies. The array states its copies in one of two carriers:
   or holds the full placement of each copy of the `Shape`, in the same order, as in
   `corpus/freecad_fcstd/fixtures/polar_arrays.FCStd`. A list that places other copies than the
   `Shape` leaves the copies unstated. The `Shape`
-  is a forward compound whose children are forward uses of one shape. The location of each child
+  is a forward compound whose children are uses of one shape with the same root orientation as
+  the base shape (forward when the base stores no shape). The location of each child
   is a factor chain that starts with the placement of the base and the inverse of that placement,
   and the remaining factors move the copy. The chain proves that the shape is in the frame of the
   base, and the composed location is the full placement of the copy. For a base at the identity, a
@@ -1544,16 +1563,31 @@ interval along one axis. A bound number that the layout does not name emits
 `feature.operand-not-transferred`.
 
 An array of two or more copies that is no such pattern emits `feature.array-layout-unstated`, which
-names the reason: its `ArrayType` is absent or another type, as for a point array or a path array; a number does not
+names the reason: its `ArrayType` is absent or another type, as for a point array or a path array
+outside the line-path rule below; a number does not
 read; an interval, the axis, or the angle is zero; `AxisReference` names an object; `IntervalAxis` is
 not zero; its copies are scaled; or its numbers do not give a stored placement.
+
+A `PathArray` without `ArrayType` is a `PatternLayout::Path` `ComponentPattern` when
+`PathObject` is a local link to a `Sketcher::SketchObject` holding one non-construction
+`Part::GeomLineSegment`, `PathSubelements` is empty or names only `Edge1` of `PathObject`, `Align`
+is absent or false, `Count` is at
+least 2, and `StartOffset` and `EndOffset` are nonnegative lengths leaving a positive span
+`length − StartOffset − EndOffset`. The sketch's `Placement` (identity when absent with no
+`AttachmentSupport`) rotates the segment vector into the array frame. Each copy must agree with
+copy 0 translated by `i · (span / (Count − 1))` along that direction within the same position and
+axis tolerances. The layout names the path sketch, `Spacing::Span` with `Count` and the net span,
+and `InstanceOrientation::Fixed`. Any other `PathArray` keeps its placed copies and emits
+`feature.array-layout-unstated` with the reason.
 
 An array whose copies the file does not prove emits `feature.array-copies-unstated`, which names
 the reason. Its stored shape stays where it has one. The reasons are: `Fuse` or `ExpandArray` is
 true; `Base` is absent, in another document, a link, a datum, or a member of a `PartDesign::Body`;
 `Count` is absent or different from the number of placements; the array stores neither carrier, or a
 `PlacementList` and a `Shape` that place different copies; a value does not read; the stored compound
-does not have the form above; another object takes the stored shape as an operand; the chain of
+does not have the form above; another object takes the stored shape as an operand (entries in
+`Group`, `ElementList`, `LinkedObject`, and the `App::PropertyLinkList` `Objects` selection of an
+`App::FeaturePython` with `Proxy` `ArchSectionPlane._SectionPlane` are excluded); the chain of
 bases returns to the array; or the base is such an array and stores no shape.
 
 A `Part::Mirroring` whose `Source` is an `App::Part`, an assembly, or an array of its own container
@@ -1818,7 +1852,12 @@ An unread class, including
 `PartDesign::FeaturePython`, has a native operation whose kind is the FreeCAD runtime type.
 The decoder charges `feature.native-kind-retained` with the object identity and runtime type.
 The Python Proxy `class` and `module` attributes, when present, are native options
-`fcstd:Proxy.class` and `fcstd:Proxy.module`. The decoder does not execute the Proxy.
+`fcstd:Proxy.class` and `fcstd:Proxy.module`. When a `Proxy` also carries a non-empty `value`
+other than `bnVsbA==` (JSON `null`), the stored `value` and optional `encoded` attributes are
+retained verbatim as `fcstd:Proxy.value` and `fcstd:Proxy.encoded`. An empty `App::PropertyMap`
+(`count="0"` with no `Item` children) is retained as an empty list native option, and a valid
+side-entry `App::PropertyVectorList` on a native operation or native-parameter sketch is retained
+as a list of vector native options. The decoder does not execute the Proxy.
 A base wall or a fold of the sheet metal add-on (§8, "Sheet metal base walls and folds") whose
 properties are read has a sheet metal operation, or `feature.sheet-metal-not-transferred` in place of
 `feature.native-kind-retained`.
@@ -1886,6 +1925,16 @@ Draft B-spline are of the second class) whose Proxy module is in the package `dr
 sketch, and `design.draft-outline-as-curves` reports that the curves do not follow them. Where the
 stored shape makes no such sketch, for example of a closed Draft B-spline, which is periodic, the
 object keeps its native kind and `design.draft-outline-unstated` names the condition.
+
+A `Part::Part2DObjectPython` whose Proxy module is `SprocketFeature` and class is `Sprocket`, whose
+stored shape consists only of closed planar wire loops in the XY plane of its `Placement` (no faces,
+free vertices, or subdivision cages, with every vertex of degree 2 and every edge meeting the curve
+and placement rules above), and that precedes a `PartDesign::` extrusion or revolution in one Body
+taking it as `Profile`, is likewise stated as a `Sketch` feature of its stored curves. With more
+than one loop in a shape, exactly one loop must contain all others. Its stored scalar properties
+and Proxy class/module are native options of the sketch, and `design.sprocket-outline-as-curves`
+reports that the curves do not follow them; where any condition fails, the object keeps its native
+kind and `design.sprocket-outline-unstated` names the condition.
 
 A `Part::FeaturePython` or a `Part::Part2DObjectPython` that stores a `Shape`, and whose Proxy
 module is in the package `draftobjects`, or a `Part::FeaturePython` with a stored `Shape` whose
@@ -2078,10 +2127,16 @@ Part `Revolution` uses `Symmetric` and `Solid`; PartDesign `Revolution` and `Gro
 `Midplane`, `Reversed`, and `AllowMultiFace`. These are `App::PropertyBool` values with direct
 `Bool` values `false` and `true` and absent defaults `false`. `Symmetric` and `Midplane` select a
 symmetric angular extent, `Solid` selects solid construction, `Reversed` reverses the resolved
-axis, and `AllowMultiFace` permits multiple profile faces. A PartDesign `Revolution` with `Reversed`
-`false` turns `Angle` right-handed about the resolved axis and turns `Angle2` the opposite way. A present carrier with another runtime
-type, without exactly one direct `Bool`, or with any other value does not select a neutral
-revolution or groove; the operation remains native.
+axis, and `AllowMultiFace` permits multiple profile faces. A positive `Angle` of a Part
+`Revolution`, PartDesign `Revolution`, or PartDesign `Groove` turns right-handed about the
+resolved axis. PartDesign `Reversed=true` turns right-handed about the reversed axis. In
+`Type=4`, `Angle2` turns the opposite way about that same axis.
+`corpus/freecad_fcstd/fixtures/PartRev.FCStd`,
+`corpus/freecad_fcstd/fixtures/GrooveFwdtwo.FCStd`,
+`corpus/freecad_fcstd/fixtures/GrooveRevtwo.FCStd`, and
+`corpus/freecad_fcstd/fixtures/RevolutionRevtwo.FCStd` store these angular travels.
+A present carrier with another runtime type, without exactly one direct `Bool`, or with any
+other value does not select a neutral revolution or groove; the operation remains native.
 Part and PartDesign thickness and Part offset `Mode` carriers use indices `0`, `1`, and `2` for
 Skin, Pipe, and BothSides. `Part::Thickness` and `Part::Offset` `Join` carriers use indices `0`,
 `1`, and `2` for Arc, Tangent, and Intersection. `PartDesign::Thickness` uses the same `Mode`
@@ -3495,22 +3550,29 @@ presence alone does not establish that target or precedence association.
 
 ### Neutral drawing sheets, curves, and dimensions
 
-A template's `PageResult` property identifies its embedded SVG through a
-`FileIncluded` file attribute. If `PageResult` is absent, the `Template` property
-can identify the embedded SVG. External file paths do not select archive members.
-The SVG root `width` and `height` attributes give sheet size. Each attribute has
+A template's `PageResult` property, whose type is `App::PropertyFileIncluded`,
+identifies its embedded SVG through a `FileIncluded` file attribute. If
+`PageResult` is absent, the `Template` property of that type can identify the
+embedded SVG. A property of another type does not. External file paths do not
+select archive members.
+The SVG root is an `svg` element in the namespace `http://www.w3.org/2000/svg`.
+Its `width` and `height` attributes give sheet size. Each attribute has
 a positive finite decimal number and an explicit, case-sensitive unit suffix.
 Leading and trailing whitespace and whitespace before the suffix are permitted.
 The admitted suffixes and millimetre factors are `mm` = 1, `cm` = 10,
 `in` = 25.4, `pt` = 25.4/72, `pc` = 25.4/6, and `px` = 25.4/96.
-A unitless number, percentage, unknown suffix, nonpositive number, or nonfinite
-number has no neutral sheet size. `viewBox` does not supply physical dimensions.
+A root in another namespace, a unitless number, a percentage, an unknown suffix,
+a nonpositive number, or a nonfinite number has no neutral sheet size.
+`viewBox` does not supply physical dimensions.
 A `drawing.sheet-not-transferred` loss identifies an SVG carrier without an
 admitted size. `EditableTexts`, an `App::PropertyMap`, contains a counted `Map`
 of `Item` elements. Each `key` names a title-block field and each `value` gives
-its text. Neutral sheet fields retain this order and empty values; names must be
-nonblank and unique. A blank or repeated field name has a `drawing.title-block-not-transferred`
-loss, and the first field of a name stays. A sheet obtains its size through its template. A template with no admitted SVG size has
+its text. Neutral sheet fields retain this order and `value=""` as empty text; names must be
+nonblank and unique. An `Item` with no `value` attribute is omitted with a
+`drawing.title-block-not-transferred` loss that names the property and the text's name.
+A later `Item` of that name with a `value` attribute can supply the field.
+A blank or repeated field name has the same loss, and the first admitted field of a name stays.
+A sheet obtains its size through its template. A template with no admitted SVG size has
 the size its `Width` and `Height` state; where both state one and they differ, the properties are
 source settings.
 
@@ -3548,12 +3610,12 @@ neutral curve, has these changes in the view frame:
 - It is turned about its middle by `Rotate` degrees, counterclockwise.
 - It is moved by `HShift` along X and by `VShift` along Y, before the view's scale.
 - Each end moves outward by `Extend`, a length on the sheet: the view frame has
-  `Extend` over the view's scale.
+  `Extend` over the scale in force.
 - `Flip` swaps the ends of a line through two vertices (`Type` 2), and `Extend` then
   moves each end inward. A line of faces or edges does not depend on `Flip`. FreeCAD
   changes the stored `Flip` of every line when it opens and saves a document.
 
-A line with an `Extend` other than zero in a view that states no scale, and a line that its
+A line with an `Extend` other than zero where no scale is in force, and a line that its
 `Extend` leaves no length, are not transferred. Other forms emit `drawing.center-line-not-transferred`. Cosmetic vertices remain
 native and emit `drawing.cosmetic-vertex-not-transferred` per record. Geometry
 format overrides remain native and emit `drawing.geometry-format-not-transferred`
@@ -3610,8 +3672,10 @@ Template curves reuse the line, circle, and three-point arc geometry types. They
 have no hidden-line or view-source classification. Each template states
 its size; pages link to that template.
 
-The normalized SVG viewport has explicit `width` and `height` in `mm` and a
-matching `viewBox="0 0 width height"`. Coordinates are `(svg_x, height-svg_y)`.
+The normalized SVG viewport has explicit `width` and `height` with the same unit
+suffixes as the sheet size, converted to millimetres, and a
+`viewBox="0 0 width height"` in those millimetres. A view box within 1e-9 mm of
+the converted width and height is that viewport. Coordinates are `(svg_x, height-svg_y)`.
 Ordered line segments represent `rect` without corner radii, `line`, `polyline`,
 and `polygon`. A closed chain includes its last-to-first segment. `circle`
 represents a complete circle. A path contains M/m, L/l, H/h, V/v, Z/z, and

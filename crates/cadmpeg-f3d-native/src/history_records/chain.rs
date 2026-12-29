@@ -6,19 +6,55 @@ use super::tail::{compact, TailRecord};
 use super::{
     AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalEntityDelta,
     AsmHistoricalEntityTags, AsmHistoricalEnvelopeCache, AsmHistoricalOptionalCarrierBinding,
-    AsmHistoricalPersistentSubentityTag, AsmHistoricalRelation, AsmHistoricalRow,
-    AsmHistoricalRowDelta, AsmHistoricalRowsDelta, AsmHistoricalSlotRepeat, AsmHistoricalTopology,
-    AsmHistoricalTopologyDelta, AsmHistoricalTransition, AsmHistory, AsmTopologyScope,
-    AsmTransitionError,
+    AsmHistoricalRelation, AsmHistoricalRow, AsmHistoricalRowDelta, AsmHistoricalRowsDelta,
+    AsmHistoricalSlotRepeat, AsmHistoricalTopology, AsmHistoricalTopologyDelta,
+    AsmHistoricalTransition, AsmHistory, AsmTopologyScope, AsmTransitionError,
 };
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_asm::history::StateChain;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
+use super::states::{HistoryLinks, PredecessorRule};
 pub mod checkpoints;
 pub mod interval;
+/// Hands the slot families that hold each slot once to `$each`.
+macro_rules! slot_families {
+    ($each:ident) => {
+        $each! {
+            bodies, regions, shells, faces, loops, coedges, edges, vertices, points, pcurves
+        }
+    };
+}
+/// Hands the slot families that can repeat a slot, with the table of their repeats, to `$each`.
+macro_rules! repeated_families {
+    ($each:ident) => {
+        $each! { surfaces: surface_repeats, curves: curve_repeats }
+    };
+}
+/// Hands the row tables that a state and a transition hold alike to `$each`.
+macro_rules! row_tables {
+    ($each:ident) => {
+        $each! {
+            surface_radii, surface_cylinders, surface_planes, surface_axes, surface_cones,
+            curve_axes, pick_tags, body_regions, region_shells, shell_faces, shell_wire_edges,
+            shell_free_vertices, body_design_links, face_loops, loop_coedges, coedge_topology,
+            edge_vertices, face_surfaces, face_senses, vertex_points, edge_curves,
+            coedge_pcurves, point_positions, edge_samples, face_samples
+        }
+    };
+}
+/// Hands the row tables that outlive the projection to `$each`.
+macro_rules! retained_tables {
+    ($each:ident) => {
+        $each! {
+            face_surfaces, surface_planes, surface_cylinders, surface_cones, face_loops,
+            loop_coedges, coedge_topology, edge_curves, coedge_pcurves, curve_axes
+        }
+    };
+}
 mod membership;
 use membership::Memberships;
 
@@ -106,12 +142,23 @@ pub struct MaterializedTopologies {
     states: Mutex<StateCache>,
     replay_gate: Mutex<()>,
     envelope_replay_gate: Mutex<()>,
+    links: OnceLock<HistoryLinks>,
+    header_links: OnceLock<HistoryLinks>,
     order: OnceLock<Result<Option<Vec<usize>>, AsmTransitionError>>,
     positions: OnceLock<ChainPositions>,
     ranks: OnceLock<Vec<usize>>,
     validity_and_retained: OnceLock<(Vec<bool>, Vec<bool>)>,
     record_archive: OnceLock<Box<CachedRecordArchive>>,
     tail_records: Option<TailRecords>,
+}
+
+impl MaterializedTopologies {
+    pub(super) fn links(&self, rule: PredecessorRule) -> &OnceLock<HistoryLinks> {
+        match rule {
+            PredecessorRule::TransitionOrHeader => &self.links,
+            PredecessorRule::HeaderOnly => &self.header_links,
+        }
+    }
 }
 
 impl Clone for MaterializedTopologies {
@@ -363,21 +410,6 @@ pub struct SlidingTopologies<'h> {
     curr: Option<(usize, AsmHistoricalTopology)>,
 }
 
-macro_rules! any_retained_row_nonempty {
-    ($holder:expr) => {
-        !$holder.face_surfaces.is_empty()
-            || !$holder.surface_planes.is_empty()
-            || !$holder.surface_cylinders.is_empty()
-            || !$holder.face_loops.is_empty()
-            || !$holder.loop_coedges.is_empty()
-            || !$holder.coedge_topology.is_empty()
-            || !$holder.edge_curves.is_empty()
-            || !$holder.coedge_pcurves.is_empty()
-            || !$holder.curve_axes.is_empty()
-    };
-}
-use any_retained_row_nonempty;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ApplyMode {
     CheckAll,
@@ -483,26 +515,37 @@ impl<'h> SlidingTopologies<'h> {
         let hit = self.prev.as_ref().is_some_and(|(p, _)| *p == before_pos)
             && self.curr.as_ref().is_some_and(|(p, _)| *p == after_pos);
         if !hit {
+            let spacing = checkpoint_spacing(self.history.states.len());
             let (pos, mut topo) = match self.curr.take() {
-                Some((curr_pos, curr_topo)) if curr_pos <= before_pos => (curr_pos + 1, curr_topo),
+                Some((curr_pos, curr_topo))
+                    if curr_pos <= before_pos && before_pos - curr_pos <= spacing =>
+                {
+                    (curr_pos + 1, curr_topo)
+                }
                 _ => {
                     self.prev = None;
-                    (0, AsmHistoricalTopology::default())
+                    if let Some(arc) = self.history.topology(before) {
+                        (before_pos + 1, (*arc).clone())
+                    } else {
+                        (0, AsmHistoricalTopology::default())
+                    }
                 }
             };
-            let newest_first = self.history.bound_chain_newest_first()?;
-            let start = newest_first.len().checked_sub(before_pos + 1)?;
-            let end = newest_first.len().checked_sub(pos)?;
-            let slice = newest_first.get(start..end)?;
-            replay_slice(
-                &self.history.states,
-                slice,
-                Some(&self.validity),
-                &mut topo,
-                false,
-                true,
-                |_, _, _| {},
-            )?;
+            if pos <= before_pos {
+                let newest_first = self.history.bound_chain_newest_first()?;
+                let start = newest_first.len().checked_sub(before_pos + 1)?;
+                let end = newest_first.len().checked_sub(pos)?;
+                let slice = newest_first.get(start..end)?;
+                replay_slice(
+                    &self.history.states,
+                    slice,
+                    Some(&self.validity),
+                    &mut topo,
+                    false,
+                    true,
+                    |_, _, _| {},
+                )?;
+            }
             let mut next = topo.clone();
             let after_transition = self.history.states.get(after_idx)?.transition.as_ref()?;
             after_transition
@@ -511,15 +554,13 @@ impl<'h> SlidingTopologies<'h> {
             self.prev = Some((before_pos, topo));
             self.curr = Some((after_pos, next));
         }
-        let retained_only = self.history.topology_scope == AsmTopologyScope::Retained;
-        Some((
-            self.prev
-                .as_ref()
-                .and_then(|(_, topo)| (!retained_only || topo.has_retained_rows()).then_some(topo)),
-            self.curr
-                .as_ref()
-                .and_then(|(_, topo)| (!retained_only || topo.has_retained_rows()).then_some(topo)),
-        ))
+        let history = self.history;
+        let given = |(_, topology): &'_ (usize, AsmHistoricalTopology)| {
+            history.admits(|| topology.has_retained_rows())
+        };
+        let [prev, curr] =
+            [&self.prev, &self.curr].map(|held| Some(&held.as_ref().filter(|held| given(held))?.1));
+        Some((prev, curr))
     }
 }
 
@@ -541,46 +582,32 @@ fn lookup_sorted(versions: &[(i64, i64)], slot: i64) -> Option<i64> {
         .map(|idx| versions[idx].1)
 }
 
-fn entity_delta_with(
-    newer: &[i64],
-    older: &[i64],
-    mut version_changed: impl FnMut(i64) -> bool,
+fn entity_delta(
+    newer: impl IntoIterator<Item = i64>,
+    older: impl IntoIterator<Item = i64>,
+    version_changed: impl Fn(i64) -> bool,
 ) -> Option<AsmHistoricalEntityDelta> {
-    if !strictly_sorted(newer.iter().copied()) || !strictly_sorted(older.iter().copied()) {
-        return None;
-    }
     let mut result = AsmHistoricalEntityDelta::default();
-    if newer == older {
-        for &slot in newer {
-            if version_changed(slot) {
-                result.updated.push(slot);
-            }
+    let (mut newer, mut older) = (newer.into_iter().peekable(), older.into_iter().peekable());
+    let mut previous = None;
+    while let Some(slot) = newer.peek().into_iter().chain(older.peek()).min().copied() {
+        if previous
+            .replace(slot)
+            .is_some_and(|previous| previous >= slot)
+        {
+            return None;
         }
-        return Some(result);
-    }
-    let mut new_keys = newer.iter().peekable();
-    let mut old_keys = older.iter().peekable();
-    while let (Some(&newer), Some(&older)) = (new_keys.peek(), old_keys.peek()) {
-        match newer.cmp(older) {
-            std::cmp::Ordering::Less => {
-                result.inserted.push(*newer);
-                new_keys.next();
-            }
-            std::cmp::Ordering::Greater => {
-                result.deleted.push(*older);
-                old_keys.next();
-            }
-            std::cmp::Ordering::Equal => {
-                if version_changed(*newer) {
-                    result.updated.push(*newer);
-                }
-                new_keys.next();
-                old_keys.next();
-            }
+        let held = (
+            older.next_if_eq(&slot).is_some(),
+            newer.next_if_eq(&slot).is_some(),
+        );
+        match held {
+            (false, _) => result.inserted.push(slot),
+            (true, false) => result.deleted.push(slot),
+            (true, true) if version_changed(slot) => result.updated.push(slot),
+            (true, true) => {}
         }
     }
-    result.inserted.extend(new_keys);
-    result.deleted.extend(old_keys);
     Some(result)
 }
 
@@ -592,40 +619,98 @@ fn ordered_keys<R: AsmHistoricalRow>(rows: &[R]) -> bool {
     }
 }
 
-fn split_key<R: AsmHistoricalRow>(rows: &[R], key: i64) -> (&[R], &[R]) {
-    rows.split_at(rows.iter().take_while(|row| row.key() == key).count())
+/// Reads the rows of a paged table one key at a time.
+struct RowCursor<'a, R> {
+    pages: &'a [Arc<Vec<R>>],
+    at: usize,
+}
+
+impl<'a, R: AsmHistoricalRow> RowCursor<'a, R> {
+    fn new(table: &'a super::SharedVec<R>) -> Self {
+        Self {
+            pages: table.pages(),
+            at: 0,
+        }
+    }
+
+    fn peek(&self) -> Option<&'a R> {
+        self.pages.first()?.get(self.at)
+    }
+
+    fn next_page(&mut self) {
+        self.pages = &self.pages[1..];
+        self.at = 0;
+    }
+
+    /// Moves past the rows of `key` and leaves them in `rows`.
+    fn take_key(&mut self, key: i64, rows: &mut Vec<&'a R>) {
+        rows.clear();
+        while let Some(row) = self.peek().filter(|row| row.key() == key) {
+            rows.push(row);
+            self.at += 1;
+            if self.at == self.pages[0].len() {
+                self.next_page();
+            }
+        }
+    }
+
+    /// Moves both cursors past the page that both stand in and gives its last
+    /// key, unless the rows of that key go on in the next page of either table.
+    fn skip_shared_page(&mut self, other: &mut Self) -> Option<i64> {
+        let page = self.pages.first()?;
+        if self.at != other.at || !Arc::ptr_eq(page, other.pages.first()?) {
+            return None;
+        }
+        let last = page.last()?.key();
+        let goes_on = |pages: &[Arc<Vec<R>>]| {
+            pages
+                .get(1)
+                .and_then(|page| page.first())
+                .is_some_and(|row| row.key() == last)
+        };
+        if goes_on(self.pages) || goes_on(other.pages) {
+            return None;
+        }
+        self.next_page();
+        other.next_page();
+        Some(last)
+    }
 }
 
 impl<R: AsmHistoricalRow> AsmHistoricalRowDelta<R> {
-    fn between(older: &[R], newer: &[R]) -> Option<Self> {
-        if !ordered_keys(older) || !ordered_keys(newer) {
-            return None;
-        }
-        if older.is_empty() && newer.is_empty() {
-            return Some(Self::default());
-        }
-        if older == newer {
-            return Some(Self::default());
-        }
+    /// The change from `older` to `newer`; none when a compared page is out of
+    /// key order. Pages that both tables share are not compared.
+    fn between(older: &super::SharedVec<R>, newer: &super::SharedVec<R>) -> Option<Self> {
         let mut result = Self::default();
-        let (mut old, mut new) = (older, newer);
-        while let (Some(older), Some(newer)) = (old.first(), new.first()) {
-            let key = older.key().min(newer.key());
-            let (old_rows, old_rest) = split_key(old, key);
-            let (new_rows, new_rest) = split_key(new, key);
+        let (mut old, mut new) = (RowCursor::new(older), RowCursor::new(newer));
+        let (mut old_rows, mut new_rows) = (Vec::new(), Vec::new());
+        let mut previous = None;
+        loop {
+            if let Some(last) = old.skip_shared_page(&mut new) {
+                previous = Some(last);
+                continue;
+            }
+            let heads = old.peek().into_iter().chain(new.peek());
+            let Some(key) = heads.map(R::key).min() else {
+                return Some(result);
+            };
+            if previous
+                .replace(key)
+                .is_some_and(|previous| previous >= key)
+            {
+                return None;
+            }
+            old.take_key(key, &mut old_rows);
+            new.take_key(key, &mut new_rows);
+            if !R::SHARED_KEYS && (old_rows.len() > 1 || new_rows.len() > 1) {
+                return None;
+            }
             if new_rows.is_empty() {
                 result.removed.push(key);
             } else if old_rows != new_rows {
-                result.set.extend_from_slice(new_rows);
+                result.set.extend(new_rows.iter().map(|&row| row.clone()));
             }
-            (old, new) = (old_rest, new_rest);
         }
-        while let Some(older) = old.first() {
-            result.removed.push(older.key());
-            old = split_key(old, older.key()).1;
-        }
-        result.set.extend_from_slice(new);
-        Some(result)
     }
 
     fn apply_inner_shared(
@@ -650,23 +735,6 @@ impl<R: AsmHistoricalRow> AsmHistoricalRowDelta<R> {
                 .map(|rows| (rows[0].key(), rows)),
             &self.removed,
         )
-    }
-
-    #[cfg(test)]
-    fn apply_inner(
-        &self,
-        family: &mut Vec<R>,
-        trusted_sorted: bool,
-    ) -> Result<(), AsmTransitionError> {
-        let mut paged = crate::history_records::SharedVec::from(std::mem::take(family));
-        let mode = if trusted_sorted {
-            ApplyMode::TrustedFamily
-        } else {
-            ApplyMode::CheckAll
-        };
-        let result = self.apply_inner_shared(&mut paged, mode);
-        *family = paged.to_vec();
-        result
     }
 }
 
@@ -1102,15 +1170,9 @@ fn paged_follows(family: &crate::history_records::PagedSlots, low: i64, high: i6
     family.get(idx).is_some_and(|&key| key < high)
 }
 
-fn entity_tags(topology: &AsmHistoricalTopology) -> Vec<AsmHistoricalEntityTags> {
-    group_entity_tags(topology.persistent_subentity_tags.iter().cloned())
-}
-
-fn group_entity_tags(
-    tags: impl IntoIterator<Item = AsmHistoricalPersistentSubentityTag>,
-) -> Vec<AsmHistoricalEntityTags> {
+fn entity_tags(topology: &AsmHistoricalTopology) -> super::SharedVec<AsmHistoricalEntityTags> {
     let mut groups: Vec<AsmHistoricalEntityTags> = Vec::new();
-    for tag in tags {
+    for tag in topology.persistent_subentity_tags.iter().cloned() {
         if let Some(last) = groups
             .last_mut()
             .filter(|last| last.entity_ref == tag.entity_ref)
@@ -1123,39 +1185,31 @@ fn group_entity_tags(
             });
         }
     }
-    groups
+    groups.into()
 }
 
-fn slot_repeats(
-    family: &crate::history_records::PagedSlots,
-) -> Option<Vec<AsmHistoricalSlotRepeat>> {
+/// The repeated slots of a family; none when the family is out of order.
+fn slot_repeats(family: &super::PagedSlots) -> Option<super::SharedVec<AsmHistoricalSlotRepeat>> {
     let mut groups: Vec<AsmHistoricalSlotRepeat> = Vec::new();
-    let mut previous = None;
-    let mut count = 0_u32;
+    let mut run: Option<AsmHistoricalSlotRepeat> = None;
     for &slot in family {
-        if previous == Some(slot) {
-            count = count.checked_add(1)?;
-        } else {
-            if previous.is_some_and(|previous| previous > slot) {
-                return None;
-            }
-            if let Some(slot) = previous.filter(|_| count >= 2) {
-                groups.push(AsmHistoricalSlotRepeat { slot, count });
-            }
-            previous = Some(slot);
-            count = 1;
+        match &mut run {
+            Some(run) if run.slot == slot => run.count = run.count.checked_add(1)?,
+            Some(run) if run.slot > slot => return None,
+            _ => groups.extend(run.replace(AsmHistoricalSlotRepeat { slot, count: 1 })),
         }
     }
-    if let Some(slot) = previous.filter(|_| count >= 2) {
-        groups.push(AsmHistoricalSlotRepeat { slot, count });
-    }
-    Some(groups)
+    groups.extend(run);
+    groups.retain(|run| run.count >= 2);
+    Some(groups.into())
 }
 
-fn distinct_slots(family: &crate::history_records::PagedSlots) -> Vec<i64> {
-    let mut slots = family.to_vec();
-    slots.dedup();
-    slots
+fn distinct_slots(family: &super::PagedSlots) -> impl Iterator<Item = i64> + '_ {
+    let mut previous = None;
+    family
+        .iter()
+        .copied()
+        .filter(move |&slot| previous.replace(slot) != Some(slot))
 }
 
 #[cfg(test)]
@@ -1184,25 +1238,14 @@ fn apply_slot_repeats_paged(
     updated_records: &[i64],
     mode: ApplyMode,
 ) -> Result<(), AsmTransitionError> {
-    if rows.is_empty()
-        && membership.inserted.is_empty()
-        && membership.deleted.is_empty()
-        && membership.updated.is_empty()
-    {
-        return Ok(());
-    }
-    if rows.is_empty() && !family.has_adjacent_equal() {
+    if rows.is_empty() && (membership.is_empty() || !family.has_adjacent_equal()) {
         return apply_membership_paged(membership, family, updated_records, mode);
     }
+    check_slot_change(membership, family, updated_records, mode, |family| {
+        !family.has_descending_adjacent()
+    })?;
     if mode != ApplyMode::Validated {
-        if mode == ApplyMode::CheckAll && family.has_descending_adjacent() {
-            return Err(AsmTransitionError::UnsortedFamily);
-        }
-        check_delta_order(membership)?;
-        check_entity_membership(membership, family, updated_records)?;
-        if !rows.is_empty() {
-            check_row_delta_order(rows)?;
-        }
+        check_row_delta_order(rows)?;
     }
     let mut cursor = PagedSlotCursor::new(family);
     let mut ins = membership.inserted.iter().copied().peekable();
@@ -1288,29 +1331,17 @@ fn apply_slot_repeats_paged(
 impl AsmHistoricalTransition {
     pub fn between_sorted(
         older: Option<SortedStateSnapshot<'_>>,
-        (_newer_state_id, new, new_versions): SortedStateSnapshot<'_>,
+        (_, new, new_versions): SortedStateSnapshot<'_>,
     ) -> Option<Self> {
         let empty = AsmHistoricalTopology::default();
-        let (older_state_id, old_topology, old_versions) = match older {
+        let (previous_state_id, old, old_versions) = match older {
             Some((state_id, topology, versions)) => (Some(state_id), topology, versions),
             None => (None, &empty, &[][..]),
         };
-        let old_surfaces = slot_repeats(&old_topology.surfaces)?;
-        let new_surfaces = slot_repeats(&new.surfaces)?;
-        let old_curves = slot_repeats(&old_topology.curves)?;
-        let new_curves = slot_repeats(&new.curves)?;
-        let delta = |n: &[i64], o: &[i64]| {
-            entity_delta_with(n, o, |slot| {
-                lookup_sorted(new_versions, slot) != lookup_sorted(old_versions, slot)
-            })
-        };
-        let delta_paged = |n: &crate::history_records::PagedSlots,
-                           o: &crate::history_records::PagedSlots| {
-            delta(&n.to_vec(), &o.to_vec())
-        };
-        let new_keys: Vec<i64> = new_versions.iter().map(|&(k, _)| k).collect();
-        let old_keys: Vec<i64> = old_versions.iter().map(|&(k, _)| k).collect();
-        let records = delta(&new_keys, &old_keys)?;
+        let revised = |slot| lookup_sorted(new_versions, slot) != lookup_sorted(old_versions, slot);
+        let [old_slots, new_slots] =
+            [old_versions, new_versions].map(|versions| versions.iter().map(|&(slot, _)| slot));
+        let records = entity_delta(new_slots, old_slots, revised)?;
         let revisions: BTreeSet<_> = records
             .inserted
             .iter()
@@ -1326,180 +1357,63 @@ impl AsmHistoricalTransition {
                 })
             })
             .collect::<Option<_>>()?;
-        Self::build_with_delta(
-            older_state_id,
-            records,
-            record_revisions,
-            old_topology,
-            new,
-            (old_surfaces, new_surfaces, old_curves, new_curves),
-            (delta_paged, delta),
-        )
-    }
-
-    fn build_with_delta(
-        previous_state_id: Option<i64>,
-        records: AsmHistoricalEntityDelta,
-        record_revisions: Vec<AsmEntityVersion>,
-        old_topology: &AsmHistoricalTopology,
-        new: &AsmHistoricalTopology,
-        (old_surfaces, new_surfaces, old_curves, new_curves): (
-            Vec<AsmHistoricalSlotRepeat>,
-            Vec<AsmHistoricalSlotRepeat>,
-            Vec<AsmHistoricalSlotRepeat>,
-            Vec<AsmHistoricalSlotRepeat>,
-        ),
-        (delta_paged, delta): (
-            impl Fn(
-                &crate::history_records::PagedSlots,
-                &crate::history_records::PagedSlots,
-            ) -> Option<AsmHistoricalEntityDelta>,
-            impl Fn(&[i64], &[i64]) -> Option<AsmHistoricalEntityDelta>,
-        ),
-    ) -> Option<Self> {
+        macro_rules! families {
+            ($($family:ident),*) => {
+                AsmHistoricalTopologyDelta {
+                    $($family: entity_delta(
+                        new.$family.iter().copied(),
+                        old.$family.iter().copied(),
+                        revised,
+                    )?,)*
+                    surfaces: entity_delta(
+                        distinct_slots(&new.surfaces),
+                        distinct_slots(&old.surfaces),
+                        revised,
+                    )?,
+                    curves: entity_delta(
+                        distinct_slots(&new.curves),
+                        distinct_slots(&old.curves),
+                        revised,
+                    )?,
+                }
+            };
+        }
+        macro_rules! tables {
+            ($($table:ident),*) => {
+                AsmHistoricalRowsDelta {
+                    face_envelopes: AsmHistoricalRowDelta::between(
+                        &old.face_envelopes,
+                        &new.face_envelopes,
+                    )?
+                    .into(),
+                    edge_envelopes: AsmHistoricalRowDelta::between(
+                        &old.edge_envelopes,
+                        &new.edge_envelopes,
+                    )?
+                    .into(),
+                    surface_repeats: AsmHistoricalRowDelta::between(
+                        &slot_repeats(&old.surfaces)?,
+                        &slot_repeats(&new.surfaces)?,
+                    )?,
+                    curve_repeats: AsmHistoricalRowDelta::between(
+                        &slot_repeats(&old.curves)?,
+                        &slot_repeats(&new.curves)?,
+                    )?,
+                    persistent_subentity_tags: AsmHistoricalRowDelta::between(
+                        &entity_tags(old),
+                        &entity_tags(new),
+                    )?,
+                    $($table: AsmHistoricalRowDelta::between(&old.$table, &new.$table)?,)*
+                }
+            };
+        }
         Some(Self {
             geometry_unchanged: false,
             previous_state_id,
             records,
             record_revisions,
-            topology: AsmHistoricalTopologyDelta {
-                bodies: delta_paged(&new.bodies, &old_topology.bodies)?,
-                regions: delta_paged(&new.regions, &old_topology.regions)?,
-                shells: delta_paged(&new.shells, &old_topology.shells)?,
-                faces: delta_paged(&new.faces, &old_topology.faces)?,
-                loops: delta_paged(&new.loops, &old_topology.loops)?,
-                coedges: delta_paged(&new.coedges, &old_topology.coedges)?,
-                edges: delta_paged(&new.edges, &old_topology.edges)?,
-                vertices: delta_paged(&new.vertices, &old_topology.vertices)?,
-                points: delta_paged(&new.points, &old_topology.points)?,
-                surfaces: delta(
-                    &distinct_slots(&new.surfaces),
-                    &distinct_slots(&old_topology.surfaces),
-                )?,
-                curves: delta(
-                    &distinct_slots(&new.curves),
-                    &distinct_slots(&old_topology.curves),
-                )?,
-                pcurves: delta_paged(&new.pcurves, &old_topology.pcurves)?,
-            },
-            rows: AsmHistoricalRowsDelta {
-                face_envelopes: AsmHistoricalRowDelta::between(
-                    &old_topology.face_envelopes.to_vec(),
-                    &new.face_envelopes.to_vec(),
-                )?
-                .into(),
-                edge_envelopes: AsmHistoricalRowDelta::between(
-                    &old_topology.edge_envelopes.to_vec(),
-                    &new.edge_envelopes.to_vec(),
-                )?
-                .into(),
-                surface_repeats: AsmHistoricalRowDelta::between(&old_surfaces, &new_surfaces)?,
-                curve_repeats: AsmHistoricalRowDelta::between(&old_curves, &new_curves)?,
-                surface_radii: AsmHistoricalRowDelta::between(
-                    &old_topology.surface_radii.to_vec(),
-                    &new.surface_radii.to_vec(),
-                )?,
-                surface_cylinders: AsmHistoricalRowDelta::between(
-                    &old_topology.surface_cylinders.to_vec(),
-                    &new.surface_cylinders.to_vec(),
-                )?,
-                surface_planes: AsmHistoricalRowDelta::between(
-                    &old_topology.surface_planes.to_vec(),
-                    &new.surface_planes.to_vec(),
-                )?,
-                surface_cones: AsmHistoricalRowDelta::between(
-                    &old_topology.surface_cones.to_vec(),
-                    &new.surface_cones.to_vec(),
-                )?,
-                surface_axes: AsmHistoricalRowDelta::between(
-                    &old_topology.surface_axes.to_vec(),
-                    &new.surface_axes.to_vec(),
-                )?,
-                curve_axes: AsmHistoricalRowDelta::between(
-                    &old_topology.curve_axes.to_vec(),
-                    &new.curve_axes.to_vec(),
-                )?,
-                persistent_subentity_tags: AsmHistoricalRowDelta::between(
-                    &entity_tags(old_topology),
-                    &entity_tags(new),
-                )?,
-                pick_tags: AsmHistoricalRowDelta::between(
-                    &old_topology.pick_tags.to_vec(),
-                    &new.pick_tags.to_vec(),
-                )?,
-                body_regions: AsmHistoricalRowDelta::between(
-                    &old_topology.body_regions.to_vec(),
-                    &new.body_regions.to_vec(),
-                )?,
-                region_shells: AsmHistoricalRowDelta::between(
-                    &old_topology.region_shells.to_vec(),
-                    &new.region_shells.to_vec(),
-                )?,
-                shell_faces: AsmHistoricalRowDelta::between(
-                    &old_topology.shell_faces.to_vec(),
-                    &new.shell_faces.to_vec(),
-                )?,
-                shell_wire_edges: AsmHistoricalRowDelta::between(
-                    &old_topology.shell_wire_edges.to_vec(),
-                    &new.shell_wire_edges.to_vec(),
-                )?,
-                shell_free_vertices: AsmHistoricalRowDelta::between(
-                    &old_topology.shell_free_vertices.to_vec(),
-                    &new.shell_free_vertices.to_vec(),
-                )?,
-                body_design_links: AsmHistoricalRowDelta::between(
-                    &old_topology.body_design_links.to_vec(),
-                    &new.body_design_links.to_vec(),
-                )?,
-                face_loops: AsmHistoricalRowDelta::between(
-                    &old_topology.face_loops.to_vec(),
-                    &new.face_loops.to_vec(),
-                )?,
-                loop_coedges: AsmHistoricalRowDelta::between(
-                    &old_topology.loop_coedges.to_vec(),
-                    &new.loop_coedges.to_vec(),
-                )?,
-                coedge_topology: AsmHistoricalRowDelta::between(
-                    &old_topology.coedge_topology.to_vec(),
-                    &new.coedge_topology.to_vec(),
-                )?,
-                edge_vertices: AsmHistoricalRowDelta::between(
-                    &old_topology.edge_vertices.to_vec(),
-                    &new.edge_vertices.to_vec(),
-                )?,
-                face_surfaces: AsmHistoricalRowDelta::between(
-                    &old_topology.face_surfaces.to_vec(),
-                    &new.face_surfaces.to_vec(),
-                )?,
-                vertex_points: AsmHistoricalRowDelta::between(
-                    &old_topology.vertex_points.to_vec(),
-                    &new.vertex_points.to_vec(),
-                )?,
-                face_senses: AsmHistoricalRowDelta::between(
-                    &old_topology.face_senses.to_vec(),
-                    &new.face_senses.to_vec(),
-                )?,
-                edge_curves: AsmHistoricalRowDelta::between(
-                    &old_topology.edge_curves.to_vec(),
-                    &new.edge_curves.to_vec(),
-                )?,
-                coedge_pcurves: AsmHistoricalRowDelta::between(
-                    &old_topology.coedge_pcurves.to_vec(),
-                    &new.coedge_pcurves.to_vec(),
-                )?,
-                point_positions: AsmHistoricalRowDelta::between(
-                    &old_topology.point_positions.to_vec(),
-                    &new.point_positions.to_vec(),
-                )?,
-                edge_samples: AsmHistoricalRowDelta::between(
-                    &old_topology.edge_samples.to_vec(),
-                    &new.edge_samples.to_vec(),
-                )?,
-                face_samples: AsmHistoricalRowDelta::between(
-                    &old_topology.face_samples.to_vec(),
-                    &new.face_samples.to_vec(),
-                )?,
-            },
+            topology: slot_families!(families),
+            rows: row_tables!(tables),
         })
     }
 
@@ -1507,54 +1421,18 @@ impl AsmHistoricalTransition {
         older: Option<AsmStateSnapshot<'_>>,
         newer: AsmStateSnapshot<'_>,
     ) -> Option<Self> {
-        let empty = AsmHistoricalTopology::default();
-        let empty_versions = BTreeMap::new();
-        let old_topology = older.as_ref().map_or(&empty, |state| state.topology);
-        let old_versions = older
-            .as_ref()
-            .map_or(&empty_versions, |state| state.versions);
-        let new = newer.topology;
-
-        let old_surfaces = slot_repeats(&old_topology.surfaces)?;
-        let new_surfaces = slot_repeats(&new.surfaces)?;
-        let old_curves = slot_repeats(&old_topology.curves)?;
-        let new_curves = slot_repeats(&new.curves)?;
-        let delta = |new: &[i64], old: &[i64]| {
-            entity_delta_with(new, old, |slot| {
-                newer.versions.get(&slot) != old_versions.get(&slot)
-            })
+        let sorted = |state: &AsmStateSnapshot<'_>| -> Vec<_> {
+            state
+                .versions
+                .iter()
+                .map(|(&slot, &record)| (slot, record))
+                .collect()
         };
-        let delta_paged = |n: &crate::history_records::PagedSlots,
-                           o: &crate::history_records::PagedSlots| {
-            delta(&n.to_vec(), &o.to_vec())
-        };
-        let records = delta(
-            &newer.versions.keys().copied().collect::<Vec<_>>(),
-            &old_versions.keys().copied().collect::<Vec<_>>(),
-        )?;
-        let revisions: BTreeSet<_> = records
-            .inserted
-            .iter()
-            .chain(&records.updated)
-            .copied()
-            .collect();
-        let record_revisions = revisions
-            .into_iter()
-            .map(|entity_ref| {
-                Some(AsmEntityVersion {
-                    entity_ref,
-                    record_ref: *newer.versions.get(&entity_ref)?,
-                })
-            })
-            .collect::<Option<_>>()?;
-        Self::build_with_delta(
-            older.map(|state| state.state_id),
-            records,
-            record_revisions,
-            old_topology,
-            new,
-            (old_surfaces, new_surfaces, old_curves, new_curves),
-            (delta_paged, delta),
+        let old_versions = older.as_ref().map(sorted).unwrap_or_default();
+        let new_versions = sorted(&newer);
+        Self::between_sorted(
+            older.map(|state| (state.state_id, state.topology, &old_versions[..])),
+            (newer.state_id, newer.topology, &new_versions),
         )
     }
 
@@ -1585,81 +1463,51 @@ impl AsmHistoricalTransition {
         topology: &mut AsmHistoricalTopology,
         include_retained_markers: bool,
     ) -> Result<(), AsmTransitionError> {
+        let mode = ApplyMode::TrustedFamily;
         apply_membership_paged(
             &self.topology.bodies,
             &mut topology.bodies,
             &self.records.updated,
-            ApplyMode::TrustedFamily,
+            mode,
         )?;
-        self.rows
-            .body_regions
-            .apply_inner_shared(&mut topology.body_regions, ApplyMode::TrustedFamily)?;
-        self.rows
-            .region_shells
-            .apply_inner_shared(&mut topology.region_shells, ApplyMode::TrustedFamily)?;
-        self.rows
-            .shell_faces
-            .apply_inner_shared(&mut topology.shell_faces, ApplyMode::TrustedFamily)?;
-        self.rows
-            .shell_wire_edges
-            .apply_inner_shared(&mut topology.shell_wire_edges, ApplyMode::TrustedFamily)?;
-        self.rows
-            .shell_free_vertices
-            .apply_inner_shared(&mut topology.shell_free_vertices, ApplyMode::TrustedFamily)?;
-        self.rows
-            .face_loops
-            .apply_inner_shared(&mut topology.face_loops, ApplyMode::TrustedFamily)?;
-        self.rows
-            .loop_coedges
-            .apply_inner_shared(&mut topology.loop_coedges, ApplyMode::TrustedFamily)?;
-        self.rows
-            .coedge_topology
-            .apply_inner_shared(&mut topology.coedge_topology, ApplyMode::TrustedFamily)?;
-        self.rows
-            .edge_vertices
-            .apply_inner_shared(&mut topology.edge_vertices, ApplyMode::TrustedFamily)?;
-        self.rows
-            .face_surfaces
-            .apply_inner_shared(&mut topology.face_surfaces, ApplyMode::TrustedFamily)?;
-        self.rows
-            .vertex_points
-            .apply_inner_shared(&mut topology.vertex_points, ApplyMode::TrustedFamily)?;
-        self.rows
-            .edge_curves
-            .apply_inner_shared(&mut topology.edge_curves, ApplyMode::TrustedFamily)?;
-        self.rows
-            .coedge_pcurves
-            .apply_inner_shared(&mut topology.coedge_pcurves, ApplyMode::TrustedFamily)?;
+        macro_rules! apply {
+            ($($table:ident),*) => {
+                $(self.rows.$table.apply_inner_shared(&mut topology.$table, mode)?;)*
+            };
+        }
+        apply!(
+            body_regions,
+            region_shells,
+            shell_faces,
+            shell_wire_edges,
+            shell_free_vertices,
+            face_loops,
+            loop_coedges,
+            coedge_topology,
+            edge_vertices,
+            face_surfaces,
+            vertex_points,
+            edge_curves,
+            coedge_pcurves
+        );
         if include_retained_markers {
-            self.rows
-                .surface_planes
-                .apply_inner_shared(&mut topology.surface_planes, ApplyMode::TrustedFamily)?;
-            self.rows
-                .surface_cylinders
-                .apply_inner_shared(&mut topology.surface_cylinders, ApplyMode::TrustedFamily)?;
-            self.rows
-                .curve_axes
-                .apply_inner_shared(&mut topology.curve_axes, ApplyMode::TrustedFamily)?;
+            apply!(surface_planes, surface_cylinders, curve_axes);
         }
         Ok(())
     }
 
-    fn apply_envelopes_sorted(
+    fn apply_envelopes(
         &self,
         face_envelopes: &mut AsmHistoricalEnvelopeCache,
         edge_envelopes: &mut AsmHistoricalEnvelopeCache,
+        mode: ApplyMode,
     ) -> Result<(), AsmTransitionError> {
-        if !self.rows.face_envelopes.is_empty() {
-            self.rows
-                .face_envelopes
-                .apply_inner_shared(face_envelopes, ApplyMode::TrustedFamily)?;
-        }
-        if !self.rows.edge_envelopes.is_empty() {
-            self.rows
-                .edge_envelopes
-                .apply_inner_shared(edge_envelopes, ApplyMode::TrustedFamily)?;
-        }
-        Ok(())
+        self.rows
+            .face_envelopes
+            .apply_inner_shared(face_envelopes, mode)?;
+        self.rows
+            .edge_envelopes
+            .apply_inner_shared(edge_envelopes, mode)
     }
 
     fn apply_topology_inner(
@@ -1668,167 +1516,43 @@ impl AsmHistoricalTransition {
         mode: ApplyMode,
         include_envelopes: bool,
     ) -> Result<(), AsmTransitionError> {
-        apply_membership_paged(
-            &self.topology.bodies,
-            &mut topology.bodies,
-            &self.records.updated,
-            mode,
-        )?;
-        apply_membership_paged(
-            &self.topology.regions,
-            &mut topology.regions,
-            &self.records.updated,
-            mode,
-        )?;
-        apply_membership_paged(
-            &self.topology.shells,
-            &mut topology.shells,
-            &self.records.updated,
-            mode,
-        )?;
-        apply_membership_paged(
-            &self.topology.faces,
-            &mut topology.faces,
-            &self.records.updated,
-            mode,
-        )?;
-        apply_membership_paged(
-            &self.topology.loops,
-            &mut topology.loops,
-            &self.records.updated,
-            mode,
-        )?;
-        apply_membership_paged(
-            &self.topology.coedges,
-            &mut topology.coedges,
-            &self.records.updated,
-            mode,
-        )?;
-        apply_membership_paged(
-            &self.topology.edges,
-            &mut topology.edges,
-            &self.records.updated,
-            mode,
-        )?;
-        apply_membership_paged(
-            &self.topology.vertices,
-            &mut topology.vertices,
-            &self.records.updated,
-            mode,
-        )?;
-        apply_membership_paged(
-            &self.topology.points,
-            &mut topology.points,
-            &self.records.updated,
-            mode,
-        )?;
-        apply_slot_repeats_paged(
-            &self.topology.surfaces,
-            &self.rows.surface_repeats,
-            &mut topology.surfaces,
-            &self.records.updated,
-            mode,
-        )?;
-        apply_slot_repeats_paged(
-            &self.topology.curves,
-            &self.rows.curve_repeats,
-            &mut topology.curves,
-            &self.records.updated,
-            mode,
-        )?;
-        apply_membership_paged(
-            &self.topology.pcurves,
-            &mut topology.pcurves,
-            &self.records.updated,
-            mode,
-        )?;
-        self.rows
-            .surface_radii
-            .apply_inner_shared(&mut topology.surface_radii, mode)?;
-        self.rows
-            .surface_cylinders
-            .apply_inner_shared(&mut topology.surface_cylinders, mode)?;
-        self.rows
-            .surface_planes
-            .apply_inner_shared(&mut topology.surface_planes, mode)?;
-        self.rows
-            .surface_cones
-            .apply_inner_shared(&mut topology.surface_cones, mode)?;
-        self.rows
-            .surface_axes
-            .apply_inner_shared(&mut topology.surface_axes, mode)?;
-        self.rows
-            .curve_axes
-            .apply_inner_shared(&mut topology.curve_axes, mode)?;
-        self.rows
-            .body_regions
-            .apply_inner_shared(&mut topology.body_regions, mode)?;
-        self.rows
-            .region_shells
-            .apply_inner_shared(&mut topology.region_shells, mode)?;
-        self.rows
-            .shell_faces
-            .apply_inner_shared(&mut topology.shell_faces, mode)?;
-        self.rows
-            .shell_wire_edges
-            .apply_inner_shared(&mut topology.shell_wire_edges, mode)?;
-        self.rows
-            .shell_free_vertices
-            .apply_inner_shared(&mut topology.shell_free_vertices, mode)?;
-        self.rows
-            .body_design_links
-            .apply_inner_shared(&mut topology.body_design_links, mode)?;
-        if include_envelopes {
-            if !self.rows.face_envelopes.is_empty() {
-                self.rows
-                    .face_envelopes
-                    .apply_inner_shared(&mut topology.face_envelopes, mode)?;
-            }
-            if !self.rows.edge_envelopes.is_empty() {
-                self.rows
-                    .edge_envelopes
-                    .apply_inner_shared(&mut topology.edge_envelopes, mode)?;
-            }
+        let updated = &self.records.updated;
+        macro_rules! apply_slots {
+            ($($family:ident),*) => {
+                $(apply_membership_paged(
+                    &self.topology.$family,
+                    &mut topology.$family,
+                    updated,
+                    mode,
+                )?;)*
+            };
         }
-        self.rows
-            .face_loops
-            .apply_inner_shared(&mut topology.face_loops, mode)?;
-        self.rows
-            .loop_coedges
-            .apply_inner_shared(&mut topology.loop_coedges, mode)?;
-        self.rows
-            .coedge_topology
-            .apply_inner_shared(&mut topology.coedge_topology, mode)?;
-        self.rows
-            .edge_vertices
-            .apply_inner_shared(&mut topology.edge_vertices, mode)?;
-        self.rows
-            .face_surfaces
-            .apply_inner_shared(&mut topology.face_surfaces, mode)?;
-        self.rows
-            .face_senses
-            .apply_inner_shared(&mut topology.face_senses, mode)?;
-        self.rows
-            .vertex_points
-            .apply_inner_shared(&mut topology.vertex_points, mode)?;
-        self.rows
-            .edge_curves
-            .apply_inner_shared(&mut topology.edge_curves, mode)?;
-        self.rows
-            .coedge_pcurves
-            .apply_inner_shared(&mut topology.coedge_pcurves, mode)?;
-        self.rows
-            .point_positions
-            .apply_inner_shared(&mut topology.point_positions, mode)?;
-        self.rows
-            .edge_samples
-            .apply_inner_shared(&mut topology.edge_samples, mode)?;
-        self.rows
-            .face_samples
-            .apply_inner_shared(&mut topology.face_samples, mode)?;
-        self.rows
-            .pick_tags
-            .apply_inner_shared(&mut topology.pick_tags, mode)?;
+        macro_rules! apply_repeated {
+            ($($family:ident: $repeats:ident),*) => {
+                $(apply_slot_repeats_paged(
+                    &self.topology.$family,
+                    &self.rows.$repeats,
+                    &mut topology.$family,
+                    updated,
+                    mode,
+                )?;)*
+            };
+        }
+        macro_rules! apply_rows {
+            ($($table:ident),*) => {
+                $(self.rows.$table.apply_inner_shared(&mut topology.$table, mode)?;)*
+            };
+        }
+        slot_families!(apply_slots);
+        repeated_families!(apply_repeated);
+        row_tables!(apply_rows);
+        if include_envelopes {
+            self.apply_envelopes(
+                &mut topology.face_envelopes,
+                &mut topology.edge_envelopes,
+                mode,
+            )?;
+        }
         let tags = &self.rows.persistent_subentity_tags;
         if !tags.is_empty() {
             if mode != ApplyMode::Validated {
@@ -2052,22 +1776,39 @@ fn apply_membership(
     res
 }
 
+fn check_slot_change(
+    delta: &AsmHistoricalEntityDelta,
+    family: &super::PagedSlots,
+    updated_records: &[i64],
+    mode: ApplyMode,
+    in_order: impl FnOnce(&super::PagedSlots) -> bool,
+) -> Result<(), AsmTransitionError> {
+    if mode == ApplyMode::Validated {
+        return Ok(());
+    }
+    check_delta_order(delta)?;
+    if mode == ApplyMode::CheckAll && !in_order(family) {
+        return Err(AsmTransitionError::UnsortedFamily);
+    }
+    check_entity_membership(delta, family, updated_records)
+}
+
 fn apply_membership_paged(
     delta: &AsmHistoricalEntityDelta,
     family: &mut crate::history_records::PagedSlots,
     updated_records: &[i64],
     mode: ApplyMode,
 ) -> Result<(), AsmTransitionError> {
-    if delta.inserted.is_empty() && delta.deleted.is_empty() && delta.updated.is_empty() {
+    if delta.is_empty() {
         return Ok(());
     }
-    if mode != ApplyMode::Validated {
-        check_delta_order(delta)?;
-        if mode == ApplyMode::CheckAll && !family.is_strictly_sorted() {
-            return Err(AsmTransitionError::UnsortedFamily);
-        }
-        check_entity_membership(delta, family, updated_records)?;
-    }
+    check_slot_change(
+        delta,
+        family,
+        updated_records,
+        mode,
+        super::PagedSlots::is_strictly_sorted,
+    )?;
     replace_key_runs_shared(
         family,
         |slot| *slot,
@@ -2081,30 +1822,27 @@ fn apply_membership_paged(
 
 impl AsmHistoricalRowsDelta {
     pub fn retain_projection_rows(&mut self) {
-        self.face_envelopes = AsmHistoricalEnvelopeCache::default();
-        self.edge_envelopes = AsmHistoricalEnvelopeCache::default();
-        self.surface_radii = AsmHistoricalRowDelta::default();
-        self.surface_axes = AsmHistoricalRowDelta::default();
-        self.persistent_subentity_tags = AsmHistoricalRowDelta::default();
-        self.pick_tags = AsmHistoricalRowDelta::default();
-        self.body_regions = AsmHistoricalRowDelta::default();
-        self.region_shells = AsmHistoricalRowDelta::default();
-        self.shell_faces = AsmHistoricalRowDelta::default();
-        self.shell_wire_edges = AsmHistoricalRowDelta::default();
-        self.shell_free_vertices = AsmHistoricalRowDelta::default();
-        self.body_design_links = AsmHistoricalRowDelta::default();
-        self.edge_vertices = AsmHistoricalRowDelta::default();
-        self.vertex_points = AsmHistoricalRowDelta::default();
-        self.point_positions = AsmHistoricalRowDelta::default();
-        self.edge_samples = AsmHistoricalRowDelta::default();
-        self.face_senses = AsmHistoricalRowDelta::default();
-        self.face_samples = AsmHistoricalRowDelta::default();
+        let dropped = std::mem::take(self);
+        macro_rules! keep {
+            ($($table:ident),*) => {
+                *self = Self {
+                    surface_repeats: dropped.surface_repeats,
+                    curve_repeats: dropped.curve_repeats,
+                    $($table: dropped.$table,)*
+                    ..Self::default()
+                }
+            };
+        }
+        retained_tables!(keep);
     }
 }
 
 impl AsmHistoricalTopology {
     pub fn has_retained_rows(&self) -> bool {
-        any_retained_row_nonempty!(self)
+        macro_rules! any {
+            ($($table:ident),*) => { false $(|| !self.$table.is_empty())* };
+        }
+        retained_tables!(any)
     }
     pub fn families(&self) -> [&crate::history_records::PagedSlots; 12] {
         [
@@ -2134,363 +1872,484 @@ impl AsmHistoricalTopology {
     }
 }
 
+/// Reserves a table for its largest size while `changes`, in the order of
+/// their use, add and remove rows.
+fn reserve_table<T>(
+    table: &mut super::SharedVec<T>,
+    changes: impl Iterator<Item = (usize, usize)>,
+) {
+    if !table.is_unique() {
+        return;
+    }
+    let (_, peak) = changes.fold(
+        (table.len(), table.len()),
+        |(size, peak), (added, removed)| {
+            let size = size
+                .checked_add(added)
+                .and_then(|size| size.checked_sub(removed))
+                .unwrap_or(0);
+            (size, peak.max(size))
+        },
+    );
+    if peak > table.len() {
+        table.reserve_total(peak);
+    }
+}
+
+fn total_topology_slots(topology: &AsmHistoricalTopology) -> Option<usize> {
+    topology
+        .families()
+        .iter()
+        .try_fold(0usize, |acc, family| acc.checked_add(family.len()))
+}
+
+fn apply_window_parallel(
+    states: &[AsmDeltaState],
+    window_newest_first: &[usize],
+    topology: &mut AsmHistoricalTopology,
+    workers: usize,
+) -> bool {
+    enum TableTask {
+        Slot {
+            id: u8,
+            data: crate::history_records::PagedSlots,
+        },
+        Repeated {
+            id: u8,
+            data: crate::history_records::PagedSlots,
+        },
+        Radii(crate::history_records::SharedVec<super::AsmHistoricalSurfaceRadius>),
+        Cylinders(crate::history_records::SharedVec<super::AsmHistoricalCylinder>),
+        Planes(crate::history_records::SharedVec<super::AsmHistoricalPlane>),
+        Axes(crate::history_records::SharedVec<super::AsmHistoricalSurfaceAxis>),
+        Cones(crate::history_records::SharedVec<super::AsmHistoricalCone>),
+        CurveAxes(crate::history_records::SharedVec<super::AsmHistoricalCurveAxis>),
+        PickTags(crate::history_records::SharedVec<super::AsmHistoricalPickTags>),
+        BodyRegions(crate::history_records::SharedVec<AsmHistoricalRelation>),
+        RegionShells(crate::history_records::SharedVec<AsmHistoricalRelation>),
+        ShellFaces(crate::history_records::SharedVec<AsmHistoricalRelation>),
+        ShellWireEdges(crate::history_records::SharedVec<AsmHistoricalRelation>),
+        ShellFreeVertices(crate::history_records::SharedVec<AsmHistoricalRelation>),
+        BodyDesignLinks(crate::history_records::SharedVec<super::AsmHistoricalBodyDesignLink>),
+        FaceLoops(crate::history_records::SharedVec<AsmHistoricalRelation>),
+        LoopCoedges(crate::history_records::SharedVec<AsmHistoricalRelation>),
+        CoedgeTopology(crate::history_records::SharedVec<super::AsmHistoricalCoedge>),
+        EdgeVertices(crate::history_records::SharedVec<super::AsmHistoricalEdge>),
+        FaceSurfaces(crate::history_records::SharedVec<AsmHistoricalCarrierBinding>),
+        FaceSenses(crate::history_records::SharedVec<super::AsmHistoricalFaceSense>),
+        VertexPoints(crate::history_records::SharedVec<AsmHistoricalCarrierBinding>),
+        EdgeCurves(crate::history_records::SharedVec<AsmHistoricalOptionalCarrierBinding>),
+        CoedgePcurves(crate::history_records::SharedVec<AsmHistoricalOptionalCarrierBinding>),
+        PointPositions(crate::history_records::SharedVec<super::AsmHistoricalPoint>),
+        EdgeSamples(crate::history_records::SharedVec<super::AsmHistoricalEdgeSample>),
+        FaceSamples(crate::history_records::SharedVec<super::AsmHistoricalFaceSample>),
+        PersistentTags(
+            crate::history_records::SharedVec<super::AsmHistoricalPersistentSubentityTag>,
+        ),
+    }
+
+    impl TableTask {
+        fn len(&self) -> usize {
+            match self {
+                Self::Slot { data, .. } | Self::Repeated { data, .. } => data.len(),
+                Self::Radii(d) => d.len(),
+                Self::Cylinders(d) => d.len(),
+                Self::Planes(d) => d.len(),
+                Self::Axes(d) => d.len(),
+                Self::Cones(d) => d.len(),
+                Self::CurveAxes(d) => d.len(),
+                Self::PickTags(d) => d.len(),
+                Self::BodyRegions(d) => d.len(),
+                Self::RegionShells(d) => d.len(),
+                Self::ShellFaces(d) => d.len(),
+                Self::ShellWireEdges(d) => d.len(),
+                Self::ShellFreeVertices(d) => d.len(),
+                Self::BodyDesignLinks(d) => d.len(),
+                Self::FaceLoops(d) => d.len(),
+                Self::LoopCoedges(d) => d.len(),
+                Self::CoedgeTopology(d) => d.len(),
+                Self::EdgeVertices(d) => d.len(),
+                Self::FaceSurfaces(d) => d.len(),
+                Self::FaceSenses(d) => d.len(),
+                Self::VertexPoints(d) => d.len(),
+                Self::EdgeCurves(d) => d.len(),
+                Self::CoedgePcurves(d) => d.len(),
+                Self::PointPositions(d) => d.len(),
+                Self::EdgeSamples(d) => d.len(),
+                Self::FaceSamples(d) => d.len(),
+                Self::PersistentTags(d) => d.len(),
+            }
+        }
+
+        fn apply(
+            &mut self,
+            states: &[AsmDeltaState],
+            window_newest_first: &[usize],
+        ) -> Result<(), AsmTransitionError> {
+            let transitions = || {
+                window_newest_first
+                    .iter()
+                    .rev()
+                    .filter_map(|&ordinal| states.get(ordinal)?.transition.as_ref())
+            };
+            macro_rules! run_row {
+                ($data:expr, $field:ident) => {{
+                    reserve_table(
+                        $data,
+                        transitions().map(|tr| {
+                            let d = &tr.rows.$field;
+                            (d.set.len(), d.removed.len())
+                        }),
+                    );
+                    for tr in transitions() {
+                        tr.rows
+                            .$field
+                            .apply_inner_shared($data, ApplyMode::Validated)?;
+                    }
+                    Ok(())
+                }};
+            }
+            match self {
+                Self::Slot { id, data } => {
+                    macro_rules! run_slot {
+                        ($field:ident) => {{
+                            reserve_table(
+                                data,
+                                transitions().map(|tr| {
+                                    let d = &tr.topology.$field;
+                                    (d.inserted.len(), d.deleted.len())
+                                }),
+                            );
+                            for tr in transitions() {
+                                apply_membership_paged(
+                                    &tr.topology.$field,
+                                    data,
+                                    &tr.records.updated,
+                                    ApplyMode::Validated,
+                                )?;
+                            }
+                            Ok(())
+                        }};
+                    }
+                    match *id {
+                        0 => run_slot!(bodies),
+                        1 => run_slot!(regions),
+                        2 => run_slot!(shells),
+                        3 => run_slot!(faces),
+                        4 => run_slot!(loops),
+                        5 => run_slot!(coedges),
+                        6 => run_slot!(edges),
+                        7 => run_slot!(vertices),
+                        8 => run_slot!(points),
+                        _ => run_slot!(pcurves),
+                    }
+                }
+                Self::Repeated { id, data } => {
+                    macro_rules! run_rep {
+                        ($field:ident, $repeats:ident) => {{
+                            reserve_table(
+                                data,
+                                transitions().map(|tr| {
+                                    let d = &tr.topology.$field;
+                                    (d.inserted.len(), d.deleted.len())
+                                }),
+                            );
+                            for tr in transitions() {
+                                apply_slot_repeats_paged(
+                                    &tr.topology.$field,
+                                    &tr.rows.$repeats,
+                                    data,
+                                    &tr.records.updated,
+                                    ApplyMode::Validated,
+                                )?;
+                            }
+                            Ok(())
+                        }};
+                    }
+                    if *id == 0 {
+                        run_rep!(surfaces, surface_repeats)
+                    } else {
+                        run_rep!(curves, curve_repeats)
+                    }
+                }
+                Self::Radii(d) => run_row!(d, surface_radii),
+                Self::Cylinders(d) => run_row!(d, surface_cylinders),
+                Self::Planes(d) => run_row!(d, surface_planes),
+                Self::Axes(d) => run_row!(d, surface_axes),
+                Self::Cones(d) => run_row!(d, surface_cones),
+                Self::CurveAxes(d) => run_row!(d, curve_axes),
+                Self::PickTags(d) => run_row!(d, pick_tags),
+                Self::BodyRegions(d) => run_row!(d, body_regions),
+                Self::RegionShells(d) => run_row!(d, region_shells),
+                Self::ShellFaces(d) => run_row!(d, shell_faces),
+                Self::ShellWireEdges(d) => run_row!(d, shell_wire_edges),
+                Self::ShellFreeVertices(d) => run_row!(d, shell_free_vertices),
+                Self::BodyDesignLinks(d) => run_row!(d, body_design_links),
+                Self::FaceLoops(d) => run_row!(d, face_loops),
+                Self::LoopCoedges(d) => run_row!(d, loop_coedges),
+                Self::CoedgeTopology(d) => run_row!(d, coedge_topology),
+                Self::EdgeVertices(d) => run_row!(d, edge_vertices),
+                Self::FaceSurfaces(d) => run_row!(d, face_surfaces),
+                Self::FaceSenses(d) => run_row!(d, face_senses),
+                Self::VertexPoints(d) => run_row!(d, vertex_points),
+                Self::EdgeCurves(d) => run_row!(d, edge_curves),
+                Self::CoedgePcurves(d) => run_row!(d, coedge_pcurves),
+                Self::PointPositions(d) => run_row!(d, point_positions),
+                Self::EdgeSamples(d) => run_row!(d, edge_samples),
+                Self::FaceSamples(d) => run_row!(d, face_samples),
+                Self::PersistentTags(data) => {
+                    reserve_table(
+                        data,
+                        transitions().map(|tr| {
+                            let d = &tr.rows.persistent_subentity_tags;
+                            let added = d.set.iter().map(|g| g.tags.len()).sum();
+                            (added, d.removed.len())
+                        }),
+                    );
+                    for tr in transitions() {
+                        let tags = &tr.rows.persistent_subentity_tags;
+                        if !tags.is_empty() {
+                            replace_key_runs_shared(
+                                data,
+                                |tag| tag.entity_ref,
+                                tags.set.iter().map(|g| (g.entity_ref, g.tags.as_slice())),
+                                &tags.removed,
+                            )?;
+                        }
+                    }
+                    Ok(())
+                }
+            }
+        }
+
+        fn put_back(self, topology: &mut AsmHistoricalTopology) {
+            match self {
+                Self::Slot { id, data } => match id {
+                    0 => topology.bodies = data,
+                    1 => topology.regions = data,
+                    2 => topology.shells = data,
+                    3 => topology.faces = data,
+                    4 => topology.loops = data,
+                    5 => topology.coedges = data,
+                    6 => topology.edges = data,
+                    7 => topology.vertices = data,
+                    8 => topology.points = data,
+                    _ => topology.pcurves = data,
+                },
+                Self::Repeated { id, data } => {
+                    if id == 0 {
+                        topology.surfaces = data;
+                    } else {
+                        topology.curves = data;
+                    }
+                }
+                Self::Radii(d) => topology.surface_radii = d,
+                Self::Cylinders(d) => topology.surface_cylinders = d,
+                Self::Planes(d) => topology.surface_planes = d,
+                Self::Axes(d) => topology.surface_axes = d,
+                Self::Cones(d) => topology.surface_cones = d,
+                Self::CurveAxes(d) => topology.curve_axes = d,
+                Self::PickTags(d) => topology.pick_tags = d,
+                Self::BodyRegions(d) => topology.body_regions = d,
+                Self::RegionShells(d) => topology.region_shells = d,
+                Self::ShellFaces(d) => topology.shell_faces = d,
+                Self::ShellWireEdges(d) => topology.shell_wire_edges = d,
+                Self::ShellFreeVertices(d) => topology.shell_free_vertices = d,
+                Self::BodyDesignLinks(d) => topology.body_design_links = d,
+                Self::FaceLoops(d) => topology.face_loops = d,
+                Self::LoopCoedges(d) => topology.loop_coedges = d,
+                Self::CoedgeTopology(d) => topology.coedge_topology = d,
+                Self::EdgeVertices(d) => topology.edge_vertices = d,
+                Self::FaceSurfaces(d) => topology.face_surfaces = d,
+                Self::FaceSenses(d) => topology.face_senses = d,
+                Self::VertexPoints(d) => topology.vertex_points = d,
+                Self::EdgeCurves(d) => topology.edge_curves = d,
+                Self::CoedgePcurves(d) => topology.coedge_pcurves = d,
+                Self::PointPositions(d) => topology.point_positions = d,
+                Self::EdgeSamples(d) => topology.edge_samples = d,
+                Self::FaceSamples(d) => topology.face_samples = d,
+                Self::PersistentTags(d) => topology.persistent_subentity_tags = d,
+            }
+        }
+    }
+
+    let mut tasks: Vec<(usize, TableTask)> = Vec::new();
+    macro_rules! push_slot {
+        ($id:expr, $field:ident) => {
+            if window_newest_first.iter().any(|&ord| {
+                states[ord]
+                    .transition
+                    .as_ref()
+                    .is_some_and(|tr| !tr.topology.$field.is_empty())
+            }) {
+                let data = std::mem::take(&mut topology.$field);
+                let task = TableTask::Slot { id: $id, data };
+                tasks.push((task.len(), task));
+            }
+        };
+    }
+    macro_rules! push_rep {
+        ($id:expr, $field:ident, $repeats:ident) => {
+            if window_newest_first.iter().any(|&ord| {
+                states[ord].transition.as_ref().is_some_and(|tr| {
+                    !tr.topology.$field.is_empty() || !tr.rows.$repeats.is_empty()
+                })
+            }) {
+                let data = std::mem::take(&mut topology.$field);
+                let task = TableTask::Repeated { id: $id, data };
+                tasks.push((task.len(), task));
+            }
+        };
+    }
+    macro_rules! push_row {
+        ($variant:ident, $field:ident) => {
+            if window_newest_first.iter().any(|&ord| {
+                states[ord]
+                    .transition
+                    .as_ref()
+                    .is_some_and(|tr| !tr.rows.$field.is_empty())
+            }) {
+                let data = std::mem::take(&mut topology.$field);
+                let task = TableTask::$variant(data);
+                tasks.push((task.len(), task));
+            }
+        };
+    }
+    push_slot!(0, bodies);
+    push_slot!(1, regions);
+    push_slot!(2, shells);
+    push_slot!(3, faces);
+    push_slot!(4, loops);
+    push_slot!(5, coedges);
+    push_slot!(6, edges);
+    push_slot!(7, vertices);
+    push_slot!(8, points);
+    push_slot!(9, pcurves);
+    push_rep!(0, surfaces, surface_repeats);
+    push_rep!(1, curves, curve_repeats);
+    push_row!(Radii, surface_radii);
+    push_row!(Cylinders, surface_cylinders);
+    push_row!(Planes, surface_planes);
+    push_row!(Axes, surface_axes);
+    push_row!(Cones, surface_cones);
+    push_row!(CurveAxes, curve_axes);
+    push_row!(PickTags, pick_tags);
+    push_row!(BodyRegions, body_regions);
+    push_row!(RegionShells, region_shells);
+    push_row!(ShellFaces, shell_faces);
+    push_row!(ShellWireEdges, shell_wire_edges);
+    push_row!(ShellFreeVertices, shell_free_vertices);
+    push_row!(BodyDesignLinks, body_design_links);
+    push_row!(FaceLoops, face_loops);
+    push_row!(LoopCoedges, loop_coedges);
+    push_row!(CoedgeTopology, coedge_topology);
+    push_row!(EdgeVertices, edge_vertices);
+    push_row!(FaceSurfaces, face_surfaces);
+    push_row!(FaceSenses, face_senses);
+    push_row!(VertexPoints, vertex_points);
+    push_row!(EdgeCurves, edge_curves);
+    push_row!(CoedgePcurves, coedge_pcurves);
+    push_row!(PointPositions, point_positions);
+    push_row!(EdgeSamples, edge_samples);
+    push_row!(FaceSamples, face_samples);
+    push_row!(PersistentTags, persistent_subentity_tags);
+
+    if tasks.is_empty() {
+        return true;
+    }
+    if tasks.len() == 1 || workers <= 1 {
+        let mut ok = true;
+        for (_, mut task) in tasks {
+            if task.apply(states, window_newest_first).is_err() {
+                ok = false;
+            }
+            task.put_back(topology);
+        }
+        return ok;
+    }
+
+    tasks.sort_by_key(|(len, _)| std::cmp::Reverse(*len));
+    let bucket_count = workers.min(tasks.len());
+    let mut loads: Vec<Option<usize>> = (0..bucket_count).map(|_| Some(0)).collect();
+    let mut buckets: Vec<Vec<TableTask>> = (0..bucket_count).map(|_| Vec::new()).collect();
+    for (len, task) in tasks {
+        let target = loads
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, &load)| (load.is_none(), load))
+            .map_or(0, |(idx, _)| idx);
+        loads[target] = loads[target].and_then(|load| load.checked_add(len.max(1)));
+        buckets[target].push(task);
+    }
+    let slots: Vec<Mutex<Vec<TableTask>>> = buckets.into_iter().map(Mutex::new).collect();
+    let results = Schedule::at_once(workers).map(slots.len(), |idx| {
+        let mut bucket = slots[idx].lock().unwrap_or_else(PoisonError::into_inner);
+        let mut ok = true;
+        for task in &mut *bucket {
+            if task.apply(states, window_newest_first).is_err() {
+                ok = false;
+                break;
+            }
+        }
+        ok
+    });
+    let ok = results.into_iter().all(|r| r);
+    for slot in slots {
+        let bucket = slot.into_inner().unwrap_or_else(PoisonError::into_inner);
+        for task in bucket {
+            task.put_back(topology);
+        }
+    }
+    ok
+}
+
 fn reserve_topology_prefix(
     states: &[AsmDeltaState],
     ordinals_newest_first: &[usize],
     topology: &mut AsmHistoricalTopology,
 ) {
-    #[inline]
-    fn step_delta(cur: &mut usize, peak: &mut usize, add: usize, sub: usize) {
-        *cur = cur
-            .checked_add(add)
-            .and_then(|v| v.checked_sub(sub))
-            .unwrap_or(0);
-        if *cur > *peak {
-            *peak = *cur;
-        }
-    }
-
-    if ordinals_newest_first.is_empty() {
-        return;
-    }
-    let mut cur: [usize; 38] = [
-        topology.bodies.len(),
-        topology.regions.len(),
-        topology.shells.len(),
-        topology.faces.len(),
-        topology.loops.len(),
-        topology.coedges.len(),
-        topology.edges.len(),
-        topology.vertices.len(),
-        topology.points.len(),
-        topology.surfaces.len(),
-        topology.curves.len(),
-        topology.pcurves.len(),
-        topology.surface_radii.len(),
-        topology.surface_cylinders.len(),
-        topology.surface_planes.len(),
-        topology.surface_axes.len(),
-        topology.surface_cones.len(),
-        topology.curve_axes.len(),
-        topology.body_regions.len(),
-        topology.region_shells.len(),
-        topology.shell_faces.len(),
-        topology.shell_wire_edges.len(),
-        topology.shell_free_vertices.len(),
-        topology.body_design_links.len(),
-        topology.face_loops.len(),
-        topology.loop_coedges.len(),
-        topology.coedge_topology.len(),
-        topology.edge_vertices.len(),
-        topology.face_surfaces.len(),
-        topology.face_senses.len(),
-        topology.vertex_points.len(),
-        topology.edge_curves.len(),
-        topology.coedge_pcurves.len(),
-        topology.point_positions.len(),
-        topology.edge_samples.len(),
-        topology.face_samples.len(),
-        topology.persistent_subentity_tags.len(),
-        topology.pick_tags.len(),
-    ];
-    let start = cur;
-    let mut peak = cur;
-
-    for &ordinal in ordinals_newest_first.iter().rev() {
-        let Some(t) = states.get(ordinal).and_then(|s| s.transition.as_ref()) else {
-            continue;
-        };
-        let top = &t.topology;
-        step_delta(
-            &mut cur[0],
-            &mut peak[0],
-            top.bodies.inserted.len(),
-            top.bodies.deleted.len(),
-        );
-        step_delta(
-            &mut cur[1],
-            &mut peak[1],
-            top.regions.inserted.len(),
-            top.regions.deleted.len(),
-        );
-        step_delta(
-            &mut cur[2],
-            &mut peak[2],
-            top.shells.inserted.len(),
-            top.shells.deleted.len(),
-        );
-        step_delta(
-            &mut cur[3],
-            &mut peak[3],
-            top.faces.inserted.len(),
-            top.faces.deleted.len(),
-        );
-        step_delta(
-            &mut cur[4],
-            &mut peak[4],
-            top.loops.inserted.len(),
-            top.loops.deleted.len(),
-        );
-        step_delta(
-            &mut cur[5],
-            &mut peak[5],
-            top.coedges.inserted.len(),
-            top.coedges.deleted.len(),
-        );
-        step_delta(
-            &mut cur[6],
-            &mut peak[6],
-            top.edges.inserted.len(),
-            top.edges.deleted.len(),
-        );
-        step_delta(
-            &mut cur[7],
-            &mut peak[7],
-            top.vertices.inserted.len(),
-            top.vertices.deleted.len(),
-        );
-        step_delta(
-            &mut cur[8],
-            &mut peak[8],
-            top.points.inserted.len(),
-            top.points.deleted.len(),
-        );
-        step_delta(
-            &mut cur[9],
-            &mut peak[9],
-            top.surfaces.inserted.len(),
-            top.surfaces.deleted.len(),
-        );
-        step_delta(
-            &mut cur[10],
-            &mut peak[10],
-            top.curves.inserted.len(),
-            top.curves.deleted.len(),
-        );
-        step_delta(
-            &mut cur[11],
-            &mut peak[11],
-            top.pcurves.inserted.len(),
-            top.pcurves.deleted.len(),
-        );
-
-        let rows = &t.rows;
-        step_delta(
-            &mut cur[12],
-            &mut peak[12],
-            rows.surface_radii.set.len(),
-            rows.surface_radii.removed.len(),
-        );
-        step_delta(
-            &mut cur[13],
-            &mut peak[13],
-            rows.surface_cylinders.set.len(),
-            rows.surface_cylinders.removed.len(),
-        );
-        step_delta(
-            &mut cur[14],
-            &mut peak[14],
-            rows.surface_planes.set.len(),
-            rows.surface_planes.removed.len(),
-        );
-        step_delta(
-            &mut cur[15],
-            &mut peak[15],
-            rows.surface_axes.set.len(),
-            rows.surface_axes.removed.len(),
-        );
-        step_delta(
-            &mut cur[16],
-            &mut peak[16],
-            rows.surface_cones.set.len(),
-            rows.surface_cones.removed.len(),
-        );
-        step_delta(
-            &mut cur[17],
-            &mut peak[17],
-            rows.curve_axes.set.len(),
-            rows.curve_axes.removed.len(),
-        );
-        step_delta(
-            &mut cur[18],
-            &mut peak[18],
-            rows.body_regions.set.len(),
-            rows.body_regions.removed.len(),
-        );
-        step_delta(
-            &mut cur[19],
-            &mut peak[19],
-            rows.region_shells.set.len(),
-            rows.region_shells.removed.len(),
-        );
-        step_delta(
-            &mut cur[20],
-            &mut peak[20],
-            rows.shell_faces.set.len(),
-            rows.shell_faces.removed.len(),
-        );
-        step_delta(
-            &mut cur[21],
-            &mut peak[21],
-            rows.shell_wire_edges.set.len(),
-            rows.shell_wire_edges.removed.len(),
-        );
-        step_delta(
-            &mut cur[22],
-            &mut peak[22],
-            rows.shell_free_vertices.set.len(),
-            rows.shell_free_vertices.removed.len(),
-        );
-        step_delta(
-            &mut cur[23],
-            &mut peak[23],
-            rows.body_design_links.set.len(),
-            rows.body_design_links.removed.len(),
-        );
-        step_delta(
-            &mut cur[24],
-            &mut peak[24],
-            rows.face_loops.set.len(),
-            rows.face_loops.removed.len(),
-        );
-        step_delta(
-            &mut cur[25],
-            &mut peak[25],
-            rows.loop_coedges.set.len(),
-            rows.loop_coedges.removed.len(),
-        );
-        step_delta(
-            &mut cur[26],
-            &mut peak[26],
-            rows.coedge_topology.set.len(),
-            rows.coedge_topology.removed.len(),
-        );
-        step_delta(
-            &mut cur[27],
-            &mut peak[27],
-            rows.edge_vertices.set.len(),
-            rows.edge_vertices.removed.len(),
-        );
-        step_delta(
-            &mut cur[28],
-            &mut peak[28],
-            rows.face_surfaces.set.len(),
-            rows.face_surfaces.removed.len(),
-        );
-        step_delta(
-            &mut cur[29],
-            &mut peak[29],
-            rows.face_senses.set.len(),
-            rows.face_senses.removed.len(),
-        );
-        step_delta(
-            &mut cur[30],
-            &mut peak[30],
-            rows.vertex_points.set.len(),
-            rows.vertex_points.removed.len(),
-        );
-        step_delta(
-            &mut cur[31],
-            &mut peak[31],
-            rows.edge_curves.set.len(),
-            rows.edge_curves.removed.len(),
-        );
-        step_delta(
-            &mut cur[32],
-            &mut peak[32],
-            rows.coedge_pcurves.set.len(),
-            rows.coedge_pcurves.removed.len(),
-        );
-        step_delta(
-            &mut cur[33],
-            &mut peak[33],
-            rows.point_positions.set.len(),
-            rows.point_positions.removed.len(),
-        );
-        step_delta(
-            &mut cur[34],
-            &mut peak[34],
-            rows.edge_samples.set.len(),
-            rows.edge_samples.removed.len(),
-        );
-        step_delta(
-            &mut cur[35],
-            &mut peak[35],
-            rows.face_samples.set.len(),
-            rows.face_samples.removed.len(),
-        );
-        let tags_added: usize = rows
-            .persistent_subentity_tags
-            .set
+    let transitions = || {
+        ordinals_newest_first
             .iter()
-            .map(|group| group.tags.len())
-            .sum();
-        step_delta(
-            &mut cur[36],
-            &mut peak[36],
-            tags_added,
-            rows.persistent_subentity_tags.removed.len(),
-        );
-        step_delta(
-            &mut cur[37],
-            &mut peak[37],
-            rows.pick_tags.set.len(),
-            rows.pick_tags.removed.len(),
-        );
-    }
-
-    macro_rules! finish_reserve {
-        ($field:ident, $idx:expr) => {
-            if peak[$idx] > start[$idx] && topology.$field.is_unique() {
-                topology.$field.reserve_total(peak[$idx]);
-            }
+            .rev()
+            .filter_map(|&ordinal| states.get(ordinal)?.transition.as_ref())
+    };
+    macro_rules! reserve_slots {
+        ($($family:ident),*) => {
+            $(reserve_table(
+                &mut topology.$family,
+                transitions().map(|transition| {
+                    let delta = &transition.topology.$family;
+                    (delta.inserted.len(), delta.deleted.len())
+                }),
+            );)*
         };
     }
-    macro_rules! finish_reserve_shared {
-        ($field:ident, $idx:expr) => {
-            if peak[$idx] > start[$idx] && topology.$field.is_unique() {
-                topology.$field.reserve_total(peak[$idx]);
-            }
+    macro_rules! reserve_repeated {
+        ($($family:ident: $repeats:ident),*) => { reserve_slots!($($family),*) };
+    }
+    macro_rules! reserve_rows {
+        ($($table:ident),*) => {
+            $(reserve_table(
+                &mut topology.$table,
+                transitions().map(|transition| {
+                    let delta = &transition.rows.$table;
+                    (delta.set.len(), delta.removed.len())
+                }),
+            );)*
         };
     }
-    finish_reserve!(bodies, 0);
-    finish_reserve!(regions, 1);
-    finish_reserve!(shells, 2);
-    finish_reserve!(faces, 3);
-    finish_reserve!(loops, 4);
-    finish_reserve!(coedges, 5);
-    finish_reserve!(edges, 6);
-    finish_reserve!(vertices, 7);
-    finish_reserve!(points, 8);
-    finish_reserve!(surfaces, 9);
-    finish_reserve!(curves, 10);
-    finish_reserve!(pcurves, 11);
-    finish_reserve_shared!(surface_radii, 12);
-    finish_reserve_shared!(surface_cylinders, 13);
-    finish_reserve_shared!(surface_planes, 14);
-    finish_reserve_shared!(surface_axes, 15);
-    finish_reserve_shared!(surface_cones, 16);
-    finish_reserve_shared!(curve_axes, 17);
-    finish_reserve_shared!(body_regions, 18);
-    finish_reserve_shared!(region_shells, 19);
-    finish_reserve_shared!(shell_faces, 20);
-    finish_reserve_shared!(shell_wire_edges, 21);
-    finish_reserve_shared!(shell_free_vertices, 22);
-    finish_reserve_shared!(body_design_links, 23);
-    finish_reserve_shared!(face_loops, 24);
-    finish_reserve_shared!(loop_coedges, 25);
-    finish_reserve_shared!(coedge_topology, 26);
-    finish_reserve_shared!(edge_vertices, 27);
-    finish_reserve_shared!(face_surfaces, 28);
-    finish_reserve_shared!(face_senses, 29);
-    finish_reserve_shared!(vertex_points, 30);
-    finish_reserve_shared!(edge_curves, 31);
-    finish_reserve_shared!(coedge_pcurves, 32);
-    finish_reserve_shared!(point_positions, 33);
-    finish_reserve_shared!(edge_samples, 34);
-    finish_reserve_shared!(face_samples, 35);
-    finish_reserve_shared!(persistent_subentity_tags, 36);
-    finish_reserve_shared!(pick_tags, 37);
+    slot_families!(reserve_slots);
+    repeated_families!(reserve_repeated);
+    row_tables!(reserve_rows);
+    reserve_table(
+        &mut topology.persistent_subentity_tags,
+        transitions().map(|transition| {
+            let delta = &transition.rows.persistent_subentity_tags;
+            let added = delta.set.iter().map(|group| group.tags.len()).sum();
+            (added, delta.removed.len())
+        }),
+    );
 }
 
 impl AsmHistory {
@@ -2630,6 +2489,38 @@ impl AsmHistory {
             .map(|order| order.iter().rev().copied().collect())
     }
 
+    fn state_cache(&self) -> MutexGuard<'_, StateCache> {
+        let mut cache = self
+            .materialized
+            .states
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        cache.sized(self.states.len());
+        cache
+    }
+
+    /// Whether the topology scope of this history gives out a state, told
+    /// whether the state has retained rows.
+    fn admits(&self, has_retained_rows: impl FnOnce() -> bool) -> bool {
+        self.topology_scope != AsmTopologyScope::Retained || has_retained_rows()
+    }
+
+    /// The nearest held topology at or before `position` of the newest-first
+    /// `order`, and its place there. Without one the replay starts at the
+    /// empty state behind the oldest.
+    fn nearest_held(
+        cache: &StateCache,
+        order: &[usize],
+        position: usize,
+    ) -> (Option<Arc<AsmHistoricalTopology>>, usize) {
+        order
+            .iter()
+            .enumerate()
+            .skip(position)
+            .find_map(|(place, &ordinal)| Some((Some(cache.get(ordinal)?), place)))
+            .unwrap_or((None, order.len()))
+    }
+
     pub fn retain_topology_and_checkpoints(&mut self, index: usize, position: usize) {
         let spacing = checkpoint_spacing(self.states.len());
         let cache = self
@@ -2646,7 +2537,7 @@ impl AsmHistory {
     }
 
     pub fn advance_topology(&mut self, index: usize) {
-        let Ok(Some(order)) = self.materialized.order.get_or_init(|| self.bound_chain()) else {
+        let Some(order) = self.bound_chain_newest_first() else {
             return;
         };
         if self.transition_validity(order).get(index) != Some(&true) {
@@ -2655,23 +2546,13 @@ impl AsmHistory {
         let Some(position) = self.chain_rank(order, index) else {
             return;
         };
-        let cache = self
-            .materialized
-            .states
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner)
-            .sized(self.states.len());
-        if cache.failed.get(index) != Some(&false) || cache.get(index).is_some() {
-            return;
-        }
-        let Some((older, base)) = order
-            .iter()
-            .enumerate()
-            .skip(position + 1)
-            .find_map(|(older, &ordinal)| Some((older, cache.get(ordinal)?)))
-        else {
+        let mut cache = self.state_cache();
+        let (Some(base), older) = Self::nearest_held(&cache, order, position) else {
             return;
         };
+        if older == position || cache.failed.get(index) != Some(&false) {
+            return;
+        }
         if !cache.checkpoints.contains_key(&order[older]) {
             cache.forget(order[older]);
         }
@@ -2699,34 +2580,23 @@ impl AsmHistory {
             return None;
         }
         let position = self.chain_rank(order, index)?;
-        let lock = || {
-            self.materialized
-                .states
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-        };
         let lookup = |cache: &mut StateCache| {
-            let cache = cache.sized(self.states.len());
             if cache.failed[index] {
                 return Err(());
             }
-            if let Some(found) = cache.get(index) {
-                cache.keep(index, &found);
-                return Ok(Ok(found));
+            match Self::nearest_held(cache, order, position) {
+                (Some(found), held) if held == position => {
+                    cache.keep(index, &found);
+                    Ok(Ok(found))
+                }
+                pair => Ok(Err(pair)),
             }
-            let pair = order
-                .iter()
-                .enumerate()
-                .skip(position + 1)
-                .find_map(|(older, &ordinal)| Some((Some(cache.get(ordinal)?), older)))
-                .unwrap_or((None, order.len()));
-            Ok(Err(pair))
         };
         let spacing = checkpoint_spacing(self.states.len());
         let mut gate_guard = None;
         let (base, older) = {
             let (mut base, mut older) = {
-                let mut cache = lock();
+                let mut cache = self.state_cache();
                 match lookup(&mut cache) {
                     Err(()) => return None,
                     Ok(Ok(found)) => return self.in_scope(found),
@@ -2739,7 +2609,7 @@ impl AsmHistory {
                     .replay_gate
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
-                let mut cache = lock();
+                let mut cache = self.state_cache();
                 match lookup(&mut cache) {
                     Err(()) => return None,
                     Ok(Ok(found)) => return self.in_scope(found),
@@ -2788,8 +2658,7 @@ impl AsmHistory {
             )?;
             Some(Arc::new(materialized))
         })();
-        let mut cache = lock();
-        let cache = cache.sized(self.states.len());
+        let mut cache = self.state_cache();
         for (ordinal, rank, checkpoint) in &checkpoints {
             cache.checkpoint(*ordinal, *rank, checkpoint);
         }
@@ -2813,11 +2682,7 @@ impl AsmHistory {
         }
         let spacing = checkpoint_spacing(history_len);
         let target = (max_rank / spacing) * spacing;
-        let cache = self
-            .materialized
-            .states
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let cache = self.state_cache();
         let limit = retained_checkpoints(history_len);
         let needed_buckets = target / spacing + 1;
         if needed_buckets <= limit {
@@ -2872,12 +2737,7 @@ impl AsmHistory {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let (base, start_rank) = {
-            let mut cache = self
-                .materialized
-                .states
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let cache = cache.sized(history_len);
+            let cache = self.state_cache();
             let mut found = None;
             let mut rank = target_rank;
             loop {
@@ -2910,42 +2770,103 @@ impl AsmHistory {
         let start_pos = order.len() - 1 - start_rank;
         let validity = self.transition_validity(order);
         if let Some(slice) = order.get(target_pos..=start_pos) {
-            replay_slice(
-                &self.states,
-                slice,
-                Some(validity),
-                &mut materialized,
-                false,
-                true,
-                |offset, ordinal, materialized| {
-                    let pos = target_pos + offset;
-                    let rank = order.len() - 1 - pos;
-                    if rank.is_multiple_of(spacing) {
-                        let arc = Arc::new(materialized.clone());
-                        let mut cache_guard = self
-                            .materialized
-                            .states
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner);
-                        let cache = cache_guard.sized(history_len);
-                        cache.checkpoint(ordinal, rank, &arc);
-                        drop(cache_guard);
-                        (guard.notify)(rank / spacing);
-                        let next = order.len()
-                            - 1
-                            - rank
-                                .checked_add(spacing)
-                                .map_or(target_rank, |next| next.min(target_rank));
-                        reserve_topology_prefix(&self.states, &order[next..pos], materialized);
+            let workers = cadmpeg_core::parallelism();
+            if history_len > 64 && workers > 1 {
+                let mut end = slice.len();
+                while end > 0 {
+                    let mut start = end;
+                    while start > 0 {
+                        start -= 1;
+                        let pos = target_pos + start;
+                        let rank = order.len() - 1 - pos;
+                        if rank.is_multiple_of(spacing) {
+                            break;
+                        }
                     }
-                },
-            );
+                    let window = &slice[start..end];
+                    let valid = window.iter().rev().all(|&ordinal| {
+                        validity.get(ordinal).copied().unwrap_or(false)
+                            && self
+                                .states
+                                .get(ordinal)
+                                .is_some_and(|s| s.transition.is_some())
+                    });
+                    if !valid {
+                        break;
+                    }
+                    let avail_workers = cadmpeg_core::parallelism::available_helpers()
+                        .checked_add(1)
+                        .unwrap_or(1)
+                        .min(workers);
+                    let applied = if avail_workers > 1
+                        && total_topology_slots(&materialized).is_some_and(|n| n >= 16_384)
+                    {
+                        apply_window_parallel(
+                            &self.states,
+                            window,
+                            &mut materialized,
+                            avail_workers,
+                        )
+                    } else {
+                        replay_slice(
+                            &self.states,
+                            window,
+                            Some(validity),
+                            &mut materialized,
+                            false,
+                            true,
+                            |_, _, _| {},
+                        )
+                        .is_some()
+                    };
+                    if !applied {
+                        break;
+                    }
+                    let last_ordinal = window[0];
+                    let last_pos = target_pos + start;
+                    let last_rank = order.len() - 1 - last_pos;
+                    if last_rank.is_multiple_of(spacing) {
+                        let arc = Arc::new(materialized.clone());
+                        let mut cache = self.state_cache();
+                        cache.checkpoint(last_ordinal, last_rank, &arc);
+                        drop(cache);
+                        (guard.notify)(last_rank / spacing);
+                    }
+                    end = start;
+                }
+            } else {
+                replay_slice(
+                    &self.states,
+                    slice,
+                    Some(validity),
+                    &mut materialized,
+                    false,
+                    true,
+                    |offset, ordinal, materialized| {
+                        let pos = target_pos + offset;
+                        let rank = order.len() - 1 - pos;
+                        if rank.is_multiple_of(spacing) {
+                            let arc = Arc::new(materialized.clone());
+                            let mut cache = self.state_cache();
+                            cache.checkpoint(ordinal, rank, &arc);
+                            drop(cache);
+                            (guard.notify)(rank / spacing);
+                            let next = order.len()
+                                - 1
+                                - rank
+                                    .checked_add(spacing)
+                                    .map_or(target_rank, |next| next.min(target_rank));
+                            reserve_topology_prefix(&self.states, &order[next..pos], materialized);
+                        }
+                    },
+                );
+            }
         }
         drop(guard);
     }
 
     fn in_scope(&self, topology: Arc<AsmHistoricalTopology>) -> Option<Arc<AsmHistoricalTopology>> {
-        (self.topology_scope != AsmTopologyScope::Retained || topology.has_retained_rows())
+        self.admits(|| topology.has_retained_rows())
             .then_some(topology)
     }
 
@@ -2956,7 +2877,7 @@ impl AsmHistory {
         if !validity.get(index).copied()? {
             return None;
         }
-        if self.topology_scope == AsmTopologyScope::Retained && !retained.get(index).copied()? {
+        if !self.admits(|| retained.get(index) == Some(&true)) {
             return None;
         }
         let position = self.chain_rank(order, index)?;
@@ -3013,11 +2934,7 @@ impl AsmHistory {
         };
         let mut env_gate = None;
         let (mut start_rank, mut face_env, mut edge_env) = {
-            let cache = self
-                .materialized
-                .states
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let cache = self.state_cache();
             lookup_envelope(&cache)
         };
         if state_rank
@@ -3029,11 +2946,7 @@ impl AsmHistory {
                 .envelope_replay_gate
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            let cache = self
-                .materialized
-                .states
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let cache = self.state_cache();
             (start_rank, face_env, edge_env) = lookup_envelope(&cache);
             if state_rank
                 .checked_sub(start_rank)
@@ -3047,18 +2960,12 @@ impl AsmHistory {
         for &ordinal in order.get(position..position + replayed)?.iter().rev() {
             let transition = self.states.get(ordinal)?.transition.as_ref()?;
             transition
-                .apply_envelopes_sorted(&mut face_env, &mut edge_env)
+                .apply_envelopes(&mut face_env, &mut edge_env, ApplyMode::TrustedFamily)
                 .ok()?;
         }
         if replayed >= 16 {
-            let mut cache = self
-                .materialized
-                .states
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            cache
-                .sized(self.states.len())
-                .checkpoint_envelopes(index, state_rank, &face_env, &edge_env);
+            let mut cache = self.state_cache();
+            cache.checkpoint_envelopes(index, state_rank, &face_env, &edge_env);
         }
         drop(env_gate);
         Some((face_env, edge_env))
@@ -3084,7 +2991,11 @@ impl AsmHistory {
         let mut after_edge_env = edge_env.clone();
         let after_transition = self.states.get(after_index)?.transition.as_ref()?;
         after_transition
-            .apply_envelopes_sorted(&mut after_face_env, &mut after_edge_env)
+            .apply_envelopes(
+                &mut after_face_env,
+                &mut after_edge_env,
+                ApplyMode::TrustedFamily,
+            )
             .ok()?;
 
         let mut before_mat = (*base_before).clone();
@@ -3115,25 +3026,11 @@ impl AsmHistory {
             return;
         }
         let (base, mut current_pos) = {
-            let mut cache = self
-                .materialized
-                .states
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let cache = cache.sized(self.states.len());
-            if cache.failed.get(first_index).copied().unwrap_or(true) {
+            let cache = self.state_cache();
+            if cache.failed.get(first_index) != Some(&false) {
                 return;
             }
-            if let Some(exact) = cache.get(first_index) {
-                (Some(exact), first_pos)
-            } else {
-                order
-                    .iter()
-                    .enumerate()
-                    .skip(first_pos + 1)
-                    .find_map(|(older, &ordinal)| Some((Some(cache.get(ordinal)?), older)))
-                    .unwrap_or((None, order.len()))
-            }
+            Self::nearest_held(&cache, order, first_pos)
         };
         if state_indices.len() == 1 && current_pos == first_pos {
             if let Some(exact) = base {
@@ -3153,7 +3050,6 @@ impl AsmHistory {
         if let Some(prefix) = order.get(last_pos..current_pos) {
             reserve_topology_prefix(&self.states, prefix, &mut materialized);
         }
-        let retained_only = self.topology_scope == AsmTopologyScope::Retained;
         for &state_index in state_indices {
             if !validity.get(state_index).copied().unwrap_or(false) {
                 break;
@@ -3180,17 +3076,12 @@ impl AsmHistory {
                 |_, _, _| {},
             );
             if replayed.is_none() {
-                let mut cache = self
-                    .materialized
-                    .states
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                let cache = cache.sized(self.states.len());
+                let mut cache = self.state_cache();
                 cache.failed[state_index] = true;
                 break;
             }
             current_pos = target_pos;
-            if !retained_only || materialized.has_retained_rows() {
+            if self.admits(|| materialized.has_retained_rows()) {
                 visit(state_index, &materialized);
             }
         }
@@ -3203,7 +3094,7 @@ impl AsmHistory {
         mut visit: impl FnMut(usize, Option<&AsmHistoricalTopology>),
     ) {
         let mut pending = wanted.clone();
-        if let Ok(Some(order)) = self.materialized.order.get_or_init(|| self.bound_chain()) {
+        if let Some(order) = self.bound_chain_newest_first() {
             let validity = self.transition_validity(order);
             let newest = order.iter().position(|ordinal| wanted.contains(ordinal));
             let mut materialized = AsmHistoricalTopology::default();
@@ -3220,8 +3111,7 @@ impl AsmHistory {
                             visit(
                                 ordinal,
                                 Some(&*topology).filter(|topology| {
-                                    self.topology_scope != AsmTopologyScope::Retained
-                                        || topology.has_retained_rows()
+                                    self.admits(|| topology.has_retained_rows())
                                 }),
                             );
                         }
@@ -3262,8 +3152,7 @@ impl AsmHistory {
                     };
                     carriers.apply(transition);
                     if pending.remove(&ordinal) {
-                        let in_scope = self.topology_scope != AsmTopologyScope::Retained
-                            || retained.get(ordinal) == Some(&true);
+                        let in_scope = self.admits(|| retained.get(ordinal) == Some(&true));
                         visit(ordinal, in_scope.then_some(&carriers));
                     }
                 }
@@ -3429,11 +3318,7 @@ impl AsmHistory {
     }
 
     pub fn materialized_state_count(&self) -> usize {
-        let cache = self
-            .materialized
-            .states
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let cache = self.state_cache();
         (0..cache.held.len())
             .filter(|&index| cache.failed[index] || cache.get(index).is_some())
             .count()

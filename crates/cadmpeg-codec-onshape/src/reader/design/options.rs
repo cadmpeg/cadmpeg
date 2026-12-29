@@ -109,13 +109,18 @@ fn value(row: &Value) -> Option<NativeOption> {
     match row.get("value")? {
         Value::Bool(flag) => Some(NativeOption::Bool(Dimension::Literal(*flag))),
         Value::String(value) => Some(NativeOption::text(value.as_str())),
-        Value::Number(number) => match number.as_i64() {
-            Some(integer) => Some(NativeOption::Integer(Dimension::Literal(integer))),
-            None => number
-                .as_f64()
-                .and_then(FiniteReal::new)
-                .map(|real| NativeOption::Real(Dimension::Literal(real))),
-        },
+        Value::Number(number) => {
+            if let Some(integer) = number.as_i64() {
+                Some(NativeOption::Integer(Dimension::Literal(integer)))
+            } else if let Some(unsigned) = number.as_u64() {
+                Some(NativeOption::unsigned(unsigned))
+            } else {
+                number
+                    .as_f64()
+                    .and_then(FiniteReal::new)
+                    .map(|real| NativeOption::Real(Dimension::Literal(real)))
+            }
+        }
         _ => None,
     }
 }
@@ -143,4 +148,20 @@ fn query(query: &Value) -> Option<NativeOption> {
             .or_else(|| stated("featureId"))
             .map(NativeOption::text)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{name, stored};
+    use cadmpeg_ir::design::options::NativeOption;
+
+    #[test]
+    fn an_unsigned_value_above_i64_keeps_its_decimal() {
+        let row = cadmpeg_core::json!({"parameterId": "count", "value": u64::MAX});
+        let options = stored([&row]);
+        assert_eq!(
+            options.get(&name("count").expect("name")),
+            Some(&NativeOption::text("18446744073709551615"))
+        );
+    }
 }

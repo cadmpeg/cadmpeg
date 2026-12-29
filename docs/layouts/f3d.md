@@ -933,11 +933,11 @@ Parsed by:
 Spec §3.1 · layout: byte offsets · size: 93 B
 
 Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/fillet_set.rs`
+- `crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A fillet set is one indexed record |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A fillet set that names an edge group is one indexed record |
 | 11 | 11 | `zero_run_11_at_11` | `bytes[11]` | little | spec | Every byte that the form does not name is zero |
 | 22 | 1 | `form_marker` | `u8` | little | spec | `+22: u8 1`; `+24: u8 flag` · value `1` |
 | 23 | 1 | `zero_run_1_at_23` | `bytes[1]` | little | spec | Every byte that the form does not name is zero |
@@ -956,18 +956,90 @@ Parsed by:
 Spec §3.1 · layout: byte offsets · size: 80 B
 
 Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/fillet_set.rs`
+- `crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A fillet set is one indexed record |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A fillet set that names an edge group is one indexed record |
 | 11 | 11 | `zero_run_at_11` | `bytes[11]` | little | spec | Every byte that the form does not name is zero |
 | 22 | 1 | `form_marker` | `u8` | little | spec | `+22: u8 1` · value `1` |
-| 23 | 3 | `zero_run_at_23` | `bytes[3]` | little | spec | Every byte that the form does not name is zero |
+| 23 | 1 | `flag` | `u8` | little | derived | Assumed for set type versions 3, 4, 6, and 7: the text above the table in DR-390. |
+| 24 | 2 | `zero_run_at_24` | `bytes[2]` | little | spec | Every byte that the form does not name is zero |
 | 26 | 11 | `edge_group_reference` | `bytes[11]` | little | spec | `+26: edge-group reference` |
 | 37 | 20 | `zero_run_at_37` | `bytes[20]` | little | spec | Every byte that the form does not name is zero |
 | 57 | 11 | `radius_owner_reference` | `bytes[11]` | little | spec | `+57: Radius owner reference` |
-| 68 | 12 | `zero_run_at_68` | `bytes[12]` | little | spec | Every byte that the form does not name is zero |
+| 68 | 4 | `radius_owner_padding` | `bytes[4]` | little | derived | Assumed for set type version 4: row 4 of the table in DR-390. |
+| 72 | 4 | `set_ordinal` | `u32` | little | derived | Assumed for set type version 4: row 4 of the table in DR-390. |
+| 76 | 4 | `end_padding` | `bytes[4]` | little | derived | Assumed for set type version 4: row 4 of the table in DR-390. |
+
+## `fillet_set_constant_version_3`
+
+Spec §3.1 · layout: byte offsets · size: 68 B
+
+Assumed for set type version 3: row 3 of the table in DR-390.
+
+Parsed by:
+- `crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | derived | Assumed for set type version 3: row 3 of the table in DR-390. |
+| 11 | 11 | `zero_run_at_11` | `bytes[11]` | little | derived | Assumed for set type version 3: row 3 of the table in DR-390. |
+| 22 | 1 | `form_marker` | `u8` | little | derived | Assumed for set type version 3: row 3 of the table in DR-390. |
+| 23 | 1 | `flag` | `u8` | little | derived | Assumed for set type version 3: row 3 of the table in DR-390. |
+| 24 | 1 | `zero_run_at_24` | `bytes[1]` | little | derived | Assumed for set type version 3: row 3 of the table in DR-390. |
+| 25 | 11 | `edge_group_reference` | `bytes[11]` | little | derived | Assumed for set type version 3: row 3 of the table in DR-390. |
+| 36 | 17 | `zero_run_at_36` | `bytes[17]` | little | derived | Assumed for set type version 3: row 3 of the table in DR-390. |
+| 53 | 11 | `radius_owner_reference` | `bytes[11]` | little | derived | Assumed for set type version 3: row 3 of the table in DR-390. |
+| 64 | 4 | `set_ordinal` | `u32` | little | derived | Assumed for set type version 3: row 3 of the table in DR-390. |
+
+## `fillet_set_constant_version_6`
+
+Spec §3.1 · layout: byte offsets · size: 91 B
+
+Assumed for set type version 6: row 6 of the table in DR-390.
+
+Parsed by:
+- `crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | derived | Assumed for set type version 6: row 6 of the table in DR-390. |
+| 11 | 11 | `zero_run_at_11` | `bytes[11]` | little | derived | Assumed for set type version 6: row 6 of the table in DR-390. |
+| 22 | 1 | `form_marker` | `u8` | little | derived | Assumed for set type version 6: row 6 of the table in DR-390. |
+| 23 | 1 | `flag` | `u8` | little | derived | Assumed for set type version 6: row 6 of the table in DR-390. |
+| 24 | 2 | `zero_run_at_24` | `bytes[2]` | little | derived | Assumed for set type version 6: row 6 of the table in DR-390. |
+| 26 | 11 | `edge_group_reference` | `bytes[11]` | little | derived | Assumed for set type version 6: row 6 of the table in DR-390. |
+| 37 | 20 | `zero_run_at_37` | `bytes[20]` | little | derived | Assumed for set type version 6: row 6 of the table in DR-390. |
+| 57 | 11 | `radius_owner_reference` | `bytes[11]` | little | derived | Assumed for set type version 6: row 6 of the table in DR-390. |
+| 68 | 4 | `radius_owner_padding` | `bytes[4]` | little | derived | Assumed for set type version 6: row 6 of the table in DR-390. |
+| 72 | 4 | `set_ordinal` | `u32` | little | derived | Assumed for set type version 6: row 6 of the table in DR-390. |
+| 76 | 11 | `tangency_weight_owner_reference` | `bytes[11]` | little | derived | Assumed for set type version 6: row 6 of the table in DR-390. |
+| 87 | 4 | `tangency_weight_owner_padding` | `bytes[4]` | little | derived | Assumed for set type version 6: row 6 of the table in DR-390. |
+
+## `fillet_set_constant_version_7`
+
+Spec §3.1 · layout: byte offsets · size: 92 B
+
+Assumed for set type version 7: row 7 of the table in DR-390.
+
+Parsed by:
+- `crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | derived | Assumed for set type version 7: row 7 of the table in DR-390. |
+| 11 | 11 | `zero_run_at_11` | `bytes[11]` | little | derived | Assumed for set type version 7: row 7 of the table in DR-390. |
+| 22 | 1 | `form_marker` | `u8` | little | derived | Assumed for set type version 7: row 7 of the table in DR-390. |
+| 23 | 1 | `flag` | `u8` | little | derived | Assumed for set type version 7: row 7 of the table in DR-390. |
+| 24 | 2 | `zero_run_at_24` | `bytes[2]` | little | derived | Assumed for set type version 7: row 7 of the table in DR-390. |
+| 26 | 11 | `edge_group_reference` | `bytes[11]` | little | derived | Assumed for set type version 7: row 7 of the table in DR-390. |
+| 37 | 21 | `zero_run_at_37` | `bytes[21]` | little | derived | Assumed for set type version 7: row 7 of the table in DR-390. |
+| 58 | 11 | `radius_owner_reference` | `bytes[11]` | little | derived | Assumed for set type version 7: row 7 of the table in DR-390. |
+| 69 | 4 | `radius_owner_padding` | `bytes[4]` | little | derived | Assumed for set type version 7: row 7 of the table in DR-390. |
+| 73 | 4 | `set_ordinal` | `u32` | little | derived | Assumed for set type version 7: row 7 of the table in DR-390. |
+| 77 | 11 | `tangency_weight_owner_reference` | `bytes[11]` | little | derived | Assumed for set type version 7: row 7 of the table in DR-390. |
+| 88 | 4 | `tangency_weight_owner_padding` | `bytes[4]` | little | derived | Assumed for set type version 7: row 7 of the table in DR-390. |
 
 ## `fillet_set_full_round`
 
@@ -1097,7 +1169,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A fillet set is one indexed record |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A fillet set that names an edge group is one indexed record |
 | 11 | 10 | `zero_run_10_at_11` | `bytes[10]` | little | spec | Every byte that the form does not name is zero |
 | 21 | 1 | `form_marker` | `u8` | little | spec | `+21: u8 1` · value `1` |
 | 22 | 5 | `zero_run_5_at_22` | `bytes[5]` | little | spec | Every byte that the form does not name is zero |
@@ -5509,7 +5581,8 @@ Parsed by:
 | 21 | 4 | `operation` | `u32` | little | spec | Offsets 11 through 20 are zero. Offset 21 stores the result operation, offset 25 stores extent kind `2`, and offset 29 |
 | 25 | 4 | `extent_kind` | `u32` | little | spec | Offsets 11 through 20 are zero. Offset 21 stores the result operation, offset 25 stores extent kind `2`, and offset 29 |
 | 29 | 1 | `direction_kind` | `u8` | little | spec | Offsets 11 through 20 are zero. Offset 21 stores the result operation, offset 25 stores extent kind `2`, and offset 29 |
-| 30 | 4 | `u32_one` | `u32` | little | spec | Offset 30 stores u32 one |
+| 30 | 1 | `solid` | `u8` | little | spec | Offset 30 stores the solid flag, and offsets 31 through 33 are zero |
+| 31 | 3 | `zero_flags` | `bytes[3]` | little | spec | Offset 30 stores the solid flag, and offsets 31 through 33 are zero |
 | 34 | 1 | `angle_reference_marker` | `u8` | little | spec | The marked u64 reference at offset 34 has a two-byte zero trailing field |
 | 35 | 8 | `angle_record_index` | `u64` | little | spec | The marked u64 reference at offset 34 has a two-byte zero trailing field |
 | 43 | 2 | `trailing_zero` | `bytes[2]` | little | spec | The marked u64 reference at offset 34 has a two-byte zero trailing field |
@@ -5529,11 +5602,12 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
-| 21 | 4 | `operation` | `u32` | little | spec | Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
-| 25 | 4 | `extent_kind` | `u32` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
-| 29 | 1 | `direction_kind` | `u8` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
-| 30 | 4 | `u32_one` | `u32` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag |
+| 21 | 4 | `operation` | `u32` | little | spec | Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag |
+| 25 | 4 | `extent_kind` | `u32` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag |
+| 29 | 1 | `direction_kind` | `u8` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag |
+| 30 | 1 | `solid` | `u8` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag |
+| 31 | 3 | `zero_flags` | `bytes[3]` | little | spec | Offsets 31 through 33 are zero, as in the plain unmarked form |
 | 34 | 51 | `angle_reference` | `bytes[51]` | little | spec | A typed angle-owner reference at offset 34 |
 | 85 | 51 | `axis_group_reference` | `bytes[51]` | little | spec | A typed axis-group reference follows at offset 85 |
 | 136 | 1 | `start_null_slot` | `u8` | little | spec | a null slot at offset 136 |
@@ -5568,8 +5642,8 @@ Parsed by:
 | 21 | 4 | `operation` | `u32` | little | spec | Offset 21 stores the result operation |
 | 25 | 4 | `extent_kind` | `u32` | little | spec | offset 25 stores extent kind `2` |
 | 29 | 1 | `direction_kind` | `u8` | little | spec | offset 29 stores direction kind `0` |
-| 30 | 1 | `envelope_marker` | `u8` | little | spec | offset 30 stores marker `1` |
-| 31 | 3 | `zero_run_3` | `bytes[3]` | little | spec | Offsets 31 through 33 are zero |
+| 30 | 1 | `solid` | `u8` | little | spec | offset 30 stores the solid flag |
+| 31 | 3 | `zero_flags` | `bytes[3]` | little | spec | Offsets 31 through 33 are zero |
 | 34 | 1 | `angle_reference_marker` | `u8` | little | spec | A marked angle-owner reference starts at offset 34 |
 | 35 | 4 | `angle_record_index` | `u32` | little | spec | A marked angle-owner reference starts at offset 34 |
 | 107 | 4 | `guid_code_unit_count` | `u32` | little | spec | A 36-code-unit null GUID starts at offset 107 |
@@ -5603,7 +5677,8 @@ Offsets are relative to the Revolve primary indexed header. Every marker-one fra
 | 25 | 4 | `operation` | `u32` | little | spec | offset 25 stores the result operation |
 | 29 | 4 | `extent_kind` | `u32` | little | spec | offset 29 stores extent kind `2` |
 | 33 | 1 | `direction_kind` | `u8` | little | spec | offset 33 stores direction kind `0` |
-| 34 | 4 | `structural_constant` | `u32` | little | spec | offset 34 stores u32 one |
+| 34 | 1 | `solid` | `u8` | little | spec | offset 34 stores the solid flag, and offsets 35 through 37 are zero |
+| 35 | 3 | `zero_flags` | `bytes[3]` | little | spec | offset 34 stores the solid flag, and offsets 35 through 37 are zero |
 
 Unstated regions:
 
@@ -10129,7 +10204,7 @@ Parsed by:
 | 25 | 24 | `origin` | `f64[3]` | little | spec | a three-component origin in centimetres at offset 25 |
 | 49 | 24 | `displacement` | `f64[3]` | little | spec | a three-component displacement in centimetres at offset 49 |
 | 73 | 16 | `zero_run_16` | `bytes[16]` | little | spec | Sixteen zero bytes follow the displacement. |
-| 89 | 4 | `entity_kind` | `u32` | little | spec | Offset 89 stores u32 `8` |
+| 89 | 4 | `entity_kind` | `u32` | little | spec | Offset 89 stores the u32 entity kind |
 | 93 | 24 | `negative_ones` | `f64[3]` | little | spec | offsets 93, 101, and 109 store f64 `-1.0` |
 | 117 | 4 | `selection_count` | `u32` | little | spec | Offset 117 stores u32 `1` |
 | 121 | 11 | `selection_reference` | `bytes[11]` | little | spec | the marked selection-operand reference starts at offset 121, followed by two zero bytes |
@@ -10608,7 +10683,7 @@ Parsed by:
 
 Spec §Assembly operands · layout: byte offsets · size: 29 B
 
-Offsets are relative to the byte after the leading zero byte or V-direction reference. Each body reference moves every field after `body_count` eleven bytes later. The block of a circular pattern payload starts directly after the prefix.
+Offsets are relative to the byte after the leading zero byte or V-direction reference. Each body reference moves every field after `body_count` eleven bytes later. The short form has a four-byte `zero_run`, and every field after it is four bytes earlier. The block of a circular pattern payload starts directly after the prefix.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs`
@@ -11804,6 +11879,26 @@ Parsed by:
 | 22 | 128 | `transform` | `f64[16]` | little | spec | the row-major 4×4 f64 local-to-model placement at offset 22 |
 | 150 | 1 | `padding` | `u8` | little | spec | then `00` plus either a one-byte null closing reference (152 bytes) · value `0` |
 | 151 | 1 | `closing_reference` | `u8` | little | spec | one-byte null closing reference · value `0` |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed header precedes the placement fields.
+
+## `sketch_short_explicit_member_head`
+
+Spec §3.1 · layout: byte offsets · size: 161 B
+
+Offsets are relative to the indexed head-placement header.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | ten zero bytes, the matrix at offset 21 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 21 | 128 | `transform` | `f64[16]` | little | spec | ten zero bytes, the matrix at offset 21 |
+| 149 | 1 | `padding` | `u8` | little | spec | `00`, and the marked closing reference at offset 150 · value `0` |
+| 150 | 11 | `closing_reference` | `bytes[11]` | little | spec | `00`, and the marked closing reference at offset 150 |
 
 Unstated regions:
 
@@ -18022,6 +18117,7 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 21 | 11 | `owner` | `bytes[11]` | little | spec | Its scalar-parameter owner is the marked reference at offset 21. |
+| 40 | 4 | `sense_word` | `u32` | little | spec | The u32 sense word of an angular relation at offset 40 |
 | 48 | 11 | `first_point` | `bytes[11]` | little | spec | and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134 |
 | 63 | 11 | `first_locator` | `bytes[11]` | little | spec | and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134 |
 | 74 | 11 | `component` | `bytes[11]` | little | spec | and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134 |
@@ -18035,7 +18131,8 @@ Parsed by:
 Unstated regions:
 
 - `0..21` (21 B): Indexed relation header and zero run.
-- `32..48` (16 B): Zero run and two u32 words before the first point reference.
+- `32..40` (8 B): Zero run.
+- `44..48` (4 B): The u32 one before the first point reference.
 - `59..63` (4 B): The u32 one before the first locator reference.
 - `85..89` (4 B): The u32 one before the first group reference.
 - `100..104` (4 B): The u32 one before the second group reference.

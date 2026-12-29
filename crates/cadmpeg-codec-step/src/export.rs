@@ -1530,6 +1530,7 @@ impl<'a> Builder<'a> {
             implicit_outer_bounds: FastMap::default(),
             seam_rings: FastMap::default(),
             turned_spheres: FastMap::default(),
+            revolved_spheres: FastMap::default(),
             collapsed_curveless_coedges: BTreeSet::new(),
             zero_area_faces: BTreeSet::new(),
             omitted_prototype_bodies: FastSet::default(),
@@ -1683,6 +1684,10 @@ impl<'a> Builder<'a> {
         self.tables.pcurve_period_shifts =
             self.tables
                 .loop_pcurve_period_shifts_parallel(self.context, workers, &support_feet)?;
+        self.tables.revolved_spheres = sphere_frame::revolved_spheres(
+            &self.tables,
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.context),
+        )?;
         self.tables.implicit_outer_bounds =
             self.implicit_outer_bounds_parallel(workers, &support_feet)?;
         self.tables.seam_rings =
@@ -4770,7 +4775,13 @@ impl<'a> Builder<'a> {
                     .and_then(|curve| curve.parameter_range)
                 {
                     let [start, end] = range.endpoints();
-                    self.emitter.emit("TRIMMED_CURVE", &format!("'',{reference},(PARAMETER_VALUE({})),(PARAMETER_VALUE({})),.T.,.PARAMETER.", Emitter::real(start), Emitter::real(end)))
+                    geometry::trimmed_parameter_curve(
+                        &mut self.emitter,
+                        reference,
+                        start,
+                        end,
+                        true,
+                    )
                 } else {
                     reference
                 };

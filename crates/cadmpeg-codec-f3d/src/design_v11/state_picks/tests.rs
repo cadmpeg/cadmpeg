@@ -1895,6 +1895,7 @@ fn sweep_path_keeps_its_native_seed_when_the_input_edge_resolves() {
 mod body_tail_resolution;
 mod component_tool_node;
 mod consumed_face_slots;
+mod convert;
 mod copied_bodies;
 mod datum_elements;
 mod datum_face_blob;
@@ -1907,3 +1908,4 @@ mod sketch_derivation_candidates;
 mod surface_extend_tail;
 mod sweep_path;
 mod tangent_chain_set;
+mod tool_entities;

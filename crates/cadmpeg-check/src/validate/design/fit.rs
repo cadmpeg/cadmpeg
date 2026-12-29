@@ -98,22 +98,18 @@ pub(super) fn check_input(
 /// Whether a nested construction of `kind` fits `relation` under the table
 /// of §5.9. `Fold` is rejected separately by the single-pick rule on `Built`.
 const fn built_fits(relation: &Relation, kind: Kind) -> bool {
-    match relation {
-        Relation::Coordinates => matches!(kind, Kind::Frame),
-        Relation::Center | Relation::AxisOf | Relation::PrincipalNormal | Relation::Binormal => {
-            matches!(kind, Kind::Curve)
-        }
-        Relation::Parallel | Relation::Perpendicular | Relation::Angle => {
-            !matches!(kind, Kind::Point)
-        }
-        Relation::Tangent | Relation::AtParameter => !matches!(kind, Kind::Point | Kind::Direction),
-        Relation::Coincident
-        | Relation::Offset
-        | Relation::Centroid
-        | Relation::Radius
-        | Relation::Limit => !matches!(kind, Kind::Direction),
-        Relation::Midway | Relation::Projection | Relation::Fold | Relation::Native(_) => true,
+    if matches!(relation, Relation::Fold) {
+        return true;
     }
+    let target = match kind {
+        Kind::Point => TargetKind::Point,
+        Kind::Axis => TargetKind::Axis,
+        Kind::Plane => TargetKind::Plane,
+        Kind::Frame => TargetKind::Frame,
+        Kind::Curve => TargetKind::Curve,
+        Kind::Direction => TargetKind::Direction,
+    };
+    target_kind_fits(relation, target)
 }
 
 /// The geometric kind a pick target states for the §5.9 relation table.
@@ -125,6 +121,56 @@ enum TargetKind {
     Frame,
     Curve,
     Surface,
+    Direction,
+}
+
+impl TargetKind {
+    const fn bit(self) -> u8 {
+        match self {
+            Self::Point => 1 << 0,
+            Self::Axis => 1 << 1,
+            Self::Plane => 1 << 2,
+            Self::Frame => 1 << 3,
+            Self::Curve => 1 << 4,
+            Self::Surface => 1 << 5,
+            Self::Direction => 1 << 6,
+        }
+    }
+
+    const ALL: [Self; 6] = [
+        Self::Point,
+        Self::Axis,
+        Self::Plane,
+        Self::Frame,
+        Self::Curve,
+        Self::Surface,
+    ];
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct KindSet(u8);
+
+impl KindSet {
+    const BODY: u8 = 1 << 7;
+    pub(super) const EMPTY: Self = Self(0);
+    const POINT: Self = Self(TargetKind::Point.bit());
+    const AXIS: Self = Self(TargetKind::Axis.bit());
+    const PLANE: Self = Self(TargetKind::Plane.bit());
+    const FRAME: Self = Self(TargetKind::Frame.bit());
+    const CURVE: Self = Self(TargetKind::Curve.bit());
+    const SURFACE: Self = Self(TargetKind::Surface.bit());
+
+    pub(super) const fn contains_body(self) -> bool {
+        (self.0 & Self::BODY) != 0
+    }
+
+    const fn contains(self, kind: TargetKind) -> bool {
+        (self.0 & kind.bit()) != 0
+    }
+
+    const fn of_target(kind: TargetKind) -> Self {
+        Self(kind.bit())
+    }
 }
 
 const fn principal_kind(entity: PrincipalEntity) -> TargetKind {
@@ -146,23 +192,85 @@ const fn target_kind_fits(relation: &Relation, kind: TargetKind) -> bool {
         | Relation::Offset
         | Relation::Centroid
         | Relation::Radius
-        | Relation::Limit
-        | Relation::Midway
-        | Relation::Projection
-        | Relation::Native(_) => true,
-        Relation::Parallel
-        | Relation::Perpendicular
-        | Relation::Angle
-        | Relation::Tangent
-        | Relation::AtParameter => !matches!(kind, TargetKind::Point),
+        | Relation::Limit => !matches!(kind, TargetKind::Direction),
+        Relation::Midway | Relation::Projection | Relation::Native(_) => true,
+        Relation::Parallel | Relation::Perpendicular | Relation::Angle => {
+            !matches!(kind, TargetKind::Point)
+        }
+        Relation::Tangent | Relation::AtParameter => {
+            !matches!(kind, TargetKind::Point | TargetKind::Direction)
+        }
         Relation::Center | Relation::AxisOf | Relation::PrincipalNormal | Relation::Binormal => {
-            !matches!(
-                kind,
-                TargetKind::Point | TargetKind::Axis | TargetKind::Plane | TargetKind::Frame
-            )
+            matches!(kind, TargetKind::Curve | TargetKind::Surface)
         }
         Relation::Coordinates => matches!(kind, TargetKind::Frame),
         Relation::Fold => matches!(kind, TargetKind::Curve | TargetKind::Axis),
+    }
+}
+
+/// The kinds `target` can name, or `None` when the target states none.
+/// `PickTarget::Component` has no geometric kind (`Some(KindSet::EMPTY)`);
+/// callers that admit a component for the relation table handle it directly.
+pub(super) fn possible_kinds(
+    index: Option<&DesignIndex<'_>>,
+    target: &PickTarget,
+) -> Option<KindSet> {
+    match target {
+        PickTarget::Entity(name) => {
+            let kinds = name.kinds();
+            if kinds.is_empty() {
+                return None;
+            }
+            let mut set = KindSet::EMPTY;
+            for kind in kinds {
+                let bit = match kind {
+                    NameKind::Body => KindSet::BODY,
+                    NameKind::Vertex => KindSet::POINT.0,
+                    NameKind::Edge | NameKind::Curve => KindSet::CURVE.0,
+                    NameKind::Face | NameKind::Surface => KindSet::SURFACE.0,
+                };
+                set.0 |= bit;
+            }
+            Some(set)
+        }
+        PickTarget::SketchEntity(entity) => index.and_then(|index| {
+            let shape = EntityShape::of(&index.sketch_entities.get(entity.as_str())?.definition);
+            Some(KindSet::of_target(sketch_entity_kind(shape)?))
+        }),
+        PickTarget::SpatialSketchEntity(entity) => index.and_then(|index| {
+            let shape = EntityShape::of(
+                &index
+                    .spatial_sketch_entities
+                    .get(entity.as_str())?
+                    .definition,
+            );
+            Some(KindSet::of_target(sketch_entity_kind(shape)?))
+        }),
+        PickTarget::SketchRegion { .. } | PickTarget::SketchLoopRegion { .. } => {
+            Some(KindSet::SURFACE)
+        }
+        PickTarget::Datum { feature, part } => match part {
+            Some(DatumPart::Point(_)) => Some(KindSet::POINT),
+            Some(DatumPart::Principal(entity)) => Some(KindSet::of_target(principal_kind(*entity))),
+            None => match index.map(|index| datum_element(index, feature.as_str())) {
+                Some(DatumFeature::Datum(DatumElement::Points(_))) => Some(KindSet::POINT),
+                Some(DatumFeature::Datum(DatumElement::Axis(_))) => Some(KindSet::AXIS),
+                Some(DatumFeature::Datum(DatumElement::Plane(_))) => Some(KindSet::PLANE),
+                Some(DatumFeature::Datum(DatumElement::Frame(_))) => Some(KindSet::FRAME),
+                Some(DatumFeature::Other) => Some(KindSet::EMPTY),
+                Some(DatumFeature::Unstated) | None => None,
+            },
+        },
+        PickTarget::Principal { entity, .. } | PickTarget::SketchFrame { entity, .. } => {
+            Some(KindSet::of_target(principal_kind(*entity)))
+        }
+        PickTarget::Native { .. }
+        | PickTarget::FeatureResult(_)
+        | PickTarget::ContainerResult(_)
+        | PickTarget::Publication(_)
+        | PickTarget::TemplateInput { .. } => None,
+        PickTarget::Sketch(_) | PickTarget::Feature(_) => Some(KindSet(0x3f)),
+        PickTarget::Component => Some(KindSet::EMPTY),
     }
 }
 
@@ -176,72 +284,26 @@ fn pick_fits(index: &DesignIndex<'_>, relation: &Relation, pick: &Picked) -> boo
     ) {
         return true;
     }
-    match &pick.target {
-        PickTarget::Entity(name) => {
-            let kinds = name.kinds();
-            kinds.is_empty()
-                || kinds.iter().any(|kind| match kind {
-                    NameKind::Body => true,
-                    NameKind::Vertex => target_kind_fits(relation, TargetKind::Point),
-                    NameKind::Edge | NameKind::Curve => {
-                        target_kind_fits(relation, TargetKind::Curve)
-                    }
-                    NameKind::Face | NameKind::Surface => {
-                        target_kind_fits(relation, TargetKind::Surface)
-                    }
-                })
+    if matches!(pick.target, PickTarget::Component) {
+        return true;
+    }
+    if matches!(
+        &pick.target,
+        PickTarget::Datum {
+            feature,
+            part: None,
+        } if matches!(datum_element(index, feature.as_str()), DatumFeature::Other)
+    ) {
+        return true;
+    }
+    match possible_kinds(Some(index), &pick.target) {
+        None => true,
+        Some(kinds) => {
+            kinds.contains_body()
+                || TargetKind::ALL
+                    .into_iter()
+                    .any(|kind| kinds.contains(kind) && target_kind_fits(relation, kind))
         }
-        PickTarget::SketchEntity(entity) => {
-            index
-                .sketch_entities
-                .get(entity.as_str())
-                .is_none_or(|entity| {
-                    sketch_entity_kind(EntityShape::of(&entity.definition))
-                        .is_none_or(|kind| target_kind_fits(relation, kind))
-                })
-        }
-        PickTarget::SpatialSketchEntity(entity) => index
-            .spatial_sketch_entities
-            .get(entity.as_str())
-            .is_none_or(|entity| {
-                sketch_entity_kind(EntityShape::of(&entity.definition))
-                    .is_none_or(|kind| target_kind_fits(relation, kind))
-            }),
-        PickTarget::SketchRegion { .. } | PickTarget::SketchLoopRegion { .. } => {
-            target_kind_fits(relation, TargetKind::Surface)
-        }
-        PickTarget::Datum { feature, part } => match part {
-            Some(DatumPart::Point(_)) => target_kind_fits(relation, TargetKind::Point),
-            Some(DatumPart::Principal(entity)) => {
-                target_kind_fits(relation, principal_kind(*entity))
-            }
-            None => match datum_element(index, feature.as_str()) {
-                DatumFeature::Datum(DatumElement::Points(_)) => {
-                    target_kind_fits(relation, TargetKind::Point)
-                }
-                DatumFeature::Datum(DatumElement::Axis(_)) => {
-                    target_kind_fits(relation, TargetKind::Axis)
-                }
-                DatumFeature::Datum(DatumElement::Plane(_)) => {
-                    target_kind_fits(relation, TargetKind::Plane)
-                }
-                DatumFeature::Datum(DatumElement::Frame(_)) => {
-                    target_kind_fits(relation, TargetKind::Frame)
-                }
-                DatumFeature::Unstated | DatumFeature::Other => true,
-            },
-        },
-        PickTarget::Principal { entity, .. } | PickTarget::SketchFrame { entity, .. } => {
-            target_kind_fits(relation, principal_kind(*entity))
-        }
-        PickTarget::Native { .. }
-        | PickTarget::Sketch(_)
-        | PickTarget::Feature(_)
-        | PickTarget::FeatureResult(_)
-        | PickTarget::ContainerResult(_)
-        | PickTarget::Publication(_)
-        | PickTarget::TemplateInput { .. }
-        | PickTarget::Component => true,
     }
 }
 
@@ -262,34 +324,20 @@ fn resolved_admits(pick: &Picked, admits: fn(&EntityRef) -> bool) -> bool {
 }
 
 struct TargetFit {
-    entity_kind: fn(NameKind) -> bool,
+    kinds: KindSet,
     sketch_shape: fn(EntityShape) -> bool,
-    datum_point: bool,
-    datum_element: fn(&DatumElement) -> bool,
-    principal: fn(&PrincipalEntity) -> bool,
     resolved: fn(&EntityRef) -> bool,
 }
 
 const POINT_FIT: TargetFit = TargetFit {
-    entity_kind: |kind| matches!(kind, NameKind::Vertex | NameKind::Body),
+    kinds: KindSet(KindSet::POINT.0 | KindSet::BODY),
     sketch_shape: EntityShape::may_be_point,
-    datum_point: true,
-    datum_element: |element| matches!(element, DatumElement::Points(_)),
-    principal: |entity| *entity == PrincipalEntity::Origin,
     resolved: |entity| matches!(entity, EntityRef::Vertex(_) | EntityRef::Body(_)),
 };
 
 const STRAIGHT_EDGE_FIT: TargetFit = TargetFit {
-    entity_kind: |kind| matches!(kind, NameKind::Edge | NameKind::Curve | NameKind::Body),
+    kinds: KindSet(KindSet::CURVE.0 | KindSet::AXIS.0 | KindSet::BODY),
     sketch_shape: EntityShape::may_be_straight,
-    datum_point: false,
-    datum_element: |element| matches!(element, DatumElement::Axis(_)),
-    principal: |entity| {
-        matches!(
-            entity,
-            PrincipalEntity::XAxis | PrincipalEntity::YAxis | PrincipalEntity::ZAxis
-        )
-    },
     resolved: |entity| {
         matches!(
             entity,
@@ -300,10 +348,6 @@ const STRAIGHT_EDGE_FIT: TargetFit = TargetFit {
 
 fn may_fit(index: &DesignIndex<'_>, pick: &Picked, fit: &TargetFit) -> bool {
     let target = match &pick.target {
-        PickTarget::Entity(name) => {
-            let kinds = name.kinds();
-            kinds.is_empty() || kinds.iter().copied().any(fit.entity_kind)
-        }
         PickTarget::SketchEntity(entity) => index
             .sketch_entities
             .get(entity.as_str())
@@ -312,28 +356,8 @@ fn may_fit(index: &DesignIndex<'_>, pick: &Picked, fit: &TargetFit) -> bool {
             .spatial_sketch_entities
             .get(entity.as_str())
             .is_none_or(|entity| (fit.sketch_shape)(EntityShape::of(&entity.definition))),
-        PickTarget::Datum { feature, part } => match part {
-            Some(DatumPart::Point(_)) => fit.datum_point,
-            Some(DatumPart::Principal(entity)) => (fit.principal)(entity),
-            None => match datum_element(index, feature.as_str()) {
-                DatumFeature::Unstated => true,
-                DatumFeature::Datum(element) => (fit.datum_element)(element),
-                DatumFeature::Other => false,
-            },
-        },
-        PickTarget::Principal { entity, .. } | PickTarget::SketchFrame { entity, .. } => {
-            (fit.principal)(entity)
-        }
-        PickTarget::Native { .. }
-        | PickTarget::Sketch(_)
-        | PickTarget::Feature(_)
-        | PickTarget::FeatureResult(_)
-        | PickTarget::ContainerResult(_)
-        | PickTarget::Publication(_)
-        | PickTarget::TemplateInput { .. } => true,
-        PickTarget::SketchRegion { .. }
-        | PickTarget::SketchLoopRegion { .. }
-        | PickTarget::Component => false,
+        _ => possible_kinds(Some(index), &pick.target)
+            .is_none_or(|kinds| (kinds.0 & fit.kinds.0) != 0),
     };
     target && resolved_admits(pick, fit.resolved)
 }
@@ -346,14 +370,8 @@ pub(super) fn may_be_straight_edge(index: &DesignIndex<'_>, pick: &Picked) -> bo
     may_fit(index, pick, &STRAIGHT_EDGE_FIT)
 }
 
-pub(super) const fn curved(carrier: &SolvedCurveGeometry) -> bool {
-    matches!(
-        carrier,
-        SolvedCurveGeometry::Circle(_)
-            | SolvedCurveGeometry::Ellipse(_)
-            | SolvedCurveGeometry::Parabola(_)
-            | SolvedCurveGeometry::Hyperbola(_)
-    )
+pub(super) fn curved(carrier: &SolvedCurveGeometry) -> bool {
+    carrier.stated_line() == Some(false)
 }
 
 #[cfg(test)]

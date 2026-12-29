@@ -11,9 +11,9 @@ use cadmpeg_ir::design::ops::surface::Knit;
 use cadmpeg_ir::design::options::BooleanOp;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection, SetSelection};
 
-use super::{pick, selected, sheet_output, unread, Operands, Stated};
+use super::{feature_results, pick, selected, sheet_output, unread, Operands, Stated};
 use crate::native::features::FeatureBooleanKind;
-use crate::native::operation::BodyOperand;
+use crate::native::operation::{BodyOperand, CombinedResults};
 
 pub(super) fn selection<O: MemberOrder>(operand: &BodyOperand) -> Selection<O> {
     match operand {
@@ -32,25 +32,34 @@ pub(super) fn combine(
     kind: FeatureBooleanKind,
     target: &BodyOperand,
     tools: &BodyOperand,
+    combined: &CombinedResults,
 ) -> Stated {
     let current = matches!(tools, BodyOperand::Resolved { .. });
     let operands = if current {
         Operands::PartlyRead
-    } else if target.known().is_none() || tools.known().is_none() {
+    } else if (target.known().is_none() && combined.targets.is_none())
+        || (tools.known().is_none() && combined.tools.is_none())
+    {
         Operands::InputUnread
     } else {
         Operands::Read
     };
     Stated::new(
         FeatureOperation::Combine(Box::new(Combine {
-            target: Some(selection(target)),
+            target: Some(match target {
+                BodyOperand::Unread => feature_results(combined.targets.as_deref()),
+                _ => selection(target),
+            }),
             op: Some(match kind {
                 FeatureBooleanKind::Unite => BooleanOp::Join,
                 FeatureBooleanKind::Subtract => BooleanOp::Cut,
                 FeatureBooleanKind::Intersect => BooleanOp::Intersect,
             }),
             tools_after: (!current).then_some(ToolDisposition::Consumed),
-            ..Combine::new(selection(tools))
+            ..Combine::new(match tools {
+                BodyOperand::Unread => feature_results(combined.tools.as_deref()),
+                _ => selection(tools),
+            })
         })),
         operands,
     )

@@ -126,6 +126,32 @@ pub fn transfer(
     profile: &TransferProfile<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<TopologyOccurrence>, CodecError> {
+    transfer_shape(ctx, ir, payload, source_object, profile, losses, true)
+}
+
+/// Transfers a shape restricted by [`crate::selection::restrict`] into `ir`.
+///
+/// Triangulations that no selected face owns stay out of `ir`.
+pub fn transfer_selection(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    payload: BrepPayloadRef<'_>,
+    source_object: &str,
+    profile: &TransferProfile<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Vec<TopologyOccurrence>, CodecError> {
+    transfer_shape(ctx, ir, payload, source_object, profile, losses, false)
+}
+
+fn transfer_shape(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    payload: BrepPayloadRef<'_>,
+    source_object: &str,
+    profile: &TransferProfile<'_>,
+    losses: &mut Vec<LossNote>,
+    include_unowned_triangulations: bool,
+) -> Result<Vec<TopologyOccurrence>, CodecError> {
     let mut occurrences = Vec::new();
     let mut positions = ArenaPositions::default();
     let Some(tables) = Tables::from_shape(payload.payload) else {
@@ -159,7 +185,9 @@ pub fn transfer(
     for root in builder.body_roots()? {
         builder.append_body(ctx, ir, root)?;
     }
-    builder.emit_unowned_triangulations(ir)?;
+    if include_unowned_triangulations {
+        builder.emit_unowned_triangulations(ir)?;
+    }
     occurrences.extend(builder.occurrences);
     losses.extend(builder.losses);
     starts.keep_first(ir, payload, profile, losses);
@@ -365,10 +393,7 @@ struct PlacedEdge {
 
 impl PlacedEdge {
     fn oriented_ends(&self, sense: Sense) -> (&VertexId, &VertexId) {
-        match sense {
-            Sense::Forward => (&self.start, &self.end),
-            Sense::Reversed => (&self.end, &self.start),
-        }
+        sense.along([&self.start, &self.end]).into()
     }
 }
 
@@ -2503,8 +2528,11 @@ fn transform_digest(transform: Transform) -> String {
     let mut bytes = Vec::new();
     for row in transform.rows() {
         for value in row {
-            let canonical = if value == 0.0 { 0.0 } else { value };
-            bytes.extend_from_slice(&canonical.to_bits().to_le_bytes());
+            bytes.extend_from_slice(
+                &cadmpeg_ir::math::normalize_zero(value)
+                    .to_bits()
+                    .to_le_bytes(),
+            );
         }
     }
     sha256_hex(&bytes)[..16].to_owned()

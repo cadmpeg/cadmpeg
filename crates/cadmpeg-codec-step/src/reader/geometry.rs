@@ -3,6 +3,7 @@
 
 use crate::ids::{key_word, kind};
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::{
@@ -53,7 +54,7 @@ use crate::parse::{Exchange, RawRecord, Value};
 
 use super::claims::Claims;
 use super::index::{CarrierIndex, CurveIndex, PointIndex, SurfaceIndex};
-use super::placement2::placement2_references;
+use super::placement2::{direction2_of, pair2, resolve_placement2};
 use super::topology::pcurve_has_angular_parameterization;
 use super::{opaque_record_id, StageOutcome};
 
@@ -669,8 +670,8 @@ pub(super) fn decode(
                 {
                     point_entries.push((id, position));
                     typed.insert(id);
-                } else if let Some(position) = named_coordinates2(record, "CARTESIAN_POINT", 1) {
-                    point2_entries.push((id, position));
+                } else if let Some([x, y]) = pair2(record, "CARTESIAN_POINT") {
+                    point2_entries.push((id, Point2::new(x, y)));
                     typed.insert(id);
                 } else {
                     exchange.lost().give_up_for(
@@ -687,8 +688,7 @@ pub(super) fn decode(
                 {
                     direction_entries.push((id, direction));
                     typed.insert(id);
-                } else if let Some(direction) = direction2(named_parameter(record, "DIRECTION", 1))
-                {
+                } else if let Some(direction) = direction2_of(record) {
                     direction2_entries.push((id, direction));
                     typed.insert(id);
                 } else {
@@ -862,7 +862,9 @@ pub(super) fn decode(
                         &directions,
                     ) {
                         Some(reference) => {
-                            if let Some(reference) = orthogonal_reference(axis, reference) {
+                            if let Some(reference) =
+                                axis.perpendicular_direction(*reference.as_raw())
+                            {
                                 reference
                             } else {
                                 inferred_reference = true;
@@ -965,14 +967,12 @@ pub(super) fn decode(
         if record.partial("AXIS2_PLACEMENT_2D").is_none() {
             continue;
         }
-        let placement = placement2_references(record).and_then(|(location, direction)| {
-            let origin = *points2.get(&location)?;
-            let x_axis = match direction {
-                Some(direction) => *directions2.get(&direction)?,
-                None => HypotDirection2::X_AXIS,
-            };
-            Some((origin, x_axis, x_axis.quarter_turn()))
-        });
+        let placement = resolve_placement2(
+            record,
+            |location| points2.get(&location).copied(),
+            |direction| directions2.get(&direction).copied(),
+        )
+        .map(|(origin, x_axis)| (origin, x_axis, x_axis.quarter_turn()));
         if let Some(placement) = placement {
             placements2.insert(id, placement);
             typed.insert(id);
@@ -4241,6 +4241,13 @@ fn trim_parameter(
     select_trim_parameter(parameter, cartesian, context)
 }
 
+/// Whether `master_representation` prefers a Cartesian point select over a
+/// parameter value. Only `.CARTESIAN.` does; `.PARAMETER.`, `.UNSPECIFIED.`,
+/// and an absent value prefer a parameter select.
+pub(super) fn prefers_cartesian_trim(master: Option<&str>) -> bool {
+    master == Some("CARTESIAN")
+}
+
 pub(super) fn trim_selectors(value: &Value) -> (Option<&Value>, Option<&Value>) {
     match value {
         Value::List(values) => (
@@ -4372,19 +4379,8 @@ fn select_trim_parameter(
     Ok(other)
 }
 
-fn orthogonal_reference(axis: UnitVector3, reference: UnitVector3) -> Option<UnitVector3> {
-    let axis = axis.as_raw();
-    let reference = reference.as_raw();
-    let projection = axis.dot(*reference);
-    normalize(Vector3::new(
-        reference.x - projection * axis.x,
-        reference.y - projection * axis.y,
-        reference.z - projection * axis.z,
-    ))
-}
-
 fn first_projected_axis(axis: UnitVector3) -> Option<UnitVector3> {
-    project_axis(default_reference_axis(axis), axis)
+    axis.perpendicular_direction(*default_reference_axis(axis).as_raw())
 }
 
 fn curve_parameter_at_point(
@@ -4683,14 +4679,6 @@ fn coordinates_cause(value: Option<&Value>) -> Cause {
     }
 }
 
-fn named_coordinates2(record: &RawRecord, name: &str, index: usize) -> Option<Point2> {
-    let values = named_parameter(record, name, index)?.list()?;
-    if values.len() != 2 {
-        return None;
-    }
-    Some(Point2::new(values[0].number()?, values[1].number()?))
-}
-
 fn fixed_numbers<const N: usize>(value: Option<&Value>) -> Option<[f64; N]> {
     let values = value?.list()?;
     if values.len() != N {
@@ -4701,10 +4689,6 @@ fn fixed_numbers<const N: usize>(value: Option<&Value>) -> Option<[f64; N]> {
         *number = value.number()?;
     }
     Some(numbers)
-}
-
-fn direction2(value: Option<&Value>) -> Option<HypotDirection2> {
-    HypotDirection2::normalized_with_length(fixed_numbers(value)?).map(|(direction, _)| direction)
 }
 
 fn vector3(value: Option<&Value>, scale: f64) -> Option<Vector3> {
@@ -5216,7 +5200,7 @@ fn pcurve_trim(
         None => Ok(None),
     };
     let master = named_parameter(record, "TRIMMED_CURVE", 5).and_then(Value::enumeration);
-    let cartesian = master == Some("CARTESIAN");
+    let cartesian = prefers_cartesian_trim(master);
     let preferred = if cartesian { at_point()? } else { parameter };
     let absent = !matches!(master, Some("PARAMETER" | "CARTESIAN" | "UNSPECIFIED"));
     let assumed = absent.then_some(StepLossCode::TrimSelectorAssumed);
@@ -5918,24 +5902,6 @@ pub(super) fn normalize(vector: Vector3) -> Option<UnitVector3> {
     UnitVector3::normalized_by_reciprocal(scaled)
 }
 
-fn project_axis(vector: UnitVector3, normal: UnitVector3) -> Option<UnitVector3> {
-    let vector = *vector.recharted_by_reciprocal().as_raw();
-    let normal = *normal.recharted_by_reciprocal().as_raw();
-    normalize(vector - normal.scale(vector.dot(normal)))
-}
-
-fn second_project_axis(
-    z_axis: UnitVector3,
-    x_axis: UnitVector3,
-    vector: UnitVector3,
-) -> Option<UnitVector3> {
-    let vector = *vector.recharted_by_reciprocal().as_raw();
-    let z_axis = *z_axis.recharted_by_reciprocal().as_raw();
-    let x_axis = *x_axis.recharted_by_reciprocal().as_raw();
-    let projected = (vector - z_axis.scale(vector.dot(z_axis))) - x_axis.scale(vector.dot(x_axis));
-    normalize(projected)
-}
-
 fn base_axis_3d(
     axis1: Option<UnitVector3>,
     axis2: Option<UnitVector3>,
@@ -5945,8 +5911,14 @@ fn base_axis_3d(
         .unwrap_or(UnitVector3::Z_AXIS)
         .recharted_by_reciprocal();
     let default_x = default_reference_axis(z_axis);
-    let x_axis = project_axis(axis1.unwrap_or(default_x), z_axis)?;
-    let y_axis = second_project_axis(z_axis, x_axis, axis2.unwrap_or(UnitVector3::Y_AXIS))?;
+    let x_axis = z_axis.perpendicular_direction(*axis1.unwrap_or(default_x).as_raw())?;
+    let across = OrthonormalFrame3::from_units(z_axis, x_axis)?.binormal();
+    let stated = axis2.unwrap_or(UnitVector3::Y_AXIS);
+    let y_axis = match stated.as_raw().dot(*across.as_raw()).partial_cmp(&0.0)? {
+        Ordering::Greater => across,
+        Ordering::Less => across.negated(),
+        Ordering::Equal => return None,
+    };
     Some([x_axis, y_axis, z_axis])
 }
 

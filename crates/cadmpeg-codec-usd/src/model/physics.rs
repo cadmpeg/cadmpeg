@@ -522,24 +522,59 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
             }
             let mut dropped = data.dropped.clone();
-            if matches!(data.kind, JointType::Revolute | JointType::Prismatic) && data.limit.locks()
-            {
-                dropped.push("physics:lowerLimit and physics:upperLimit (reversed)".to_owned());
-            }
-            if data.kind == JointType::Distance {
-                if data.distance.locks() {
+            let mut report_limit =
+                |names: [&str; 2], limit: &crate::schema::physics::Limit, factor: f64| {
+                    for (name, value) in names.into_iter().zip(limit.range()) {
+                        if value.is_some_and(|v| !(v * factor).is_finite()) {
+                            self.tallies
+                                .joint_properties
+                                .push(format!("{path}: {name}"));
+                        }
+                    }
+                };
+            let deg = std::f64::consts::PI / 180.0;
+            match data.kind {
+                JointType::Revolute | JointType::Prismatic if data.limit.locks() => {
+                    dropped.push("physics:lowerLimit and physics:upperLimit (reversed)".to_owned());
+                }
+                JointType::Revolute | JointType::Prismatic => {
+                    let factor = if data.kind == JointType::Revolute {
+                        deg
+                    } else {
+                        self.scale
+                    };
+                    report_limit(
+                        ["physics:lowerLimit", "physics:upperLimit"],
+                        &data.limit,
+                        factor,
+                    );
+                }
+                JointType::Distance if data.distance.locks() => {
                     dropped
                         .push("physics:minDistance and physics:maxDistance (reversed)".to_owned());
-                } else {
-                    for (name, value) in ["physics:minDistance", "physics:maxDistance"]
-                        .into_iter()
-                        .zip(data.distance.range())
-                    {
-                        if value.is_some_and(|value| !(value * self.scale).is_finite()) {
-                            dropped.push(name.to_owned());
+                }
+                JointType::Distance => {
+                    report_limit(
+                        ["physics:minDistance", "physics:maxDistance"],
+                        &data.distance,
+                        self.scale,
+                    );
+                }
+                JointType::Generic => {
+                    for freedom in DriveAxis::ALL {
+                        let dof = crate::joint::instance(freedom);
+                        if let Some(limit) = data.limits.get(dof).filter(|limit| !limit.locks()) {
+                            let factor = match freedom {
+                                DriveAxis::Rotation { .. } => deg,
+                                DriveAxis::Translation { .. } => self.scale,
+                            };
+                            let [low, high] =
+                                ["low", "high"].map(|end| format!("limit:{dof}:physics:{end}"));
+                            report_limit([&low, &high], limit, factor);
                         }
                     }
                 }
+                _ => {}
             }
             let feature = if design {
                 let feature = self.joint_feature(&path, &data, drives, component);
@@ -550,7 +585,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
                 feature
             } else {
-                self.joints_beyond_depth = true;
+                self.design_beyond_depth = true;
                 None
             };
             if feature.is_some() {
@@ -589,6 +624,7 @@ impl super::Builder<'_, '_, '_, '_> {
             admitted.insert(joint_id.clone());
             self.admit("usd_joint")?;
             let target = feature.map(|feature| {
+                self.joint_paths.insert(path.clone(), feature.clone());
                 self.joint_features.insert(joint_id, feature.clone());
                 SolverTarget::Joint { joint: feature }
             });
@@ -604,7 +640,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 );
             }
         }
-        self.joint_scope()
+        Ok(())
     }
 
     fn joint_feature(
@@ -687,16 +723,6 @@ impl super::Builder<'_, '_, '_, '_> {
             )
         });
         Some(id)
-    }
-
-    fn joint_scope(&mut self) -> Result<(), cadmpeg_core::CodecError> {
-        if self.joint_features.is_empty() {
-            return Ok(());
-        }
-        let joints = std::mem::take(&mut self.ir.design.features);
-        self.ir
-            .add_scope_group(&crate::ids::stage(), crate::ids::joint_group(), joints);
-        self.admit("usd_joint_scope")
     }
 }
 

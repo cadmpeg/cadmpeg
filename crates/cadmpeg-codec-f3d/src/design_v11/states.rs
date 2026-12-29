@@ -41,10 +41,15 @@
 //! stores no state id
 //! and creates, moves, or re-owns occurrences changes no history: its
 //! evaluation holds the state that each history has at it, and a loss
-//! names it. The evaluations before it take the current poses and
-//! membership, and a loss names them, unless the item only creates the
-//! occurrences that it places. A body removal that stores no state id, and
-//! at which the stored states of the histories of its bodies meet, has an
+//! names it. The same holds, without a claim on poses, for an item whose tail
+//! stores neither state id and flags no current result, and marks the item
+//! neither suppressed nor rolled back. The evaluations before an item that
+//! moves occurrences hold the poses that the operation tables state
+//! (`state_poses`); where the tables do not state the change of the item, they
+//! take the current membership and the current pose of each occurrence that no
+//! table states, and a loss names them, unless the item only creates the
+//! occurrences that it places. A body removal that stores no state id, and at
+//! which the stored states of the histories of its bodies meet, has an
 //! evaluation: the state that each history holds at it, without the bodies
 //! that it removes. Another item that stores no state id
 //! holds members and poses that the walk does not read: it has no
@@ -111,6 +116,7 @@ use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::ops::shared::JointKind;
+use cadmpeg_ir::design::ops::surface::MeshKind;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::document::CadIr;
@@ -389,6 +395,19 @@ pub(crate) struct Tail<'a> {
     pub(crate) linked: &'a [u32],
 }
 
+impl Tail<'_> {
+    /// Whether the item is active and was never computed: its tail stores no
+    /// state id, flags no current result, and marks it neither suppressed nor
+    /// rolled back.
+    fn uncomputed(&self) -> bool {
+        self.state.is_none()
+            && self.previous.is_none()
+            && self
+                .flags
+                .is_some_and(|flags| flags.no_result && !flags.rolled_back && !flags.suppressed())
+    }
+}
+
 pub(crate) type Tails<'a> = HashMap<(&'a str, u64), Tail<'a>>;
 
 #[derive(Default)]
@@ -397,6 +416,7 @@ pub(crate) struct Projection {
     pub(crate) projected_ends: usize,
     pub(crate) marks: Vec<super::exactness::Mark>,
     pub(crate) head_consumed: BTreeMap<(String, u64), BodyId>,
+    pub(crate) pose_gap: Option<PoseGap>,
     pub(crate) restated: stored_consumed::Restated,
     /// The features whose changed bodies the stored states give.
     pub(crate) stated_outputs: StatedOutputs,
@@ -408,6 +428,7 @@ pub(crate) struct PreparedScopeProjection {
     projected_ends: usize,
     losses: Vec<LossNote>,
     head_consumed: BTreeMap<(String, u64), BodyId>,
+    pose_gap: Option<PoseGap>,
     pairs: stored_consumed::PairBodies,
     /// The bodies that are not current, by the feature after which a state can
     /// hold them.
@@ -678,9 +699,11 @@ pub(crate) fn prepare_pending_projection(
             let mandatory_roots = read.projection.rooted_walks();
             let memo_roots = memo.rooted_walks();
             arena.sweep(&mandatory_roots, &memo_roots);
-            PendingScope::resident(
-                read.projection,
-                receipt,
+            PendingScope::new(
+                PendingOutcome::Resident {
+                    projection: Box::new(read.projection),
+                    receipt,
+                },
                 arena,
                 memo,
                 scope_index,
@@ -691,11 +714,11 @@ pub(crate) fn prepare_pending_projection(
             let empty_roots = FastSet::default();
             let memo_roots = memo.rooted_walks();
             arena.sweep(&empty_roots, &memo_roots);
-            PendingScope::unread(
-                F3dLossCode::HistoryStatesUnread.note(format!(
+            PendingScope::new(
+                PendingOutcome::Unread(F3dLossCode::HistoryStatesUnread.note(format!(
                     "scope {}: the states after its timeline items are not stated: {reason}.",
                     scope.definition
-                )),
+                ))),
                 arena,
                 memo,
                 scope_index,
@@ -1085,6 +1108,7 @@ struct AttemptCore {
     projected_ends: usize,
     losses: Vec<LossNote>,
     head_consumed: BTreeMap<(String, u64), BodyId>,
+    pose_gap: Option<PoseGap>,
     pairs: stored_consumed::PairBodies,
     unbound: BTreeMap<FeatureId, Vec<output_states::Reported>>,
     inferred: BTreeSet<FeatureId>,
@@ -1103,10 +1127,12 @@ fn attempt_with<B: WalkBackend>(
     let local = ctx.checkpoint().resume(&decode_arena);
     let mut carried = Vec::new();
     let mut found = Vec::new();
+    let mut pose_gap = None;
     let mut head_consumed = BTreeMap::new();
     let mut inferred = BTreeSet::new();
     let mut unread = BTreeMap::new();
     let mut reader = Reader {
+        pose_gap: &mut pose_gap,
         workers: workers.max(1),
         projected_ends: 0,
         ctx: &local,
@@ -1141,7 +1167,7 @@ fn attempt_with<B: WalkBackend>(
             Some(((stream.to_owned(), suffix), body.cloned()))
         })
         .collect::<stored_consumed::PairBodies>();
-    let unbound = output_states::unbound(records, scope, tails, &pairs);
+    let unbound = output_states::unbound(records, scope, tails, &pairs, walk.scope_histories);
     let read = match read {
         Ok(Ok(())) => backend
             .finish_current_base(&local, ir, scope)
@@ -1175,6 +1201,7 @@ fn attempt_with<B: WalkBackend>(
             projected_ends,
             losses: found,
             head_consumed,
+            pose_gap,
             pairs,
             unbound,
             inferred,
@@ -1225,6 +1252,7 @@ fn attempt_deferred(
                 projected_ends: core.projected_ends,
                 losses: core.losses,
                 head_consumed: core.head_consumed,
+                pose_gap: core.pose_gap,
                 pairs: core.pairs,
             },
         },
@@ -1276,6 +1304,7 @@ fn attempt(
                 projected_ends: core.projected_ends,
                 losses: core.losses,
                 head_consumed: core.head_consumed,
+                pose_gap: core.pose_gap,
                 pairs: core.pairs,
                 unbound: core.unbound,
                 inferred: core.inferred,
@@ -1298,13 +1327,15 @@ pub(crate) fn commit_projection(
             projected_ends,
             losses: found,
             head_consumed,
+            pose_gap,
             pairs,
             unbound,
             inferred,
         }) => {
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
-            let restated = stored_consumed::restate(ctx, ir, scope, &pairs, losses)?;
+            let restated =
+                stored_consumed::restate(ctx, ir, scope, (&pairs, &unbound, &inferred), losses)?;
             let stated_outputs = StatedOutputs::read(ctx, ir, scope, &unbound, &inferred);
             let mut marks = Vec::new();
             super::input_faces::resolve(ctx, ir, scope, &mut marks, losses)?;
@@ -1313,6 +1344,7 @@ pub(crate) fn commit_projection(
                 projected_ends,
                 marks,
                 head_consumed,
+                pose_gap,
                 restated,
                 stated_outputs,
             })
@@ -1467,6 +1499,8 @@ pub(super) enum Role {
     Outside,
     Context,
     Delete,
+    /// A geometry item that was never computed ([`Tail::uncomputed`]).
+    Uncomputed,
 }
 
 impl Role {
@@ -1481,7 +1515,10 @@ impl Role {
 
     fn moves(self, kind: &Kind) -> bool {
         self == Role::Assembly
-            || matches!(self, Role::Move | Role::Removal | Role::Outside) && *kind == Kind::NoState
+            || matches!(
+                self,
+                Role::Move | Role::Removal | Role::Outside | Role::Uncomputed
+            ) && *kind == Kind::NoState
             || matches!(kind, Kind::Owned { .. })
     }
 }
@@ -1506,6 +1543,9 @@ fn role(operation: &FeatureOperation) -> Role {
             tessellations,
             ..
         } if bodies.is_empty() && !tessellations.is_empty() => Role::Outside,
+        FeatureOperation::Mesh(mesh) if !matches!(mesh.kind, MeshKind::Convert { .. }) => {
+            Role::Outside
+        }
         // Only the item of a derive record that names no scope is a link
         // without a body list.
         FeatureOperation::Stored {
@@ -1522,6 +1562,7 @@ fn role(operation: &FeatureOperation) -> Role {
             | OperationFamily::MirrorComponents => Role::Assembly,
             OperationFamily::TransformBodies => Role::Move,
             OperationFamily::DeleteBodies => Role::Delete,
+            OperationFamily::Mesh => Role::Outside,
             _ => Role::Geometry,
         },
         FeatureOperation::Native { kind, .. } => match kind.as_str().strip_prefix("f3d:") {
@@ -1536,7 +1577,11 @@ fn role(operation: &FeatureOperation) -> Role {
                 | "Position"
                 | "GeometricRelationship",
             ) => Role::Assembly,
-            Some("Base Mesh Feature") => Role::Outside,
+            Some(
+                "Base Mesh Feature" | "MeshCombine" | "MeshPlaneCut" | "MeshReduce" | "MeshRemesh"
+                | "MeshRemove" | "MeshRepair" | "MeshReverseNormals" | "MeshSection"
+                | "MeshSeparate" | "MeshShell" | "MeshSmooth",
+            ) => Role::Outside,
             Some(kind) if kind.eq_ignore_ascii_case(COMPONENT_REMOVE_TYPE) => Role::Removal,
             Some(kind) if kind.eq_ignore_ascii_case(derived_base::CONTEXT_TYPE_GUID) => {
                 Role::Context
@@ -1586,6 +1631,12 @@ pub(super) fn eligibility(
     Ok((stateless || role == Role::Inert, role))
 }
 
+/// Whether the feature `feature` places occurrences and creates each of them:
+/// none is in `placed`, which holds those that the earlier features of the
+/// timeline place and takes those of this one. An insert that keeps members
+/// it does not join to occurrences does not state all that it creates, and a
+/// cut-and-paste gives an occurrence another owner. The `Remove` of a
+/// component, a derive context, and a mesh import place none and move none.
 fn creates<'a>(
     ir: &'a CadIr,
     feature: &FeatureId,
@@ -1596,7 +1647,9 @@ fn creates<'a>(
         return false;
     };
     match &definition.operation {
-        FeatureOperation::Place(place) => placed.insert(&place.occurrence),
+        FeatureOperation::Place(place) => {
+            placed.insert(&place.occurrence) && !super::place::is_cut_paste(place)
+        }
         FeatureOperation::PlaceSet(set) => {
             let mut created = true;
             for occurrence in &set.occurrences {
@@ -2947,38 +3000,102 @@ fn inferred_features(
         .collect()
 }
 
-fn poses_assumed(
-    definition: &ProductDefinitionId,
-    entries: &[Entry<'_>],
-    emitted: &[Planned],
-) -> Option<LossNote> {
-    let movers = entries
-        .iter()
-        .filter(|entry| {
-            matches!(entry.moves, Moves::Yes | Moves::Holds) && !entry.stateless && !entry.creates
+/// The evaluated items of a scope and its items that move, create, or re-own
+/// occurrences, each with its timeline position. An item that only creates the
+/// occurrences it places is none of them.
+#[derive(Debug)]
+pub(crate) struct PoseGap {
+    definition: ProductDefinitionId,
+    movers: Vec<(usize, FeatureId)>,
+    evaluated: Vec<(usize, FeatureId)>,
+}
+
+impl PoseGap {
+    fn new(definition: &ProductDefinitionId, entries: &[Entry<'_>], emitted: &[Planned]) -> Self {
+        let item = |entry: &Entry<'_>| (entry.position, entry.feature.clone());
+        Self {
+            definition: definition.clone(),
+            movers: entries
+                .iter()
+                .filter(|entry| {
+                    matches!(entry.moves, Moves::Yes | Moves::Holds)
+                        && !entry.stateless
+                        && !entry.creates
+                        && entry.role != Role::Uncomputed
+                })
+                .map(item)
+                .collect(),
+            evaluated: emitted
+                .iter()
+                .map(|planned| item(&entries[planned.entry]))
+                .collect(),
+        }
+    }
+
+    /// The loss of the evaluations that lie before an item whose change
+    /// `reads` does not hold for, if any: they take the current membership,
+    /// and the current pose of each occurrence that no table states.
+    pub(super) fn loss(&self, reads: impl Fn(&FeatureId) -> bool) -> Option<LossNote> {
+        let movers = self
+            .movers
+            .iter()
+            .filter(|(_, feature)| !reads(feature))
+            .collect::<Vec<_>>();
+        let last = movers.iter().map(|(position, _)| *position).max()?;
+        let before = self
+            .evaluated
+            .iter()
+            .filter(|(position, _)| *position < last)
+            .collect::<Vec<_>>();
+        let first = before.iter().map(|(position, _)| *position).min()?;
+        let features = before
+            .iter()
+            .map(|(_, feature)| feature.as_str())
+            .collect::<BTreeSet<_>>();
+        let after = movers
+            .iter()
+            .filter(|(position, _)| *position > first)
+            .map(|(_, feature)| feature.as_str())
+            .collect::<BTreeSet<_>>();
+        Some(F3dLossCode::HistoryStatePosesAssumed.note(format!(
+            "scope {}: the states after features {} take the current membership, and the current pose of each occurrence whose earlier poses no operation table states: features {} after them move, create, or re-own occurrences, and the decoder does not read all that they change.",
+            self.definition,
+            join(features),
+            join(after)
+        )))
+    }
+
+    /// The loss of the evaluations that [`Self::loss`] with `reads` does not
+    /// name and that take the current pose of an occurrence whose operation
+    /// table is not used. The occurrence exists from the position `from` on, and
+    /// `of` names it with the reason. The states after the items `current` are
+    /// the current state, which holds that pose.
+    pub(super) fn unproven(
+        &self,
+        (from, of): (usize, &str),
+        current: &BTreeSet<&FeatureId>,
+        reads: impl Fn(&FeatureId) -> bool,
+    ) -> Option<LossNote> {
+        let from = self
+            .movers
+            .iter()
+            .filter(|(_, feature)| !reads(feature))
+            .map(|(position, _)| *position)
+            .fold(from, usize::max);
+        let features = self
+            .evaluated
+            .iter()
+            .filter(|(position, feature)| *position >= from && !current.contains(feature))
+            .map(|(_, feature)| feature.as_str())
+            .collect::<BTreeSet<_>>();
+        (!features.is_empty()).then(|| {
+            F3dLossCode::HistoryStatePosesAssumed.note(format!(
+                "scope {}: the states after features {} take the current pose of each occurrence {of}.",
+                self.definition,
+                join(features)
+            ))
         })
-        .collect::<Vec<_>>();
-    let last = movers.iter().map(|entry| entry.position).max()?;
-    let before = emitted
-        .iter()
-        .map(|planned| &entries[planned.entry])
-        .filter(|entry| entry.position < last)
-        .collect::<Vec<_>>();
-    let first = before.iter().map(|entry| entry.position).min()?;
-    let features = before
-        .iter()
-        .map(|entry| entry.feature.as_str())
-        .collect::<BTreeSet<_>>();
-    let after = movers
-        .iter()
-        .filter(|entry| entry.position > first)
-        .map(|entry| entry.feature.as_str())
-        .collect::<BTreeSet<_>>();
-    Some(F3dLossCode::HistoryStatePosesAssumed.note(format!(
-        "scope {definition}: the states after features {} take the current occurrence poses and membership: features {} after them move, create, or re-own occurrences, and the decoder reads no earlier pose or membership.",
-        join(features),
-        join(after)
-    )))
+    }
 }
 
 fn open_after(entries: &[Entry<'_>], last: usize) -> bool {
@@ -3662,6 +3779,7 @@ struct Reader<'r, 'c> {
     fidelity: &'r SourceFidelity,
     scope: &'r Scope,
     tails: &'r Tails<'r>,
+    pose_gap: &'r mut Option<PoseGap>,
     owned: &'r owned::Items<'r>,
     unread: &'r mut BTreeMap<usize, String>,
     pairs: &'r HashMap<String, HistoryPairOwner>,
@@ -4420,11 +4538,9 @@ impl<'r> Reader<'r, '_> {
                 reason,
             ));
         }
-        self.losses.extend(poses_assumed(
-            &scope.definition,
-            &entries,
-            &planned[..emitted],
-        ));
+        let pose_gap = PoseGap::new(&scope.definition, &entries, &planned[..emitted]);
+        self.losses.extend(pose_gap.loss(|_| false));
+        *self.pose_gap = Some(pose_gap);
         self.losses.extend(holding(
             &scope.definition,
             &entries,
@@ -4488,6 +4604,23 @@ impl<'r> Reader<'r, '_> {
         }
     }
 
+    /// Whether `feature` makes T-spline bodies. The tail of a computed one can
+    /// equal that of an item that was never computed.
+    fn is_form(&self, feature: &FeatureId, configuration: Option<&ConfigurationId>) -> bool {
+        self.ir
+            .feature_definition_in(feature, configuration)
+            .is_ok_and(|definition| {
+                matches!(
+                    definition.operation,
+                    FeatureOperation::Form(_)
+                        | FeatureOperation::Unresolved {
+                            family: OperationFamily::Form,
+                            ..
+                        }
+                )
+            })
+    }
+
     fn entry(
         &self,
         member: &'r Member,
@@ -4504,7 +4637,16 @@ impl<'r> Reader<'r, '_> {
         let (stateless, role) = eligibility(self.ir, feature, configuration)?;
         let tail = self.tails.get(&(stream.as_str(), *record)).copied();
         let context = role == Role::Context;
-        let role = role.settled(tail.map(|tail| tail.state.is_some()));
+        let role = match role.settled(tail.map(|tail| tail.state.is_some())) {
+            Role::Geometry
+                if !histories.is_empty()
+                    && tail.is_some_and(|tail| tail.uncomputed())
+                    && !self.is_form(feature, configuration) =>
+            {
+                Role::Uncomputed
+            }
+            role => role,
+        };
         let stateless = stateless || role == Role::Inert;
         let deleted_in = tail
             .filter(|tail| role == Role::Delete && tail.state.is_none())
@@ -4753,6 +4895,8 @@ impl<'r> Reader<'r, '_> {
         const WINDOW: u64 = 64 << 20;
         const NORMAL_WINDOW: u64 = 16 << 20;
         const HEAVY_BYTES: usize = 4 << 20;
+        const SPECULATIVE_LEDGER_BYTES: u64 = 256 << 20;
+        const PASS1_TIER2_TRIM_BYTES: u64 = 192 << 20;
         const SPECULATIVE_TRACE_PAD_BYTES: u64 = 512;
         struct WalkAttempt {
             walk: Result<StoredWalkSteps, String>,
@@ -4991,6 +5135,22 @@ impl<'r> Reader<'r, '_> {
         .with_heavy_weight(u64_from_index(HEAVY_BYTES));
         options.max_heavy_concurrent = heavy_concurrent;
         let active_pool = crate::archive_pool::active_pool();
+        if config.authority == ExecutionAuthority::GlobalCoordinator {
+            if let Some((pool, _)) = &active_pool {
+                pool.trim_unpinned_tier2(PASS1_TIER2_TRIM_BYTES);
+            }
+        }
+        // Separate transient speculative forks from permanent committed walks and
+        // pooled archive residency for the global coordinator so committed Pass-1
+        // walks cannot permanently latch `serial_oversized`. Speculative workers
+        // share `config.ledger` so nested member waves stay bounded together.
+        let spec_budget = config.ledger.budget_bytes().min(SPECULATIVE_LEDGER_BYTES);
+        let decoupled_spec_ledger = config.authority == ExecutionAuthority::GlobalCoordinator;
+        let speculative_ledger = if decoupled_spec_ledger {
+            MemoryLedger::with_budget(spec_budget)
+        } else {
+            config.ledger.clone()
+        };
 
         let mut held_heavy: BTreeMap<usize, Forked<SpeculativeOutcome>> = BTreeMap::new();
         let mut held_normal: BTreeMap<usize, Forked<SpeculativeOutcome>> = BTreeMap::new();
@@ -5003,7 +5163,7 @@ impl<'r> Reader<'r, '_> {
                                reach_val: usize,
                                work_rem: usize,
                                rev_rem: usize,
-                               ledger: &MemoryLedger|
+                               spec_ledger: &MemoryLedger|
          -> (Vec<(usize, Forked<SpeculativeOutcome>)>, bool) {
             #[cfg(test)]
             WAVE_LAUNCHES.fetch_add(1, Relaxed);
@@ -5061,13 +5221,29 @@ impl<'r> Reader<'r, '_> {
                             &stored_walk,
                             SPECULATIVE_TRACE_PAD_BYTES,
                         );
-                        let Some(reservation) = ledger.try_reserve(est_bytes) else {
-                            drop(stored_walk);
-                            #[cfg(test)]
-                            SPECULATIVE_RESERVATION_DENIALS.fetch_add(1, Relaxed);
-                            return Some(SpeculativeOutcome::ReservationDenied);
+                        let reservation = match spec_ledger.try_reserve(est_bytes) {
+                            Some(res) => res,
+                            None => {
+                                let retried = if decoupled_spec_ledger {
+                                    None
+                                } else {
+                                    if let Some((pool, _)) = &active_pool {
+                                        pool.evict_unpinned_to_fit(est_bytes);
+                                    }
+                                    spec_ledger.try_reserve(est_bytes)
+                                };
+                                match retried {
+                                    Some(res) => res,
+                                    None => {
+                                        drop(stored_walk);
+                                        #[cfg(test)]
+                                        SPECULATIVE_RESERVATION_DENIALS.fetch_add(1, Relaxed);
+                                        return Some(SpeculativeOutcome::ReservationDenied);
+                                    }
+                                }
+                            }
                         };
-                        if !attempt.cancelled && !is_heavy_item {
+                        if !attempt.cancelled {
                             shared.fetch_min(attempt.stop, Relaxed);
                         }
                         Some(SpeculativeOutcome::Complete(Box::new(
@@ -5187,11 +5363,61 @@ impl<'r> Reader<'r, '_> {
                                         stop,
                                         state_work,
                                         rev_work,
-                                        mut reservation,
+                                        reservation: spec_reservation,
                                         ..
                                     } = *completed;
                                     let actual_bytes = estimate_walk_bytes(&walk, &trace);
-                                    reservation.shrink(actual_bytes);
+                                    drop(spec_reservation);
+                                    let reservation = loop {
+                                        if let Some(res) = config.ledger.try_reserve(actual_bytes) {
+                                            break res;
+                                        }
+                                        if let Some((pool, _)) = &active_pool {
+                                            if pool.evict_unpinned_to_fit(actual_bytes) > 0 {
+                                                if let Some(res) =
+                                                    config.ledger.try_reserve(actual_bytes)
+                                                {
+                                                    break res;
+                                                }
+                                            }
+                                        }
+                                        if headroom.bytes() > 0 {
+                                            headroom.shrink(0);
+                                            if let Some(res) =
+                                                config.ledger.try_reserve(actual_bytes)
+                                            {
+                                                break res;
+                                            }
+                                        }
+                                        let current_out: FastSet<WalkId> =
+                                            out.iter().copied().collect();
+                                        let mut protected = current_out.clone();
+                                        if !config.pass1_spilled {
+                                            protected
+                                                .extend(config.protected_roots.iter().copied());
+                                        }
+                                        if memo.evict_unrooted(&protected, arena) > 0 {
+                                            continue;
+                                        }
+                                        match config.authority {
+                                            ExecutionAuthority::SpeculativeWorker => {
+                                                return Err(ReadAbort::ReservationDenied);
+                                            }
+                                            ExecutionAuthority::GlobalCoordinator => {
+                                                if (config.on_pressure)(arena, memo, &current_out) {
+                                                    config.pass1_spilled = true;
+                                                    if let Some(res) =
+                                                        config.ledger.try_reserve(actual_bytes)
+                                                    {
+                                                        break res;
+                                                    }
+                                                }
+                                                break config
+                                                    .ledger
+                                                    .reserve_mandatory(actual_bytes);
+                                            }
+                                        }
+                                    };
                                     let cacheable = !trace.is_refused()
                                         && self.ctx.resource_refusal().is_none();
                                     let walk_id = arena.insert(StoredWalk {
@@ -5235,17 +5461,14 @@ impl<'r> Reader<'r, '_> {
                     }
                 }
             } else {
-                // Recover from a transient single-history pressure spike once memory
-                // drops back below half of the soft ledger budget.
-                if serial_oversized {
-                    let budget = config.ledger.budget_bytes();
-                    if budget == u64::MAX || config.ledger.live_bytes() <= budget / 2 {
-                        serial_oversized = false;
-                    }
+                // Recover from a transient single-history pressure spike once
+                // in-flight speculative bytes drop back below half the speculative budget.
+                if serial_oversized && speculative_ledger.live_bytes() <= spec_budget / 2 {
+                    serial_oversized = false;
                 }
-                // Not held: decide whether to launch a new bounded speculative wave
-                // in strict `0..histories.len()` order with at most `heavy_wave_cap`
-                // heavy histories in-flight per wave.
+                // Not held: launch a bounded speculative wave that commits in strict
+                // `0..histories.len()` order while prefetching up to `heavy_wave_cap`
+                // heaviest remaining histories alongside normal histories.
                 let pending_misses = remaining_normal.len() + remaining_heavy.len();
                 let in_pending =
                     remaining_normal.contains(&index) || remaining_heavy.contains(&index);
@@ -5265,39 +5488,66 @@ impl<'r> Reader<'r, '_> {
                     } else {
                         step
                     };
-                    let mut merged: Vec<usize> = remaining_normal
-                        .iter()
-                        .chain(remaining_heavy.iter())
-                        .copied()
-                        .collect();
-                    merged.sort_unstable();
-                    let mut batch = Vec::with_capacity(wave_cap.min(merged.len()));
+                    let mut batch = Vec::with_capacity(wave_cap.min(pending_misses));
                     let mut heavy_in_wave = held_heavy.len();
+                    let mut normal_in_flight = held_normal.len();
                     let mut heavy_raw_bytes: u64 = held_heavy
                         .keys()
                         .map(|&i| u64_from_index(histories[i].blob.len()))
                         .sum();
-                    for candidate in merged {
-                        if batch.len() >= wave_cap {
-                            break;
+                    if remaining_heavy.contains(&index) {
+                        let blob_bytes = u64_from_index(histories[index].blob.len());
+                        if let Some(next_raw) = heavy_raw_bytes.checked_add(blob_bytes) {
+                            if heavy_in_wave < heavy_wave_cap
+                                && (heavy_in_wave == 0 || next_raw <= HEAVY_WAVE_RAW_BYTES_CAP)
+                            {
+                                batch.push(index);
+                                heavy_in_wave += 1;
+                                heavy_raw_bytes = next_raw;
+                            }
                         }
-                        let is_heavy_candidate = remaining_heavy.contains(&candidate);
-                        if is_heavy_candidate {
+                    } else if remaining_normal.contains(&index) {
+                        batch.push(index);
+                        normal_in_flight += 1;
+                    }
+                    if batch.len() < wave_cap && heavy_in_wave < heavy_wave_cap {
+                        let mut heavy_candidates: Vec<usize> = remaining_heavy
+                            .iter()
+                            .copied()
+                            .filter(|&i| i != index)
+                            .collect();
+                        heavy_candidates.sort_unstable_by_key(|&i| {
+                            (std::cmp::Reverse(histories[i].blob.len()), i)
+                        });
+                        for candidate in heavy_candidates {
+                            if batch.len() >= wave_cap || heavy_in_wave >= heavy_wave_cap {
+                                break;
+                            }
                             let blob_bytes = u64_from_index(histories[candidate].blob.len());
                             let Some(next_raw) = heavy_raw_bytes.checked_add(blob_bytes) else {
                                 continue;
                             };
-                            if heavy_in_wave >= heavy_wave_cap
-                                || (heavy_in_wave > 0 && next_raw > HEAVY_WAVE_RAW_BYTES_CAP)
-                            {
+                            if heavy_in_wave > 0 && next_raw > HEAVY_WAVE_RAW_BYTES_CAP {
                                 continue;
                             }
+                            batch.push(candidate);
                             heavy_in_wave += 1;
                             heavy_raw_bytes = next_raw;
                         }
-                        batch.push(candidate);
+                    }
+                    for &candidate in &remaining_normal {
+                        if batch.len() >= wave_cap
+                            || (normal_in_flight >= wave_cap && batch.len() >= 2)
+                        {
+                            break;
+                        }
+                        if candidate != index {
+                            batch.push(candidate);
+                            normal_in_flight += 1;
+                        }
                     }
                     if batch.len() > 1 && batch.contains(&index) {
+                        batch.sort_unstable();
                         for &i in &batch {
                             remaining_normal.remove(&i);
                             remaining_heavy.remove(&i);
@@ -5307,7 +5557,7 @@ impl<'r> Reader<'r, '_> {
                             reach.0,
                             reader.work.remaining(),
                             revision_work.remaining(),
-                            config.ledger,
+                            &speculative_ledger,
                         );
                         for (idx, fork) in forks {
                             if histories[idx].blob.len() >= HEAVY_BYTES {
@@ -5330,9 +5580,11 @@ impl<'r> Reader<'r, '_> {
             // 3. Single-index serial replay (`ReservationDenied`, cancelled, 1T,
             //    single-history scope, or rejected fork) inside `record_trace` -> AlreadyDebited!
             let is_heavy = histories[index].blob.len() >= HEAVY_BYTES;
-            let fallback_workers = if serial_oversized {
+            let fallback_workers = if is_heavy {
+                self.workers
+            } else if serial_oversized {
                 1
-            } else if is_heavy || workers <= 1 || wave_aborted_by_refusal {
+            } else if workers <= 1 || wave_aborted_by_refusal {
                 self.workers
             } else {
                 1
@@ -5358,10 +5610,17 @@ impl<'r> Reader<'r, '_> {
             let stored_outcome = rerun.walk;
             let needed_bytes = estimate_walk_bytes(&stored_outcome, &trace);
 
-            // Reserve ledger bytes with deterministic later-fork eviction ladder.
+            // Reserve ledger bytes with pool trim and deterministic later-fork eviction ladder.
             let reservation = loop {
                 if let Some(res) = config.ledger.try_reserve(needed_bytes) {
                     break res;
+                }
+                if let Some((pool, _)) = &active_pool {
+                    if pool.evict_unpinned_to_fit(needed_bytes) > 0 {
+                        if let Some(res) = config.ledger.try_reserve(needed_bytes) {
+                            break res;
+                        }
+                    }
                 }
                 if headroom.bytes() > 0 {
                     headroom.shrink(0);
@@ -5369,23 +5628,27 @@ impl<'r> Reader<'r, '_> {
                         break res;
                     }
                 }
-                if let Some((evicted_idx, evicted_fork)) = held_normal.pop_last() {
-                    drop(evicted_fork);
-                    #[cfg(test)]
-                    LATER_FORK_EVICTIONS.fetch_add(1, Relaxed);
-                    if evicted_idx > index && evicted_idx < parallel {
-                        remaining_normal.insert(evicted_idx);
+                if config.ledger.budget_bytes() < SPECULATIVE_LEDGER_BYTES
+                    || speculative_ledger.live_bytes() > spec_budget / 2
+                {
+                    if let Some((evicted_idx, evicted_fork)) = held_normal.pop_last() {
+                        drop(evicted_fork);
+                        #[cfg(test)]
+                        LATER_FORK_EVICTIONS.fetch_add(1, Relaxed);
+                        if evicted_idx > index && evicted_idx < parallel {
+                            remaining_normal.insert(evicted_idx);
+                        }
+                        continue;
                     }
-                    continue;
-                }
-                if let Some((evicted_idx, evicted_fork)) = held_heavy.pop_last() {
-                    drop(evicted_fork);
-                    #[cfg(test)]
-                    LATER_FORK_EVICTIONS.fetch_add(1, Relaxed);
-                    if evicted_idx > index && evicted_idx < parallel {
-                        remaining_heavy.insert(evicted_idx);
+                    if let Some((evicted_idx, evicted_fork)) = held_heavy.pop_last() {
+                        drop(evicted_fork);
+                        #[cfg(test)]
+                        LATER_FORK_EVICTIONS.fetch_add(1, Relaxed);
+                        if evicted_idx > index && evicted_idx < parallel {
+                            remaining_heavy.insert(evicted_idx);
+                        }
+                        continue;
                     }
-                    continue;
                 }
                 let current_out: FastSet<WalkId> = out.iter().copied().collect();
                 let mut protected = current_out.clone();
@@ -5407,8 +5670,10 @@ impl<'r> Reader<'r, '_> {
                             }
                         }
                         let reservation = config.ledger.reserve_mandatory(needed_bytes);
-                        let budget = config.ledger.budget_bytes();
-                        if budget != u64::MAX && config.ledger.live_bytes() > (budget / 4) * 3 {
+                        if config.ledger.budget_bytes() != u64::MAX
+                            && (needed_bytes > (spec_budget / 4) * 3
+                                || speculative_ledger.live_bytes() > (spec_budget / 4) * 3)
+                        {
                             serial_oversized = true;
                         }
                         break reservation;
@@ -7304,7 +7569,7 @@ fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
 }
 
 const HEAVY_WS_BUDGET: u64 = 640 << 20;
-const HEAVY_WAVE_RAW_BYTES_CAP: u64 = 72 << 20;
+const HEAVY_WAVE_RAW_BYTES_CAP: u64 = 52 << 20;
 const LARGE_HEAVY_BLOB_BYTES: usize = 32 << 20;
 const EXTREME_HEAVY_BLOB_BYTES: usize = 128 << 20;
 
@@ -7336,7 +7601,12 @@ fn heavy_concurrency_plan(
 }
 
 fn heavy_inner_workers_for(outer_workers: usize, active_heavy: usize) -> usize {
-    (outer_workers / active_heavy.max(1)).clamp(1, 6)
+    if outer_workers <= 1 {
+        return 1;
+    }
+    (outer_workers / active_heavy.max(1))
+        .clamp(2, 6)
+        .min(outer_workers)
 }
 
 fn release_unpinned_history_raw(source: HistorySource<'_>) {

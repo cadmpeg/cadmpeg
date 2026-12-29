@@ -26,16 +26,68 @@ pub(super) fn payload_limit(input_len: usize) -> Option<u64> {
         .checked_add(EXPANDED_PAYLOAD_BASE)
 }
 
+/// A limit or an omitted anchor that stops an expansion. The message is what
+/// a loss reports. `omitted_anchor` is the anchor the value named, when that
+/// is why the expansion stopped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ExpansionBound {
+    message: String,
+    omitted_anchor: Option<String>,
+}
+
+impl ExpansionBound {
+    fn plain(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            omitted_anchor: None,
+        }
+    }
+
+    fn naming_omitted_anchor(subject: std::fmt::Arguments<'_>, anchor: &str) -> Self {
+        Self {
+            message: format!("{subject} names anchor <{anchor}>, which is omitted"),
+            omitted_anchor: Some(anchor.to_owned()),
+        }
+    }
+
+    pub(super) fn omitted_anchor(&self) -> Option<&str> {
+        self.omitted_anchor.as_deref()
+    }
+}
+
+impl std::ops::Deref for ExpansionBound {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.message
+    }
+}
+
+impl PartialEq<str> for ExpansionBound {
+    fn eq(&self, other: &str) -> bool {
+        self.message == other
+    }
+}
+
+impl std::fmt::Display for ExpansionBound {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
 #[derive(Debug)]
 pub(super) enum ResolveError {
-    Bounded(String),
+    Bounded(ExpansionBound),
     Resource(CodecError),
 }
 
 impl ResolveError {
     fn into_parse_error(self, offset: usize) -> ParseError {
         match self {
-            Self::Bounded(message) => ParseError::Syntax { offset, message },
+            Self::Bounded(bound) => ParseError::Syntax {
+                offset,
+                message: bound.message,
+            },
             Self::Resource(error) => ParseError::Resource(error),
         }
     }
@@ -49,8 +101,8 @@ impl From<CodecError> for ResolveError {
 
 #[derive(Default)]
 pub(super) struct BoundedExpansions {
-    pub(super) anchors: BTreeMap<String, String>,
-    pub(super) records: BTreeMap<u64, String>,
+    pub(super) anchors: BTreeMap<String, ExpansionBound>,
+    pub(super) records: BTreeMap<u64, ExpansionBound>,
 }
 
 #[derive(Debug)]
@@ -62,7 +114,7 @@ pub(super) struct PayloadAllowance {
 #[derive(Default)]
 struct ExpansionBounds {
     node_limit_at: Option<usize>,
-    other_at: Option<(usize, String)>,
+    other_at: Option<(usize, ExpansionBound)>,
 }
 
 pub(super) struct ExpansionLimits<N> {
@@ -89,29 +141,29 @@ impl<N: Ord> ExpansionLimits<N> {
         }
     }
 
-    fn node_limit_bound(&self) -> String {
-        format!(
+    fn node_limit_bound(&self) -> ExpansionBound {
+        ExpansionBound::plain(format!(
             "{} expansion exceeds {MAX_EXPANDED_NODES} value nodes",
             self.label
-        )
+        ))
     }
 
     fn node_limit_error(&self) -> ResolveError {
         ResolveError::Bounded(self.node_limit_bound())
     }
 
-    fn payload_bound(&self) -> String {
-        format!(
+    fn payload_bound(&self) -> ExpansionBound {
+        ExpansionBound::plain(format!(
             "{} expansion exceeds {} payload bytes (MAX_EXPANDED_PAYLOAD_PER_INPUT_BYTE)",
             self.label, self.payload.limit
-        )
+        ))
     }
 
-    fn discard_limit_bound(&self) -> String {
-        format!(
+    fn discard_limit_bound(&self) -> ExpansionBound {
+        ExpansionBound::plain(format!(
             "{} expansions omitted at the node limit already copied {MAX_DISCARDED_EXPANDED_NODES} value nodes",
             self.label
-        )
+        ))
     }
 
     fn count_item_nodes(&mut self, nodes: usize) -> Result<(), ResolveError> {
@@ -139,17 +191,17 @@ impl<N: Ord> ExpansionLimits<N> {
         Ok(())
     }
 
-    fn record_bound(&mut self, name: N, nodes: usize, bound: &str) {
-        let node_limit = bound == self.node_limit_bound();
+    fn record_bound(&mut self, name: N, nodes: usize, bound: &ExpansionBound) {
+        let node_limit = bound == &self.node_limit_bound();
         let met = self.bounds.entry(name).or_default();
         if node_limit {
             met.node_limit_at = Some(met.node_limit_at.map_or(nodes, |at| at.max(nodes)));
         } else if met.other_at.as_ref().is_none_or(|(at, _)| nodes < *at) {
-            met.other_at = Some((nodes, bound.to_owned()));
+            met.other_at = Some((nodes, bound.clone()));
         }
     }
 
-    fn known_bound(&self, name: &N, nodes: usize) -> Option<String> {
+    fn known_bound(&self, name: &N, nodes: usize) -> Option<ExpansionBound> {
         let met = self.bounds.get(name)?;
         if met.node_limit_at.is_some_and(|at| nodes <= at) {
             return Some(self.node_limit_bound());
@@ -165,13 +217,13 @@ pub(super) enum Leaf<N> {
     Kept,
     Replaced,
     Expanded { name: N, used: Option<(usize, u64)> },
-    Bounded(String),
+    Bounded(ExpansionBound),
 }
 
 pub(super) enum KnownOutcome {
     Unchanged,
     Fits,
-    Bounded(String),
+    Bounded(ExpansionBound),
     Unknown,
 }
 
@@ -193,7 +245,7 @@ pub(super) trait NameExpansion {
     fn resolve_item<'v>(
         &mut self,
         values: impl Iterator<Item = &'v mut Value>,
-    ) -> Result<Option<String>, ResolveError> {
+    ) -> Result<Option<ExpansionBound>, ResolveError> {
         let values = values.collect::<Vec<_>>();
         match self.known_outcome(&values) {
             KnownOutcome::Unchanged => return Ok(None),
@@ -416,14 +468,14 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
     }
 
     /// The bound of a value that names an omitted anchor.
-    fn omitted(&self, value: &Value) -> Option<String> {
+    fn omitted(&self, value: &Value) -> Option<ExpansionBound> {
         let Value::Resource(uri) = value else {
             return None;
         };
         let name = uri.strip_prefix('#')?;
         self.omitted_anchors
             .contains_key(name)
-            .then(|| omitted_anchor_bound(format_args!("a value"), name))
+            .then(|| ExpansionBound::naming_omitted_anchor(format_args!("a value"), name))
     }
 
     fn named(&self, value: &Value) -> Option<(&'a str, &'a Value)> {
@@ -560,19 +612,6 @@ impl<'a> NameExpansion for AnchorResolver<'a, '_, '_> {
     }
 }
 
-const OMITTED_ANCHOR_TAIL: &str = ">, which is omitted";
-
-fn omitted_anchor_bound(subject: std::fmt::Arguments<'_>, anchor: &str) -> String {
-    format!("{subject} names anchor <{anchor}{OMITTED_ANCHOR_TAIL}")
-}
-
-pub(super) fn omitted_anchor_named(bound: &str) -> Option<&str> {
-    let (_, anchor) = bound
-        .strip_suffix(OMITTED_ANCHOR_TAIL)?
-        .rsplit_once(" names anchor <")?;
-    Some(anchor)
-}
-
 pub(super) struct ReferenceResolver<'a, 'ctx, 'arena> {
     bindings: BTreeMap<ReferenceName, &'a str>,
     anchors: &'a BTreeMap<String, Value>,
@@ -628,10 +667,9 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
             return self.clone_leaf(&Value::Omitted);
         }
         if self.omitted_anchors.contains_key(fragment) {
-            return Err(ResolveError::Bounded(omitted_anchor_bound(
-                format_args!("REFERENCE {key}"),
-                fragment,
-            )));
+            return Err(ResolveError::Bounded(
+                ExpansionBound::naming_omitted_anchor(format_args!("REFERENCE {key}"), fragment),
+            ));
         }
         let Some(anchor) = self.anchors.get(fragment) else {
             return if is_guid_hyphenated(fragment) {
@@ -707,7 +745,7 @@ impl NameExpansion for ReferenceResolver<'_, '_, '_> {
             return Leaf::Replaced;
         };
         if self.omitted_anchors.contains_key(fragment) {
-            return Leaf::Bounded(omitted_anchor_bound(
+            return Leaf::Bounded(ExpansionBound::naming_omitted_anchor(
                 format_args!("REFERENCE {name}"),
                 fragment,
             ));
@@ -773,7 +811,9 @@ pub(super) fn value_node_count(
     ) -> Result<(), ResolveError> {
         let _depth_guard = budget.enter_nested("step_value_node_count")?;
         *remaining = remaining.checked_sub(1).ok_or_else(|| {
-            ResolveError::Bounded(format!("anchor value exceeds {limit} value nodes"))
+            ResolveError::Bounded(ExpansionBound::plain(format!(
+                "anchor value exceeds {limit} value nodes"
+            )))
         })?;
         match value {
             Value::List(values) => {

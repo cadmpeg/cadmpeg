@@ -140,22 +140,6 @@ shape end faces that identify the active sides.
 
 **Note.** These combinations remain native and emit `fcstd/feature.revolution-not-transferred`.
 
-## REV-02. Turn sense of Part Revolution, Groove, and a reversed Revolution
-
-**Question.** Does a positive `Part::Revolution` or PartDesign Groove angle turn right-handed about
-its resolved axis, and does a PartDesign `Revolution` or Groove with `Reversed` `true` turn right-handed
-about the reversed axis?
-
-**Known.** `freecad_fcstd.md` §10 "Part `Revolution` uses `Symmetric` and `Solid`" states the turn sense
-of a PartDesign `Revolution` with `Reversed` `false`, and states that `Reversed` reverses the resolved axis.
-
-**Need.** Saved files of each form with a partial angle, together with stored shape end faces
-that identify the side of the travel.
-
-**Conflict.** None.
-
-**Note.** A symmetric travel sweeps the same region in either sense, so it does not answer this question.
-
 ## EX-01. Concurrent index and name constraint bindings
 
 **Question.** How do concurrent index and name paths select the expression of one constraint?
@@ -432,3 +416,20 @@ the linked file, which the decoder does not open (`freecad_fcstd-coverage.md`).
 **Conflict.** None.
 
 **Note.** Each of these objects is a native feature and emits `fcstd/feature.native-kind-retained`. A filled object that a step takes as its profile is a sketch of its stored curves, which do not follow these values, and emits `fcstd/design.draft-outline-as-curves`.
+
+## AP-5233A. Numbered link subelements
+
+**Question.** Which topology order numbers the `FaceN` and `SolidN` selectors of a link?
+
+**Known.** A local `LinkedObject` can hold numbered subelement selectors.
+`corpus/freecad_fcstd/fixtures/link_arrays.FCStd` holds a link to `Face1` and a link to `Solid2` of a
+compound of two solids. The file does not state which stored face or solid a number selects.
+
+**Need.** Saved links to later faces of a shape whose faces are shared or reversed, each with a
+second document that stores the selected face alone.
+
+**Conflict.** None.
+
+**Note.** The decoder numbers faces and solids in depth-first order of the stored shape and emits
+`feature.link-content-assumed`. An absent or unsupported selector emits
+`feature.link-subelement-unresolved` and selects no whole-object substitute.
