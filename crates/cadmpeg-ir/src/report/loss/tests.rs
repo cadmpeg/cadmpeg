@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::report::{
-    loss::{withdraw, LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind},
+    loss::{
+        subjects, withdraw, withdraw_all, LossKind, LossNamespace, LossNote, LossTaxonomy,
+        NamespacedLossKind,
+    },
     Severity,
 };
 use cadmpeg_core::serde_erase::json;
+use std::collections::BTreeSet;
 
 #[test]
 fn owned_namespaced_loss_kind_keeps_taxonomy_and_rejects_reserved_namespace() {
@@ -242,4 +246,40 @@ fn withdraw_takes_back_the_notes_of_one_kind_and_one_subject() {
     assert_eq!(losses.len(), 3);
     assert_eq!(losses[0], missing(12));
     assert!(json::to_value(&losses[0]).unwrap().get("subject").is_none());
+}
+
+#[test]
+fn withdraw_all_takes_back_what_withdraw_takes_back_for_each_subject() {
+    let missing = |subject: u32| {
+        LossNote::new(LossTaxonomy::GeometryNotTransferred, "a curve is missing").about(subject)
+    };
+    let losses = vec![
+        missing(1),
+        missing(12),
+        missing(1),
+        missing(3),
+        LossNote::new(LossTaxonomy::TopologyNotTransferred, "a solid was reduced").about(1),
+        LossNote::new(LossTaxonomy::GeometryNotTransferred, "a curve is missing"),
+    ];
+    let code: LossKind = LossTaxonomy::GeometryNotTransferred.into();
+    let named = |subjects: &[&str]| -> BTreeSet<String> {
+        subjects
+            .iter()
+            .map(|subject| (*subject).to_owned())
+            .collect()
+    };
+    assert_eq!(subjects(&losses, &code), named(&["1", "12", "3"]));
+
+    for settled in [named(&[]), named(&["7"]), named(&["1", "3"])] {
+        let mut at_once = losses.clone();
+        withdraw_all(&mut at_once, &code, &settled);
+        let mut one_by_one = losses.clone();
+        for subject in &settled {
+            withdraw(&mut one_by_one, &code, subject);
+        }
+        assert_eq!(at_once, one_by_one, "{settled:?}");
+    }
+    let mut left = losses.clone();
+    withdraw_all(&mut left, &code, &named(&["1", "3"]));
+    assert_eq!(left, [&losses[1], &losses[4], &losses[5]].map(Clone::clone));
 }

@@ -1375,7 +1375,11 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
             assert_eq!(
                 matches!(
                     crate::decode::sweep::revolution_carriers::generator_carrier(
-                        &scan, &edge, points
+                        &crate::decode::sweep::revolution_carriers::RevolutionBoundaries::new(
+                            &scan
+                        ),
+                        &edge,
+                        points
                     ),
                     Some(Ok(_))
                 ),
@@ -1398,7 +1402,7 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
                 points.reverse();
             }
             let interval = crate::decode::sweep::revolution_carriers::circle_parameter_range(
-                &scan,
+                &crate::decode::sweep::revolution_carriers::RevolutionBoundaries::new(&scan),
                 &mut geometry,
                 [11, 9],
                 points,
@@ -1419,7 +1423,7 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
         let mut geometry = circle;
         assert!(matches!(
             crate::decode::sweep::revolution_carriers::circle_parameter_range(
-                &scan,
+                &crate::decode::sweep::revolution_carriers::RevolutionBoundaries::new(&scan),
                 &mut geometry,
                 [11, 9],
                 [[0.0, 5.0, 4.0], [-2.0, 3.0, 4.0]],

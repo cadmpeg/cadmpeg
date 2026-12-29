@@ -15,7 +15,7 @@ use crate::topology::HalfEdgeId;
 use super::super::NativeCurveEvidence;
 use super::{
     arcs_cross, group_polygons, outer_region, partition, segment_arc_crosses, simple_polygon,
-    CircularArc, PolygonGroupMode,
+    CircularArc, PolygonExtent, PolygonGroupMode, EPS_REGION,
 };
 
 #[test]
@@ -791,5 +791,32 @@ fn group_polygons_keeps_nested_loops_far_from_origin() {
             PolygonGroupMode::NestedOnly
         ),
         Some(vec![vec![0, 1], vec![2]])
+    );
+}
+
+#[test]
+fn only_polygons_with_finite_boxes_beyond_every_tolerance_are_apart() {
+    let square = |left: f64| {
+        let right = left + 1.0;
+        vec![[left, 0.0], [right, 0.0], [right, 1.0], [left, 1.0]]
+    };
+    let extent = |polygon: &[[f64; 2]]| PolygonExtent::of(polygon);
+    let first = extent(&square(0.0)).expect("finite square");
+    // The largest coordinate of both squares is 2.
+    let gap = 2.0 * 2.0 * EPS_REGION;
+    for (left, apart) in [
+        (1.0, false),
+        (1.0 + 0.9 * gap, false),
+        (1.0 + 1.1 * gap, true),
+    ] {
+        let second = extent(&square(left)).expect("finite square");
+        assert_eq!(first.is_apart_from(&second), apart, "{left}");
+        assert_eq!(second.is_apart_from(&first), apart, "{left}");
+    }
+    assert!(extent(&[]).is_none());
+    assert!(extent(&[[0.0, 0.0], [f64::NAN, 0.0], [1.0, 1.0]]).is_none());
+    assert_eq!(
+        group_polygons(&[square(0.0), square(5.0)], PolygonGroupMode::MultiRegion),
+        Some(vec![vec![0], vec![1]])
     );
 }

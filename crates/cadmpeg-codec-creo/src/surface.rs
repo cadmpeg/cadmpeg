@@ -2490,10 +2490,14 @@ pub(crate) fn positional_frame_planes(
     rows: &[SurfaceRow],
 ) -> Vec<OutlinePlane> {
     let mut result = Vec::new();
+    let unique_parameters =
+        crate::uniqueness::UniqueById::new(parameters, |record| record.surface_id);
+    let unique_rows = crate::uniqueness::UniqueById::new(rows, |row| row.id);
     for record in parameters {
         if record.boundary != SurfaceBodyBoundary::CompoundClose
-            || unique_surface_parameter(parameters, record.surface_id) != Some(record)
-            || unique_surface_row(rows, record.surface_id)
+            || unique_parameters.get(record.surface_id) != Some(record)
+            || unique_rows
+                .get(record.surface_id)
                 .is_none_or(|row| row.kind != SurfaceKind::Plane)
         {
             continue;
@@ -3009,6 +3013,32 @@ pub(crate) fn every_row_frame_is_complete(payload: &[u8]) -> bool {
 
 pub(crate) fn complete_surface_array_bounds(payload: &[u8]) -> Vec<Range<usize>> {
     complete_surface_array_bounds_for_rows(payload, &rows(payload))
+}
+
+/// The spans of the complete surface arrays of one section.
+type SurfaceArraySpans = std::rc::Rc<[Range<usize>]>;
+
+/// The spans of the complete surface arrays of each section, by the offset of
+/// the section.
+#[derive(Default)]
+pub(crate) struct SurfaceArrayMemo(Option<std::cell::RefCell<BTreeMap<usize, SurfaceArraySpans>>>);
+
+impl SurfaceArrayMemo {
+    pub(crate) fn on() -> Self {
+        Self(Some(std::cell::RefCell::default()))
+    }
+
+    pub(crate) fn of(&self, section_offset: usize, payload: &[u8]) -> SurfaceArraySpans {
+        let read = || SurfaceArraySpans::from(complete_surface_array_bounds(payload));
+        match &self.0 {
+            Some(memo) => memo
+                .borrow_mut()
+                .entry(section_offset)
+                .or_insert_with(read)
+                .clone(),
+            None => read(),
+        }
+    }
 }
 
 fn complete_surface_array_bounds_for_rows(
@@ -6333,6 +6363,17 @@ fn cone_frame_from_local_slots(
     )
 }
 
+/// More bytes than the twelve slots of a local system take. No separator stands
+/// between two tokens, each token fills at least one slot, and no token of these
+/// lanes is longer than eight bytes. The slots thus take at most 97 bytes with
+/// the `e1` after them, and 109 bytes if every token had nine.
+const LOCAL_SYSTEM_SPAN: usize = 12 * 16;
+
+/// The offsets at which the slots of a local system that ends at `end` can start.
+fn local_system_starts(end: usize) -> Range<usize> {
+    end - end.min(LOCAL_SYSTEM_SPAN)..end
+}
+
 fn compact_cone_local_slots(body: &[u8], cache: &scalar::ScalarCache) -> Option<[f64; 12]> {
     if let Some(slots) = scalar::axis_unit_matrix_slots(body, cache) {
         return Some(slots.get());
@@ -6364,7 +6405,7 @@ fn decode_compact_matrix_cone_frame(
         if angle_end != body.len() || signed_half_angle >= 0.0 {
             continue;
         }
-        for slot_start in 0..start {
+        for slot_start in local_system_starts(start) {
             let Some(slots) = compact_cone_local_slots(&body[slot_start..start], cache) else {
                 continue;
             };
@@ -6389,7 +6430,7 @@ fn compact_cone_body_end(body: &[u8], cache: &scalar::ScalarCache) -> Option<usi
         if signed_half_angle >= 0.0 || body.get(angle_end) != Some(&psb::token::COMPOUND_CLOSE) {
             continue;
         }
-        for slot_start in 0..start {
+        for slot_start in local_system_starts(start) {
             let Some(slots) = compact_cone_local_slots(&body[slot_start..start], cache) else {
                 continue;
             };
@@ -7857,6 +7898,11 @@ pub(crate) fn complete_plane_local_system(
     Ok(reading.frame())
 }
 
+/// The most bytes of the linkage at the end of a plane frame: `e1 f7` and a
+/// reference of one or two bytes, as [`psb::reference_id`] reads it. With the
+/// three-byte form of [`psb::wide_reference_id`] the linkage takes five bytes.
+const PLANE_LINKAGE_MAX: usize = 4;
+
 pub(crate) fn plane_local_system_reading(
     ctx: &DecodeContext<'_>,
     body: &[u8],
@@ -7864,7 +7910,7 @@ pub(crate) fn plane_local_system_reading(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<PlaneLocalSystemReading, CodecError> {
     let mut linkage_view = cadmpeg_core::decode::View::over_retained(body);
-    for close in 0..body.len() {
+    for close in body.len() - body.len().min(PLANE_LINKAGE_MAX)..body.len() {
         if linkage_view.seek(close).is_none()
             || linkage_view.u8() != Some(0xe1)
             || linkage_view.u8() != Some(psb::token::ENTITY_REF)

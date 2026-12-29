@@ -300,6 +300,7 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
     let edge_vertices =
         crate::topology::edge_start_vertex_pairs(&scan.topology.half_edge_vertex_incidence);
     let chart_paths = ChartPaths::new(&scan.curves.two_chart_pcurves);
+    let unique_rows = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
     let mut transferred = 0;
     for (face_id, loops) in face_loops {
         let existing_indices = existing_visible
@@ -360,11 +361,7 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
             face_id,
         )?;
         let reversed = if replace_unknown {
-            let Some(row) =
-                crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id)
-                    .into_iter()
-                    .find(|row| row.id == face_id)
-            else {
+            let Some(row) = unique_rows.get(face_id) else {
                 continue;
             };
             source_carriers.replace_surface_geometry(
@@ -1167,20 +1164,53 @@ pub(in crate::decode) fn polygon_strictly_contains_polygon(
     outer: &[[f64; 2]],
     inner: &[[f64; 2]],
 ) -> bool {
+    let near = outer_edges_near(outer, inner);
     inner
         .first()
         .is_none_or(|corner| encloses(outer.iter().copied(), *corner))
         && inner
             .iter()
             .copied()
+            // No outer edge near the inner polygon leaves all its points on one side.
+            .take(if near.is_empty() { 1 } else { usize::MAX })
             .all(|point| polygon_strictly_contains(outer, point))
         && (0..inner.len()).all(|index| {
             let inner_edge = [inner[index], inner[(index + 1) % inner.len()]];
-            (0..outer.len()).all(|outer_index| {
-                let outer_edge = [outer[outer_index], outer[(outer_index + 1) % outer.len()]];
-                !segments_intersect(inner_edge, outer_edge)
-            })
+            near.iter()
+                .all(|outer_edge| !segments_intersect(inner_edge, *outer_edge))
         })
+}
+
+/// The edges of `outer` whose box comes within the contact tolerances of the
+/// box of `inner`. Every edge is near when a coordinate is not finite.
+fn outer_edges_near(outer: &[[f64; 2]], inner: &[[f64; 2]]) -> Vec<[[f64; 2]; 2]> {
+    let span = |points: &[[f64; 2]], axis: usize| {
+        points.iter().map(|point| point[axis]).fold(
+            [f64::INFINITY, f64::NEG_INFINITY],
+            |[lower, upper], value| [lower.min(value), upper.max(value)],
+        )
+    };
+    let finite = outer
+        .iter()
+        .chain(inner)
+        .flatten()
+        .all(|value| value.is_finite());
+    let bounds = [span(inner, 0), span(inner, 1)];
+    let reach: f64 = (0..2)
+        .flat_map(|axis| [span(outer, axis), bounds[axis]])
+        .map(|[lower, upper]| upper - lower)
+        .sum();
+    let margin = 2.0 * EPS_AGREE * reach;
+    (0..outer.len())
+        .map(|index| [outer[index], outer[(index + 1) % outer.len()]])
+        .filter(|edge| {
+            !finite
+                || (0..2).all(|axis| {
+                    let [lower, upper] = span(edge, axis);
+                    lower <= bounds[axis][1] + margin && upper >= bounds[axis][0] - margin
+                })
+        })
+        .collect()
 }
 
 pub(in crate::decode) fn valid_parameter_polygon(polygon: &[[f64; 2]]) -> bool {

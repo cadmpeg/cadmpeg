@@ -6333,6 +6333,8 @@ fn known_curve_face_ids(
 /// The bytes that close a curve row, and how many of them belong to the row.
 type RowClose = (&'static [u8], usize);
 
+/// The first byte of every row close.
+const ROW_CLOSE_HEAD: u8 = 0xe1;
 const ROW_CLOSES: [RowClose; 2] = [(b"\xe1\xe3", 2), (b"\xe1\xf5\x05\xf6\xe3", 5)];
 /// The closes of a row whose successor omits the header of its point matrix.
 const MATRIX_ROW_CLOSES: [RowClose; 2] = [(b"\xe1\xf2\xe3", 3), (b"\xe1\xf5\x05\xf6\xf2\xe3", 6)];
@@ -6341,16 +6343,19 @@ const LONG_FIELD_ROW_CLOSE: RowClose = (b"\xe1\xf5\x05\xf6\xe0\x00", 4);
 
 fn next_row_close(
     payload: &[u8],
-    closes: impl IntoIterator<Item = RowClose>,
+    closes: &[RowClose],
     start: usize,
     end: usize,
 ) -> Option<(usize, usize)> {
-    closes
-        .into_iter()
-        .filter_map(|(close, length)| {
-            find_in(payload, close, start, end).map(|offset| (offset, length))
-        })
-        .min_by_key(|(offset, _)| *offset)
+    let mut from = start;
+    while let Some(offset) = find_in(payload, &[ROW_CLOSE_HEAD], from, end) {
+        let row_end = payload.get(offset..end)?;
+        if let Some((_, length)) = closes.iter().find(|(close, _)| row_end.starts_with(close)) {
+            return Some((offset, *length));
+        }
+        from = offset + 1;
+    }
+    None
 }
 
 fn framed_rows_with_losses(
@@ -6387,12 +6392,9 @@ fn framed_rows_with_losses(
         let mut cursor = label + b"topol_ref_data\0".len();
         let mut boundary_anchored = false;
         let mut segments = Vec::new();
-        let closes = ROW_CLOSES
-            .into_iter()
-            .chain(MATRIX_ROW_CLOSES)
-            .chain([LONG_FIELD_ROW_CLOSE]);
+        let closes = [&ROW_CLOSES[..], &MATRIX_ROW_CLOSES, &[LONG_FIELD_ROW_CLOSE]].concat();
         while let Some((terminator, length)) =
-            next_row_close(payload, closes.clone(), cursor, namespace_end)
+            next_row_close(payload, &closes, cursor, namespace_end)
         {
             segments.push((cursor, terminator, boundary_anchored));
             cursor = terminator + length;
@@ -6673,7 +6675,7 @@ fn named_curve_matrix_shape(
     .then_some(())?;
     let close = topology_label + b"topol_ref_data\0".len();
     (payload.get(close) == Some(&0xe3)).then_some(())?;
-    let (entry_end, _) = next_row_close(payload, MATRIX_ROW_CLOSES, close + 1, namespace_end)?;
+    let (entry_end, _) = next_row_close(payload, &MATRIX_ROW_CLOSES, close + 1, namespace_end)?;
     let class = curve_parameter_class(payload.get(close + 1..entry_end)?)?;
     Some(((owner, 8, class), count))
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::transfer_saved_spline_curves;
+use super::{transfer_saved_spline_curves, ModelSurfaceIndex};
 use crate::test_support::cylinder_geometry;
 use crate::test_support::feature_entity_table;
 use crate::test_support::model_surface;
@@ -308,11 +308,12 @@ fn sweep_carriers_require_complete_envelopes_and_ordered_arcs() {
         ));
         assert!(!super::endpoints_on_incident_carriers(endpoints, &incident));
         let source = crate::decode::source_carriers::SourceUnitCarriers::default();
+        let index = ModelSurfaceIndex::new(&charts);
         let unresolved = std::collections::BTreeSet::new();
         assert!(super::admit_angular_chart_pair(
             ctx,
             &path,
-            &charts,
+            &index,
             &source,
             &unresolved,
             None
@@ -323,7 +324,8 @@ fn sweep_carriers_require_complete_envelopes_and_ordered_arcs() {
             ctx,
             &empty,
             &path,
-            &charts,
+            &index,
+            &unresolved,
             &source,
             Some(&mut binding_losses)
         )?);
@@ -338,7 +340,7 @@ fn sweep_carriers_require_complete_envelopes_and_ordered_arcs() {
         assert!(!super::admit_angular_chart_pair(
             ctx,
             &path,
-            &charts[..1],
+            &ModelSurfaceIndex::new(&charts[..1]),
             &source,
             &unresolved,
             Some(&mut pair_losses)
@@ -352,7 +354,7 @@ fn sweep_carriers_require_complete_envelopes_and_ordered_arcs() {
         assert!(!super::admit_angular_chart_pair(
             ctx,
             &path,
-            &charts,
+            &index,
             &source,
             &std::collections::BTreeSet::from([8]),
             None
