@@ -13,7 +13,7 @@ const TIFF_VERSION: u16 = 42;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(in crate::native::om) enum TiffByteOrder {
+pub(in crate::native) enum TiffByteOrder {
     LittleEndian,
     BigEndian,
 }
