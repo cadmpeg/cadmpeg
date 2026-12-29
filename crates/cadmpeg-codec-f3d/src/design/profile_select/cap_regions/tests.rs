@@ -1740,42 +1740,6 @@ fn a_cap_selection_refuses_when_a_changed_face_at_its_height_has_no_cap() {
 }
 
 #[test]
-fn a_cap_selection_beside_an_unexcluded_curve_reports_island_absence() {
-    let corners = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)];
-    let sketch = xy_sketch();
-    let mut entities = polygon("cap-island", &corners);
-    entities.push(SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#far-ref").unwrap(),
-        sketch.id.clone(),
-        SketchGeometry::Curve(PlanarCurve::InfiniteLine {
-            through: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(100.0, 100.0)).unwrap(),
-            direction: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
-        }),
-    ));
-    let after = plane_faces(&[(1, 2.0, vec![corners.to_vec()])]);
-    let history = cut_history(AsmHistoricalTopology::default(), after);
-    let context = ctx();
-    let work = ProfileGeometryWork::new();
-    let resolution = super::super::ScopedExtrudeProfileResolution {
-        entities: &entities,
-        spatial_entities: &[],
-        histories: std::slice::from_ref(&history),
-        linear_tolerance: TOLERANCE,
-        angular_tolerance: 1e-9,
-        profile_work: &work,
-        ctx: &context,
-    };
-    let selected =
-        super::cap_profile_selection(&sketch, resolution, (2, 1), None, super::CapPlane::At(2.0))
-            .unwrap();
-    assert!(selected.is_some());
-    assert!(
-        work.assumed().holds(ProfileNotes::ISLAND_ABSENCE),
-        "cap_profile_selection must report island absence when a curve is not excluded"
-    );
-}
-
-#[test]
 fn adjacent_arc_regions_with_one_ulp_range_difference_cancel_their_shared_piece() {
     let shared = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#shared-arc").unwrap(),

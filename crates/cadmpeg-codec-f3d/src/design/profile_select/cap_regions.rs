@@ -665,7 +665,7 @@ pub(super) fn cap_profile_selection(
             }
         }
     }
-    let selection = chosen_regions(&sampled, &selected, tolerance, work);
+    let selection = trimmed_selection(&sampled, &selected, tolerance);
     if selection.is_some() {
         if outline_assumed {
             work.note(ProfileNotes::CAP_OUTLINE);
@@ -1868,6 +1868,17 @@ pub(super) fn edge_is_closed(index: &HistoricalTopologyIndex<'_>, edge: i64) -> 
     Some(row.start_vertex == row.end_vertex)
 }
 
+fn edge_on_line(axis: &AsmHistoricalCurveAxis, from: Point3, to: Point3, tolerance: f64) -> bool {
+    let direction = axis.direction;
+    let dir_norm = direction.norm();
+    let chord = to.vector_from(from);
+    dir_norm > 0.0
+        && chord.dot(direction).abs() > tolerance * dir_norm
+        && [from, to].into_iter().all(|point| {
+            point.vector_from(axis.origin).cross(direction).norm() <= tolerance * dir_norm
+        })
+}
+
 pub(super) fn edge_is_straight(
     index: &HistoricalTopologyIndex<'_>,
     edge: i64,
@@ -1885,15 +1896,9 @@ pub(super) fn edge_is_straight(
         return false;
     };
     let direction = axis.direction;
-    let dir_norm = direction.norm();
     let chord = to.vector_from(from);
-    let chord_norm = chord.norm();
-    dir_norm > 0.0
-        && chord_norm > tolerance
-        && direction.cross(chord).norm() <= STRAIGHT_EDGE * dir_norm * chord_norm
-        && [from, to].into_iter().all(|point| {
-            point.vector_from(axis.origin).cross(direction).norm() <= tolerance * dir_norm
-        })
+    edge_on_line(axis, from, to, tolerance)
+        && direction.cross(chord).norm() <= STRAIGHT_EDGE * direction.norm() * chord.norm()
 }
 
 fn edge_piece(
@@ -1918,7 +1923,7 @@ fn edge_piece(
         Some(curve) => index.curve_axis(curve).ok()?,
         None => None,
     };
-    if !closed && edge_is_straight(index, edge, from, to, tolerance) {
+    if !closed && axis.is_some_and(|axis| edge_on_line(axis, from, to, tolerance)) {
         return match interior {
             Some(point) if point_chord_distance(point, (start, end)) > tolerance => None,
             _ => Some((PlanarSegment::Line { start, end }, None)),

@@ -2026,7 +2026,11 @@ pub(super) struct SplitMemberRing {
     pub(super) split_carriers: Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>,
 }
 
-fn ring_matches_split_spec(ring: &ArrangementRing, spec: &SplitMemberRing) -> bool {
+fn ring_matches_split_spec(
+    ring: &ArrangementRing,
+    spec: &SplitMemberRing,
+    match_traversal: bool,
+) -> bool {
     if ring.fragments.iter().any(|fragment| fragment.crossing_join) {
         return false;
     }
@@ -2040,10 +2044,14 @@ fn ring_matches_split_spec(ring: &ArrangementRing, spec: &SplitMemberRing) -> bo
     let split_set: HashSet<&cadmpeg_ir::design::ids::SketchEntityId> =
         spec.split_carriers.iter().flatten().collect();
     if !spec.concrete.iter().all(|use_| {
-        let present = ring_uses
-            .iter()
-            .filter(|candidate| **candidate == use_)
-            .count();
+        let same = |candidate: &&SketchEntityUse| {
+            if match_traversal {
+                **candidate == use_
+            } else {
+                candidate.entity == use_.entity
+            }
+        };
+        let present = ring_uses.iter().filter(same).count();
         if split_set.contains(&use_.entity) {
             present > 0
         } else {
@@ -2051,7 +2059,13 @@ fn ring_matches_split_spec(ring: &ArrangementRing, spec: &SplitMemberRing) -> bo
                 == spec
                     .concrete
                     .iter()
-                    .filter(|candidate| *candidate == use_)
+                    .filter(|candidate| {
+                        if match_traversal {
+                            *candidate == use_
+                        } else {
+                            candidate.entity == use_.entity
+                        }
+                    })
                     .count()
         }
     }) {
@@ -2155,18 +2169,25 @@ pub(super) fn arrangement_regions_matching_split_rings(
     let mut outers = Vec::new();
     let mut holes = Vec::new();
     for spec in split_rings {
-        let mut matched: Vec<(usize, Option<usize>)> = Vec::new();
-        for (face_index, face) in faces.iter().enumerate() {
-            if ring_matches_split_spec(&face.ring, spec) {
-                matched.push((face_index, None));
-            }
-            if let Some(islands) = &face.holes {
-                for (hole_index, hole_ring) in islands.iter().enumerate() {
-                    if ring_matches_split_spec(hole_ring, spec) {
-                        matched.push((face_index, Some(hole_index)));
+        let matching = |match_traversal| {
+            let mut found: Vec<(usize, Option<usize>)> = Vec::new();
+            for (face_index, face) in faces.iter().enumerate() {
+                if ring_matches_split_spec(&face.ring, spec, match_traversal) {
+                    found.push((face_index, None));
+                }
+                if let Some(islands) = &face.holes {
+                    for (hole_index, hole_ring) in islands.iter().enumerate() {
+                        if ring_matches_split_spec(hole_ring, spec, match_traversal) {
+                            found.push((face_index, Some(hole_index)));
+                        }
                     }
                 }
             }
+            found
+        };
+        let mut matched = matching(false);
+        if matched.len() > 1 {
+            matched = matching(true);
         }
         let [(face, hole)] = matched.as_slice() else {
             return Ok(None);

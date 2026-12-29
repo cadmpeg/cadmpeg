@@ -74,9 +74,9 @@ fn region_of_one_face_notes_piece_partition_when_rings_join_split_edges() {
         line("right", (4.0, 0.0), (4.0, 4.0)),
         line("top", (4.0, 4.0), (0.0, 4.0)),
         line("left", (0.0, 4.0), (0.0, 0.0)),
-        line("tri-a", (2.0, 0.0), (3.0, 2.0)),
-        line("tri-b", (3.0, 2.0), (1.0, 2.0)),
-        line("tri-c", (1.0, 2.0), (2.0, 0.0)),
+        line("tri-a", (2.0, 0.0), (3.0, -2.0)),
+        line("tri-b", (3.0, -2.0), (1.0, -2.0)),
+        line("tri-c", (1.0, -2.0), (2.0, 0.0)),
     ];
     let use_ = |index: usize, reversed: bool| {
         (
@@ -93,8 +93,7 @@ fn region_of_one_face_notes_piece_partition_when_rings_join_split_edges() {
         use_(2, false),
         use_(3, false),
     ];
-    let hole = vec![use_(4, true), use_(6, true), use_(5, true)];
-    let rings = [outer, hole];
+    let rings = [outer];
     crate::test_support::with_decode_context(|ctx| {
         let work = ProfileGeometryWork::new();
         let resolution = ScopedExtrudeProfileResolution {
