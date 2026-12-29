@@ -227,6 +227,22 @@ fn charge_typed_frame_conflicts(conflicts: &TypedFrameConflicts, losses: &mut Ve
         losses,
     );
     charge_frames(
+        conflicts.other_values.iter().map(|frame| {
+            format!("Typed-reference dimension frame {frame} stores a measured value other than the value that the kept relation of its parameter measures; the companion relation is kept.")
+        }),
+        crate::loss::F3dLossCode::DimensionCompanionRelationAssumed,
+        "store a measured value other than the value that the kept relation of their parameter measures; the companion relation is kept",
+        losses,
+    );
+    charge_frames(
+        conflicts.unused_sectors.iter().map(|frame| {
+            format!("Typed-reference dimension frame {frame} states the sector of an angle whose kept relation has none; the companion relation is kept.")
+        }),
+        crate::loss::F3dLossCode::DimensionCompanionRelationAssumed,
+        "state the sector of an angle whose kept relation has none; the companion relation is kept",
+        losses,
+    );
+    charge_frames(
         conflicts.replaced.iter().map(|replaced| {
             let measures = replaced
                 .measures
@@ -400,6 +416,7 @@ fn constraints(
     Ok(TypedFrameConflicts {
         kept: kept.into_iter().collect(),
         replaced,
+        ..conflicts
     })
 }
 

@@ -225,6 +225,19 @@ fn square() -> Spatial {
 }
 
 #[test]
+fn a_frame_outside_the_payloads_adds_nothing_to_a_spatial_sketch() {
+    let square = square();
+    let unread = square.project(&[]);
+    for style in [0, 1] {
+        let mut frame = measured_frame(&[40, 41], (style, 1.0), ALIGNED_KIND);
+        let (held, _) = square.project(std::slice::from_ref(&frame));
+        assert_eq!(held.definition, square.points([40, 41]));
+        frame.companion_record_index = None;
+        assert_eq!(square.project(&[frame]), unread);
+    }
+}
+
+#[test]
 fn a_typed_frame_replaces_the_repeated_length_of_a_spatial_sketch() {
     let square = square();
     let (searched, conflicts) = square.project(&[]);

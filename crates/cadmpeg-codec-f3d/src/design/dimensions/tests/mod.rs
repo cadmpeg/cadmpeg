@@ -142,6 +142,7 @@ fn millimetre_parameter(
 mod numerical_ranges;
 
 mod container_companions;
+mod frames_outside_payloads;
 mod spatial_typed_frames;
 mod typed_frames;
 
