@@ -787,6 +787,16 @@ fn parse_table(
     }
 }
 
+/// The mesh of the face table at `at`, in millimetres, and the offset after
+/// the table. `None` where no table stands there.
+pub(crate) fn face_table(
+    ctx: &DecodeContext<'_>,
+    payload: &[u8],
+    at: usize,
+) -> Result<Option<(TessellationMesh, usize)>, cadmpeg_core::CodecError> {
+    Ok(parse_table(ctx, payload, at)?.map(|(table, end)| (table.mesh, end)))
+}
+
 pub(crate) fn section_display_faces(
     ctx: &DecodeContext<'_>,
     section: Section<'_>,

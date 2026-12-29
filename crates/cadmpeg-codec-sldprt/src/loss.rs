@@ -404,6 +404,12 @@ pub(crate) enum SldprtLossCode {
     AssemblyComponentBomUnread,
     AssemblyConfigurationsNotTransferred,
     AssemblyFlexiblePlacementsNotTransferred,
+    /// The assembly gives a flexible part a shape of its own, which is not
+    /// transferred; the occurrence keeps the shape of the part document.
+    AssemblyFlexiblePartShapeNotTransferred,
+    /// The assembly hides or shows a component inside a sub-assembly, and the
+    /// record of that choice is not resolved.
+    AssemblyNestedVisibilityNotTransferred,
     AssemblyEmbeddedDocumentsNotTransferred,
     AssemblyMirrorNotTyped,
     AssemblyDocumentLinkNative,
@@ -982,6 +988,12 @@ impl SldprtLossCode {
             Self::AssemblyFlexiblePlacementsNotTransferred => {
                 "assembly.flexible-placements-not-transferred"
             }
+            Self::AssemblyFlexiblePartShapeNotTransferred => {
+                "assembly.flexible-part-shape-not-transferred"
+            }
+            Self::AssemblyNestedVisibilityNotTransferred => {
+                "assembly.nested-visibility-not-transferred"
+            }
             Self::AssemblyEmbeddedDocumentsNotTransferred => {
                 "assembly.embedded-documents-not-transferred"
             }
@@ -1551,11 +1563,12 @@ impl SldprtLossCode {
             | Self::AssemblyComponentBomUnread
             | Self::DrawingViewsNotTransferred
             | Self::DrawingSheetSizeUnread
+            | Self::AssemblyNestedVisibilityNotTransferred
             | Self::AssemblyFlexiblePlacementsNotTransferred => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
-            Self::AssemblyPlacementUnresolved | Self::AssemblyComponentDocumentUnread => {
-                Severity::Error
-            }
+            Self::AssemblyPlacementUnresolved
+            | Self::AssemblyComponentDocumentUnread
+            | Self::AssemblyFlexiblePartShapeNotTransferred => Severity::Error,
             Self::AssemblyComponentsExternal
             | Self::DrawingModelsExternal
             | Self::AssemblyConfigurationsNotTransferred
@@ -1685,7 +1698,9 @@ impl SldprtLossCode {
             | Self::AssemblyComponentDocumentUnread
             | Self::AssemblyComponentBomUnread
             | Self::AssemblyConfigurationsNotTransferred
-            | Self::AssemblyFlexiblePlacementsNotTransferred => {
+            | Self::AssemblyFlexiblePlacementsNotTransferred
+            | Self::AssemblyNestedVisibilityNotTransferred
+            | Self::AssemblyFlexiblePartShapeNotTransferred => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
             Self::AssemblyMirrorNotTyped
@@ -2406,6 +2421,8 @@ mod tests {
                 "assembly.component-bom-unread",
                 "assembly.configurations-not-transferred",
                 "assembly.flexible-placements-not-transferred",
+                "assembly.flexible-part-shape-not-transferred",
+                "assembly.nested-visibility-not-transferred",
                 "assembly.embedded-documents-not-transferred",
                 "assembly.mirror-not-typed",
                 "assembly.document-link-native",
