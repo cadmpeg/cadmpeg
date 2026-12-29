@@ -1069,4 +1069,20 @@ fn a_protrusion_after_an_unreadable_feature_still_joins() {
         boolean_after(Some(entry(9, Kind::Unreadable))),
         Some(Boolean::Apply { .. })
     ));
+    assert!(matches!(
+        boolean_after(Some(Listed {
+            object: 9,
+            kind: Kind::Function(Some(EXTRUDE.to_owned())),
+            suppressed: None,
+        })),
+        Some(Boolean::Apply { .. })
+    ));
+    assert_eq!(
+        boolean_after(Some(Listed {
+            object: 9,
+            kind: Kind::Function(Some(EXTRUDE.to_owned())),
+            suppressed: Some(true),
+        })),
+        Some(Boolean::NewBody)
+    );
 }

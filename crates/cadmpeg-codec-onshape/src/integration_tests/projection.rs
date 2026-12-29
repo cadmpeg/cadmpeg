@@ -589,6 +589,71 @@ fn revolve_uses_a_construction_line_in_the_sketch_frame() {
 }
 
 #[test]
+fn revolve_validation_matches_design_for_near_full_turn_and_blind_bound() {
+    let near_full = changed(|response| {
+        let params = response["features"][1]["parameters"]
+            .as_array_mut()
+            .unwrap();
+        for p in params.iter_mut() {
+            if p["parameterId"] == "revolveType" {
+                p["value"] = json!("ONE_DIRECTION");
+            }
+        }
+        params.push(json!({"parameterId":"angle","expression":"360 deg - 2e-11 deg"}));
+        let query = json!({"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY","operationId":[format!("{}.wireOp", response["features"][0]["featureId"].as_str().unwrap())],"sketchEntityId":"axis-line"});
+        let axis = params
+            .iter_mut()
+            .find(|p| p["parameterId"] == "axis")
+            .unwrap();
+        replace_query(&mut axis["queries"][0], &query);
+    });
+    let (model, report) = super::bundle::read(&near_full).unwrap();
+    assert!(
+        !model
+            .ir
+            .design
+            .parameters
+            .iter()
+            .any(|p| p.id.as_str().contains("AlongAngle")),
+        "dead AlongAngle parameter staged for near-full turn: {:?}, losses: {:?}",
+        model
+            .ir
+            .design
+            .parameters
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect::<Vec<_>>(),
+        report.losses()
+    );
+
+    let blind = changed(|response| {
+        let params = response["features"][1]["parameters"]
+            .as_array_mut()
+            .unwrap();
+        params.retain(|p| p["parameterId"] != "revolveType" && p["parameterId"] != "fullRevolve");
+        params.push(json!({"parameterId":"endBound","value":"BLIND"}));
+        params.push(json!({"parameterId":"angle","expression":"90 deg"}));
+        let query = json!({"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY","operationId":[format!("{}.wireOp", response["features"][0]["featureId"].as_str().unwrap())],"sketchEntityId":"axis-line"});
+        let axis = params
+            .iter_mut()
+            .find(|p| p["parameterId"] == "axis")
+            .unwrap();
+        replace_query(&mut axis["queries"][0], &query);
+    });
+    let (model, report) = super::bundle::read(&blind).unwrap();
+    assert!(
+        model
+            .ir
+            .design
+            .parameters
+            .iter()
+            .any(|p| p.id.as_str().contains("AlongAngle")),
+        "expected AlongAngle parameter for BLIND revolve without revolveType; losses: {:?}",
+        report.losses()
+    );
+}
+
+#[test]
 fn variables_keep_dependencies_and_drive_a_symmetric_extrusion() {
     let bytes = changed(|response| {
         let rows = response["features"].as_array_mut().unwrap();
