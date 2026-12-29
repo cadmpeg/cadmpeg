@@ -2601,9 +2601,9 @@ fn trim_vertex_entry_bounds(
     let entities_start = cursor;
     let mut value_count = 0usize;
     let mut vertex_id = None;
-    // A zero attribute byte ends the row. A zero before that byte, after two
-    // entity identifiers, is vertex identifier zero. After three or more values
-    // the last value could be the vertex identifier, so the row stays unread.
+    // A zero attribute byte ends the row, and a structural byte follows it. Of
+    // two zeros after the entities, the first is therefore vertex identifier
+    // zero and the second ends the row.
     while cursor < end {
         if payload.get(cursor) == Some(&0) {
             let zero_pair = cursor
@@ -2611,12 +2611,12 @@ fn trim_vertex_entry_bounds(
                 .filter(|&next| next < end)
                 .and_then(|next| payload.get(next))
                 == Some(&0);
-            if !zero_pair || value_count < 2 {
-                break;
+            if zero_pair && value_count >= 2 {
+                vertex_id = Some(0);
+                cursor += 1;
+                value_count += 1;
             }
-            if value_count > 2 {
-                return None;
-            }
+            break;
         }
         let (value, next) = segment_int(payload, cursor);
         vertex_id = Some(value?);
@@ -7194,13 +7194,22 @@ mod tests {
             super::trim_vertex_entry(&[12, 11, 0, 0, 0xe2], 0, 5),
             Some((vec![12, 11], 0, 4))
         );
-        // After three values the row states either three entities and vertex
-        // zero, or two entities and the third value as its vertex.
+        // The same holds for a junction of three entities.
         assert_eq!(
             super::trim_vertex_entry(&[3, 7, 17, 0, 0, 0xe2], 0, 6),
-            None
+            Some((vec![3, 7, 17], 0, 5))
         );
-        // A counted row has no such doubt.
+        // The row ends at the second zero, whatever follows it.
+        assert_eq!(
+            super::trim_vertex_entry(&[3, 7, 0, 0, 0, 0xe2], 0, 6),
+            Some((vec![3, 7], 0, 4))
+        );
+        // One zero ends a row that names another vertex.
+        assert_eq!(
+            super::trim_vertex_entry(&[3, 7, 17, 0, 0xe2], 0, 5),
+            Some((vec![3, 7], 17, 4))
+        );
+        // A counted row states the same corner.
         assert_eq!(
             super::trim_vertex_entry(&[0xf8, 3, 3, 7, 17, 0, 0, 0xe2], 0, 8),
             Some((vec![3, 7, 17], 0, 7))
