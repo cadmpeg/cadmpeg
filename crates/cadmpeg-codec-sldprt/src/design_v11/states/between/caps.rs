@@ -305,7 +305,7 @@ fn curve_through<'c>(
     sole(ending).map(|(entity, _)| *entity)
 }
 
-fn edge_samples(
+pub(in crate::design_v11) fn edge_samples(
     records: &TopologyRecords<'_>,
     edge: &EdgeId,
 ) -> Result<Option<Vec<Point3>>, ResourceLimit> {

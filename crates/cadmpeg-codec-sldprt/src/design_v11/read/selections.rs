@@ -840,9 +840,8 @@ impl Read<'_> {
     ) -> Option<T> {
         let exact = self.objects.witnessed.exact_profiles;
         let feature = record.source_value()?;
-        self.lanes
-            .iter()
-            .find_map(|lane| read(exact, &lane.id, feature))
+        let lane = self.lane(|lane| read(exact, &lane.id, feature).is_some())?;
+        read(exact, &lane.id, feature)
     }
 
     pub(in crate::design_v11) fn exact_in_span<'s, T>(

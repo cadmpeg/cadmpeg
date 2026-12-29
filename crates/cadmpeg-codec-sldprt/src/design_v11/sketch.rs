@@ -849,8 +849,16 @@ fn restate(
         .map(|entity| entity.geometry.planar_curve())
         .collect::<Vec<_>>();
     let mut readings = Vec::with_capacity(entities.len());
+    let topology = std::cell::OnceCell::new();
     for index in 0..entities.len() {
-        let reading = reading(index, entities, &readings, record, context.geometry)?;
+        let reading = reading(
+            index,
+            entities,
+            &readings,
+            record,
+            context.geometry,
+            &topology,
+        )?;
         readings.push(reading);
     }
     let needed = needed_state_zero(
@@ -1424,6 +1432,7 @@ fn reading(
     earlier: &[Option<Reading>],
     record: &sketches::Sketch,
     geometry: &cadmpeg_ir::brep::Topology,
+    topology: &std::cell::OnceCell<cadmpeg_ir::index::records::TopologyRecords<'_>>,
 ) -> Result<Option<Reading>, ResourceLimit> {
     let Some(circle) = dimension_circle(match entities.get(index) {
         Some(entity) => entity,
@@ -1460,16 +1469,17 @@ fn reading(
         let (_, normal, _) = frame;
         let at = model_point(frame, [center.u, center.v]);
         let normal = [normal.x, normal.y, normal.z];
-        let topology = cadmpeg_ir::index::records::TopologyRecords::new(geometry);
         for surface in &geometry.surfaces {
             if !on_cylinder(surface, normal, at, radius) {
                 continue;
             }
+            let topology =
+                topology.get_or_init(|| cadmpeg_ir::index::records::TopologyRecords::new(geometry));
             let mut has_face = false;
             let mut meets = false;
             for face in geometry.faces.iter().filter(|f| f.surface == surface.id) {
                 has_face = true;
-                if face_meets_plane(geometry, &topology, &face.id, normal, at)? {
+                if face_meets_plane(geometry, topology, &face.id, normal, at)? {
                     meets = true;
                     break;
                 }
@@ -1667,66 +1677,45 @@ fn face_meets_plane(
 ) -> Result<bool, ResourceLimit> {
     let mut min_z = f64::INFINITY;
     let mut max_z = f64::NEG_INFINITY;
+    let mut visited = false;
+    let mut incomplete = false;
     let mut visit_point = |point: cadmpeg_ir::math::Point3| {
         let z = (point.x - at[0]) * normal[0]
             + (point.y - at[1]) * normal[1]
             + (point.z - at[2]) * normal[2];
         min_z = min_z.min(z);
         max_z = max_z.max(z);
+        visited = true;
     };
     for loop_rec in geometry.loops.iter().filter(|l| &l.face == face) {
         match &loop_rec.boundary {
             cadmpeg_ir::topology::LoopBoundary::Vertex { vertex, .. } => {
-                if let Some(point) = topology
+                match topology
                     .vertices(vertex.as_str())
                     .and_then(|v| topology.points(v.point.as_str()))
                 {
-                    visit_point(point.position().get());
+                    Some(point) => visit_point(point.position().get()),
+                    None => incomplete = true,
                 }
             }
             cadmpeg_ir::topology::LoopBoundary::Ring(ring) => {
                 for coedge in ring.coedges() {
-                    let Some(edge) = topology
-                        .coedges(coedge.as_str())
-                        .and_then(|c| topology.edges(c.edge.as_str()))
-                    else {
+                    let Some(edge) = topology.coedges(coedge.as_str()).map(|c| &c.edge) else {
+                        incomplete = true;
                         continue;
                     };
-                    if let Some(ends) = &edge.ends {
-                        for vertex in [&ends.start, &ends.end] {
-                            if let Some(point) = topology
-                                .vertices(vertex.as_str())
-                                .and_then(|v| topology.points(v.point.as_str()))
-                            {
-                                visit_point(point.position().get());
-                            }
+                    match super::states::between::edge_samples(topology, edge)? {
+                        Some(points) if !points.is_empty() => {
+                            points.into_iter().for_each(&mut visit_point)
                         }
-                    } else if let Some(solved) = edge
-                        .curve()
-                        .and_then(|c| topology.curves(c.as_str()))
-                        .and_then(|c| c.geometry.solved())
-                    {
-                        if let Some(range) = solved.closed_traversal_range() {
-                            let [start, end] = range.endpoints();
-                            for step in 0..4 {
-                                let t = start + (end - start) * f64::from(step) / 4.0;
-                                if let Some(p) = cadmpeg_ir::eval::finite_or_refusal(
-                                    cadmpeg_ir::eval::decode::curve_point(
-                                        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                                        solved,
-                                        t,
-                                    ),
-                                )? {
-                                    visit_point(p.get());
-                                }
-                            }
-                        }
+                        _ => incomplete = true,
                     }
                 }
             }
         }
     }
-    Ok(min_z <= LINEAR_RESOLUTION_MM && max_z >= -LINEAR_RESOLUTION_MM)
+    let meets = visited && min_z <= LINEAR_RESOLUTION_MM && max_z >= -LINEAR_RESOLUTION_MM;
+    Ok(!visited || meets || incomplete)
 }
 
 pub(super) fn model_point((origin, normal, u_axis): Frame, at: [f64; 2]) -> [f64; 3] {
@@ -2315,10 +2304,33 @@ mod tests {
                 pcurves: Vec::new(),
             },
         });
-        let result = super::reading(0, &[&circle], &[None], &sketch, &topology).unwrap();
+        let result = super::reading(
+            0,
+            &[&circle],
+            &[None],
+            &sketch,
+            &topology,
+            &std::cell::OnceCell::new(),
+        )
+        .unwrap();
         assert!(
             matches!(result, Some(super::Reading::NoCurveOfRadius)),
             "expected NoCurveOfRadius, got {result:?}"
+        );
+        // When a cylinder face has no resolved point, the check treats it as unknown (witness kept).
+        topology.points.clear();
+        let unknown = super::reading(
+            0,
+            &[&circle],
+            &[None],
+            &sketch,
+            &topology,
+            &std::cell::OnceCell::new(),
+        )
+        .unwrap();
+        assert!(
+            unknown.is_none(),
+            "expected unknown witness, got {unknown:?}"
         );
     }
 }

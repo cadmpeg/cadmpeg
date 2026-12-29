@@ -402,7 +402,7 @@ pub(super) fn resolve_operation_in(
     if resolve.derived {
         let value = json::to_value(&operation).map_err(CodecError::malformed)?;
         collect_paths(
-            &Value::Null,
+            None,
             &value,
             "definition.operation",
             &mut derived,
@@ -518,27 +518,27 @@ fn geometry_only(
     let after = json::to_value(&operation).map_err(CodecError::malformed)?;
     let mut derived = Vec::new();
     collect_paths(
-        &before,
+        Some(&before),
         &after,
         "definition.operation",
         &mut derived,
-        &|before, name, _| name == "witness" && before.get(name).is_none(),
+        &|before, name, _| name == "witness" && before.is_some_and(|b| b.get(name).is_none()),
     );
     Ok(Some((operation, derived)))
 }
 
 fn collect_paths(
-    before: &Value,
+    before: Option<&Value>,
     after: &Value,
     at: &str,
     paths: &mut Vec<FieldName>,
-    matches: &impl Fn(&Value, &str, &Value) -> bool,
+    matches: &impl Fn(Option<&Value>, &str, &Value) -> bool,
 ) {
     match after {
         Value::Array(items) => {
             for (index, item) in items.iter().enumerate() {
                 collect_paths(
-                    &before[index],
+                    before.map(|b| &b[index]),
                     item,
                     &format!("{at}.{index}"),
                     paths,
@@ -552,7 +552,7 @@ fn collect_paths(
                 if matches(before, name, field) {
                     paths.extend(FieldName::try_from(path));
                 } else {
-                    collect_paths(&before[name], field, &path, paths, matches);
+                    collect_paths(before.map(|b| &b[name]), field, &path, paths, matches);
                 }
             }
         }

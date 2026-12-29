@@ -547,7 +547,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         && !joined
         && reader.body
         && !class.contains("Cut")
-        && !class.contains("RefSurface")
+        && !super::is_sheet_record(reader.record)
     {
         let feature = reader.feature.id.clone();
         reader.out.sweep_merges.push(feature);

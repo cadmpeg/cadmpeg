@@ -882,7 +882,7 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
         }
         let modeled_thread = record
             .and_then(|record| record.input_class.as_deref())
-            .is_some_and(|class| class == "moSweepThread_c");
+            .is_some_and(|class| class == super::swept::MODELED_THREAD_CLASS);
         body |= changes_body(feature, context.read)
             && (modeled_thread
                 || (!record.is_some_and(is_sheet_record)

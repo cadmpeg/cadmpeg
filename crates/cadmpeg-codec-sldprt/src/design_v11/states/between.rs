@@ -5,6 +5,7 @@
 //! their regeneration order and the deltas to replay from the partition.
 
 mod caps;
+pub(in crate::design_v11) use caps::edge_samples;
 mod hole_start;
 mod join;
 mod radius_law;
@@ -947,7 +948,7 @@ impl Reader<'_, '_> {
             (
                 self.workers,
                 (self.workers + LOOKAHEAD_STATES).min(MAX_PENDING_STATES),
-                DONE_STATES_CAP,
+                64,
             )
         };
         if joined.states.len() <= 1 || workers <= 1 {
@@ -1504,7 +1505,6 @@ const LOOKAHEAD_STATES: usize = 2;
 const MAX_STATE_WORKERS: usize = 12;
 // resource-cap: MAX_PENDING_STATES = N
 const MAX_PENDING_STATES: usize = 14;
-const DONE_STATES_CAP: usize = 64;
 const DONE_RESULTS_BYTES_CAP: usize = 64 * 1024 * 1024;
 const PENDING_WRITTEN_BYTES_CAP: usize = 40 * 1024 * 1024;
 

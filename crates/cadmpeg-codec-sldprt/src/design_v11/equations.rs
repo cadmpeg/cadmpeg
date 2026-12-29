@@ -1027,34 +1027,29 @@ impl Names {
 }
 
 struct Losses<W> {
-    by_reason: Vec<(W, NamedCount)>,
+    entries: Vec<(W, String)>,
 }
 
 impl<W> Default for Losses<W> {
     fn default() -> Self {
         Self {
-            by_reason: Vec::new(),
+            entries: Vec::new(),
         }
     }
 }
 
 impl<W: Copy + PartialEq> Losses<W> {
     fn push(&mut self, why: W, name: &str) {
-        match self.by_reason.iter_mut().find(|(reason, _)| *reason == why) {
-            Some((_, named)) => named.push(name),
-            None => {
-                let mut named = NamedCount::default();
-                named.push(name);
-                self.by_reason.push((why, named));
-            }
-        }
+        self.entries.push((why, name.to_owned()));
     }
 }
 
 impl Losses<Unread> {
     fn notes(&self, kept: &Losses<(Kept, bool)>) -> Vec<LossNote> {
         let mut notes = Vec::new();
-        for (why, named) in &self.by_reason {
+        for (why, names) in super::ops::by_group(self.entries.iter().map(|(w, n)| (*w, n.clone())))
+        {
+            let named = NamedCount::of(names);
             notes.push(SldprtLossCode::DesignEquationUnread.note(format!(
                 "{} equation-manager lines are not read into parameter expressions, because {}: \
                  {named}",
@@ -1062,8 +1057,11 @@ impl Losses<Unread> {
                 why.reason()
             )));
         }
-        for ((why, valued), named) in &kept.by_reason {
-            let value = if *valued {
+        for ((why, valued), names) in
+            super::ops::by_group(kept.entries.iter().map(|(w, n)| (*w, n.clone())))
+        {
+            let named = NamedCount::of(names);
+            let value = if valued {
                 "a writer of another format writes their cached value"
             } else {
                 "they hold no cached value for a writer of another format to write"

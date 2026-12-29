@@ -284,7 +284,7 @@ pub(super) fn operand_options(operands: &[SketchNativeOperand]) -> NativeOptions
 }
 
 macro_rules! visit_relation_entities {
-    ($relation:expr, $visit:expr, [$($op:tt)*], [$($mutability:tt)*]) => {{
+    ($relation:expr, $visit:expr, [$($op:tt)*]) => {{
         use SketchRelation as R;
         let f = $visit;
         let op = |o: $($op)* Operand<Planar>, f: &mut dyn FnMut($($op)* SketchEntityId)| {
@@ -352,14 +352,14 @@ pub(super) fn for_each_entity(
     relation: &SketchRelation<Planar>,
     mut f: impl FnMut(&SketchEntityId),
 ) {
-    visit_relation_entities!(relation, &mut f, [&], []);
+    visit_relation_entities!(relation, &mut f, [&]);
 }
 
 pub(super) fn for_each_entity_mut(
     relation: &mut SketchRelation<Planar>,
     mut f: impl FnMut(&mut SketchEntityId),
 ) {
-    visit_relation_entities!(relation, &mut f, [&mut], [mut]);
+    visit_relation_entities!(relation, &mut f, [&mut]);
 }
 
 #[cfg(test)]

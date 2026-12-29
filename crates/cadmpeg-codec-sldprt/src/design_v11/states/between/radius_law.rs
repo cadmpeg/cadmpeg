@@ -62,11 +62,14 @@ pub(super) fn apply(
             let Some(reversed) = has_radii(stations, proven.ends, parameters) else {
                 continue;
             };
+            if reversed && stations.chain_start.is_some() {
+                continue;
+            }
             let path = format!("definition.operation.value.sets.{index}.section.size.value.law");
             if let Ok(field) = FieldName::try_from(path) {
                 stations.law = Some(proven.law);
                 stated.push((feature.id.clone(), field));
-                if reversed && stations.chain_start.is_none() {
+                if reversed {
                     let first = stations.points[0].value.take();
                     let last = stations.points[1].value.take();
                     stations.points[0].value = last;
