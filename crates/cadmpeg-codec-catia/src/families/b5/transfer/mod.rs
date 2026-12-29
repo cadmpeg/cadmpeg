@@ -248,6 +248,18 @@ fn each_edge_has_even_uses(graph: &B5Graph) -> bool {
     odd.is_empty()
 }
 
+fn push_withheld_faces(refusal: &mut crate::nurbs::LaneRefusals, withheld: &[u32]) {
+    refusal.push_note(
+        crate::loss::CatiaLossCode::TopologyB5FacesWithheld,
+        format!(
+            "The B5 topology plan is withheld: {} b5 03 5f face record(s) have no admitted \
+             carrier sense or a flipped loop, by object id: {}. The graph stays native.",
+            withheld.len(),
+            cadmpeg_core::text::NamedCount::of(withheld)
+        ),
+    );
+}
+
 pub(in crate::families) fn transfer_groups(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -290,7 +302,7 @@ pub(in crate::families) fn transfer_groups(
             match build_plan(admission.context(), graph, payload, refusal)? {
                 PlanOutcome::Planned(plan) => Some(*plan),
                 PlanOutcome::Withheld(withheld) => {
-                    refusal.push_b5_faces_withheld(&withheld);
+                    push_withheld_faces(refusal, &withheld);
                     None
                 }
                 PlanOutcome::Refused => None,
@@ -366,7 +378,7 @@ pub(in crate::families) fn transfer(
             emit(ir, annotations, graph, *plan, payload, refusal, admission)
         }
         PlanOutcome::Withheld(withheld) => {
-            refusal.push_b5_faces_withheld(&withheld);
+            push_withheld_faces(refusal, &withheld);
             let bad: HashSet<u32> = withheld.iter().copied().collect();
             if graph.faces.iter().all(|face| bad.contains(&face.object_id)) {
                 return Ok(false);
@@ -874,15 +886,7 @@ fn build_plan(
             }
         }
         if !withheld_faces.is_empty() {
-            refusal.push_note(
-                crate::loss::CatiaLossCode::TopologyB5FacesWithheld,
-                format!(
-                    "The B5 topology plan is withheld: {} b5 03 5f face record(s) have no admitted \
-                     carrier sense or a flipped loop, by object id: {}. The graph stays native.",
-                    withheld_faces.len(),
-                    cadmpeg_core::text::NamedCount::of(&withheld_faces)
-                ),
-            );
+            push_withheld_faces(refusal, &withheld_faces);
             return None;
         }
         let lifts = edges::SupportLifts::new(ctx, &surface_plan, &pcurve_plan);
