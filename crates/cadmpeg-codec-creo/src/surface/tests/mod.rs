@@ -5,6 +5,7 @@ mod inline;
 mod planes;
 mod positional;
 mod rows;
+mod ruled;
 mod scan;
 
 fn with_decode_ctx<T>(

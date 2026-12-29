@@ -209,6 +209,7 @@ pub(super) fn compact_rotation_cylinder_body(
         withheld_cone_origin_start: None,
         matrix_frame: true,
         rotation_frame: false,
+        ruled: None,
         carrier: frame
             .frame()
             .map(|frame| super::InlineSurfaceCarrier::Cylinder {
