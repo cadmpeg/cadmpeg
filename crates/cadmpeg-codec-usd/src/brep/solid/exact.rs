@@ -46,6 +46,9 @@ const NORMAL_STEP: f64 = 1e-3;
 const ROUNDING: f64 = 1e-12;
 /// Largest relative difference between two values of one parameter.
 const SAME_PARAMETER: f64 = 1e-9;
+/// The share of the range of an edge by which the travel of its pcurve can
+/// differ. A pcurve that goes around once more, or not at all, differs by more.
+const PATH_SLACK: f64 = 0.25;
 
 type V3 = [f64; 3];
 
@@ -645,7 +648,8 @@ fn point_along(curve: &AnalyticCurve, t: f64) -> Option<V3> {
 }
 
 /// Whether the pcurve of oriented edge `oriented`, which is one on the NURBS
-/// form of `surface`, gives the points of its edge on `surface` too.
+/// form of `surface`, runs along its edge on `surface` too. A pcurve does not
+/// have the parameters of an exact edge.
 fn traces(brep: &Brep, surface: &AnalyticSurface, oriented: usize) -> Option<bool> {
     let oriented = brep.oriented_edges.get(oriented)?;
     let edge = brep.edges.get(oriented.edge)?;
@@ -657,21 +661,49 @@ fn traces(brep: &Brep, surface: &AnalyticSurface, oriented: usize) -> Option<boo
         *pcurve.knots.get(pcurve.order.checked_sub(1)?)?,
         *pcurve.knots.get(pcurve.points.len())?,
     ];
-    let forward = oriented.orientation == edge.same_sense;
-    for t in samples(&pcurve.knots, domain) {
-        let part = (t - domain[0]) / (domain[1] - domain[0]);
-        let part = if forward { part } else { 1.0 - part };
-        let at = edge.range[0] + (edge.range[1] - edge.range[0]) * part;
-        let place = match edge.curve? {
-            (Catalog::Analytic, curve) => point_along(brep.analytic_curves.get(curve)?, at)?,
-            (Catalog::Nurbs, curve) => evaluate(brep.nurbs_curves.get(curve)?, at)?,
-        };
-        let point = point_on(surface, evaluate(pcurve, t)?)?;
-        if !within(length(sub(point, place)), place, brep.tolerance) {
+    let mut ends = edge.range;
+    if oriented.orientation != edge.same_sense {
+        ends.reverse();
+    }
+    let on_surface = |t: f64| point_on(surface, evaluate(pcurve, t)?);
+    let meets = |point: V3, place: V3| within(length(sub(point, place)), place, brep.tolerance);
+    let curve = match edge.curve? {
+        (Catalog::Analytic, curve) => brep.analytic_curves.get(curve)?,
+        (Catalog::Nurbs, curve) => {
+            let curve = brep.nurbs_curves.get(curve)?;
+            for t in samples(&pcurve.knots, domain) {
+                let part = (t - domain[0]) / (domain[1] - domain[0]);
+                let place = evaluate(curve, ends[0] + (ends[1] - ends[0]) * part)?;
+                if !meets(on_surface(t)?, place) {
+                    return Some(false);
+                }
+            }
+            return Some(true);
+        }
+    };
+    for (t, end) in domain.into_iter().zip(ends) {
+        if !meets(on_surface(t)?, point_along(curve, end)?) {
             return Some(false);
         }
     }
-    Some(true)
+    let turns = matches!(curve.kind, CurveKind::Circle | CurveKind::Ellipse);
+    let travel = ends[1] - ends[0];
+    let mut last = ends[0];
+    let mut done = 0.0;
+    for t in samples(&pcurve.knots, domain) {
+        let point = on_surface(t)?;
+        let (parameter, place) = foot(curve, point)?;
+        if !meets(point, place) {
+            return Some(false);
+        }
+        let mut step = parameter - last;
+        if turns {
+            step -= (step / TAU).round() * TAU;
+        }
+        done += step;
+        last = parameter;
+    }
+    Some((done - travel).abs() <= PATH_SLACK * travel.abs())
 }
 
 /// The parameter of the point of `curve` nearest `point`, and that point.

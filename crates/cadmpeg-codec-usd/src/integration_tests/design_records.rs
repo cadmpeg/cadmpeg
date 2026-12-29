@@ -380,6 +380,41 @@ fn a_value_of_an_unset_parameter_stays_and_the_definition_is_reported() {
 }
 
 #[test]
+fn the_display_unit_of_a_parameter_survives_a_round_trip() {
+    let text = PLATE.replace(
+        "uniform int4 cadmpeg:parameter:dimension = (1, 0, 0, 0)",
+        "uniform int4 cadmpeg:parameter:dimension = (1, 0, 0, 0)\n\
+         uniform string cadmpeg:parameter:displayUnit = \"in\"",
+    );
+    let first = decode(&text);
+    let unit = |ir: &CadIr| {
+        let mut parameters = ir.design.parameters.iter();
+        parameters.find_map(|parameter| parameter.unit.clone())
+    };
+    assert!(unit(first.ir()).is_some());
+    let (written, _) = crate::test_support::encode(first.ir());
+    assert!(
+        written.contains("uniform string cadmpeg:parameter:displayUnit = \"in\""),
+        "{written}"
+    );
+    assert_eq!(unit(decode(&written).ir()), unit(first.ir()));
+}
+
+/// A layer that the writer makes states no property that the reader leaves.
+#[test]
+fn the_reader_takes_each_property_that_the_writer_makes() {
+    for text in [PLATE, include_str!("../../schemas/examples/plate.usda")] {
+        let (written, _) = crate::test_support::encode(decode(text).ir());
+        let again = decode(&written);
+        assert_eq!(given_up(&again), Vec::<&str>::new());
+        assert_eq!(
+            charged(&again, UsdLossCode::PropertyNotTransferred),
+            Vec::<&str>::new()
+        );
+    }
+}
+
+#[test]
 fn an_applied_schema_that_the_design_does_not_read_is_reported() {
     let plate = decode(include_str!("../../schemas/examples/plate.usda"));
     let hinge = decode(include_str!("../../schemas/examples/hinge.usda"));
