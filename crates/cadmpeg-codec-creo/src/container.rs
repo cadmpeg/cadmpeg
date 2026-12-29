@@ -1604,6 +1604,7 @@ fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
     section_rows: &[Vec<SurfaceRow>],
     section_prototypes: &[Vec<SurfacePrototypeRecord>],
     all_contours: &mut Vec<SurfaceContourRecord>,
+    unresolved_contours: &mut surface::UnresolvedContourChains,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<
     (
@@ -1623,7 +1624,7 @@ fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
             section.region,
             rows,
             prototypes,
-            Some(&mut section_contours),
+            Some((&mut section_contours, unresolved_contours)),
             losses,
         )?;
         all_records.extend(decoded.iter().cloned().map(|mut record| {
@@ -2091,13 +2092,21 @@ fn feature_entity_tables(
 }
 
 fn feature_rows(sections: &[ScannedSection<'_>], feature_ids: &BTreeSet<u32>) -> Vec<FeatureRow> {
+    rows_of_streams(sections, feature_ids, feature::rows::rows)
+}
+
+fn rows_of_streams(
+    sections: &[ScannedSection<'_>],
+    feature_ids: &BTreeSet<u32>,
+    decode: impl Fn(&[u8], &BTreeSet<u32>, usize) -> Vec<FeatureRow>,
+) -> Vec<FeatureRow> {
     let mut rows = Vec::new();
     for section in sections
         .iter()
         .filter(|section| section.section.name() == "AllFeatur")
     {
         let section_bytes = section.region;
-        let decoded = feature::rows::rows(section_bytes, feature_ids, section.section.offset());
+        let decoded = decode(section_bytes, feature_ids, section.section.offset());
         rows.extend(decoded);
     }
     rows.as_mut_slice().sort_by_key(|left| left.offset);
@@ -2331,9 +2340,9 @@ fn feature_affected_ids(
     records
 }
 
-fn section_owner_ranges(
+fn section_owner_ranges<'a>(
     sections: &[ScannedSection<'_>],
-    feature_rows: &[FeatureRow],
+    feature_rows: impl Iterator<Item = &'a FeatureRow>,
 ) -> Result<Vec<(usize, usize)>, CodecError> {
     let mut ranges = Vec::new();
     ranges.extend(
@@ -3039,6 +3048,7 @@ pub(crate) fn scan_bytes<'a>(
     )?;
     let cross_prototypes_per_section =
         surface_prototypes_per_section(ctx, cross_sections(sections), &mut prototype_refusals)?;
+    let mut unresolved_contour_chains = surface::UnresolvedContourChains::default();
     let mut nonvisible_surface_contours = Vec::new();
     let (nonvisible_params_per_section, nonvisible_surface_parameters) =
         surface_parameters_and_contours_for_section_rows(
@@ -3047,6 +3057,7 @@ pub(crate) fn scan_bytes<'a>(
             &nonvisible_rows_per_section,
             &nonvisible_prototypes_per_section,
             &mut nonvisible_surface_contours,
+            &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
     let mut surface_contours = Vec::new();
@@ -3057,6 +3068,7 @@ pub(crate) fn scan_bytes<'a>(
             &model_rows_per_section,
             &model_prototypes_per_section,
             &mut surface_contours,
+            &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
     let mut cross_section_surface_contours = Vec::new();
@@ -3067,8 +3079,10 @@ pub(crate) fn scan_bytes<'a>(
             &cross_rows_per_section,
             &cross_prototypes_per_section,
             &mut cross_section_surface_contours,
+            &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
+    unresolved_contour_chains.finish(&mut local_work_cap_losses);
     let tabulated_cylinder_curve_replays = collect_section_records(
         model_geometry_sections.iter(),
         |bytes| surface::tabulated_cylinder_curve_replays(bytes, &mut local_work_cap_losses),
@@ -3316,6 +3330,11 @@ pub(crate) fn scan_bytes<'a>(
                     .map(|reference| reference.feature_id),
             ),
     );
+    let unlisted_feature_rows = rows_of_streams(
+        sections,
+        &candidate_feature_ids,
+        feature::rows::unlisted_rows,
+    );
     let mut feature_rows = feature_rows(sections, &candidate_feature_ids);
     feature_rows.retain(|row| {
         feature_row_has_model_identity(
@@ -3393,6 +3412,10 @@ pub(crate) fn scan_bytes<'a>(
         &mut feature_definitions,
         feature_row_definitions(&feature_rows)?,
     );
+    append_feature_definitions(
+        &mut feature_definitions,
+        feature_row_definitions(&unlisted_feature_rows)?,
+    );
     feature_definitions
         .as_mut_slice()
         .sort_by_key(|left| left.offset);
@@ -3411,7 +3434,8 @@ pub(crate) fn scan_bytes<'a>(
     feature_definitions
         .as_mut_slice()
         .sort_by_key(|left| left.offset);
-    let section_owner_ranges = section_owner_ranges(sections, &feature_rows)?;
+    let section_owner_ranges =
+        section_owner_ranges(sections, feature_rows.iter().chain(&unlisted_feature_rows))?;
     let feature_definitions =
         feature::definitions::name_definitions_by_owner(feature::definitions::bind_section_owners(
             feature_definitions,

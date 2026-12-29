@@ -745,6 +745,14 @@ optional separator reference `f7 <reference_ci>` before the next contour. The
 terminal `e1` closes the chain; row-tail data follows it. A chain requires its
 terminal marker and all four envelope slots for every entry.
 The contour role byte follows the complete two-byte curve-header reference.
+Three-byte packed compact-integer headers (`c0..df` lead) are not yet decoded
+as contour chains; the reader treats them as header leads and reports them as
+unresolved rather than absent. An ordinary contourless row whose tail after
+the local-system close consists solely of a nonzero canonical two-byte
+identifier followed by `e1 e3` (or `e1 f4 <byte>` at the end of a frame) carries
+no contour chain; a positional plane row whose `local_sys` closes with the
+optional null contour pointer `e1` before `e3`, `e1 e3|e0`, or
+`f7 <reference> e3` likewise carries no contour chain.
 `trv = 01` identifies an outer boundary; `trv = f6` identifies an inner
 boundary. The role is independent of chain order and surface-row orientation.
 The role does not change the envelope coordinates. The values `00`, `02`, and
@@ -5650,6 +5658,12 @@ class pair, or at the section end. Within one stream, a feature identifier
 and root schema class pair identifies one row; a later candidate with the
 same pair does not create a separate boundary. A feature identifier and
 row-shaped bytes inside an existing row do not create a boundary.
+
+A feature that the model-feature namespaces do not list, such as the internal
+sketch of another feature, also has a row in the stream. Its head ends the row
+before it, so its tables and identifiers do not belong to that row. The row has
+the head described for datum-table discovery, and its feature identifier can have
+the packed form `c0..df XX YY`. The row can hold a saved section. It states no model feature.
 
 The root schema class dispatches the row to its operation-definition grammar.
 Class 916 is a subtractive section-sweep definition and class 917 is an

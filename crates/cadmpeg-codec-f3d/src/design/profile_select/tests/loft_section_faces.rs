@@ -185,12 +185,16 @@ fn bind(case: &Case, counted: bool) -> (BoundSketchSelections, Vec<SketchEntityI
         ..super::planar_resolution(&[], &placements, &curves, &sketches, &entities)
     };
     let bound = with_scan(&archive, |scan| {
+        let header_slice: &[cadmpeg_f3d_native::records::decal::DesignRecordHeader] =
+            if counted { &headers } else { &[] };
+        let header_index =
+            crate::design::decode::operands::face_sources::indexed_operand_headers(header_slice);
         bind_loft_and_revolve_sketch_selections(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &ProfileGeometryWork::new(),
             scan,
             &mut groups,
-            if counted { &headers } else { &[] },
+            &header_index,
             &resolution,
             (std::slice::from_ref(&scope), &mut []),
         )
