@@ -1035,3 +1035,37 @@ fn a_tilted_patch_clears_a_point_whose_nearest_parameters_run_out_of_work() {
         None
     );
 }
+
+#[test]
+fn a_point_in_the_middle_of_a_max_width_surface_has_parameters() {
+    let half = f64::MAX / 2.0;
+    let axis = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    let surface = NurbsSurface::from_lanes(
+        axis.clone(),
+        axis,
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![
+                    Point3::new(-half, -half, 0.0),
+                    Point3::new(-half, half, 0.0),
+                ],
+                vec![Point3::new(half, -half, 0.0), Point3::new(half, half, 0.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("max-width surface");
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let nearest = crate::eval::nurbs_surface_closest_parameter_with_budget(
+        &ctx,
+        &surface,
+        Point3::new(0.0, 0.0, 0.0),
+        None,
+        &WorkBudget::new(100_000),
+    )
+    .expect("no resource limit")
+    .expect("closest parameter exists for max-width surface");
+    assert!((nearest.u - 0.5).abs() < 1.0e-9, "u={}", nearest.u);
+    assert!((nearest.v - 0.5).abs() < 1.0e-9, "v={}", nearest.v);
+}

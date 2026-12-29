@@ -213,3 +213,89 @@ fn a_profile_of_a_line_and_an_arc_maps_only_the_arc() {
     assert!(!chart.is_identity());
     assert!(ArcChart::default().is_identity());
 }
+
+#[test]
+fn a_sum_surface_with_a_conic_operand_maps_its_angle() {
+    use crate::geometry::analytic::{CircleCurve, LineCurve};
+    use crate::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use crate::geometry::surface_payloads::SumSurfaceConstruction;
+    use crate::geometry::{
+        CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+        SurfaceGeometry,
+    };
+    use crate::ids::{CurveId, ProceduralSurfaceId};
+
+    let arc = RationalArc::circular([0.0, FRAC_PI_2], [0.0, FRAC_PI_2]).expect("quarter circle");
+    let first_id = CurveId::mint("test:model:curve#circle").expect("curve id");
+    let second_id = CurveId::mint("test:model:curve#line").expect("curve id");
+    let first = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            RADIUS,
+        )
+        .expect("circle"),
+    ));
+    let second = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0)).expect("line"),
+    ));
+    let poles = arc.poles().collect::<Vec<_>>();
+    let points: Vec<Vec<Point3>> = poles
+        .iter()
+        .map(|pole| {
+            [0.0, 10.0]
+                .into_iter()
+                .map(|z| Point3::new(RADIUS * pole.x, RADIUS * pole.y, z))
+                .collect()
+        })
+        .collect();
+    let weights: Vec<Vec<f64>> = poles
+        .iter()
+        .map(|pole| vec![pole.weight.get(), pole.weight.get()])
+        .collect();
+    let spline = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(2, arc.knots(), false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 10.0, 10.0], false),
+        NurbsSurfaceLanes::new(points, Some(weights)),
+        false,
+    )
+    .expect("sum spline");
+    let surface = SurfaceGeometry::Procedural {
+        construction: ProceduralSurfaceId::mint("test:model:ps#sum").expect("ps id"),
+        cache: Some(SolvedSurfaceGeometry::Nurbs(spline.clone())),
+    };
+    let construction = ProceduralSurface::new(
+        ProceduralSurfaceId::mint("test:model:ps#sum").expect("ps id"),
+        ProceduralSurfaceDefinition::Sum(
+            SumSurfaceConstruction::try_new(
+                first_id.clone(),
+                second_id.clone(),
+                Vector3::new(0.0, 0.0, 0.0),
+                None,
+            )
+            .expect("sum"),
+        ),
+        None,
+    );
+    let chart = ArcChart::of_solved_form(&surface, &construction, |id| {
+        if id == &first_id {
+            Some(&first)
+        } else if id == &second_id {
+            Some(&second)
+        } else {
+            None
+        }
+    });
+    assert!(
+        !chart.is_identity(),
+        "sum surface with circle operand must produce an ArcChart"
+    );
+    let angle = PI / 6.0;
+    let mapped = chart.point(Point2::new(angle, 5.0));
+    let on_spline = nurbs_surface_point(Standard, &spline, mapped.u, mapped.v)
+        .expect("spline point")
+        .get();
+    assert!(on_spline.distance(at_angle(angle, 5.0)) < EXACT);
+}

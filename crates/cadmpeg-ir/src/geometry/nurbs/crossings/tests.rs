@@ -493,3 +493,43 @@ fn a_periodic_curve_has_no_spans() {
     .expect("curve");
     assert!(PlanarSpans::build(&periodic).is_none());
 }
+
+#[test]
+fn a_near_stretch_in_the_middle_gives_both_ends() {
+    let tolerance = 1.0e-5;
+    let first = curve(
+        3,
+        &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        &[
+            (0.0, 0.0),
+            (500.0 / 3.0, 0.0),
+            (1000.0 / 3.0, 0.0),
+            (500.0, 0.0),
+        ],
+        None,
+    );
+    let second = curve(
+        3,
+        &[
+            0.0, 0.0, 0.0, 0.0, 100.0, 100.0, 100.0, 400.0, 400.0, 400.0, 500.0, 500.0, 500.0,
+            500.0,
+        ],
+        &[
+            (0.0, 1.0),
+            (33.0, 1.0),
+            (66.0, 5.0e-6),
+            (100.0, 5.0e-6),
+            (200.0, 5.0e-6),
+            (300.0, 5.0e-6),
+            (400.0, 5.0e-6),
+            (433.0, 5.0e-6),
+            (466.0, 1.0),
+            (500.0, 1.0),
+        ],
+        None,
+    );
+    let found = first
+        .crossings(None, &second, None, tolerance, &mut { WORK })
+        .expect("near stretch in the middle must settle with both ends");
+    assert_eq!(found.len(), 2, "got {found:?}");
+}

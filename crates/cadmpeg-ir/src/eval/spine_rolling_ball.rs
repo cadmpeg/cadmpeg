@@ -3960,4 +3960,78 @@ mod tests {
             _ => panic!("expected 2-layer stacked offset over LinearSweep to unwrap to Sweep"),
         }
     }
+
+    #[test]
+    fn section_between_parallel_planes_steps_from_an_off_center_seed() {
+        let radius = 5.0;
+        let bottom = SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        );
+        let top = SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 2.0 * radius),
+                Vector3::new(0.0, 0.0, -1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        );
+        let supports = [&bottom, &top];
+        let seed = Point3::new(3.0, 4.0, radius + 1.0e-8);
+        let section = rolling_ball_section(
+            |side, point| Ok(supports[side].nearest_point(point).map(FinitePoint3::get)),
+            seed,
+            Vector3::new(1.0, 0.0, 0.0),
+            radius,
+        )
+        .unwrap()
+        .expect("parallel planes at distance 2r have a rolling-ball section");
+        assert!((section.center.z - radius).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn section_between_planes_far_from_the_origin_settles() {
+        let shift = 2.0e6;
+        let origin = Point3::new(shift, -shift, shift);
+        let first_normal = unit(Vector3::new(1.0, 2.0, 2.0)).unwrap();
+        let second_normal = unit(Vector3::new(-2.0, 1.0, 2.0)).unwrap();
+        let first_plane = SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                origin,
+                first_normal,
+                unit(Vector3::new(2.0, -1.0, 0.0)).unwrap(),
+            )
+            .unwrap(),
+        );
+        let second_plane = SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                origin,
+                second_normal,
+                unit(Vector3::new(1.0, 2.0, 0.0)).unwrap(),
+            )
+            .unwrap(),
+        );
+        let supports = [&first_plane, &second_plane];
+        let tangent = unit(first_normal.cross(second_normal)).unwrap();
+        let radius = 5.0;
+        let seed = super::offset(
+            origin,
+            &[(radius + 0.5, first_normal), (radius - 0.5, second_normal)],
+        );
+        let section = rolling_ball_section(
+            |side, point| Ok(supports[side].nearest_point(point).map(FinitePoint3::get)),
+            seed,
+            tangent,
+            radius,
+        )
+        .unwrap()
+        .expect("planes far from origin still have a rolling-ball section");
+        for contact in section.contacts {
+            assert!((distance(section.center, contact) - radius).abs() < 1.0e-6);
+        }
+    }
 }
