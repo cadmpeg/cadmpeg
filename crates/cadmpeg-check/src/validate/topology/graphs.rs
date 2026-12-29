@@ -461,7 +461,7 @@ pub(in crate::validate) fn check_wire_topology(
 /// shell of its body's only region (§5.6).
 fn check_cage_shells(
     ir: &CadIr,
-    owners: &cadmpeg_ir::topology::BodyOwners<'_>,
+    owners: &cadmpeg_ir::topology::owners::BodyOwners<'_>,
     findings: &mut Vec<Finding>,
 ) {
     let has_any_cage = !ir.geometry.subds.is_empty()

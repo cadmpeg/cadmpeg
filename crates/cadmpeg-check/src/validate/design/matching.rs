@@ -1234,7 +1234,7 @@ impl<'a> Matchers<'a> {
         &self.states
     }
 
-    pub(super) fn extent_index(
+    pub(in crate::validate) fn extent_index(
         &self,
     ) -> Result<Option<&cadmpeg_ir::queries::ExtentIndex<'a>>, cadmpeg_core::CodecError> {
         self.states.extent_index()

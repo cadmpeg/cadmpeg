@@ -77,10 +77,9 @@ fn removed_checks_arena_kind_and_reinsertion_in_one_delta() {
     let eval_id = ir.design.evaluations[0].id.clone();
     let face_entity = EntityRef::Face(face_id.clone());
     let wrong_kind_edge = cadmpeg_ir::ids::EdgeId::mint(face_id.as_str()).unwrap();
-    ir.design
-        .names
-        .entries_mut()
-        .insert(face_entity.clone(), NameEntry::new());
+    let mut names = std::mem::take(&mut ir.design.names).into_entries();
+    names.insert(face_entity.clone(), NameEntry::new());
+    ir.design.names = names.into();
     let delta = &mut ir.design.evaluations[0].content.as_mut().unwrap().delta;
     delta.removed.push(RecordRef::Edge(wrong_kind_edge));
     let states = States::new(&ir);
@@ -111,10 +110,9 @@ fn removed_checks_arena_kind_and_reinsertion_in_one_delta() {
     let face_id = face.id.clone();
     let eval_id = ir.design.evaluations[0].id.clone();
     let face_entity = EntityRef::Face(face_id.clone());
-    ir.design
-        .names
-        .entries_mut()
-        .insert(face_entity.clone(), NameEntry::new());
+    let mut names = std::mem::take(&mut ir.design.names).into_entries();
+    names.insert(face_entity.clone(), NameEntry::new());
+    ir.design.names = names.into();
     let delta = &mut ir.design.evaluations[0].content.as_mut().unwrap().delta;
     delta.removed.push(RecordRef::Face(face_id.clone()));
     delta.records.faces.push(face);
