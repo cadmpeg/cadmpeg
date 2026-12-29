@@ -687,3 +687,44 @@ fn a_seam_with_a_missing_extra_or_contradicting_operand_stays_native() {
         assert!(losses[0].message.contains(reason), "{}", losses[0].message);
     }
 }
+
+#[test]
+fn native_corner_with_readable_operands_emits_one_loss_note() {
+    use crate::feature::edge_selection::EdgeInventory;
+    use crate::feature::node::{Node, NodeKind};
+
+    let (source, plate, properties) = fixture();
+    let slots = |feature: &PmDcFeature| {
+        feature
+            .properties
+            .references()
+            .iter()
+            .map(|r| r.index())
+            .collect::<Vec<_>>()
+    };
+    let (_, _, _, operations, mut losses) = project_corners(
+        &[300],
+        &properties,
+        EdgeInventory {
+            generated_sources: Some(std::collections::HashMap::default()),
+            generated_sources_complete: false,
+            ..Default::default()
+        },
+        Some(2),
+    );
+    let mut corner_node = Node::feature(&feature(300, &slots(&source)).identity, feature(300, &slots(&source)).id(), 0, None).expect("node");
+    corner_node.kind = NodeKind::Feature("SheetMetalCorner".to_owned());
+    let inventory = FeatureInventory {
+        features: vec![plate, feature(300, &slots(&source))],
+        ..FeatureInventory::default()
+    };
+    let nodes = [corner_node];
+    losses.extend(crate::feature::sheet_metal::native_kind_losses(
+        &inventory,
+        crate::feature::node::Nodes {
+            nodes: &nodes,
+            operations: &operations,
+        },
+    ));
+    assert_eq!(losses.len(), 1, "{losses:?}");
+}

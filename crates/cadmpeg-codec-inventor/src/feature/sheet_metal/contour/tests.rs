@@ -201,4 +201,20 @@ fn the_travel_parameter_is_a_length_or_internal_centimetres() {
     assert_eq!(lengths(reference(4)), ContourFixture::length(reference(4)));
 }
 
+#[test]
+fn attached_contour_without_decoded_edges_is_not_reserved_slot() {
+    let mut fixture = ContourFixture::new();
+    let mut slots = fixture
+        .plate
+        .properties
+        .references()
+        .iter()
+        .map(|r| r.index())
+        .collect::<Vec<_>>();
+    slots[12] = 51;
+    fixture.plate = feature(100, &slots);
+    let result = operands_with(&fixture, ContourFixture::length, ContourFixture::direction);
+    assert_ne!(result.unwrap_err(), PlateRefusal::ReservedSlot);
+}
+
 mod attachments;

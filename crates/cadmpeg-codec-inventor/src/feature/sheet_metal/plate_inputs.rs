@@ -190,3 +190,44 @@ pub(in crate::feature) fn read(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::feature::edge_selection::geometry::EdgeGeometry;
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+
+    fn edge_at(end_x: f64) -> SelectedEdge {
+        SelectedEdge {
+            owner: 1,
+            owners: 1,
+            geometry: EdgeGeometry {
+                start: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("start"),
+                end: FinitePoint3::new(Point3::new(end_x, 0.0, 0.0)).expect("end"),
+                interior: FinitePoint3::new(Point3::new(end_x * 0.5, 0.0, 0.0)).expect("mid"),
+                tangent: UnitVector3::X_AXIS,
+            },
+            generator_mismatch: false,
+            owner_geometry_identical: false,
+            match_qualifier_assumed: false,
+            sweep_tail_assumed: false,
+        }
+    }
+
+    #[test]
+    fn keep_treats_same_revision_edges_within_geometry_tolerance_as_equal() {
+        let mut resolved = HashMap::new();
+        let mut ambiguous = HashSet::new();
+        let key = ("fixture".to_owned(), EdgeKey { item: 1, source: 2 });
+        keep(&mut resolved, &mut ambiguous, key.clone(), 7, edge_at(10.0));
+        keep(
+            &mut resolved,
+            &mut ambiguous,
+            key.clone(),
+            7,
+            edge_at(10.0 + 1.0e-12),
+        );
+        assert!(!ambiguous.contains(&key));
+    }
+}

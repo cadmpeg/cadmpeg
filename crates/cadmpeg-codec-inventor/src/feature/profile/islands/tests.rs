@@ -656,3 +656,16 @@ fn missing_raw_lines_are_located_before_the_split_gate() {
             .is_some());
     }
 }
+
+#[test]
+fn stray_line_inside_material_records_refusal_instead_of_silent_fallback() {
+    let circles = [((10.0, 10.0), 2.0)];
+    let (sketch, mut entities) = square_and_circles(&circles);
+    entities.push(line(50, (5.0, 30.0), (35.0, 30.0)));
+    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
+    assert_eq!(
+        index.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
+        None
+    );
+    assert!(index.split_limit_loss().is_some());
+}

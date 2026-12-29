@@ -1156,6 +1156,65 @@ fn ring_nesting_refuses_crossing_loops() {
 }
 
 #[test]
+fn ring_nesting_refuses_bowtie_self_intersecting_loop() {
+    let bowtie = vec![
+        LoopCurve::Line {
+            start: point(0.0, 0.0).get(),
+            end: point(10.0, 10.0).get(),
+        },
+        LoopCurve::Line {
+            start: point(10.0, 10.0).get(),
+            end: point(10.0, 0.0).get(),
+        },
+        LoopCurve::Line {
+            start: point(10.0, 0.0).get(),
+            end: point(0.0, 10.0).get(),
+        },
+        LoopCurve::Line {
+            start: point(0.0, 10.0).get(),
+            end: point(0.0, 0.0).get(),
+        },
+    ];
+    assert!(super::ring_nesting(&[bowtie]).is_none());
+}
+
+#[test]
+fn ring_nesting_refuses_crossing_loop_with_interior_samples() {
+    let outer = vec![
+        LoopCurve::Line {
+            start: Point2::new(0.0, 0.0),
+            end: Point2::new(10.0, 0.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(10.0, 0.0),
+            end: Point2::new(10.0, 10.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(10.0, 10.0),
+            end: Point2::new(0.0, 10.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(0.0, 10.0),
+            end: Point2::new(0.0, 0.0),
+        },
+    ];
+    let inner_vertices = [
+        Point2::new(1.0, 1.0),
+        Point2::new(9.0, 1.0),
+        Point2::new(9.0, 9.0),
+        Point2::new(10.2, 9.5),
+        Point2::new(1.0, 9.0),
+    ];
+    let inner = (0..inner_vertices.len())
+        .map(|i| LoopCurve::Line {
+            start: inner_vertices[i],
+            end: inner_vertices[(i + 1) % inner_vertices.len()],
+        })
+        .collect::<Vec<_>>();
+    assert!(super::ring_nesting(&[outer, inner]).is_none());
+}
+
+#[test]
 fn trimmed_marked_regions_honor_explicit_inner_marks() {
     let (sketch, mut entities) = square_with_hole();
     entities.push(entity(
