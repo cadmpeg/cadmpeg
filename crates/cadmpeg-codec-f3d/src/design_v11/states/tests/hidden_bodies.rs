@@ -940,9 +940,11 @@ fn parallel_walks_keep_readable_histories_when_a_head_is_unreadable() {
 
 #[test]
 fn parallel_walks_match_serial_when_carry_stop_shrinks_reach_mid_wave() {
+    // `states: 3` puts `state = 2` (`2 % TOOL_BODY_PERIOD == 2`) at the head,
+    // so step 0 (4 -> 3) restores the deleted tool body and its `xplan` surface.
     let plain_bytes = crate::test_support::history_stream::DesignScale {
-        states: 4,
-        bodies: 4,
+        states: 3,
+        bodies: 3,
         faces_per_body: 1,
         updates_per_state: 1,
     }
@@ -957,9 +959,8 @@ fn parallel_walks_match_serial_when_carry_stop_shrinks_reach_mid_wave() {
     }
     assert!(replaced > 0, "expected plane surfaces in history fixture");
 
-    let run_with_fidelity = |sources: &[&[u8]], fidelity: &SourceFidelity, workers: usize| {
+    let run_with_design = |design: &Design, sources: &[&[u8]], workers: usize| {
         let count = sources.len();
-        let design = design(&["a", "b"], "b", Vec::new());
         let current = design
             .ir
             .resolved_current_state(&design.scope.definition, &design.scope.at)
@@ -981,10 +982,10 @@ fn parallel_walks_match_serial_when_carry_stop_shrinks_reach_mid_wave() {
             .collect::<Vec<_>>();
         let held = vec![BTreeSet::new(); count];
         let consumed = (0..count).map(|_| Consumed::default()).collect::<Vec<_>>();
-        let heads = vec![Some(5); count];
+        let heads = vec![Some(4); count];
         let wants = [
-            vec![Some(want(4, &[])); count],
             vec![Some(want(3, &[])); count],
+            vec![Some(want(2, &[])); count],
         ];
         let planned_wants = PlannedWants {
             timelines: (0..count)
@@ -1002,6 +1003,7 @@ fn parallel_walks_match_serial_when_carry_stop_shrinks_reach_mid_wave() {
                 .collect(),
         };
         let current_view = ScopeCurrentView::from_resolved(&current);
+        let fidelity = no_fidelity();
         let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
             cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         );
@@ -1013,7 +1015,7 @@ fn parallel_walks_match_serial_when_carry_stop_shrinks_reach_mid_wave() {
                 projected_ends: 0,
                 ctx,
                 ir: &design.ir,
-                fidelity,
+                fidelity: &fidelity,
                 scope: &design.scope,
                 tails: &Tails::new(),
                 owned: &crate::design_v11::states::owned::Items::default(),
@@ -1041,39 +1043,42 @@ fn parallel_walks_match_serial_when_carry_stop_shrinks_reach_mid_wave() {
         })
     };
 
-    // Probe one walk of `unknown_bytes` to collect its emitted unknown record ids.
-    let probe = run_with_fidelity(&[&unknown_bytes], &no_fidelity(), 1);
+    // Probe one walk of `unknown_bytes` to collect unknown record ids from step 0.
+    let mut design = design(&["a", "b"], "b", Vec::new());
+    let probe = run_with_design(&design, &[&unknown_bytes], 1);
     let probe_walk = probe[0].as_ref().expect("probe walk succeeds");
     let mut conflicts = Vec::new();
-    for change in &probe_walk.steps.changes {
-        if let crate::design_v11::states::steps::Change::Stepped(_, target) = change {
-            if let Some(source) = &target.source {
-                for unknown in &source.unknowns {
-                    conflicts.push(UnknownRecord::retained(
-                        unknown.id().clone(),
-                        0,
-                        vec![0xFF, 0xEE, 0xDD],
-                        Vec::new(),
-                    ));
-                }
+    if let Some(crate::design_v11::states::steps::Change::Stepped(_, target)) =
+        probe_walk.steps.changes.first()
+    {
+        if let Some(source) = &target.source {
+            for unknown in &source.unknowns {
+                conflicts.push(UnknownRecord::retained(
+                    unknown.id().clone(),
+                    0,
+                    vec![0xFF, 0xEE, 0xDD],
+                    Vec::new(),
+                ));
             }
         }
     }
     assert!(
         !conflicts.is_empty(),
-        "expected unknown records from xplan surfaces"
+        "expected unknown records from xplan surfaces at step 0"
     );
-    let mut fidelity = no_fidelity();
+    // Attach ids into `design.ir.native` via a throwaway `SourceFidelity` so
+    // `native(id)` is true while `Reader.fidelity` has no retained bytes for them.
+    let mut throwaway = no_fidelity();
     crate::test_support::with_decode_context(|ctx| {
-        fidelity
-            .attach_native_unknown_records(&mut CadIr::empty(), "f3d", conflicts, ctx)
-            .expect("attach conflicting carriers");
+        throwaway
+            .attach_native_unknown_records(&mut design.ir, "f3d", conflicts, ctx)
+            .expect("attach native unknown ids");
     });
 
     let mut sources: Vec<&[u8]> = vec![&plain_bytes; 12];
     sources[1] = &unknown_bytes;
     let summarize = |workers| {
-        run_with_fidelity(&sources, &fidelity, workers)
+        run_with_design(&design, &sources, workers)
             .into_iter()
             .map(|walk| {
                 walk.map(|w| {
@@ -1088,16 +1093,16 @@ fn parallel_walks_match_serial_when_carry_stop_shrinks_reach_mid_wave() {
             .collect::<Vec<_>>()
     };
     let serial = summarize(1);
-    assert_eq!(serial[0], Ok((5, 2, None, false)));
+    assert_eq!(serial[0], Ok((4, 2, None, false)));
     assert!(
-        matches!(serial[1], Ok((5, 1, Some(0), true))),
+        matches!(serial[1], Ok((4, 1, Some(0), true))),
         "history 1 must trigger CarryStop at item 0, got {:?}",
         serial[1]
     );
     assert!(
         serial[2..]
             .iter()
-            .all(|entry| matches!(entry, Ok((5, 1, None, false)))),
+            .all(|entry| matches!(entry, Ok((4, 1, None, false)))),
         "CarryStop must shrink Reach so histories 2..12 truncate at item 0, got {:?}",
         &serial[2..]
     );
