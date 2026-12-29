@@ -595,7 +595,7 @@ fn axis_input(
             if let Some(assumed) = assumed {
                 source.assume(F3dLossCode::FeaturePatternAxisComponentAssumed, assumed);
             }
-            let by_identity = !named.is_own_origin();
+            let by_identity = !named.own_origin;
             (named.pick(record), own, by_identity)
         }
         None => {

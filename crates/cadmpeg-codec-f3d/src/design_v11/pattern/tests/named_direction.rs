@@ -9,6 +9,7 @@ use crate::design_v11::body::tests::mirror_plane_placement::{
 use crate::design_v11::body::tests::split_compact_selection::sketch_line;
 use crate::design_v11::body::tests::{circular_with, datum, picks, Stated};
 use crate::test_support::origin_types::{axis_row, component_row, origin_design_types};
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
 use cadmpeg_f3d_native::records::feature::patterns::{
     DesignCircularPatternAxis, DesignPatternAxisEntity,
 };
@@ -27,8 +28,10 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::PickContext;
 use cadmpeg_ir::geometry::{analytic::LineCurve, InlineCurve};
+use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, PositiveLength};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, NonZeroAngle, PositiveLength};
 use cadmpeg_ir::transform::Transform;
 
 const DISAGREES: F3dLossCode = F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees;
@@ -367,43 +370,106 @@ fn a_direction_names_no_curve_that_is_no_line_in_another_component() {
     assert!(stated.noted(DISAGREES));
 }
 
-/// The placement of Sketch 494 names no scope, so its component does not read.
-fn without_sketch_scope(scope: DesignParameterScope) -> Stated {
-    let mut document = beside_axes(scope, line_to([5.0, 0.0]));
-    document.records.design_sketch_placements[0].scope_record_index = None;
-    document.stated()
+#[test]
+fn a_curve_whose_sketch_placement_names_no_scope_belongs_to_the_only_component() {
+    let stated = |scope| {
+        let mut document = beside_axes(scope, line_to([5.0, 0.0]));
+        document.records.design_sketch_placements[0].scope_record_index = None;
+        document.stated()
+    };
+    let direction = stated(pattern(16, X, CURVE));
+    let axis = stated(circular(CURVE, 0.0));
+    for (pick, stated) in [
+        (first_pick(&direction), &direction),
+        (axis_pick(&axis).0, &axis),
+    ] {
+        assert_eq!((pick.target, pick.context), (sketch_entity(), None));
+        assert!(!stated.noted(MOVED));
+    }
 }
 
 #[test]
 fn an_entity_whose_component_does_not_read_is_no_direction_and_an_assumed_axis() {
-    let stated = without_sketch_scope(pattern(16, X, CURVE));
-    assert!(is_native(&first_pick(&stated)));
-    assert!(!stated.noted(MOVED) && !stated.noted(DISAGREES));
+    let part = PickContext::Occurrence(placed_at("part"));
+    for known in [true, false] {
+        let stated = |scope| {
+            let mut document = across_document(scope, false, None, &["part"]);
+            document.records.design_sketch_placements[0].scope_record_index = None;
+            if known {
+                let sketch = document.sketches.records[0].id.clone();
+                let part = document.occurrences[0].prototype.clone();
+                document.sketch_components.insert(sketch, part);
+            }
+            document.stated()
+        };
+        let direction = stated(pattern(16, X, CURVE));
+        let pick = first_pick(&direction);
+        assert_eq!(is_native(&pick), !known);
+        assert_eq!(pick.context, known.then(|| part.clone()));
+        assert!(!direction.noted(MOVED) && !direction.noted(DISAGREES));
 
-    let stated = without_sketch_scope(circular(CURVE, 0.0));
+        let axis = stated(circular(CURVE, 0.0));
+        let (pick, _) = axis_pick(&axis);
+        assert_eq!(pick.target, sketch_entity());
+        assert_eq!(pick.context, known.then(|| part.clone()));
+        assert_eq!(axis.noted(MOVED), !known);
+    }
+}
+
+/// A part can have a second definition that holds its stored frame.
+#[test]
+fn an_entity_belongs_to_the_definition_that_its_owner_names() {
+    let mut document = across_document(pattern(16, Z, WORK_AXIS), false, None, &["part"]);
+    let part = &document.occurrences[0].prototype;
+    let frame = ProductDefinitionId::mint(format!("{}/stored-frame", part.as_str())).unwrap();
+    document
+        .definitions
+        .push(ProductDefinition::new(frame, Storage::Embedded));
+    let stated = document.stated();
+    let pick = first_pick(&stated);
+    assert_eq!(pick.target, work_axis_target());
+    assert_eq!(
+        pick.context,
+        Some(PickContext::Occurrence(placed_at("part")))
+    );
+    assert!(!stated.noted(MOVED));
+}
+
+/// A feature of an archive member states no component, so its pick resolves in
+/// the definition of the member.
+#[test]
+fn an_axis_of_the_root_of_an_archive_member_needs_no_context() {
+    let mut document = across_document(circular(WORK_AXIS, 1.0), true, None, &["part"]);
+    for held in &mut document.records.design_parameter_scopes {
+        if held.record_index == 459 {
+            held.product_owner = Some(DesignScopeOwner::Document);
+        }
+    }
+    let stated = document.in_archive().stated();
     let (pick, _) = axis_pick(&stated);
-    assert_eq!(pick.target, sketch_entity());
+    assert!(matches!(pick.target, PickTarget::Datum { .. }));
     assert_eq!(pick.context, None);
-    assert!(stated.noted(MOVED));
+    assert!(!stated.noted(MOVED));
 }
 
 #[test]
 fn a_pattern_without_a_component_names_the_origin_axis_of_the_root() {
-    let mut document = across_document(
-        pattern(16, Z, names_entity(12, None)),
-        false,
-        None,
-        &["part"],
-    );
-    for scope in &mut document.records.design_parameter_scopes {
-        if scope.kind() == DesignFeatureKind::RectangularPattern {
-            scope.product_owner = None;
-        }
+    let stated = |scope| {
+        let mut document = across_document(scope, false, None, &["part"]);
+        document.records.design_parameter_scopes[0].product_owner = None;
+        document.stated()
+    };
+    let z = names_entity(12, None);
+    let direction = stated(pattern(16, Z, z));
+    let axis = stated(circular(z, 1.0));
+    for (pick, stated) in [
+        (first_pick(&direction), &direction),
+        (axis_pick(&axis).0, &axis),
+    ] {
+        assert_eq!((pick.target, pick.context), (z_axis(), None));
+        assert!(!stated.noted(MOVED));
     }
-    let stated = document.stated();
-    let pick = first_pick(&stated);
-    assert_eq!((pick.target, pick.context), (z_axis(), None));
-    assert!(!stated.noted(MOVED));
+    assert!(axis.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
 }
 
 #[test]
@@ -507,4 +573,12 @@ fn a_circular_axis_states_the_component_that_holds_it() {
     assert_eq!(pick.target, work_axis_target());
     assert_eq!(sense, Some(false));
     assert!(stated.noted(MOVED));
+
+    // Over a full turn the sense decides no placement, but another line does.
+    let mut scope = circular(WORK_AXIS, 0.0);
+    scope.circular_pattern_construction_mut().unwrap().angle =
+        NonZeroAngle::new(std::f64::consts::TAU).unwrap();
+    let stated = across(scope, false, None, &["part", "second"]);
+    assert_eq!(axis_pick(&stated).0.target, work_axis_target());
+    assert!(stated.noted(ASSUMED) && !stated.noted(MOVED));
 }
