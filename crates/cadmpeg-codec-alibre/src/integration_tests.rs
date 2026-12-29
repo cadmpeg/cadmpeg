@@ -469,25 +469,6 @@ fn a_loft_ruled_surface_reproduces_its_solved_surface() {
     }
 }
 
-fn distance_to_segment(
-    point: [f64; 3],
-    start: &cadmpeg_ir::math::Point3,
-    end: &cadmpeg_ir::math::Point3,
-) -> f64 {
-    let step = [end.x - start.x, end.y - start.y, end.z - start.z];
-    let offset = [point[0] - start.x, point[1] - start.y, point[2] - start.z];
-    let length = step.iter().map(|part| part * part).sum::<f64>();
-    let along = step.iter().zip(&offset).map(|(s, o)| s * o).sum::<f64>();
-    let fraction = if length > 0.0 {
-        (along / length).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    (offset[0] - fraction * step[0])
-        .hypot(offset[1] - fraction * step[1])
-        .hypot(offset[2] - fraction * step[2])
-}
-
 #[test]
 fn variable_fillet_pcurves_follow_their_edges_on_the_step_twin_face() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -587,7 +568,7 @@ fn variable_fillet_pcurves_follow_their_edges_on_the_step_twin_face() {
                 .get();
             let off = on_edge
                 .windows(2)
-                .map(|ends| distance_to_segment([at.x, at.y, at.z], &ends[0], &ends[1]))
+                .map(|ends| at.segment_distance(ends[0], ends[1]))
                 .fold(f64::INFINITY, f64::min);
             assert!(off <= ON_EDGE_MM, "{off} at {t}");
         }

@@ -1267,12 +1267,14 @@ nullable compact fields followed by literal `00`; only `f6` spells an absent
 field. A positional saved scalar body can begin immediately after `e2`, or
 after `f7`, one complete compact reference, and `e2`. A nearby `e2` after an
 unrelated field is not a saved header. Raw saved bytes remain available when
-local scalar admission is refused.
+local scalar admission is refused. Saved arc parameters state endpoint angles
+in radians; that role does not establish the enclosing row boundary.
 
 **Need.** Prove the enclosing bucket, table, and entry boundaries before
 admitting row starts. Establish any counted-reference header from a complete
-owned production. Keep saved arc parameter roles separate from independently
-resolved center, radius, and endpoints.
+owned production. Save one section with two trimmed arcs. Change one endpoint,
+then one trim. Compare the counted row boundaries independently of the endpoint
+angles.
 
 **Conflict.** The current saved-row candidate scanner still searches for `e3`
 and a nearby `e2` before testing the exact local header. Its candidate set also

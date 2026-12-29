@@ -750,3 +750,54 @@ End-of-ACIS-data\n"
     })
     .unwrap();
 }
+
+#[test]
+fn cacheless_rbblnsur_intersection_support_resolves_to_blend_slot() {
+    let source = "500 0 1 0\n\
+7 Unknown 13 ACIS 5.0.1 NT 24 Wed Aug 11 22:26:29 1999\n\
+1 1e-6 1e-10\n\
+spline-surface $-1 reversed { rbblnsur \
+11 blendsupsur cone 0 0 0 0 0 1 5 0 0 1 I I 0 1 5 forward I I I I null_curve nullbs 0 0 0 \
+11 blendsupsur plane 0 0 0 0 1 0 1 0 0 forward_v I I I I null_curve nullbs 0 0 0 \
+ellipse 0 0 0 0 0 1 5 0 0 1 F 0 F 1.5707963267948966 \
+-2 -2 no_radius F 0 F 1 I I 1 0.05 0.04 1 \
+summary 3 0 0.5 1 2 0 1 0.04 OPEN OPEN NON_SINGULAR NON_SINGULAR \
+0 0 0 0 0 0 } I I I I #\n\
+intcurve-curve $-1 forward { surfintcur full nubs 1 open 2 0 1 1 1 \
+0 0 0 1 0 0 0.001 \
+spline forward { ref 0 } I I I I \
+plane 0 0 0 0 0 1 1 0 0 forward_v I I I I \
+nubs 1 open 2 0 1 1 1 0 2 1 5 nullbs \
+F 0 F 1 0 0 0 } I I #\n\
+End-of-ACIS-data\n";
+    crate::test_support::with_service_context(source.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, source.as_bytes()).unwrap();
+        let table = crate::nurbs::toks::SubtypeTable::from_records(&parsed.records);
+        let decoded = crate::nurbs::proc_curve::procedural_curve_resolving_refs(
+            ctx,
+            &parsed.records[1].tokens,
+            &table,
+        )
+        .expect("surfintcur should decode")
+        .unwrap();
+        let crate::nurbs::proc_curve::ProceduralCurveConstruction::Intersection(context, _) =
+            decoded.construction
+        else {
+            panic!("expected Intersection construction");
+        };
+        assert!(
+            matches!(
+                &context.surfaces[0],
+                crate::nurbs::proc_curve::SupportSlot::Blend(_)
+            ),
+            "cacheless rbblnsur support should resolve to SupportSlot::Blend"
+        );
+        let pcurve = context.pcurves[0]
+            .as_ref()
+            .expect("blend support pcurve should be retained");
+        let poles = pcurve.control_points();
+        assert_eq!(poles[0].get(), cadmpeg_ir::math::Point2::new(2.0, 0.0));
+        assert_eq!(poles[1].get(), cadmpeg_ir::math::Point2::new(5.0, 1.0));
+    })
+    .unwrap();
+}

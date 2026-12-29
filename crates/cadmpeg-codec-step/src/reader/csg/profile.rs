@@ -618,15 +618,26 @@ fn close_junctions(read: &[ReadSegment], tolerance: f64) -> Result<(ProfileLoop,
                 center,
                 normal,
                 radius,
+                sweep: stated_sweep,
                 ..
-            } => Segment::Arc {
-                center,
-                normal,
-                radius,
-                start,
-                sweep: turn_between(center, normal, start, end)
-                    .ok_or("has an arc of zero radius")?,
-            },
+            } => {
+                let sweep =
+                    turn_between(center, normal, start, end).ok_or("has an arc of zero radius")?;
+                let angle_slack =
+                    2.0 * (tolerance / radius) + super::angles::FULL_TURN_RELATIVE_TOLERANCE;
+                if stated_sweep < TAU && (sweep - stated_sweep).abs() > angle_slack {
+                    return Err(
+                        "has an arc whose sweep changes beyond the closing tolerance".to_owned(),
+                    );
+                }
+                Segment::Arc {
+                    center,
+                    normal,
+                    radius,
+                    start,
+                    sweep,
+                }
+            }
         });
     }
     Ok((closed, gap))
@@ -1020,6 +1031,54 @@ mod tests {
         assert_eq!(sweep, TAU);
         assert!(gap <= CLOSING_TEST_TOLERANCE);
         assert!(close_junctions(&[arc(6.0)], CLOSING_TEST_TOLERANCE).is_err());
+    }
+
+    #[test]
+    fn closing_junctions_refuses_an_arc_inverted_by_the_gap_tolerance() {
+        let radius = 1.0_f64;
+        let stated_sweep = 0.004_f64;
+        let arc_end = Point3::new(
+            stated_sweep.cos() * radius,
+            stated_sweep.sin() * radius,
+            0.0,
+        );
+        let past_end = Point3::new(0.005_f64.cos() * radius, 0.005_f64.sin() * radius, 0.0);
+        let top = Point3::new(0.0, 1.0, 0.0);
+        let read = [
+            ReadSegment {
+                segment: Segment::Line {
+                    start: Point3::new(0.0, 0.0, 0.0),
+                    end: past_end,
+                },
+                exact_ends: true,
+            },
+            ReadSegment {
+                segment: Segment::Arc {
+                    center: Point3::new(0.0, 0.0, 0.0),
+                    normal: Vector3::new(0.0, 0.0, 1.0),
+                    radius,
+                    start: Point3::new(radius, 0.0, 0.0),
+                    sweep: stated_sweep,
+                },
+                exact_ends: false,
+            },
+            ReadSegment {
+                segment: Segment::Line {
+                    start: arc_end,
+                    end: top,
+                },
+                exact_ends: true,
+            },
+            ReadSegment {
+                segment: Segment::Line {
+                    start: top,
+                    end: Point3::new(0.0, 0.0, 0.0),
+                },
+                exact_ends: true,
+            },
+        ];
+        let err = close_junctions(&read, 0.01).expect_err("inverted arc refused");
+        assert!(err.contains("sweep"), "{err}");
     }
 
     const CLOSING_TEST_TURN: f64 = 1.0e-9;
