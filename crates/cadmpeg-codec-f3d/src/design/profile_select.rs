@@ -2312,15 +2312,13 @@ fn bind_one_extrude_profile_selection_indexed(
         if stays_native(profile) {
             let histories =
                 histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
-            let (selected, assumptions) = resolution.profile_work.reading(|| {
-                absent_curves::beside_held_pieces(
-                    scope,
-                    curve_resolution,
-                    resolution.scoped(histories),
-                )
+            let (stale, assumptions) = resolution.profile_work.reading(|| {
+                absent_curves::from_rings(scope, curve_resolution, resolution.scoped(histories))
             });
-            let mut selected = selected?;
-            if let (Some((area, _)), true) = (&selected, transition_refused) {
+            let mut stale = stale?;
+            if let (Some(absent_curves::StaleProfile { selected: area, .. }), true) =
+                (&stale, transition_refused)
+            {
                 let shown = match (&refused_regions, planar_source) {
                     (Some(shown), Some(sketch)) => transition_check::shows_part_of(
                         shown,
@@ -2330,15 +2328,16 @@ fn bind_one_extrude_profile_selection_indexed(
                     )?,
                     _ => false,
                 };
-                selected = selected.filter(|_| shown);
+                stale = stale.filter(|_| shown);
             }
-            let selected = selected.map(|(area, absent)| (ProfileRef::Planar(area), absent));
-            if let Some((selected, absent)) = selected.filter(|(selected, _)| !unstated(selected)) {
+            if let Some(absent_curves::StaleProfile { selected, reading }) =
+                stale.filter(|stale| !unstated(&ProfileRef::Planar(stale.selected.clone())))
+            {
                 resolution.profile_work.assume(assumptions);
-                *profile = selected;
+                *profile = ProfileRef::Planar(selected);
                 *inferred = true;
                 losses.push(crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(
-                    format!("Feature {feature_id} takes its profile from its stored rings without the curves {absent:?}, which its Sketch does not hold; the listed pieces of the other curves close each ring, and each of these curves is assumed to have run along them (DR-4294).{contradiction}")
+                    format!("Feature {feature_id} takes its profile from its stored rings {reading}.{contradiction}")
                 ));
             }
         }

@@ -2601,7 +2601,23 @@ fn trim_vertex_entry_bounds(
     let entities_start = cursor;
     let mut value_count = 0usize;
     let mut vertex_id = None;
-    while cursor < end && payload.get(cursor) != Some(&0) {
+    // A zero attribute byte ends the row, and only a structural byte can follow
+    // it. Of two zeros after the entities, the first is therefore vertex
+    // identifier zero and the second ends the row.
+    while cursor < end {
+        if payload.get(cursor) == Some(&0) {
+            let zero_pair = cursor
+                .checked_add(1)
+                .filter(|&next| next < end)
+                .and_then(|next| payload.get(next))
+                == Some(&0);
+            if zero_pair && value_count >= 2 {
+                vertex_id = Some(0);
+                cursor += 1;
+                value_count += 1;
+            }
+            break;
+        }
         let (value, next) = segment_int(payload, cursor);
         vertex_id = Some(value?);
         (next <= end).then_some(())?;
@@ -2612,6 +2628,10 @@ fn trim_vertex_entry_bounds(
         }
     }
     if value_count < 3 || cursor >= end {
+        return None;
+    }
+    let follower = cursor.checked_add(1).and_then(|next| payload.get(next));
+    if follower.is_some_and(|&byte| byte < psb::token::NAMED_RECORD) {
         return None;
     }
     Some((value_count - 1, vertex_id?, cursor + 1, entities_start))
@@ -6242,8 +6262,13 @@ fn definitions_in_ranges(
             }
         }
         outlines.as_mut_slice().sort_by_key(|left| left.offset);
+        // A labelled record without a section, such as a placement template,
+        // declares no table classes and keeps those of the section before it.
+        let declares_section =
+            !positional && find_bytes(payload, b"gsec2d_ptr\0", start, end).is_some();
         let variables = named_or_positional(
             positional,
+            declares_section,
             &mut replay_variable_class,
             variable_table(payload, start, end, &cache),
             |table| table.entity_ref,
@@ -6268,8 +6293,10 @@ fn definitions_in_ranges(
             None => None,
         };
         if !positional {
-            replay_trim_entity_classes =
-                trim_table_header(payload, b"ent_tab\0", start, end).map(|header| header.classes);
+            let header = trim_table_header(payload, b"ent_tab\0", start, end);
+            if declares_section || header.is_some() {
+                replay_trim_entity_classes = header.map(|header| header.classes);
+            }
         }
         let trim_vertices =
             match trim_vertex_table(payload, start, end, segments.as_ref(), variables.as_ref()) {
@@ -6287,11 +6314,14 @@ fn definitions_in_ranges(
                 None => None,
             };
         if !positional {
-            replay_trim_vertex_classes =
-                trim_table_header(payload, b"vert_tab\0", start, end).map(|header| header.classes);
+            let header = trim_table_header(payload, b"vert_tab\0", start, end);
+            if declares_section || header.is_some() {
+                replay_trim_vertex_classes = header.map(|header| header.classes);
+            }
         }
         let order_table = named_or_positional(
             positional,
+            declares_section,
             &mut replay_order_class,
             order_table(payload, start, end),
             |table| table.entity_ref,
@@ -6304,6 +6334,7 @@ fn definitions_in_ranges(
         });
         let dimensions = match named_or_positional(
             positional,
+            declares_section,
             &mut replay_dimension_class,
             dimension_table(payload, start, end, &cache),
             |table| table.entity_ref,
@@ -6317,15 +6348,16 @@ fn definitions_in_ranges(
         };
         let mut relations = named_or_positional(
             positional,
+            declares_section,
             &mut replay_relation_class,
             relation_table(payload, start, end),
             |table| table.entity_ref,
             |table_class| positional_relation_table(payload, start, end, table_class),
         );
-        if !positional {
+        if declares_section || (!positional && relations.is_some()) {
             replay_skamp_class = named_array_class(payload, b"skamp_ptr\0", start, schema_end);
             replay_triples_class = named_array_class(payload, b"triples_ptr\0", start, schema_end);
-        } else if let Some(table) = &mut relations {
+        } else if let Some(table) = relations.as_mut().filter(|_| positional) {
             if table
                 .skamps
                 .as_ref()
@@ -6515,6 +6547,7 @@ fn definition_starts(payload: &[u8]) -> Vec<DefinitionStart> {
 
 fn named_or_positional<T, C: Copy>(
     positional: bool,
+    declares_section: bool,
     saved: &mut Option<C>,
     named: Option<T>,
     save: impl FnOnce(&T) -> Option<C>,
@@ -6525,7 +6558,7 @@ fn named_or_positional<T, C: Copy>(
         None if positional => (*saved).and_then(decode_positional),
         None => None,
     };
-    if !positional {
+    if declares_section || (!positional && table.is_some()) {
         *saved = table.as_ref().and_then(save);
     }
     table
@@ -6809,6 +6842,24 @@ fn matched_section_owners(
     claimed_owner_ids: &BTreeSet<u32>,
     match_order: bool,
 ) -> Vec<Option<u32>> {
+    let candidates =
+        section_owner_candidates(definitions, entity_tables, claimed_owner_ids, match_order);
+    let unique_owners = cadmpeg_core::decode::unique_keys(candidates.iter().flatten().copied());
+    candidates
+        .iter()
+        .map(|owners| {
+            exactly_one(owners.iter().copied()).filter(|owner| unique_owners.contains(owner))
+        })
+        .collect()
+}
+
+/// Features whose generated entities match each section without an owner.
+fn section_owner_candidates(
+    definitions: &[FeatureDefinition],
+    entity_tables: &[FeatureEntityTable],
+    claimed_owner_ids: &BTreeSet<u32>,
+    match_order: bool,
+) -> Vec<BTreeSet<u32>> {
     let sources: Vec<_> = entity_tables
         .iter()
         .filter(|table| !claimed_owner_ids.contains(&table.feature_id))
@@ -6845,13 +6896,7 @@ fn matched_section_owners(
         }
         candidates.push(owners);
     }
-    let unique_owners = cadmpeg_core::decode::unique_keys(candidates.iter().flatten().copied());
     candidates
-        .iter()
-        .map(|owners| {
-            exactly_one(owners.iter().copied()).filter(|owner| unique_owners.contains(owner))
-        })
-        .collect()
 }
 
 pub(crate) fn bind_trimmed_definition_owners(
@@ -6868,6 +6913,54 @@ pub(crate) fn bind_trimmed_definition_owners(
             definition.identity = DefinitionIdentity::Parsed {
                 schema_id: definition.identity.schema_id(),
                 owner_feature_id: owner,
+            };
+        }
+    }
+    definitions
+}
+
+/// Bind the positional sections to features that no definition in `bound` owns.
+///
+/// A sketch feature and the feature that uses the sketch can each store the
+/// section. Both copies have the same curves, so equal curves do not say which
+/// copy a feature owns. When its datum table names the plane of exactly one
+/// positional section, that section has the feature.
+pub(crate) fn bind_replay_sections(
+    definitions: Vec<FeatureDefinition>,
+    bound: &[FeatureDefinition],
+    entity_tables: &[FeatureEntityTable],
+    geometry_tables: &[FeatureGeometryTable],
+) -> Vec<FeatureDefinition> {
+    let section_claims = section_claims(bound, geometry_tables);
+    let mut claimed_owner_ids: BTreeSet<_> = bound
+        .iter()
+        .filter_map(|definition| definition.identity.owner_feature_id())
+        .collect();
+    // The owner names its section in the entity join. A feature whose entities
+    // match several copies, or another copy, names its own copy the same way.
+    let named: BTreeSet<_> =
+        section_owner_candidates(&definitions, entity_tables, &claimed_owner_ids, true)
+            .into_iter()
+            .flatten()
+            .collect();
+    let listed = cadmpeg_core::decode::unique_keys(
+        definitions
+            .iter()
+            .filter_map(|definition| datum_table_owner(definition, geometry_tables)),
+    );
+    claimed_owner_ids.extend(
+        listed
+            .into_iter()
+            .filter(|owner| !section_claims.contains(owner)),
+    );
+    let definitions = bind_replay_definition_owners(definitions, entity_tables, &claimed_owner_ids);
+    let mut definitions = bind_definition_owners(definitions, geometry_tables, &section_claims);
+    for definition in &mut definitions {
+        let owner = definition.identity.owner_feature_id();
+        if let Some(owner_feature_id) = owner.filter(|owner| named.contains(owner)) {
+            definition.identity = DefinitionIdentity::BoundOwner {
+                schema_id: definition.identity.schema_id(),
+                owner_feature_id,
             };
         }
     }
@@ -7049,6 +7142,29 @@ mod tests {
     }
 
     #[test]
+    fn a_labelled_record_without_a_section_keeps_the_table_classes() {
+        const SECTION: &[u8] = b"feat_defs_40\0\xe0\0gsec2d_ptr\0\xe0\0order_table\0\
+            \xf8\x02\xf7\x42\xfb\xe2\xe0\x01ext_id\0\x07\xe0\x01int_id\0\x01\
+            \xe0\x01bitmask\0\x00\xf1\xf7\x42\xe2\x09\x02\x00\xe2";
+        const REPLAY: &[u8] = b"\xe3S2D0001\0\xf8\x02\xf7\x42\xfb\xe2\xf7\x43\
+            \x07\x01\x00\xf1\xf7\x42\xe2\x0b\x03\x00\xe2";
+        const TEMPLATE: &[u8] = b"feat_defs_41\0\xe0\0plc_template\0\xf6";
+        const EMPTY_SECTION: &[u8] = b"feat_defs_42\0\xe0\0gsec2d_ptr\0\xf6";
+
+        let last_order = |records: &[&[u8]]| {
+            let (_, replays) =
+                super::definitions_and_positional_replays(&records.concat()).expect("definitions");
+            let replay = replays.last().expect("unlabelled section").clone();
+            replay.order_table.and_then(|table| table.internal_id(11))
+        };
+
+        assert_eq!(last_order(&[SECTION, REPLAY]), Some(3));
+        assert_eq!(last_order(&[SECTION, TEMPLATE, REPLAY]), Some(3));
+        assert_eq!(last_order(&[SECTION, EMPTY_SECTION, REPLAY]), None);
+        assert_eq!(last_order(&[TEMPLATE, REPLAY]), None);
+    }
+
+    #[test]
     fn a_saved_spline_admits_only_the_points_the_remaining_bytes_can_state() {
         use super::admitted_interpolation_point_count as admitted;
 
@@ -7072,6 +7188,34 @@ mod tests {
         assert_eq!(
             super::trim_vertex_entry_bounds(&[1, 2, 3, 0], 0, 4),
             Some((2, 3, 4, 0))
+        );
+    }
+
+    #[test]
+    fn a_trim_vertex_row_can_state_vertex_zero() {
+        // Two zeros after two entities are the vertex and the row end.
+        assert_eq!(
+            super::trim_vertex_entry(&[12, 11, 0, 0, 0xe2], 0, 5),
+            Some((vec![12, 11], 0, 4))
+        );
+        // The same holds for a junction of three entities.
+        assert_eq!(
+            super::trim_vertex_entry(&[3, 7, 17, 0, 0, 0xe2], 0, 6),
+            Some((vec![3, 7, 17], 0, 5))
+        );
+        // Only a structural byte can follow the row end.
+        assert_eq!(super::trim_vertex_entry(&[3, 7, 0, 0, 0, 0xe2], 0, 6), None);
+        assert_eq!(super::trim_vertex_entry(&[3, 7, 17, 0, 5], 0, 5), None);
+        assert_eq!(super::trim_vertex_entry(&[3, 7, 0, 0, 5], 0, 5), None);
+        // One zero ends a row that names another vertex.
+        assert_eq!(
+            super::trim_vertex_entry(&[3, 7, 17, 0, 0xe2], 0, 5),
+            Some((vec![3, 7], 17, 4))
+        );
+        // A counted row states the same corner.
+        assert_eq!(
+            super::trim_vertex_entry(&[0xf8, 3, 3, 7, 17, 0, 0, 0xe2], 0, 8),
+            Some((vec![3, 7, 17], 0, 7))
         );
     }
 }

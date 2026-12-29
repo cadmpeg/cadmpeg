@@ -516,6 +516,7 @@ pub(crate) struct FeatureScan {
     pub(crate) entity_tables: Vec<FeatureEntityTable>,
     pub(crate) legacy_rounds: Vec<crate::legacy_feature::LegacyRoundFeature>,
     pub(crate) dimensions: Vec<ModelDimension>,
+    pub(crate) hole_places: Vec<crate::feature::hole_places::HolePlace>,
 }
 
 /// Whether a byte prefix is a Creo PSB `.prt`: `#UGC:1` and `#UGC:2` are
@@ -1604,6 +1605,7 @@ fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
     section_rows: &[Vec<SurfaceRow>],
     section_prototypes: &[Vec<SurfacePrototypeRecord>],
     all_contours: &mut Vec<SurfaceContourRecord>,
+    unresolved_contours: &mut surface::UnresolvedContourChains,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<
     (
@@ -1623,7 +1625,7 @@ fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
             section.region,
             rows,
             prototypes,
-            Some(&mut section_contours),
+            Some((&mut section_contours, unresolved_contours)),
             losses,
         )?;
         all_records.extend(decoded.iter().cloned().map(|mut record| {
@@ -2303,17 +2305,6 @@ fn append_feature_definitions(
     additions: Vec<FeatureDefinition>,
 ) {
     definitions.extend(additions);
-}
-
-fn claimed_definition_owners(definitions: &[FeatureDefinition]) -> BTreeSet<u32> {
-    let mut owners = BTreeSet::new();
-    for id in definitions
-        .iter()
-        .filter_map(|definition| definition.identity.owner_feature_id())
-    {
-        owners.insert(id);
-    }
-    owners
 }
 
 fn feature_geometry_tables(
@@ -3047,6 +3038,7 @@ pub(crate) fn scan_bytes<'a>(
     )?;
     let cross_prototypes_per_section =
         surface_prototypes_per_section(ctx, cross_sections(sections), &mut prototype_refusals)?;
+    let mut unresolved_contour_chains = surface::UnresolvedContourChains::default();
     let mut nonvisible_surface_contours = Vec::new();
     let (nonvisible_params_per_section, nonvisible_surface_parameters) =
         surface_parameters_and_contours_for_section_rows(
@@ -3055,6 +3047,7 @@ pub(crate) fn scan_bytes<'a>(
             &nonvisible_rows_per_section,
             &nonvisible_prototypes_per_section,
             &mut nonvisible_surface_contours,
+            &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
     let mut surface_contours = Vec::new();
@@ -3065,6 +3058,7 @@ pub(crate) fn scan_bytes<'a>(
             &model_rows_per_section,
             &model_prototypes_per_section,
             &mut surface_contours,
+            &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
     let mut cross_section_surface_contours = Vec::new();
@@ -3075,8 +3069,10 @@ pub(crate) fn scan_bytes<'a>(
             &cross_rows_per_section,
             &cross_prototypes_per_section,
             &mut cross_section_surface_contours,
+            &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
+    unresolved_contour_chains.finish(&mut local_work_cap_losses);
     let tabulated_cylinder_curve_replays = collect_section_records(
         model_geometry_sections.iter(),
         |bytes| surface::tabulated_cylinder_curve_replays(bytes, &mut local_work_cap_losses),
@@ -3413,16 +3409,11 @@ pub(crate) fn scan_bytes<'a>(
     feature_definitions
         .as_mut_slice()
         .sort_by_key(|left| left.offset);
-    let claimed_definition_owners = claimed_definition_owners(&feature_definitions);
-    let replay_definitions = feature::definitions::bind_replay_definition_owners(
+    let replay_definitions = feature::definitions::bind_replay_sections(
         raw_replay_definitions,
+        &feature_definitions,
         &feature_entity_tables,
-        &claimed_definition_owners,
-    );
-    let replay_definitions = feature::definitions::bind_definition_owners(
-        replay_definitions,
         &feature_geometry_tables,
-        &feature::definitions::section_claims(&feature_definitions, &feature_geometry_tables),
     );
     append_feature_definitions(&mut feature_definitions, replay_definitions);
     feature_definitions
@@ -3547,6 +3538,14 @@ pub(crate) fn scan_bytes<'a>(
         legacy_ascii
             .and_then(|framing| legacy_geom_depend_value(&framing.persistence, "first_quilt_ptr"))
     });
+
+    let hole_places = crate::uniqueness::exactly_one(
+        sections
+            .iter()
+            .filter(|section| section.section.name() == "FeatDefs"),
+    )
+    .map(|section| crate::feature::hole_places::hole_places(section.region))
+    .unwrap_or_default();
 
     let mut retained_sections = Vec::new();
     for section in all_sections {
@@ -3678,6 +3677,7 @@ pub(crate) fn scan_bytes<'a>(
             entity_tables: feature_entity_tables,
             legacy_rounds: legacy_rounds.rounds,
             dimensions: model_dimensions,
+            hole_places,
         },
         plane_candidates: crate::plane::PlaneCandidateMemo::default(),
     })
