@@ -2399,10 +2399,12 @@ impl Graph {
     fn walk_shell_faces(&self, shell: &Node, mut collect: Option<&mut Vec<u32>>) -> Option<usize> {
         let fields = shell.shell_fields()?;
         if fields.last_face.is_some() {
-            (fields.last_face == fields.first_face).then_some(())?;
-            self.get_target(NodeKind::Face, fields.first_face)
-                .and_then(Node::face_fields)
-                .filter(|face| face.shell.map(u32::from) == Some(shell.xmt()))?;
+            // The chains of the back faces and of the front faces of a sheet can start at two faces.
+            for head in [fields.first_face, fields.last_face] {
+                self.get_target(NodeKind::Face, head)
+                    .and_then(Node::face_fields)
+                    .filter(|face| face.shell.map(u32::from) == Some(shell.xmt()))?;
+            }
             let faces = self.faces_by_shell.get(&shell.xmt())?;
             if let Some(out) = collect.as_deref_mut() {
                 out.extend_from_slice(faces);

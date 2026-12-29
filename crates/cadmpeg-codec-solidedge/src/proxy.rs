@@ -132,14 +132,17 @@ pub(crate) fn picked_body(bytes: &[u8]) -> Option<u32> {
     View::u32_le_at(bytes, topology_proxy::BODY_KEY)
 }
 
+/// The offset of the geometry record of an object that holds only one.
+pub(crate) fn lone_geometry_at(bytes: &[u8]) -> Option<usize> {
+    let mut records = geometry_records(bytes);
+    let first = records.next()?;
+    records.next().is_none().then_some(first)
+}
+
 /// The offset of the sole geometry record of a proxy that states one record
 /// and holds no other.
 fn sole_geometry_at(bytes: &[u8]) -> Option<usize> {
-    let mut records = geometry_records(bytes);
-    let first = records.next()?;
-    if records.next().is_some() {
-        return None;
-    }
+    let first = lone_geometry_at(bytes)?;
     let count_at = first
         .checked_sub(GEOMETRY_CLASS_BYTES)?
         .checked_sub(RECORD_COUNT_BEFORE_CLASS)?;
