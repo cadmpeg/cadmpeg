@@ -1,0 +1,45 @@
+name: Slice check
+on:
+  push:
+    branches: ['check/**']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  CADMPEG_THREADS: 1
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/pinned-rust
+        with:
+          components: rustfmt, clippy
+      - id: profiles
+        uses: ./.github/actions/cargo-profile-key
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: clippy
+          prefix-key: v0-rust-${{ steps.profiles.outputs.hash }}
+          save-if: false
+      - uses: ./.github/actions/cargo-job-count
+      - name: commands
+        shell: bash
+        run: |
+          set +e
+          rc=0
+          echo '@@ 0 cargo clippy -q --keep-going -p cadmpeg-ir -p cadmpeg-lower -p cadmpeg-measure -p cadmpeg-tessellate -p cadmpeg-codec-catia -p cadmpeg-codec-creo -p cadmpeg-codec-pvz -p cadmpeg-codec-solidedge -p cadmpeg-codec-step -p cadmpeg-codec-usd --all-targets -- -D warnings'; cargo clippy -q --keep-going -p cadmpeg-ir -p cadmpeg-lower -p cadmpeg-measure -p cadmpeg-tessellate -p cadmpeg-codec-catia -p cadmpeg-codec-creo -p cadmpeg-codec-pvz -p cadmpeg-codec-solidedge -p cadmpeg-codec-step -p cadmpeg-codec-usd --all-targets -- -D warnings || rc=1
+          echo '@@ 1 cargo test --config term.quiet=false -p cadmpeg-ir --lib -- find_periodic_lift_caps_combined_doubly_periodic_pairs encloses_periodic_and_align_handle_helical_multi_period_loops period_lifts_cover_all_overlapping_periods_and_refuse_invalid_spans'; cargo test --config term.quiet=false -p cadmpeg-ir --lib -- find_periodic_lift_caps_combined_doubly_periodic_pairs encloses_periodic_and_align_handle_helical_multi_period_loops period_lifts_cover_all_overlapping_periods_and_refuse_invalid_spans || rc=1
+          echo '@@ 2 cargo test --config term.quiet=false -p cadmpeg-measure --lib -- curve_cache_fit_tolerance_admits_edge_range_inversion encloses_handles_points_more_than_two_periods_away'; cargo test --config term.quiet=false -p cadmpeg-measure --lib -- curve_cache_fit_tolerance_admits_edge_range_inversion encloses_handles_points_more_than_two_periods_away || rc=1
+          echo '@@ 3 cargo test --config term.quiet=false -p cadmpeg-codec-step --lib -- infer_edge_parameter_ranges_honors_vertex_tolerance_and_off_carrier_ellipse infer_edge_parameter_ranges_admits_an_off_carrier_vertex_and_reports_it infer_edge_parameter_ranges_gives_an_off_carrier_edge_its_admission_bound duplicate_consecutive_vertex_keeps_multiple_outer_bounds_unspecified nested_hole_and_island_among_multiple_outer_bounds_stay_unspecified'; cargo test --config term.quiet=false -p cadmpeg-codec-step --lib -- infer_edge_parameter_ranges_honors_vertex_tolerance_and_off_carrier_ellipse infer_edge_parameter_ranges_admits_an_off_carrier_vertex_and_reports_it infer_edge_parameter_ranges_gives_an_off_carrier_edge_its_admission_bound duplicate_consecutive_vertex_keeps_multiple_outer_bounds_unspecified nested_hole_and_island_among_multiple_outer_bounds_stay_unspecified || rc=1
+          echo '@@ 4 cargo test --config term.quiet=false -p cadmpeg-codec-solidedge --lib -- an_end_point_off_its_carrier_is_placed_within_the_stated_tolerance an_off_carrier_circle_recovers_its_range_with_a_loss'; cargo test --config term.quiet=false -p cadmpeg-codec-solidedge --lib -- an_end_point_off_its_carrier_is_placed_within_the_stated_tolerance an_off_carrier_circle_recovers_its_range_with_a_loss || rc=1
+          echo '@@ 5 cargo test --config term.quiet=false -p cadmpeg-codec-pvz --lib -- encloses_checks_all_overlapping_periods_on_a_helical_patch'; cargo test --config term.quiet=false -p cadmpeg-codec-pvz --lib -- encloses_checks_all_overlapping_periods_on_a_helical_patch || rc=1
+          echo '@@ 6 cargo test --config term.quiet=false -p cadmpeg-codec-catia --lib -- holes_lie_inside_checks_helical_and_dense_tail_periodic_loops'; cargo test --config term.quiet=false -p cadmpeg-codec-catia --lib -- holes_lie_inside_checks_helical_and_dense_tail_periodic_loops || rc=1
+          echo '@@ 7 cargo test --config term.quiet=false -p cadmpeg-codec-usd --lib -- nesting_checks_all_overlapping_periods_on_a_helical_patch'; cargo test --config term.quiet=false -p cadmpeg-codec-usd --lib -- nesting_checks_all_overlapping_periods_on_a_helical_patch || rc=1
+          echo '@@ 8 cargo test --config term.quiet=false -p cadmpeg-tessellate --lib -- a_hole_belongs_to_the_innermost_outer_loop a_hole_two_periods_from_its_strip_lies_in_the_strip'; cargo test --config term.quiet=false -p cadmpeg-tessellate --lib -- a_hole_belongs_to_the_innermost_outer_loop a_hole_two_periods_from_its_strip_lies_in_the_strip || rc=1
+          exit $rc
