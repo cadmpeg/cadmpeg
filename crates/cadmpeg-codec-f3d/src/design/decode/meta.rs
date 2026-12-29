@@ -1209,6 +1209,8 @@ pub(crate) fn stream_types_by_entity<'a>(
     StreamTypes::Cached { types, by_entity }
 }
 
+/// The origin point of a component, at the record before its X axis.
+pub(crate) const ORIGIN_POINT_TYPE_GUID: &str = "0E18EEF2-0D6F-480C-997E-5EBC7369AE5F";
 pub(crate) const ORIGIN_AXIS_TYPE_GUID: &str = "19031004-3AB6-4D13-ABBF-C51EE214688D";
 const ORIGIN_PLANE_TYPE_GUID: &str = "8D424E29-DE23-4B1F-A3AD-84C52A497D1A";
 
