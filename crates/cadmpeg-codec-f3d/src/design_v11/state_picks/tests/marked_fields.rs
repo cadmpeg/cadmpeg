@@ -50,6 +50,7 @@ pub(super) fn resolve_with_head_consumed(
         scope_definition,
         inputs: *inputs,
         head_consumed,
+        placed_sources: &BTreeSet::new(),
     };
     let cleared = super::super::resolve(
         ir,
