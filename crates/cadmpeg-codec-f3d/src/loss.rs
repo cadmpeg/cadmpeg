@@ -546,6 +546,8 @@ pub(crate) enum F3dLossCode {
     DesignSketchDerivationSourceNative,
     DesignSketchDerivationSourceAssumed,
     DesignSketchDerivationHistoryAssumed,
+    DesignSketchDerivationOperandAssumed,
+    DesignSketchDerivationComponentAssumed,
     DesignSketchDerivationModeNative,
     SketchDerivationUndecoded,
     /// Derivation records with different content claim one sketch entity; the
@@ -1661,6 +1663,12 @@ impl F3dLossCode {
             Self::DesignSketchDerivationSourceAssumed => "design.sketch-derivation-source-assumed",
             Self::DesignSketchDerivationHistoryAssumed => {
                 "design.sketch-derivation-history-assumed"
+            }
+            Self::DesignSketchDerivationOperandAssumed => {
+                "design.sketch-derivation-operand-assumed"
+            }
+            Self::DesignSketchDerivationComponentAssumed => {
+                "design.sketch-derivation-component-assumed"
             }
             Self::DesignSketchDerivationModeNative => "design.sketch-derivation-mode-native",
             Self::SketchDerivationUndecoded => "sketch.derivation-undecoded",
@@ -3222,6 +3230,8 @@ impl F3dLossCode {
             | Self::DesignSketchDerivationSourceNative
             | Self::DesignSketchDerivationSourceAssumed
             | Self::DesignSketchDerivationHistoryAssumed
+            | Self::DesignSketchDerivationOperandAssumed
+            | Self::DesignSketchDerivationComponentAssumed
             | Self::DesignSketchDerivationModeNative
             | Self::SketchDerivationUndecoded
             | Self::SketchDerivationConflict
@@ -4103,6 +4113,8 @@ impl F3dLossCode {
             | Self::DesignSketchDerivationSourceNative
             | Self::DesignSketchDerivationSourceAssumed
             | Self::DesignSketchDerivationHistoryAssumed
+            | Self::DesignSketchDerivationOperandAssumed
+            | Self::DesignSketchDerivationComponentAssumed
             | Self::DesignSketchDerivationModeNative
             | Self::SketchDerivationUndecoded
             | Self::SketchDerivationConflict
@@ -4675,6 +4687,8 @@ mod tests {
                 "design.sketch-derivation-source-native",
                 "design.sketch-derivation-source-assumed",
                 "design.sketch-derivation-history-assumed",
+                "design.sketch-derivation-operand-assumed",
+                "design.sketch-derivation-component-assumed",
                 "design.sketch-derivation-mode-native",
                 "sketch.derivation-undecoded",
                 "sketch.derivation-conflict",

@@ -177,6 +177,7 @@ pub(crate) struct Projected {
     pub(crate) chosen_names: BTreeSet<cadmpeg_ir::ids::ProductDefinitionId>,
     pub(crate) member_scopes: Vec<(String, states::Scope)>,
     pub(crate) bound_move_faces: BTreeSet<FeatureId>,
+    pub(crate) placed_sources: BTreeSet<String>,
     pub(crate) absent_limits: BTreeMap<FeatureId, AbsentLimit>,
     pub(crate) states_omitted: bool,
     pub(crate) modeling_history_omitted: bool,
@@ -726,6 +727,11 @@ pub(crate) fn project(
     let mut projected_features = Vec::new();
     let mut bound_move_faces = BTreeSet::new();
     let mut absent_limits = BTreeMap::new();
+    let mut stated_sources = sketch::source_picks::StatedSources::default();
+    let derivation_sources = sketch::source_picks::SketchSources::new(
+        &records.sketch_derivations,
+        &records.design_parameter_scopes,
+    );
     for (prefix, (definition, mut projected)) in scopes {
         let Span {
             definitions: spanned,
@@ -855,6 +861,8 @@ pub(crate) fn project(
                 ))
             })
             .collect::<HashMap<_, _>>();
+        let source_picks =
+            sketch::source_picks::SourcePicks::new(&derivation_sources, &read, &components);
         read.sketch_components
             .extend(scope_sketches.records.iter().filter_map(|sketch| {
                 let component = *components.get(&sketch.owner)?;
@@ -877,6 +885,7 @@ pub(crate) fn project(
         native_incomplete.extend(body_projected.native);
         bound_move_faces.extend(body_projected.bound_move_faces);
         absent_limits.extend(body_projected.absent_limits);
+        source_picks.state(&mut scope_sketches, &mut stated_sources, &mut marks);
         sketches.append(scope_sketches);
         sketches.append(body_projected.sketches);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
@@ -938,6 +947,11 @@ pub(crate) fn project(
     ir.design
         .spatial_sketch_constraints
         .extend(sketches.spatial_constraints);
+    losses.extend(stated_sources.losses());
+    if stated_sources.has_datum() {
+        sketch::restate_derivation_sources(&ir.design, losses);
+    }
+    let placed_sources = stated_sources.into_placed();
     let diameter = |measure: &RadialMeasure, value: &Dimension<_>| match (measure, value) {
         (
             RadialMeasure::Diameter,
@@ -1046,6 +1060,7 @@ pub(crate) fn project(
                         bound_move_faces: &bound_move_faces,
                     },
                     head_consumed: &projection.head_consumed,
+                    placed_sources: &placed_sources,
                 },
                 &ctx.policy().limits,
                 &mut marks,
@@ -1093,6 +1108,7 @@ pub(crate) fn project(
         chosen_names,
         member_scopes,
         bound_move_faces,
+        placed_sources,
         absent_limits,
         states_omitted,
         modeling_history_omitted,
