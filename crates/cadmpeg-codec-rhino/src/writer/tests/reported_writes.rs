@@ -440,12 +440,15 @@ fn default_objects_document() -> CadIr {
     ir.geometry.bodies[0].name = None;
     ir.geometry.curves.push(Curve::new(
         CurveId::mint("cadir:model:curve#free-line").expect("id"),
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+                None,
+                false,
             )
-            .expect("unit direction"),
+            .expect("free line segment"),
         )),
     ));
     free_point(&mut ir, "free", Point3::new(5.0, 6.0, 7.0));
