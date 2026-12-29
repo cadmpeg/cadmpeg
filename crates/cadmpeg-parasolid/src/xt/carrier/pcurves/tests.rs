@@ -862,14 +862,14 @@ fn tolerant_intersection_without_solved_carrier_completes_from_nurbs_boundary() 
     use crate::xt::carrier::geometry_work::GeometryWorkBudget;
     use crate::xt::carrier::support_uv::CompletionLedger;
     use cadmpeg_ir::geometry::intersection_curves::TolerantIntersectionConstruction;
-    use cadmpeg_ir::geometry::nurbs::NurbsSurface;
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::{
         Curve, CurveGeometry, ProceduralCurve, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
     };
     use cadmpeg_ir::ids::{EdgeId, PointId, ProceduralCurveId, VertexId};
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::scalar::{FinitePoint3, NonNegativeReal, PositiveLength};
+    use cadmpeg_ir::scalar::{FinitePoint3, IncreasingParameterInterval, PositiveLength};
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
     use cadmpeg_ir::AnnotationBuilder;
 
@@ -890,32 +890,33 @@ fn tolerant_intersection_without_solved_carrier_completes_from_nurbs_boundary() 
 
     let s0_id = SurfaceId::mint("test:tolerant:surface#0").unwrap();
     let s1_id = SurfaceId::mint("test:tolerant:surface#1").unwrap();
+    let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
     let s0 = NurbsSurface::from_lanes(
-        (1, 1),
-        [vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]],
-        (2, 2),
-        vec![
-            p0,
-            p1,
-            Point3::new(10.0, 0.0, 0.0),
-            Point3::new(10.0, 10.0, 0.0),
-        ],
-        None,
-        (false, false),
+        axis(),
+        axis(),
+        NurbsSurfaceLanes::from_lanes(
+            vec![
+                vec![p0, p1],
+                vec![Point3::new(10.0, 0.0, 0.0), Point3::new(10.0, 10.0, 0.0)],
+            ],
+            None,
+        )
+        .unwrap(),
+        false,
     )
     .unwrap();
     let s1 = NurbsSurface::from_lanes(
-        (1, 1),
-        [vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]],
-        (2, 2),
-        vec![
-            p0,
-            p1,
-            Point3::new(0.0, 0.0, 10.0),
-            Point3::new(0.0, 10.0, 10.0),
-        ],
-        None,
-        (false, false),
+        axis(),
+        axis(),
+        NurbsSurfaceLanes::from_lanes(
+            vec![
+                vec![p0, p1],
+                vec![Point3::new(0.0, 0.0, 10.0), Point3::new(0.0, 10.0, 10.0)],
+            ],
+            None,
+        )
+        .unwrap(),
+        false,
     )
     .unwrap();
     ir.geometry.surfaces.extend([
@@ -931,23 +932,15 @@ fn tolerant_intersection_without_solved_carrier_completes_from_nurbs_boundary() 
 
     let construction_id = ProceduralCurveId::mint("test:tolerant:construction#0").unwrap();
     let curve_id = CurveId::mint("test:tolerant:curve#0").unwrap();
-    let tolerance = NonNegativeReal::new(1.0e-5).unwrap();
-    let construction = TolerantIntersectionConstruction::try_new(
-        [s0_id, s1_id],
-        [
-            FinitePoint3::new(p0).unwrap(),
-            FinitePoint3::new(p1).unwrap(),
-        ],
-        tolerance,
-    )
-    .unwrap();
+    let construction =
+        TolerantIntersectionConstruction::try_new([s0_id, s1_id], [p0, p1], 1.0e-5).unwrap();
     ir.geometry.procedural_curves.push(ProceduralCurve::new(
         construction_id.clone(),
         ProceduralCurveDefinition::TolerantIntersection {
             construction,
             parameterization: None,
+            cache: None,
         },
-        None,
     ));
     ir.geometry.curves.push(Curve::new(
         curve_id.clone(),
@@ -987,7 +980,10 @@ fn tolerant_intersection_without_solved_carrier_completes_from_nurbs_boundary() 
         else {
             panic!("expected tolerant intersection parameterization without a solved 3D carrier");
         };
-        assert_eq!(parameterization.parameter_range(), [0.0, 1.0]);
+        assert_eq!(
+            parameterization.parameter_range(),
+            IncreasingParameterInterval::new([0.0, 1.0]).unwrap()
+        );
         assert_eq!(
             ir.geometry.edges[0]
                 .param_range()
@@ -998,7 +994,7 @@ fn tolerant_intersection_without_solved_carrier_completes_from_nurbs_boundary() 
             annotations
                 .annotations()
                 .exactness()
-                .get(&cadmpeg_ir::AnnotationKey::from(&edge_id))
+                .get(&cadmpeg_ir::annotations::AnnotationKey::from(&edge_id))
                 .and_then(|note| note.fields().get("param_range"))
                 .copied(),
             Some(cadmpeg_ir::Exactness::Inferred)

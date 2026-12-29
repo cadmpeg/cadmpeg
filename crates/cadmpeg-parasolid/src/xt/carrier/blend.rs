@@ -10,7 +10,6 @@ use super::offset::{
     coarse_model_surface_parameters, parameter_derivative_step,
     refine_offset_surface_parameters_with_index_and_budget, surface_parameter_domain_with_index,
 };
-use super::support_uv::parameterization_equivalent_surfaces_with_index;
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use crate::xt::emitted::replay_solves::ReplaySolves;
 #[cfg(any(test, feature = "test-support"))]
