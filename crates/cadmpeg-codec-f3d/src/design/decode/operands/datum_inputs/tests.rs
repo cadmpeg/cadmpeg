@@ -570,9 +570,11 @@ fn a_null_and_local_point_direction_carrier_is_unread() {
     use cadmpeg_f3d_native::records::feature::work_geometry::joint_origin::DesignJointOriginCarrierEvidence;
     use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
 
-    let mut bulk = vec![0u8; 30 + 388];
-    // DirectJointOriginCarrier (v16, length 388) at offset 30 names POINT = 210.
-    let count_at = 30 + 285;
+    // DirectJointOriginCarrier (v16, length 388) names POINT = 210. It stands 30 bytes after the
+    // paired record of the scope, which `try_empty` puts at offset 130.
+    let carrier_at = 130 + 30;
+    let mut bulk = vec![0u8; carrier_at + 388];
+    let count_at = carrier_at + 285;
     bulk[count_at..count_at + 4].copy_from_slice(&1_u32.to_le_bytes());
     bulk[count_at + 4] = 1;
     bulk[count_at + 5..count_at + 13].copy_from_slice(&u64::from(POINT).to_le_bytes());
@@ -645,7 +647,6 @@ fn a_null_and_local_point_direction_carrier_is_unread() {
     .unwrap();
     scope
         .try_edit(|draft| {
-            draft.paired_byte_offset = 0;
             draft.reference_members = ReferenceRun::unlocated(vec![2]);
             draft.payload = DesignScopePayload::JointOrigin(Some(DesignJointOriginTransform {
                 joint_origin_transform: SketchPlacementMatrix::IDENTITY,
