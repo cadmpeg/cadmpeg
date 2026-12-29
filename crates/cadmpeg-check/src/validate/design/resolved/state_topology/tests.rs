@@ -45,9 +45,8 @@ fn loop_of(ir: &CadIr, face: usize) -> Loop {
 }
 
 fn messages(ir: &CadIr, rule: &str) -> Vec<(Option<String>, String)> {
-    design_findings(ir)
+    crate::validate::design::fixture::design_rule_findings(ir, rule, None)
         .into_iter()
-        .filter(|finding| finding.rule.as_str() == rule)
         .map(|finding| (finding.entity, finding.message))
         .collect()
 }

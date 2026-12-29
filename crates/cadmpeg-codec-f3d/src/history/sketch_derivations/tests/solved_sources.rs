@@ -247,10 +247,11 @@ fn solved(
         },
     ];
     let scope_histories = HashMap::new();
+    let header_index = crate::design::decode::operands::face_sources::indexed_operand_headers(&[]);
     let mut records = ResultRecords::new(&SourceResolutionInputs {
         scopes: &[],
         timelines: &[],
-        headers: &[],
+        headers: &header_index,
         recipes: &[],
         histories: &[],
         scope_histories: &scope_histories,

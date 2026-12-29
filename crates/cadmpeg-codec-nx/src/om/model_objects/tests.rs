@@ -755,6 +755,45 @@ fn csys_direction_axis_spline_and_section_sketch_refs_decode_and_refuse_invalid(
 }
 
 #[test]
+fn a_chain_row_is_not_the_interval_of_the_row_before_it() {
+    // The references of the second row also read as two scalars and a zero.
+    let row = |source: u8, curve: u8| {
+        [
+            0x80, 0xbd, 0x80, source, 0xff, 0xff, 0x80, curve, 0x03, 0x00,
+        ]
+    };
+    let mut chain = vec![0x00];
+    chain.extend_from_slice(&SECTION_HEADER_MARKER);
+    chain.extend_from_slice(&[0x01, 0x04]);
+    chain.extend_from_slice(&row(0x02, 0x05));
+    chain.extend_from_slice(&row(0x03, 0x06));
+    chain.extend_from_slice(&[0x01, 0x02, 0x00]); // the interval of the second row
+    chain.extend_from_slice(&row(0x04, 0x07));
+    let mut section = vec![0x5d];
+    section.extend_from_slice(&SECTION_HEADER_MARKER);
+    section.extend_from_slice(&[0x01, 0x01, 0x03, 0x02, 0x01, 0x01, 0x02, 0x80, 0x00]);
+    let objects = [vec![0x41; 8], section]
+        .into_iter()
+        .chain((2..8).map(|_| vec![0x41; 8]));
+    let mut objects = objects
+        .zip(10..)
+        .map(|(object, id)| (id, object))
+        .collect::<Vec<_>>();
+    objects[0].1 = chain;
+    let bytes = build_model_section(&objects, false);
+    let spans = scan_om_sections(&bytes, 0);
+    let table = ModelObjectTable::parse(spans[0]).expect("model table");
+    let rows = section_chain_rows(&table, 1);
+    assert_eq!(
+        rows,
+        [(12, 15), (13, 16), (14, 17)].map(|(source, curve)| ChainRow {
+            curve: Some(curve),
+            source: ChainSource::Curve(Some(source)),
+        })
+    );
+}
+
+#[test]
 fn ellipse_periodic_spline_included_arc_direction_v2_and_empty_sketch_decode() {
     use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 

@@ -46,6 +46,8 @@ pub(crate) enum SolidcraftLossCode {
     BallPatchReduced,
     RevolutionReduced,
     FaceShared,
+    /// A cached edge stated an invalid or incomplete radial ring; the decoder linked its coedges in loop order instead.
+    EdgeRingInvalid,
     SketchCurveUntyped,
     SketchPlaneUnresolved,
     SketchConstraintNative,
@@ -90,12 +92,16 @@ pub(crate) enum SolidcraftLossCode {
     WriterLookOmitted,
     /// The writer counts fewer bodies than a part has, and assumes that the written features make all of them.
     WriterFeatureBodiesAssumed,
+    /// A last stored feature's scope states no current state, so the writer assumed the document's current geometry.
+    WriterStoredCurrentAssumed,
     /// A pattern count expression was not whole and was rounded to the nearest integer.
     HistoryPatternCountRounded,
     /// A parameter name that matches a unit name was resolved as the parameter in all positions.
     HistoryUnitParamAssumed,
     /// An unparenthesized unary minus before a power operator was grouped as `(-a)^b`.
     HistoryPowerSignAssumed,
+    /// A partial revolve's profile spanned the axis, so its side used the curve-endpoint mean.
+    HistoryRevolveSideAssumed,
 }
 
 impl SolidcraftLossCode {
@@ -130,6 +136,7 @@ impl SolidcraftLossCode {
         Self::BallPatchReduced,
         Self::RevolutionReduced,
         Self::FaceShared,
+        Self::EdgeRingInvalid,
         Self::SketchCurveUntyped,
         Self::SketchPlaneUnresolved,
         Self::SketchConstraintNative,
@@ -169,9 +176,11 @@ impl SolidcraftLossCode {
         Self::WriterJointOptionOmitted,
         Self::WriterLookOmitted,
         Self::WriterFeatureBodiesAssumed,
+        Self::WriterStoredCurrentAssumed,
         Self::HistoryPatternCountRounded,
         Self::HistoryUnitParamAssumed,
         Self::HistoryPowerSignAssumed,
+        Self::HistoryRevolveSideAssumed,
     ];
 
     #[must_use]
@@ -206,6 +215,7 @@ impl SolidcraftLossCode {
             Self::BallPatchReduced => "geometry.ball-patch-reduced",
             Self::RevolutionReduced => "geometry.revolution-reduced",
             Self::FaceShared => "topology.face-shared",
+            Self::EdgeRingInvalid => "topology.edge-ring-invalid",
             Self::SketchCurveUntyped => "history.sketch-curve-untyped",
             Self::SketchPlaneUnresolved => "history.sketch-plane-unresolved",
             Self::SketchConstraintNative => "history.sketch-constraint-native",
@@ -247,9 +257,11 @@ impl SolidcraftLossCode {
             Self::WriterJointOptionOmitted => "writer.joint-option-omitted",
             Self::WriterLookOmitted => "writer.look-omitted",
             Self::WriterFeatureBodiesAssumed => "writer.feature-bodies-assumed",
+            Self::WriterStoredCurrentAssumed => "writer.stored-current-assumed",
             Self::HistoryPatternCountRounded => "history.pattern-count-rounded",
             Self::HistoryUnitParamAssumed => "history.unit-param-assumed",
             Self::HistoryPowerSignAssumed => "history.power-sign-assumed",
+            Self::HistoryRevolveSideAssumed => "history.revolve-side-assumed",
         }
     }
 
@@ -289,6 +301,7 @@ impl SolidcraftLossCode {
             | Self::CurveApproximated
             | Self::SurfaceUntyped
             | Self::FaceShared
+            | Self::EdgeRingInvalid
             | Self::SketchCurveUntyped
             | Self::SketchPlaneUnresolved
             | Self::SketchConstraintNative
@@ -322,10 +335,12 @@ impl SolidcraftLossCode {
             | Self::WriterJointOptionOmitted
             | Self::WriterLookOmitted
             | Self::WriterFeatureBodiesAssumed
+            | Self::WriterStoredCurrentAssumed
             | Self::WriterTextParameterOmitted
             | Self::HistoryPatternCountRounded
             | Self::HistoryUnitParamAssumed
-            | Self::HistoryPowerSignAssumed => Severity::Warning,
+            | Self::HistoryPowerSignAssumed
+            | Self::HistoryRevolveSideAssumed => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
     }
@@ -361,7 +376,9 @@ impl SolidcraftLossCode {
             | Self::HistoryPatternCountRounded
             | Self::HistoryUnitParamAssumed
             | Self::HistoryPowerSignAssumed
-            | Self::WriterPlaneComponentOmitted => LossTaxonomy::FeatureHistoryRetained,
+            | Self::HistoryRevolveSideAssumed
+            | Self::WriterPlaneComponentOmitted
+            | Self::WriterStoredCurrentAssumed => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved
             | Self::AssemblyJointCopyAssumed
             | Self::AssemblyJointLimitsReordered
@@ -403,7 +420,7 @@ impl SolidcraftLossCode {
             | Self::WriterLookOmitted
             | Self::WriterSpreadsheetLayoutOmitted => LossTaxonomy::MetadataNotTransferred,
             Self::PcurveOmitted => LossTaxonomy::PcurveOmitted,
-            Self::FaceShared => LossTaxonomy::TopologyNotTransferred,
+            Self::FaceShared | Self::EdgeRingInvalid => LossTaxonomy::TopologyNotTransferred,
             Self::ModelCacheAbsent => LossTaxonomy::MissingGeometryStream,
         }
     }
@@ -460,6 +477,7 @@ mod tests {
                 "geometry.ball-patch-reduced",
                 "geometry.revolution-reduced",
                 "topology.face-shared",
+                "topology.edge-ring-invalid",
                 "history.sketch-curve-untyped",
                 "history.sketch-plane-unresolved",
                 "history.sketch-constraint-native",
@@ -499,9 +517,11 @@ mod tests {
                 "writer.joint-option-omitted",
                 "writer.look-omitted",
                 "writer.feature-bodies-assumed",
+                "writer.stored-current-assumed",
                 "history.pattern-count-rounded",
                 "history.unit-param-assumed",
                 "history.power-sign-assumed",
+                "history.revolve-side-assumed",
             ]
         );
     }

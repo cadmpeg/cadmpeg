@@ -259,7 +259,7 @@ the opaque prefix and name-extension fields.
 
 **Question.** Which slot of §15.5 states the corner relief of a base contour flange?
 
-**Known.** The slots from offset 292 on hold relief and corner codes, among them 57, 44, 76, 5, 79 and 80, and are the same in every stored base contour flange.
+**Known.** The slots from offset 292 on hold the code `57`, whose meaning is not known, and the miter and bend-method fields of §15.5. The attached contour flange (§15.8) stores its bend-relief and corner-relief fields between these; the base contour flange stores no such slots.
 
 **Need.** A base contour flange with a different corner relief. The interface that creates a base contour flange has no relief argument.
 
@@ -484,9 +484,17 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which stored fields carry the unread sheet-metal rule parameters, bend methods, relief controls, and secondary flange/hem/contour-flange/corner operands?
 
-**Known.** Undecoded or unstated sheet-metal fields cover the sheet-metal rule, bend method, bend operand, bend value, corner relief, base tab, flange options, hem options, contour-flange options, and corner options (`sheet-metal.rule-unread`, `bend-method-unread`, `bend-operand-unread`, `bend-value-unstated`, `relief-unstated`, `base-tab-unread`, `flange-field-unread`, `hem-field-unread`, `contour-flange-unread`, and `corner-field-unread`). A close corner states a `CornerSeam` when its selection names two edges (§15.7). Not known are which seam form closure `103` is, which wall overlaps with closure `104`, which length the relief size is, and which entities the selection of the corner names in general.
+**Known.** The contour-flange bend-method and miter slots are stated in §15.5 and §15.9. Exact document-variable relations select the rule values. Unresolved sheet-metal fields include native miter and corner treatments, sheet-metal rule operands, bend operands, base-tab operands, flange options and hem options (`sheet-metal.rule-unread`, `bend-method-unread`, `bend-operand-unread`, `bend-value-unstated`, `relief-unstated`, `base-tab-unread`, `flange-field-unread`, `hem-field-unread`, `contour-flange-unread`, and `corner-field-unread`). A close corner states a `CornerSeam` when its selection names two edges (§15.7). Not known are which seam form closure `103` is, which wall overlaps with closure `104`, which length the relief size is, and which entities the selection of the corner names in general.
 
 **Need.** Save a baseline sheet-metal part with one base tab, flange, hem, contour flange, and corner treatment, then save one variant per changed rule or feature option (bend method, bend allowance/deduction, relief type, flange width/offset, hem style, corner break). Compare the changed slots in the sheet-metal rule and function objects.
+
+### DR-5497. Contour flange end controls
+
+**Question.** Which directions do the miter side codes of a contour flange select, and what do its unread slots hold?
+
+**Known.** The miter side codes are `1` and `2`; the type and angle fields of each end state the two end controls (§15.5, §15.8). An attached contour flange stores a scalar at offset 856 and codes at offsets 320, 600, 628, 712 and 772 that are not read.
+
+**Need.** Save a contour flange with the miter side of one end changed, then with its cut type changed. Compare the end fields.
 
 ### DR-4065E. Unread secondary and tertiary unit settings
 

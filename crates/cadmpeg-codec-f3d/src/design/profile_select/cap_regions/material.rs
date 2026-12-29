@@ -1439,6 +1439,9 @@ pub(in crate::design::profile_select) struct ChangedRegions {
     pub(in crate::design::profile_select) profile: PlanarProfileRef,
     /// How many regions without work for the step the stored rings rule out.
     pub(in crate::design::profile_select) ruled_out: usize,
+    /// Whether curves that no stored ring names join curves of a stored ring
+    /// that no longer meet.
+    pub(in crate::design::profile_select) rejoined: bool,
 }
 
 pub(in crate::design::profile_select) fn changed_regions(
@@ -1520,6 +1523,7 @@ pub(in crate::design::profile_select) fn changed_regions(
         .map(|profile| ChangedRegions {
             profile,
             ruled_out: idle.len(),
+            rejoined: false,
         }))
 }
 

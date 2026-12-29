@@ -103,7 +103,7 @@ fn section_owner_range_refuses_end_overflow() {
         offset: usize::MAX - 2,
     };
     assert!(matches!(
-        crate::container::section_owner_ranges(&[], &[row]),
+        crate::container::section_owner_ranges(&[], [row].iter()),
         Err(cadmpeg_core::CodecError::Malformed(_))
     ));
 }

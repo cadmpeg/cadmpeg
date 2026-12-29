@@ -5,8 +5,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
-use crate::pmdc::{reference_list, state_content_header, PmDcContentHeader, PmDcReferenceList};
-use crate::reader::Cursor;
+use crate::pmdc::{parse_state_record, reference_list, PmDcContentHeader, PmDcReferenceList};
 use crate::record_identity::{Located, RecordPayload};
 
 pub(crate) const TYPE: [u8; 16] = [
@@ -77,20 +76,24 @@ impl RecordPayload for FlangePayload {
 }
 
 pub(crate) fn parse(source: View<'_>, version: u8) -> Result<FlangePayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.i32("flange state")?;
-    let children = reference_list(&mut cursor, 2, "flange children")?;
-    let value = cursor.u32("flange value")?;
-    cursor.finish("sheet-metal flange")?;
-    Ok(FlangePayload {
-        save_version_major: version,
-        header,
-        state,
-        children,
-        value,
-        attachment_edges: None,
-    })
+    parse_state_record(
+        source,
+        version,
+        "flange state",
+        "sheet-metal flange",
+        |cursor, header, state| {
+            let children = reference_list(cursor, 2, "flange children")?;
+            let value = cursor.u32("flange value")?;
+            Ok(FlangePayload {
+                save_version_major: version,
+                header,
+                state,
+                children,
+                value,
+                attachment_edges: None,
+            })
+        },
+    )
 }
 
 impl Flange {

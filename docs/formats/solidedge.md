@@ -5192,6 +5192,20 @@ these object identifiers after the end of its function name:
 | 208 | `CLSID_JDim` extent distance along the profile normal |
 | 236 | `Double Value Object` inside bend radius |
 | 264 | `Double Value Object` neutral factor |
+| 292 | `Double Value Object` first code; `57` is stored |
+| 320 | `Double Value Object` miter position code |
+| 348 | `Double Value Object` first miter type code |
+| 376 | `Double Value Object` second miter type code |
+| 404 | `Double Value Object` first miter side code |
+| 432 | `Double Value Object` second miter side code |
+| 460 | `Double Value Object` kind code of the first miter angle |
+| 488 | `Double Value Object` kind code of the second miter angle |
+| 516 | `Double Value Object` first miter angle |
+| 544 | `Double Value Object` second miter angle |
+| 572 | `Double Value Object` miter cut type code |
+| 628 | `Double Value Object` bend method |
+| 656 | `Double Value Object` bend deduction |
+| 684 | `Double Value Object` bend allowance |
 
 The projection side at offset 180 is the side value of §6.2: `1` extends the
 flange against the profile normal, `2` along it, and `3` to both sides of the
@@ -5234,10 +5248,41 @@ A closed or branched profile, separate chains, an unread member or a curve that
 is not a line, an arc or an elliptical arc leaves the side unstated with
 `sheet-metal.contour-flange-unread`.
 
-The stored scalar fields also remain native options. Neutral
-factor, relief and width semantics remain incomplete and retain
-`sheet-metal.contour-flange-unread`. A field that does not read adds the same
-loss code and names the field.
+The miter position is `44` for no miter, `29` for the start, `30` for the
+end and `6` for both ends. For projection side `1`, the start lies on the
+profile plane and the end lies at the extent distance. Two sets of type,
+side, angle kind and angle fields describe the ends. Miter type `77` is
+normal to the thickness and `76` is parallel to it. The side codes are `1`
+and `2`. Angle kinds `78` and `79` both store radians. Cut types are `80`,
+`81` for a manufacturing cut, `77` normal to the thickness and `76` parallel
+to it. A feature without a miter also stores the inactive end fields.
+
+The base contour flange stores no bend-relief slots or corner-relief kind.
+It starts a body. Each bend has the full extent distance as its width.
+Slots 292 through 572 have the order of attached-contour slots 320 through
+712, with the four relief slots at 348 through 432 omitted. The meaning of
+code `57` at base offset 292 is not established (DR-1056).
+
+The bend method has the values of §15.1: `0` selects the neutral factor,
+`1` the bend deduction and `2` the bend allowance. The three values retain
+their numbers under each method. The method and selected value follow the
+document only when standard relations (§15.3) bind both feature variable
+objects to their corresponding document variable objects. The feature then
+names the rule. A feature-specific method or value is the bend allowance of
+the feature, read as in a flange (§15.3), and stays a native option. The neutral factor remains a native
+option under every method. An unread or unknown method, or an unread selected
+value, charges `sheet-metal.contour-flange-unread` and marks the feature
+incomplete. A document without a method variable permits an absent method
+slot. Its neutral-factor-only rule keeps the K-factor reading of §15.1.
+
+CADIR has no miter field on a contour flange. Active type, side, angle kind,
+angle and cut fields stay native options. A miter marks the feature incomplete
+with `sheet-metal.contour-flange-unread`. An unknown code stays native and
+adds that loss. An unknown angle kind leaves its angle unstated. With position
+`44`, the type, side and angle slots are inactive; the angle-kind and cut-type
+codes are checked. A base feature with no end-control block keeps its readable
+profile and scalar fields and charges `sheet-metal.contour-flange-unread`.
+When that feature also has no method slot, it keeps the document rule link.
 
 ### 15.6 Unfold and refold
 
@@ -5417,6 +5462,93 @@ A loft has no field for the neutral factor and the option code. They are the
 native options `solidedge:neutral_factor` and
 `solidedge:lofted_flange_option_code`, and the decoder charges
 `sheet-metal.lofted-flange-not-transferred`.
+
+### 15.9 Attached contour flange
+
+A `CLSID_JMPart` feature with function `JMContourFlangeFunction` stores these
+object identifiers after the end of its function name:
+
+| Bytes after the name | Object |
+| ---: | --- |
+| 68 | the `CLSID_JProfile` open profile (§5.3) |
+| 96 | the `CLSID_JMTopologyProxy` first edge (§7.6) |
+| 124 | `Double Value Object` thickness side |
+| 152 | `Double Value Object` sheet thickness |
+| 180 | `Double Value Object` extent kind |
+| 208 | `Double Value Object` projection side |
+| 236 | `CLSID_JDim` extent distance |
+| 264 | `Double Value Object` inside bend radius |
+| 292 | `Double Value Object` neutral factor |
+| 348 | `Double Value Object` relief type |
+| 376 | `Double Value Object` relief width |
+| 404 | `Double Value Object` relief length |
+| 432 | `Double Value Object` corner relief kind |
+| 460 | `Double Value Object` miter position code |
+| 488 | `Double Value Object` first miter type code |
+| 516 | `Double Value Object` second miter type code |
+| 544 | `Double Value Object` first miter side code |
+| 572 | `Double Value Object` second miter side code |
+| 656 | `Double Value Object` first miter angle |
+| 684 | `Double Value Object` second miter angle |
+| 740 | the `CLSID_JMTopologyProxy` further edges (§7.6) |
+| 828 | `Double Value Object` corner treatment code |
+| 884 | `Double Value Object` corner gap |
+| 912 | `Double Value Object` bend method |
+| 940 | `Double Value Object` bend deduction |
+| 968 | `Double Value Object` bend allowance |
+
+The profile starts at an end of the first selected edge, in a plane normal
+to the edge. Offset 740 names further edges or an edge chain. It is zero when
+no further edge is selected. Extent `14` runs along the full selected edge.
+The decoder assumes full width when a straight first edge is parallel to the
+profile normal and one of its ends lies on the profile plane. An unread
+first edge leaves the operation unresolved. An unread further edge marks
+the operation incomplete and retains readable edge selections.
+
+A feature without an edge has finite extent `13`. Its distance at offset
+236 is positive. Projection side `1` runs against the profile normal, `2`
+along it and `3` to both sides with the stored distance as the total extent.
+The decoder assumes these projection-side meanings. An invalid distance or
+projection side leaves that operation unresolved. Thickness side `1` is read
+as the left of the walk along the profile and `2` as the right, with the walk
+of §15.5. This reading is assumed. Other side codes stay native and leave the thickness side unstated.
+`sheet-metal.contour-flange-attachment-assumed` states these assumptions.
+
+Relief type `53` applies no bend relief. Its dimensions are inactive. Type
+`51` applies a square relief and `52` a round relief. The width is the notch
+extent along the edge. The length is its depth from the start of the bend.
+The round relief adds a half-circle of diameter equal to the width beyond
+that depth. Each dimension follows the document only when a standard relation
+binds its feature variable object to the corresponding document variable
+object: key id `6` for width and `7` for length (§15.1). A relation to another
+object leaves the feature value in effect. A document-bound dimension is
+left to the named rule. An explicit zero stays a native length with
+`sheet-metal.contour-flange-unread`; it does not mark the feature incomplete.
+A negative or unread explicit dimension leaves that field unstated and marks
+the feature incomplete. Readable sibling dimensions remain stated.
+
+The corner-relief kinds are `54` for bend only, `55` for bend and face, `56`
+for no corner relief and `142` for chained relief. The kind stays native.
+A kind that can cut a corner charges
+`sheet-metal.contour-flange-attachment-assumed` unless the feature is the
+only bent feature and has at most one edge. An unknown kind marks the feature
+incomplete with `sheet-metal.contour-flange-unread`.
+
+The miter position, type, side and angle fields have the meanings of §15.5.
+The bend-method fields also follow §15.5, with the offsets in this table. An
+absent method slot follows a document without a method variable, as there. An
+inside bend radius of `0` is a sharp bend.
+Corner treatment `175` applies none, `176` opens the corner and `177` closes
+it. The gap is in metres. An open corner ends each wall one gap short of the
+inner face of the other wall. A closed corner ends each wall at that face
+and puts the gap between the end faces. These fields stay native; CADIR has
+no corner-treatment field on a contour flange. An active miter or corner
+treatment marks the feature incomplete and charges
+`sheet-metal.contour-flange-unread`. An absent treatment object is read as
+no treatment with `sheet-metal.contour-flange-attachment-assumed`. Unknown
+codes and unread fields keep readable siblings and charge
+`sheet-metal.contour-flange-unread`.
+
 
 ## 16. Display streams
 
