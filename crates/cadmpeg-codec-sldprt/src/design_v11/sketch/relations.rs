@@ -58,8 +58,9 @@ impl Minted {
     }
 
     fn push(&mut self, parameter: DesignParameter) {
-        self.kinds
-            .insert(parameter.id.clone(), parameter.kind.clone());
+        if let Some(kind) = &parameter.kind {
+            self.kinds.insert(parameter.id.clone(), kind.clone());
+        }
         self.names.extend(parameter.name.clone());
         self.parameters.push(parameter);
     }

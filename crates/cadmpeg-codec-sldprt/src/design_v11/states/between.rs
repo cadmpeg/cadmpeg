@@ -896,14 +896,7 @@ impl Reader<'_, '_> {
                 prefix,
             )
         };
-        self.replay_written(
-            end,
-            &line,
-            (&primary, partition.payload.len()),
-            &mut joined,
-            read,
-            output,
-        )?;
+        self.replay_written(end, &line, &primary, &mut joined, read, output)?;
         Ok(joined.unread)
     }
 

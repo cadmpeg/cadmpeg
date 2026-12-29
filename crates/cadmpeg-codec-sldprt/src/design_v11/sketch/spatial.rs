@@ -159,7 +159,7 @@ pub(super) fn restate(
         entities: stated
             .entities
             .iter()
-            .map(|entity| (entity.id(), entity))
+            .map(|entity| (entity.id(), *entity))
             .collect(),
         carried: &carried,
     };

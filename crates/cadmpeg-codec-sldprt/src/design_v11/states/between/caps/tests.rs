@@ -295,7 +295,7 @@ fn curve_through_respects_arc_sweep_and_supports_ellipse_and_nurbs() {
     let ellipse_id = mint::<SketchEntityId>("synthetic:test:entity#ellipse");
     let ellipse = PlanarCurve::Ellipse {
         center: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
-        major: UnitVector2::normalized(1.0, 0.0).unwrap(),
+        major: UnitVector2::new([1.0, 0.0]).unwrap(),
         radii: [
             PositiveLength::new(10.0).unwrap(),
             PositiveLength::new(5.0).unwrap(),

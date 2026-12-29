@@ -43,13 +43,13 @@ const BLOCK_BASES: [Base; 1] = [Base {
 }];
 
 pub(crate) fn length_settings(scan: &ContainerScan) -> (Option<UnitSymbol>, Option<u32>) {
-    let mut unit: Option<Option<UnitSymbol>> = None;
+    let mut agreed_unit: Option<Option<UnitSymbol>> = None;
     let mut places: Option<Option<u32>> = None;
     for (payload, bases) in configurations(scan) {
         let object = length_object(payload, bases);
         let found_unit =
             object.and_then(|(fields, base)| unit(View::u16_le_at(fields, base.unit_code)?));
-        unit = Some(match unit {
+        agreed_unit = Some(match agreed_unit {
             None => found_unit,
             Some(Some(first)) if found_unit == Some(first) => Some(first),
             Some(_) => None,
@@ -62,7 +62,7 @@ pub(crate) fn length_settings(scan: &ContainerScan) -> (Option<UnitSymbol>, Opti
             Some(None) => None,
         });
     }
-    (unit.flatten(), places.flatten())
+    (agreed_unit.flatten(), places.flatten())
 }
 
 pub(crate) fn length_unit(scan: &ContainerScan) -> Option<UnitSymbol> {

@@ -1666,7 +1666,7 @@ fn face_meets_plane(
     };
     for loop_rec in geometry.loops.iter().filter(|l| &l.face == face) {
         match &loop_rec.boundary {
-            cadmpeg_ir::topology::LoopBoundary::Vertex { vertex } => {
+            cadmpeg_ir::topology::LoopBoundary::Vertex { vertex, .. } => {
                 if let Some(point) = topology
                     .vertices(vertex.as_str())
                     .and_then(|v| topology.points(v.point.as_str()))
@@ -2232,7 +2232,7 @@ mod tests {
         use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
         use cadmpeg_ir::ids::SurfaceId;
         use cadmpeg_ir::math::{Point3, Vector3};
-        use cadmpeg_ir::scalar::PositiveLength;
+        use cadmpeg_ir::scalar::Length;
 
         let sketch_id = mint::<SketchId>("synthetic:test:sketch#cyl");
         let mut sketch = crate::design_read::sketches::Sketch {
@@ -2252,11 +2252,12 @@ mod tests {
         let circle = SketchEntity::new(
             SketchEntityId::mint("synthetic:test:entity#dimc".to_owned()).unwrap(),
             sketch_id,
-            SketchGeometryDefinition::Circle {
-                center: Point2::new(0.0, 0.0),
-                radius: 5.0,
-            }
-            .try_into()
+            crate::design_read::sketches::SketchGeometry::try_from(
+                SketchGeometryDefinition::Circle {
+                    center: Point2::new(0.0, 0.0),
+                    radius: Length::new(5.0).unwrap(),
+                },
+            )
             .unwrap(),
         )
         .with_geometry_ref(Some("sldprt:relation-instance#1".to_owned()));
@@ -2282,6 +2283,7 @@ mod tests {
         topology.points.push(cadmpeg_ir::topology::Point::new(
             p_id.clone(),
             cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(5.0, 0.0, 50.0)).unwrap(),
+            None,
         ));
         topology
             .vertices
@@ -2291,12 +2293,18 @@ mod tests {
             shell_id,
             surface_id,
             cadmpeg_ir::topology::Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::Unspecified {
+                loops: vec![loop_id.clone()],
+            },
         ));
-        topology.loops.push(cadmpeg_ir::topology::Loop::new(
-            loop_id,
-            face_id,
-            cadmpeg_ir::topology::LoopBoundary::Vertex { vertex: v_id },
-        ));
+        topology.loops.push(cadmpeg_ir::topology::Loop {
+            id: loop_id,
+            face: face_id,
+            boundary: cadmpeg_ir::topology::LoopBoundary::Vertex {
+                vertex: v_id,
+                pcurves: Vec::new(),
+            },
+        });
         let result = super::reading(0, &[&circle], &[None], &sketch, &topology).unwrap();
         assert!(
             matches!(result, Some(super::Reading::NoCurveOfRadius)),

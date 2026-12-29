@@ -79,6 +79,7 @@ use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::assembly::configuration_lane_assignments;
 use crate::resolved_features::assembly::ConfigurationMaps;
 use crate::resolved_features::datums::Datums;
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::rollback::{Reading, StoredMarks, Unread};
@@ -668,12 +669,7 @@ pub(crate) fn project(
     let names = typed.names;
     let fixed = |feature: &Feature| {
         let record = operands.record(feature)?;
-        operands
-            .named(
-                record,
-                resolved_features::profiles::ExactProfiles::flat_face,
-            )
-            .cloned()
+        operands.named(record, ExactProfiles::flat_face).cloned()
     };
     losses.extend(sheet_metal::fix_faces(&mut timeline, fixed, &names));
     let mut inferred = typed.inferred;

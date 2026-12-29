@@ -195,7 +195,7 @@ impl<'g> Inactive<'g> {
         bodies: &[BodyId],
         current: &HashSet<&BodyId>,
         losses: &mut Vec<LossNote>,
-        read: impl FnOnce(&ExtentIndex<'g>) -> Result<T, String>,
+        read: impl FnOnce(&ExtentIndex<'g>) -> Result<T, cadmpeg_ir::queries::EditError>,
     ) -> Result<Option<T>, CodecError> {
         if let Some(note) = shared_bodies(owner, bodies, current) {
             losses.push(note);

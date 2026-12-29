@@ -286,10 +286,13 @@ pub(super) fn project<'a>(
             }
         }
     };
-    let mut configure = |context: &mut swept::Context<'_>,
-                         id: &ConfigurationId,
-                         read: &'a Read<'a>,
-                         compare_keywords: bool| {
+    fn configure<'c>(
+        context: &mut swept::Context<'c>,
+        stated: &'c DesignRead,
+        id: &ConfigurationId,
+        read: &'c Read<'c>,
+        compare_keywords: bool,
+    ) {
         context.read = read;
         context.compare_keywords = compare_keywords;
         context.sweep_paths = stated
@@ -299,10 +302,10 @@ pub(super) fn project<'a>(
         let nodes = stated.configuration_nodes.get(id).unwrap_or(&stated.nodes);
         context.stated_profiles = stated_profiles(nodes);
         context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
-    };
+    }
     let mut lanes = scope.configured.iter();
     if let Some((id, read)) = lanes.find(|(id, _)| Some(id) == scope.active) {
-        configure(&mut context, id, read, true);
+        configure(&mut context, stated, id, read, true);
         active.clone_from(&untyped);
         let projected = ops::project(&mut active, &context);
         push_unread(projected.table_pattern_unread_operands());
@@ -316,6 +319,7 @@ pub(super) fn project<'a>(
     for (configuration, read) in scope.configured {
         configure(
             &mut context,
+            stated,
             configuration,
             read,
             scope.active == Some(configuration),
@@ -968,7 +972,7 @@ pub(super) fn profile_unchecked(
         kind,
         "the decoder did not compare with the stored profile",
         features,
-        |why| why.text(),
+        |why| why.text().to_owned(),
     )
 }
 
