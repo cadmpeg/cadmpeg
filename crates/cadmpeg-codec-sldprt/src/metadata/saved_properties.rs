@@ -112,7 +112,7 @@ impl Table {
             .iter()
             .map(|value| value.pid)
             .filter(|&pid| pid > LAST_RESERVED_PID && pid < FIRST_SYSTEM_PID)
-            .filter(|&pid| !named(pid) && !(pid & FORMULA_PID != 0 && named(pid & !FORMULA_PID)))
+            .filter(|&pid| !named(pid) && (pid & FORMULA_PID == 0 || !named(pid & !FORMULA_PID)))
             .collect();
         unnamed.sort_unstable();
         unnamed.dedup();
