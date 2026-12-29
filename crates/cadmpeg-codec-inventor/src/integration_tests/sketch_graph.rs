@@ -14,11 +14,7 @@ use crate::test_support::test_fixtures::{
 use crate::InventorCodec;
 
 fn planar_type(time_low: u32) -> [u8; 16] {
-    let first = time_low.to_le_bytes();
-    [
-        first[0], first[1], first[2], first[3], 0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc,
-        0x06, 0x63, 0xdc, 0x09,
-    ]
+    crate::sketch::sketch_entity_id(time_low)
 }
 
 fn references(bytes: &mut Vec<u8>, marker: u16, indices: &[u32]) {

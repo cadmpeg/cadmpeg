@@ -84,6 +84,22 @@ pub fn body(ir: &CadIr) -> BodyId {
     ir.geometry.bodies[0].id.clone()
 }
 
+pub fn coincident_input(
+    selection: crate::design::selection::OrderedSelection,
+) -> crate::design::construction::ConstructionInput {
+    use crate::design::construction::{
+        ConstructionInput, InputReference, InputRole, Relation, Subject,
+    };
+    ConstructionInput {
+        role: Some(InputRole {
+            subject: Subject::Whole,
+            relation: Relation::Coincident,
+        }),
+        reference: Some(InputReference::Picks(selection)),
+        ..ConstructionInput::new()
+    }
+}
+
 pub fn parameter(key: &str, kind: ValueKind) -> DesignParameter {
     DesignParameter {
         name: Some(NonBlankString::new(key).unwrap()),

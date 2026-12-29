@@ -222,9 +222,9 @@ fn build_extent_extrusion(
     let mut neutral_sketch = test_sketch(&raw_sketch);
     neutral_sketch.axes = crate::sketch::read::SketchAxes::new(
         Point3::new(
-            matrix[0][3] * 10.0,
-            matrix[1][3] * 10.0,
-            matrix[2][3] * 10.0,
+            matrix[0][3] * crate::units::MM_PER_CM,
+            matrix[1][3] * crate::units::MM_PER_CM,
+            matrix[2][3] * crate::units::MM_PER_CM,
         ),
         Vector3::new(matrix[0][2], matrix[1][2], matrix[2][2]),
         Vector3::new(matrix[0][0], matrix[1][0], matrix[2][0]),

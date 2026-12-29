@@ -2,10 +2,8 @@
 //! STEP payloads for generated import features.
 
 use cadmpeg_core::{json, CodecError};
-#[cfg(test)]
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::document::CadIr;
-#[cfg(test)]
 use cadmpeg_ir::report::{
     loss::{LossCategory, LossTaxonomy},
     Severity,
@@ -31,9 +29,10 @@ pub(super) fn boundary_ir(
     ir
 }
 
-#[cfg(test)]
-pub(crate) fn test_step_exporter(ir: &CadIr) -> Result<Vec<u8>, CodecError> {
-    let plan = cadmpeg_codec_step::StepCodec::default()
+/// Exports `ir` through `encoder` as a STEP payload, refusing any error or
+/// geometry/topology warning loss.
+pub fn export_step_with(encoder: &dyn Encoder, ir: &CadIr) -> Result<Vec<u8>, CodecError> {
+    let plan = encoder
         .plan(EncodeInput::new(ir, None))
         .map_err(|error| CodecError::NotImplemented(format!("STEP export failed: {error}")))?;
     for loss in &plan.report().losses {
@@ -63,6 +62,11 @@ pub(crate) fn test_step_exporter(ir: &CadIr) -> Result<Vec<u8>, CodecError> {
     plan.write_to(&mut bytes)
         .map_err(|error| CodecError::NotImplemented(format!("STEP export failed: {error}")))?;
     Ok(bytes)
+}
+
+#[cfg(test)]
+pub(crate) fn test_step_exporter(ir: &CadIr) -> Result<Vec<u8>, CodecError> {
+    export_step_with(&cadmpeg_codec_step::StepCodec::default(), ir)
 }
 
 pub(super) type Blob = (String, Vec<u8>);

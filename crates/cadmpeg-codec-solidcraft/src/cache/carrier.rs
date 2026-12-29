@@ -19,7 +19,7 @@
 use cadmpeg_ir::math::array::cross;
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance};
+use cadmpeg_ir::eval::edge_range::{arc_runs_forward, canonical_conic_range, seam_allowance};
 use cadmpeg_ir::eval::SpanBasis;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, PlaneSurface,
@@ -332,6 +332,8 @@ impl Turn {
     /// to `end`: the axis is this plane's or its reverse, whichever the turn
     /// runs counterclockwise about.
     fn through(&self, start: f64, middle: V3, end: V3, closed: bool) -> Option<(V3, f64)> {
+        // A full turn makes `arc_runs_forward` see a sweep of zero.
+        const SLACK: f64 = 1.0e-12;
         let axis = unit(self.axis)?;
         let transverse = cross(axis, self.reference);
         let relative = |p: V3| {
@@ -344,14 +346,23 @@ impl Turn {
         };
         let middle_turn = relative(middle);
         let mut end_turn = relative(end);
-        if closed || end_turn == 0.0 {
+        let full = closed || end_turn == 0.0;
+        if full {
             end_turn = TAU;
         }
-        if middle_turn > 0.0 && middle_turn < end_turn {
-            return Some((axis, end_turn));
+        let forward = if full {
+            (middle_turn > SLACK && middle_turn < TAU - SLACK).then_some(true)
+        } else {
+            arc_runs_forward(0.0, end_turn, middle_turn, SLACK)
+        };
+        match forward {
+            Some(true) => Some((axis, end_turn)),
+            Some(false) => {
+                let sweep = TAU - end_turn;
+                (sweep > 0.0).then_some((scale(axis, -1.0), sweep))
+            }
+            None => None,
         }
-        let sweep = if closed { TAU } else { TAU - end_turn };
-        (sweep > 0.0).then_some((scale(axis, -1.0), sweep))
     }
 }
 
@@ -1174,6 +1185,20 @@ mod tests {
             .unwrap();
         assert_eq!(turned, axis);
         assert!((sweep - 1.5 * std::f64::consts::PI).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_witness_at_the_start_of_a_turn_is_refused() {
+        let plane = Turn {
+            axis: [0.0, 0.0, 1.0],
+            reference: [1.0, 0.0, 0.0],
+            centre: [0.0; 3],
+            radii: [1.0; 2],
+        };
+        assert_eq!(
+            plane.through(0.0, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], false),
+            None
+        );
     }
 
     fn bilinear_patch(flip: bool) -> Surface {

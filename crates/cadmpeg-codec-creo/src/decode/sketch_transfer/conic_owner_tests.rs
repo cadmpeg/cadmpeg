@@ -264,6 +264,7 @@ pub(in crate::decode) fn authored_conic_incidence() -> Vec<SectionRelation> {
             &definition,
             &sketch,
             Some(&geometry),
+            None,
         )
     })
     .expect("retain source-backed incidence")
@@ -345,6 +346,7 @@ fn explicit_circle_owner_still_allows_source_backed_concentric_constraint() {
             &definition,
             &sketch,
             Some(&geometry),
+            None,
         )
     })
     .expect("explicit circular owner control");

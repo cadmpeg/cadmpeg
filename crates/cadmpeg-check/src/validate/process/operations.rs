@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operation settings (§7.2, §7.3, §7.5): the settings a class admits,
 //! radial limits and the geometry slots they name, leads, plunge, cycles,
-//! tool axis control, WCS rules, and the literal ranges of the technology.
+//! tool axis control, WCS rules, and the ranges of the technology.
 
 use std::collections::BTreeSet;
 
@@ -13,7 +13,6 @@ use cadmpeg_ir::design::ids::ToolId;
 use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{Ordered, Picks, PrincipalEntity, Selection};
-use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::process::cycle::{Cycle, CycleKind, ProbeTarget};
 use cadmpeg_ir::process::limits::{HeightFrom, HeightRole, RadialLimit, RadiusFrom, RadiusRole};
 use cadmpeg_ir::process::operation::{
@@ -28,8 +27,8 @@ use cadmpeg_ir::process::toolpath::{Motion, ToolpathContent};
 use cadmpeg_ir::process::Choice;
 use cadmpeg_ir::process::ProcessDimension;
 use cadmpeg_ir::queries::process::ProcessRecords;
-use cadmpeg_ir::report::check::Finding;
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::report::check::{Finding, Ruled};
+use cadmpeg_ir::scalar::{Angle, Length};
 
 pub(super) fn check_operations(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
     let process = &records.ir.process;
@@ -40,11 +39,17 @@ pub(super) fn check_operations(records: &ProcessRecords<'_>, findings: &mut Vec<
         check_operation(records, operation, findings);
     }
     for tool in &process.tools {
-        check_tool(tool, findings);
+        check_tool(records, tool, findings);
     }
     for preset in &process.presets {
         let jet = preset_may_cut_by_jet(records, preset);
-        check_technology(preset.id.as_str(), &preset.technology, jet, findings);
+        check_technology(
+            records,
+            preset.id.as_str(),
+            &preset.technology,
+            jet,
+            findings,
+        );
     }
     for toolpath in &process.toolpaths {
         if let ToolpathContent::Motions { motions, .. } = &toolpath.content {
@@ -53,7 +58,11 @@ pub(super) fn check_operations(records: &ProcessRecords<'_>, findings: &mut Vec<
     }
 }
 
-fn check_tool(tool: &cadmpeg_ir::process::tool::Tool, findings: &mut Vec<Finding>) {
+fn check_tool(
+    records: &ProcessRecords<'_>,
+    tool: &cadmpeg_ir::process::tool::Tool,
+    findings: &mut Vec<Finding>,
+) {
     let id = tool.id.as_str();
     let cutter = &tool.cutter;
     for (name, value, zero_allowed) in [
@@ -73,12 +82,13 @@ fn check_tool(tool: &cadmpeg_ir::process::tool::Tool, findings: &mut Vec<Finding
         ("cutter.tip_diameter", cutter.tip_diameter.as_ref(), true),
         ("cutter.thread_pitch", cutter.thread_pitch.as_ref(), false),
     ] {
-        check_tool_length(id, name, value, zero_allowed, findings);
+        check_tool_length(records, id, name, value, zero_allowed, findings);
     }
-    if matches!(cutter.flutes, Some(Dimension::Literal(0))) {
-        super::error(
+    if let Some(flutes) = &cutter.flutes {
+        report_breach(
             findings,
             id,
+            count_breach(records, flutes, |count| count == 0),
             cadmpeg_ir::rule!(
                 "process.tool-flute-count-positive",
                 "tool's flute count is zero"
@@ -114,7 +124,7 @@ fn check_tool(tool: &cadmpeg_ir::process::tool::Tool, findings: &mut Vec<Finding
             ("insert.width", insert.width.as_ref(), false),
             ("insert.thread_pitch", insert.thread_pitch.as_ref(), false),
         ] {
-            check_tool_length(id, name, value, zero_allowed, findings);
+            check_tool_length(records, id, name, value, zero_allowed, findings);
         }
         for (name, duplicated) in [
             (
@@ -145,23 +155,26 @@ fn check_tool(tool: &cadmpeg_ir::process::tool::Tool, findings: &mut Vec<Finding
 }
 
 fn check_tool_length(
+    records: &ProcessRecords<'_>,
     id: &str,
     name: &str,
     value: Option<&ProcessDimension<Length>>,
     zero_allowed: bool,
     findings: &mut Vec<Finding>,
 ) {
-    if matches!(value, Some(Dimension::Literal(length)) if length.get() < 0.0 || (!zero_allowed && length.get() == 0.0))
-    {
-        super::error(
-            findings,
-            id,
-            cadmpeg_ir::rule!(
-                "process.tool-dimension-range",
-                "tool's {name} is outside its allowed range"
-            ),
-        );
-    }
+    let Some(value) = value else {
+        return;
+    };
+    let outside = |length: f64| length < 0.0 || (!zero_allowed && length == 0.0);
+    report_breach(
+        findings,
+        id,
+        breach(records, value, Length::get, outside),
+        cadmpeg_ir::rule!(
+            "process.tool-dimension-range",
+            "tool's {name} is outside its allowed range"
+        ),
+    );
 }
 
 #[derive(Clone, Copy)]
@@ -215,33 +228,110 @@ impl ClassField {
     }
 }
 
-/// The cached number a process dimension states: its literal, or the cached
-/// number of the parameter it binds, negated for `Negated`. A reference
-/// `through` an occurrence path reads the cache of the occurrence the path
-/// reaches (§5.13).
-fn number(records: &ProcessRecords<'_>, dimension: &ProcessDimension<Length>) -> Option<f64> {
-    let cached = |reference: &ParamRef| {
-        let value = match reference {
-            ParamRef::Process(id) => records.parameters.get(id.as_str())?.value.as_ref(),
-            ParamRef::Design(ParameterRef {
-                target: RefTarget::Parameter(id),
-                through: None,
-            }) => records.design.parameters.get(id.as_str())?.value.as_ref(),
-            ParamRef::Design(ParameterRef {
-                target: RefTarget::Parameter(id),
-                through: Some(path),
-            }) => records.ir.through_cache(id, path).ok()?,
-            ParamRef::Design(_) => None,
-        };
-        match value {
-            Some(ParameterValue::Number(x)) => Some(x.get()),
-            _ => None,
-        }
+/// The number a process dimension states: its literal, or the cached number
+/// of the parameter it binds, negated for `Negated`. A reference `through`
+/// an occurrence path reads the cache of the occurrence the path reaches
+/// (§5.13).
+fn number<T: Copy>(
+    records: &ProcessRecords<'_>,
+    dimension: &ProcessDimension<T>,
+    get: fn(T) -> f64,
+) -> Option<f64> {
+    let (reference, negated) = match dimension {
+        Dimension::Literal(value) => return Some(get(*value)),
+        Dimension::Parameter(reference) => (reference, false),
+        Dimension::Negated(reference) => (reference, true),
     };
+    match parameter_cache(records, reference)? {
+        ParameterValue::Number(number) => {
+            let value = number.get();
+            Some(if negated { -value } else { value })
+        }
+        _ => None,
+    }
+}
+
+fn parameter_cache<'a>(
+    records: &'a ProcessRecords<'_>,
+    reference: &ParamRef,
+) -> Option<&'a ParameterValue> {
+    match reference {
+        ParamRef::Process(id) => records.parameters.get(id.as_str())?.value.as_ref(),
+        ParamRef::Design(ParameterRef {
+            target: RefTarget::Parameter(id),
+            through: None,
+        }) => records.design.parameters.get(id.as_str())?.value.as_ref(),
+        ParamRef::Design(ParameterRef {
+            target: RefTarget::Parameter(id),
+            through: Some(path),
+        }) => records.ir.through_cache(id, path).ok()?,
+        ParamRef::Design(_) => None,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Breach {
+    Literal,
+    Cache,
+    Clear,
+}
+
+/// An Error where a literal is outside its range, a Warning where the
+/// parameter record states a cache that is, and nothing where the cache is
+/// absent. The check reads that cache and does not walk configurations.
+fn breach<T: Copy>(
+    records: &ProcessRecords<'_>,
+    dimension: &ProcessDimension<T>,
+    get: fn(T) -> f64,
+    outside: impl Fn(f64) -> bool,
+) -> Breach {
     match dimension {
-        Dimension::Literal(value) => Some(value.get()),
-        Dimension::Parameter(reference) => cached(reference),
-        Dimension::Negated(reference) => cached(reference).map(|x| -x),
+        Dimension::Literal(value) => {
+            if outside(get(*value)) {
+                Breach::Literal
+            } else {
+                Breach::Clear
+            }
+        }
+        Dimension::Parameter(_) | Dimension::Negated(_) => match number(records, dimension, get) {
+            Some(value) if outside(value) => Breach::Cache,
+            _ => Breach::Clear,
+        },
+    }
+}
+
+/// A count. `Negated` is not one: `Bound::NEGATABLE` is false for `u32`.
+fn count_breach(
+    records: &ProcessRecords<'_>,
+    dimension: &ProcessDimension<u32>,
+    outside: impl Fn(u32) -> bool,
+) -> Breach {
+    match dimension {
+        Dimension::Literal(value) => {
+            if outside(*value) {
+                Breach::Literal
+            } else {
+                Breach::Clear
+            }
+        }
+        Dimension::Parameter(reference) => {
+            let Some(ParameterValue::Integer(value)) = parameter_cache(records, reference) else {
+                return Breach::Clear;
+            };
+            match u32::try_from(*value) {
+                Ok(value) if outside(value) => Breach::Cache,
+                _ => Breach::Clear,
+            }
+        }
+        Dimension::Negated(_) => Breach::Clear,
+    }
+}
+
+fn report_breach(findings: &mut Vec<Finding>, entity: &str, breach: Breach, rule: Ruled<'_>) {
+    match breach {
+        Breach::Literal => super::error(findings, entity, rule),
+        Breach::Cache => super::warning(findings, entity, rule),
+        Breach::Clear => {}
     }
 }
 
@@ -408,13 +498,14 @@ fn check_operation(
         }
     }
     if let Some(linking) = linking {
-        if matches!(&linking.lift, Some(Dimension::Literal(lift)) if lift.get() < 0.0) {
-            super::error(
+        if let Some(lift) = &linking.lift {
+            report_breach(
                 findings,
                 id,
+                breach(records, lift, Length::get, |lift| lift < 0.0),
                 cadmpeg_ir::rule!(
                     "process.literal-linking-lift-negative-lift-raises",
-                    "a literal `linking.lift` is negative; a lift raises the tool"
+                    "`linking.lift` is negative; a lift raises the tool"
                 ),
             );
         }
@@ -451,7 +542,7 @@ fn check_operation(
         }
     }
     check_leads(records, operation, turning, findings);
-    check_cycle(operation, class, findings);
+    check_cycle(records, operation, class, findings);
     check_tool_axis(operation, findings);
     if let Some(frame) = &operation.tool_frame {
         check_wcs(id, frame, findings);
@@ -464,7 +555,7 @@ fn check_operation(
             .is_some_and(|preset| preset_may_cut_by_jet(records, preset)),
         None => operation.unstated.is_some(),
     };
-    check_technology(id, technology, jet, findings);
+    check_technology(records, id, technology, jet, findings);
 }
 
 fn is_jet_cutter(records: &ProcessRecords<'_>, tool: &ToolId) -> bool {
@@ -491,24 +582,15 @@ fn check_profile_ranges(operation: &Operation, findings: &mut Vec<Finding>) {
         })
         .flatten()
         .filter_map(|curve| curve.geometry.as_ref());
-    for curve in curves.filter(|curve| curve.range.is_none()) {
-        let mut carrier = &curve.carrier;
-        while let InlineCurve::Transformed { basis, .. } = carrier {
-            carrier = basis;
-        }
-        if matches!(
-            carrier,
-            InlineCurve::Line(_) | InlineCurve::Parabola(_) | InlineCurve::Hyperbola(_)
-        ) {
-            super::error(
-                findings,
-                operation.id.as_str(),
-                cadmpeg_ir::rule!(
-                    "process.profile-curve-unbounded-carrier-states-no",
-                    "a profile curve on an unbounded carrier states no `range`"
-                ),
-            );
-        }
+    for _ in curves.filter(|curve| curve.range.is_none() && curve.carrier.is_open()) {
+        super::error(
+            findings,
+            operation.id.as_str(),
+            cadmpeg_ir::rule!(
+                "process.profile-curve-unbounded-carrier-states-no",
+                "a profile curve on an unbounded carrier states no `range`"
+            ),
+        );
     }
 }
 
@@ -604,22 +686,22 @@ fn check_leads(
         else {
             continue;
         };
-        if let Some(Dimension::Literal(angle)) = angle.as_ref() {
-            if !(0.0..=std::f64::consts::FRAC_PI_2).contains(&angle.get()) {
-                super::error(
-                    findings,
-                    id,
-                    cadmpeg_ir::rule!(
-                        "process.literal-lead-angle-lies-outside-0",
-                        "a literal lead angle lies outside 0° to 90°"
-                    ),
-                );
-            }
+        if let Some(angle) = angle.as_ref() {
+            let outside = |angle: f64| !(0.0..=std::f64::consts::FRAC_PI_2).contains(&angle);
+            report_breach(
+                findings,
+                id,
+                breach(records, angle, Angle::get, outside),
+                cadmpeg_ir::rule!(
+                    "process.literal-lead-angle-lies-outside-0",
+                    "a lead angle lies outside 0° to 90°"
+                ),
+            );
         }
         let arc = lead
             .arc_radius
             .as_ref()
-            .is_some_and(|radius| number(records, radius) != Some(0.0));
+            .is_some_and(|radius| number(records, radius, Length::get) != Some(0.0));
         if arc {
             super::error(
                 findings,
@@ -647,7 +729,12 @@ fn check_leads(
     }
 }
 
-fn check_cycle(operation: &Operation, class: Option<&OperationClass>, findings: &mut Vec<Finding>) {
+fn check_cycle(
+    records: &ProcessRecords<'_>,
+    operation: &Operation,
+    class: Option<&OperationClass>,
+    findings: &mut Vec<Finding>,
+) {
     let id = operation.id.as_str();
     let Some(cycle) = &operation.cycle else {
         return;
@@ -710,13 +797,14 @@ fn check_cycle(operation: &Operation, class: Option<&OperationClass>, findings: 
                 ),
             );
         }
-        if matches!(&depth.break_through, Some(Dimension::Literal(b)) if b.get() < 0.0) {
-            super::error(
+        if let Some(break_through) = &depth.break_through {
+            report_breach(
                 findings,
                 id,
+                breach(records, break_through, Length::get, |depth| depth < 0.0),
                 cadmpeg_ir::rule!(
                     "process.literal-cycle-depth-break-through-negative",
-                    "a literal `cycle.depth.break_through` is negative"
+                    "`cycle.depth.break_through` is negative"
                 ),
             );
         }
@@ -848,58 +936,74 @@ fn check_wcs(holder: &str, wcs: &Wcs, findings: &mut Vec<Finding>) {
     }
 }
 
-fn check_technology(holder: &str, technology: &Technology, jet: bool, findings: &mut Vec<Finding>) {
-    let negative =
-        |d: &ProcessDimension<Length>| matches!(d, Dimension::Literal(v) if v.get() < 0.0);
-    let not_positive =
-        |d: &ProcessDimension<Length>| matches!(d, Dimension::Literal(v) if v.get() <= 0.0);
-    let zero = |d: &ProcessDimension<u32>| matches!(d, Dimension::Literal(0));
+fn check_technology(
+    records: &ProcessRecords<'_>,
+    holder: &str,
+    technology: &Technology,
+    jet: bool,
+    findings: &mut Vec<Finding>,
+) {
+    let opt_length = |d: Option<&ProcessDimension<Length>>, outside: fn(f64) -> bool| {
+        d.map_or(Breach::Clear, |d| breach(records, d, Length::get, outside))
+    };
+    let opt_zero = |d: Option<&ProcessDimension<u32>>| {
+        d.map_or(Breach::Clear, |d| count_breach(records, d, |n| n == 0))
+    };
+    let negative = |v: f64| v < 0.0;
+    let not_positive = |v: f64| v <= 0.0;
     let tabs = technology.tabs.as_ref();
     let placement = tabs.map(|tabs| &tabs.placement);
-    let ranges = [
+    for (status, message) in [
         (
-            technology
-                .closed_pass_overlap
-                .as_ref()
-                .is_some_and(negative),
-            "a literal `closed_pass_overlap` is negative",
+            opt_length(technology.closed_pass_overlap.as_ref(), negative),
+            "`closed_pass_overlap` is negative",
         ),
         (
-            technology.roughing_pass_count.as_ref().is_some_and(zero),
-            "a literal `roughing_pass_count` is 0",
+            opt_zero(technology.roughing_pass_count.as_ref()),
+            "`roughing_pass_count` is 0",
         ),
         (
-            tabs.is_some_and(|tabs| tabs.height.as_ref().is_some_and(not_positive)),
-            "a literal `tabs.height` is not positive",
+            opt_length(tabs.and_then(|t| t.height.as_ref()), not_positive),
+            "`tabs.height` is not positive",
         ),
         (
-            tabs.is_some_and(|tabs| tabs.width.as_ref().is_some_and(not_positive)),
-            "a literal `tabs.width` is not positive",
+            opt_length(tabs.and_then(|t| t.width.as_ref()), not_positive),
+            "`tabs.width` is not positive",
         ),
         (
-            matches!(placement, Some(TabPlacement::PerContour(n)) if zero(n)),
-            "a literal `per_contour` tab count is 0",
+            match placement {
+                Some(TabPlacement::PerContour(n)) => count_breach(records, n, |n| n == 0),
+                _ => Breach::Clear,
+            },
+            "`per_contour` tab count is 0",
         ),
         (
-            matches!(placement, Some(TabPlacement::Spacing(s)) if not_positive(s)),
-            "a literal tab `spacing` is not positive",
+            match placement {
+                Some(TabPlacement::Spacing(s)) => breach(records, s, Length::get, not_positive),
+                _ => Breach::Clear,
+            },
+            "tab `spacing` is not positive",
         ),
         (
-            matches!(placement, Some(TabPlacement::AtPoints(points)) if points.is_empty()),
+            if matches!(placement, Some(TabPlacement::AtPoints(p)) if p.is_empty()) {
+                Breach::Literal
+            } else {
+                Breach::Clear
+            },
             "`at_points` tabs hold no point",
         ),
         (
-            technology
-                .chamfer
-                .as_ref()
-                .is_some_and(|chamfer| chamfer.width.as_ref().is_some_and(negative)),
-            "a literal `chamfer.width` is negative",
+            opt_length(
+                technology.chamfer.as_ref().and_then(|c| c.width.as_ref()),
+                negative,
+            ),
+            "`chamfer.width` is negative",
         ),
-    ];
-    for (_, message) in ranges.into_iter().filter(|(refused, _)| *refused) {
-        super::error(
+    ] {
+        report_breach(
             findings,
             holder,
+            status,
             cadmpeg_ir::rule!("process.technology-value-ranges", "{message}"),
         );
     }
