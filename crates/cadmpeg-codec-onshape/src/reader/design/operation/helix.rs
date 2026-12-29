@@ -131,9 +131,7 @@ pub(super) fn swept_path(
                 || !operations.is_some_and(|ids| {
                     ids.len() == 1
                         && ids[0].as_str().is_some_and(|id| {
-                            [".wireOp", ".opHelix"]
-                                .iter()
-                                .any(|suffix| id.strip_suffix(suffix) == Some(native))
+                            crate::reader::sweep::strip_path_operation_suffix(id) == Some(native)
                         })
                 })
             {

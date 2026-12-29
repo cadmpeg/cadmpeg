@@ -19,15 +19,21 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
         .ok_or_else(|| absent("patternType"))?
     {
         "PART" => {
-            match source.tag("operationType").ok_or_else(|| absent("operationType"))? {
-                "NEW" => {},
-                "ADD" if empty_merge_scope(source) => {
+            use cadmpeg_ir::design::options::BooleanOp;
+            source
+                .tag("operationType")
+                .ok_or_else(|| absent("operationType"))?;
+            match features::operation(source.record)? {
+                None => {}
+                Some(BooleanOp::Join) if empty_merge_scope(source) => {
                     source.usage.account(&["defaultScope", "booleanScope"]);
                 }
-                "ADD" => return Err("PART ADD requires a merge scope that PatternSeeds::Bodies cannot state".into()),
-                "REMOVE" => return Err("PART REMOVE requires a cut that PatternSeeds::Bodies cannot state".into()),
-                "INTERSECT" => return Err("PART INTERSECT requires an intersection that PatternSeeds::Bodies cannot state".into()),
-                _ => return Err("unknown part pattern operationType".into()),
+                Some(op) => return Err(match op {
+                    BooleanOp::Join => "PART ADD requires a merge scope that PatternSeeds::Bodies cannot state",
+                    BooleanOp::Cut => "PART REMOVE requires a cut that PatternSeeds::Bodies cannot state",
+                    BooleanOp::Intersect => "PART INTERSECT requires an intersection that PatternSeeds::Bodies cannot state",
+                    _ => "unknown part pattern operationType",
+                }.into()),
             }
             PatternSeeds::Bodies {
                 bodies: picks::selected(source, "entities")?,

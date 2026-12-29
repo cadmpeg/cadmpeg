@@ -60,7 +60,6 @@ pub(super) struct Context<'c, 'a> {
     pub(super) entities: &'c std::collections::BTreeMap<&'c str, &'c str>,
     pub(super) preceding: &'c BTreeSet<String>,
     pub(super) seeds: &'c BTreeSet<String>,
-    pub(super) owned: &'c std::collections::BTreeMap<(&'c str, &'c str), &'c ParameterId>,
     pub(super) curves: &'c [SketchEntity<Planar>],
     pub(super) arrangements: &'c cadmpeg_ir::design::regions::Arrangements,
     pub(super) topology: &'c crate::reader::topology::Inputs<'a>,
@@ -99,9 +98,7 @@ impl Context<'_, '_> {
     }
 
     fn owned(&self, source: &Source<'_>, role: &str) -> Option<ParameterId> {
-        self.owned
-            .get(&(source.id.as_str(), role))
-            .map(|id| (*id).clone())
+        source.owned_parameter(role)
     }
 }
 
@@ -1439,11 +1436,23 @@ fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperat
         )));
     }
     let mut sections = Vec::new();
+    let mut first_error = None;
     for (index, item) in items.iter().enumerate() {
-        let profile = features::profile_queries(item, entities, entity_type, context.topology)
-            .map_err(|refusal| {
-                Refusal::form(format!("{array}[{index}].{entities}: {}", refusal.reason))
-            })?;
+        let selection =
+            match features::profile_queries(item, entities, entity_type, context.topology)
+                .and_then(|profile| picks::profile(&profile, context).map_err(Refusal::from))
+            {
+                Ok(selection) => selection,
+                Err(refusal) => {
+                    let message = format!("{array}[{index}].{entities}: {}", refusal.reason);
+                    first_error.get_or_insert_with(|| Refusal::form(message.clone()));
+                    source.assume(OnshapeLossCode::DesignParameterUnprojected, message);
+                    cadmpeg_ir::design::selection::Selection::new(
+                        Anchor::Input,
+                        cadmpeg_ir::design::selection::Picks::Unread,
+                    )
+                }
+            };
         sections.push(Section {
             condition: if index == 0 {
                 loft_condition(
@@ -1464,8 +1473,19 @@ fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperat
             } else {
                 None
             },
-            ..Section::new(SectionForm::Profile(picks::profile(&profile, context)?))
+            ..Section::new(SectionForm::Profile(selection))
         });
+    }
+    if let Some(error) = first_error {
+        if sections.iter().all(|section| {
+            matches!(
+                &section.form,
+                SectionForm::Profile(selection)
+                    if matches!(selection.picks, cadmpeg_ir::design::selection::Picks::Unread)
+            )
+        }) {
+            return Err(error);
+        }
     }
     let mut guides = Vec::new();
     if source.flag("addGuides")? {

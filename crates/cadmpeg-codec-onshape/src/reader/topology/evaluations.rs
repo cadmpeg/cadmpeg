@@ -283,18 +283,119 @@ fn resolve_selection<O: cadmpeg_ir::design::selection::MemberOrder>(
     Ok(())
 }
 
+fn resolve_boolean(
+    boolean: &mut cadmpeg_ir::design::options::Boolean,
+    names: &NameIndex,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::design::options::{Boolean, Targets};
+    if let Boolean::Apply {
+        targets: Some(Targets::Selected(targets)),
+        ..
+    } = boolean
+    {
+        resolve_selection(targets, Some(EntityKind::Body), names)?;
+    }
+    Ok(())
+}
+
+fn resolve_inputs(
+    inputs: &mut [cadmpeg_ir::design::construction::ConstructionInput],
+    names: &NameIndex,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::design::construction::InputReference;
+    for input in inputs {
+        if let Some(InputReference::Picks(picks)) = &mut input.reference {
+            resolve_selection(picks, None, names)?;
+        }
+    }
+    Ok(())
+}
+
+fn resolve_limit<Q>(
+    limit: &mut cadmpeg_ir::design::ops::shared::Limit<Q>,
+    names: &NameIndex,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::ops::shared::Limit;
+    if let Limit::ToGeometry {
+        geometry: InputReference::Picks(picks),
+        ..
+    } = limit
+    {
+        resolve_selection(picks, None, names)?;
+    }
+    Ok(())
+}
+
 fn resolve_feature_picks(
     feature: &mut cadmpeg_ir::design::feature::Feature,
     names: &NameIndex,
 ) -> Result<(), CodecError> {
-    use cadmpeg_ir::design::construction::InputReference;
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::body::{PatternSeeds, SplitMode, SplitTool};
+    use cadmpeg_ir::design::ops::datum::DatumElement;
     use cadmpeg_ir::design::ops::dressup::{FilletSet, RoundSide};
-    use cadmpeg_ir::design::ops::shared::PatternLayout;
+    use cadmpeg_ir::design::ops::shared::{PatternLayout, Span};
     use cadmpeg_ir::design::ops::sheet_metal::{BendSet, SheetMetalKind};
+    use cadmpeg_ir::design::ops::swept::SweepOrientation;
     use cadmpeg_ir::design::options::{NativeOption, Targets};
     match &mut feature.definition.operation {
+        FeatureOperation::Datum(datum) => {
+            if let DatumElement::Plane(plane) = &mut datum.element {
+                resolve_inputs(&mut plane.inputs, names)?;
+            }
+        }
+        FeatureOperation::Extrude(extrude) => {
+            use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
+            resolve_selection(&mut extrude.profile, None, names)?;
+            match &mut extrude.origin {
+                Some(ExtrudeOrigin::Faces { faces, .. }) => {
+                    resolve_selection(faces, Some(EntityKind::Face), names)?;
+                }
+                Some(ExtrudeOrigin::Plane(plane)) => resolve_inputs(&mut plane.inputs, names)?,
+                Some(ExtrudeOrigin::Point(point)) => resolve_inputs(&mut point.inputs, names)?,
+                _ => {}
+            }
+            if let Some(Span::Between { start, end }) = &mut extrude.span {
+                resolve_limit(start, names)?;
+                resolve_limit(end, names)?;
+            }
+            if let Some(boolean) = &mut extrude.output.boolean {
+                resolve_boolean(boolean, names)?;
+            }
+        }
+        FeatureOperation::Revolve(revolve) => {
+            resolve_selection(&mut revolve.profile, None, names)?;
+            if let Some(axis) = &mut revolve.axis {
+                resolve_inputs(&mut axis.inputs, names)?;
+            }
+            if let Some(boolean) = &mut revolve.output.boolean {
+                resolve_boolean(boolean, names)?;
+            }
+        }
+        FeatureOperation::Sweep(sweep) => {
+            if let Some(SweepOrientation::Surface(faces)) = &mut sweep.controls.orientation {
+                resolve_selection(faces, Some(EntityKind::Face), names)?;
+            } else if let Some(SweepOrientation::Direction(direction)) =
+                &mut sweep.controls.orientation
+            {
+                resolve_inputs(&mut direction.inputs, names)?;
+            }
+            if let Some(boolean) = &mut sweep.output.boolean {
+                resolve_boolean(boolean, names)?;
+            }
+        }
+        FeatureOperation::Loft(loft) => {
+            if let Some(boolean) = &mut loft.output.boolean {
+                resolve_boolean(boolean, names)?;
+            }
+        }
+        FeatureOperation::Combine(combine) => {
+            if let Some(target) = &mut combine.target {
+                resolve_selection(target, Some(EntityKind::Body), names)?;
+            }
+            resolve_selection(&mut combine.tools, Some(EntityKind::Body), names)?;
+        }
         FeatureOperation::Shell(shell) => {
             resolve_selection(&mut shell.removed, Some(EntityKind::Face), names)?;
             if let Some(bodies) = &mut shell.bodies {
@@ -368,11 +469,7 @@ fn resolve_feature_picks(
                 PatternSeeds::Features { .. } => {}
             }
             if let PatternLayout::Mirror(mirror) = &mut pattern.layout {
-                for input in &mut mirror.plane.inputs {
-                    if let Some(InputReference::Picks(picks)) = &mut input.reference {
-                        resolve_selection(picks, None, names)?;
-                    }
-                }
+                resolve_inputs(&mut mirror.plane.inputs, names)?;
             }
         }
         FeatureOperation::Extend(extend) => {
@@ -421,6 +518,9 @@ fn resolve_feature_picks(
         }
         FeatureOperation::Thicken(thicken) => {
             resolve_selection(&mut thicken.faces, Some(EntityKind::Face), names)?;
+            if let Some(boolean) = &mut thicken.boolean {
+                resolve_boolean(boolean, names)?;
+            }
         }
         FeatureOperation::MoveFaces(move_faces) => {
             resolve_selection(&mut move_faces.faces, Some(EntityKind::Face), names)?;

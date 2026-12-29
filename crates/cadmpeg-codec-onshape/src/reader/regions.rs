@@ -994,14 +994,12 @@ fn crossed_inside(segment: &Edge, other: &Edge) -> Mapping<bool> {
     }
     let slack = parameter_slack(segment.a.into_iter().chain(segment.b), length);
     let points = if other.kind == EdgeKind::Line {
-        let across = [other.b[0] - other.a[0], other.b[1] - other.a[1]];
-        let determinant = cross(delta, across);
+        let (_, _, _, determinant, first_num, second_num) = line_system(segment, other);
         if determinant == 0.0 {
             return Ok(false);
         }
-        let offset = [other.a[0] - segment.a[0], other.a[1] - segment.a[1]];
-        let along = cross(offset, across) / determinant;
-        let beside = cross(offset, delta) / determinant;
+        let along = first_num / determinant;
+        let beside = second_num / determinant;
         let span = (-slack..=1.0 + slack).contains(&beside);
         if !span || !along.is_finite() {
             return Ok(false);
@@ -1751,12 +1749,7 @@ enum LineContact {
 
 fn line_contact(line: &Edge, other: &Edge) -> Mapping<LineContact> {
     let refused = "the sketch-region intersection is not a solved line crossing";
-    let direction = [line.b[0] - line.a[0], line.b[1] - line.a[1]];
-    let across = [other.b[0] - other.a[0], other.b[1] - other.a[1]];
-    let offset = [other.a[0] - line.a[0], other.a[1] - line.a[1]];
-    let determinant = cross(direction, across);
-    let along = cross(offset, across);
-    let beside = cross(offset, direction);
+    let (direction, across, _, determinant, along, beside) = line_system(line, other);
     if ![determinant, along, beside].iter().all(|n| n.is_finite()) {
         return Err(refused.into());
     }
@@ -2312,23 +2305,8 @@ fn attach_tangencies(
     sketches: &[SolvedSketch],
     budget: &mut Budget,
 ) -> Mapping<()> {
-    budget.work(
-        relation_count(sketches)
-            .checked_add(edges.len())
-            .ok_or(BUDGET_LOSS)?,
-    )?;
-    let mut peers: BTreeMap<SketchEntityId, BTreeSet<SketchEntityId>> = BTreeMap::new();
-    let Some(solved) = sketch::find(sketches, sketch) else {
-        return Ok(());
-    };
-    for relation in &solved.relations {
-        let sketch::Relation::Tangent { first, second } = &relation.relation else {
-            continue;
-        };
-        for (edge, peer) in [(first, second), (second, first)] {
-            peers.entry(edge.clone()).or_default().insert(peer.clone());
-        }
-    }
+    budget.work(edges.len())?;
+    let peers = sketch_tangent_peers(sketch, sketches, budget)?;
     for edge in edges {
         if let Some(peers) = peers.get(&edge.id) {
             budget.work(peers.len())?;
@@ -2726,16 +2704,12 @@ fn conic_contact(round: Conic, other: Conic) -> Option<[f64; 2]> {
 fn carrier_intersections(first: &Edge, second: &Edge) -> Mapping<Vec<[f64; 2]>> {
     let candidates = match (first.conic(), second.conic()) {
         (None, None) => {
-            let da = [first.b[0] - first.a[0], first.b[1] - first.a[1]];
-            let db = [second.b[0] - second.a[0], second.b[1] - second.a[1]];
-            let offset = [second.a[0] - first.a[0], second.a[1] - first.a[1]];
+            let (da, db, offset, determinant, first_numerator, second_numerator) =
+                line_system(first, second);
             let da_len = da[0].hypot(da[1]);
             let db_len = db[0].hypot(db[1]);
             let ends = [first.a, first.b, second.a, second.b];
             let roundoff = coordinate_roundoff(ends.into_iter().flatten());
-            let determinant = cross(da, db);
-            let first_numerator = cross(offset, db);
-            let second_numerator = cross(offset, da);
             if ![determinant, first_numerator, second_numerator]
                 .iter()
                 .all(|n| n.is_finite())
@@ -2865,6 +2839,20 @@ fn parameter_slack(coordinates: impl IntoIterator<Item = f64>, length: f64) -> f
     ROUNDOFF * (1.0 + extent(coordinates) / length)
 }
 
+fn line_system(first: &Edge, second: &Edge) -> ([f64; 2], [f64; 2], [f64; 2], f64, f64, f64) {
+    let da = [first.b[0] - first.a[0], first.b[1] - first.a[1]];
+    let db = [second.b[0] - second.a[0], second.b[1] - second.a[1]];
+    let offset = [second.a[0] - first.a[0], second.a[1] - first.a[1]];
+    (
+        da,
+        db,
+        offset,
+        cross(da, db),
+        cross(offset, db),
+        cross(offset, da),
+    )
+}
+
 fn cross([a, b]: [f64; 2], [c, d]: [f64; 2]) -> f64 {
     a * d - b * c
 }
@@ -2876,31 +2864,55 @@ fn distance([a, b]: [f64; 2], [c, d]: [f64; 2]) -> f64 {
 fn boundary_roundoff(edges: &[Edge]) -> f64 {
     coordinate_roundoff(edges.iter().flat_map(|e| e.a.into_iter().chain(e.b)))
 }
-fn region(mut edges: Vec<Edge>) -> Mapping<TrimmedRegion> {
+fn chain_joints(edges: &[Edge], roundoff: f64) -> Vec<[Joint; 2]> {
+    let mut points = PointGrid::<_, 2>::new(roundoff);
+    edges
+        .iter()
+        .enumerate()
+        .map(|(at, edge)| {
+            if edge.closed || distance(edge.a, edge.b) <= roundoff {
+                [Joint::Own(at); 2]
+            } else {
+                [edge.a, edge.b].map(|end| Joint::Met(points.weld(end)))
+            }
+        })
+        .collect()
+}
+
+fn region(edges: Vec<Edge>) -> Mapping<TrimmedRegion> {
     let roundoff = boundary_roundoff(&edges);
+    let found = loops(&chain_joints(&edges, roundoff));
+    if !found.branched.is_empty() || !found.open.is_empty() {
+        return Err("the directed sketch-region boundary is open or ambiguous".into());
+    }
+    let mut left = edges.into_iter().map(Some).collect::<Vec<_>>();
     let mut rings = Vec::new();
-    while let Some(first) = edges.pop() {
-        let reverse = first.side < 0;
-        let start = if reverse { first.b } else { first.a };
-        let mut end = if reverse { first.a } else { first.b };
-        let mut closed = first.closed;
-        let mut boundary = vec![(first, reverse)];
-        while !closed {
-            let candidates: Vec<_> = edges
+    for links in found.closed {
+        let mut boundary = links
+            .iter()
+            .filter_map(|link| {
+                let edge = left[link.curve].take()?;
+                Some((edge, link.reversed))
+            })
+            .collect::<Vec<_>>();
+        if boundary.len() > 1 {
+            let forward = boundary
                 .iter()
-                .enumerate()
-                .filter(|(_, e)| !e.closed)
-                .filter(|(_, e)| distance(end, if e.side < 0 { e.b } else { e.a }) <= roundoff)
-                .map(|(i, _)| i)
-                .collect();
-            let [index] = candidates.as_slice() else {
+                .all(|(edge, reversed)| *reversed == (edge.side < 0));
+            let backward = boundary
+                .iter()
+                .all(|(edge, reversed)| *reversed != (edge.side < 0));
+            if !forward && !backward {
                 return Err("the directed sketch-region boundary is open or ambiguous".into());
-            };
-            let edge = edges.remove(*index);
-            let reverse = edge.side < 0;
-            end = if reverse { edge.a } else { edge.b };
-            boundary.push((edge, reverse));
-            closed = distance(start, end) <= roundoff;
+            }
+            if backward {
+                boundary.reverse();
+                for (edge, reversed) in &mut boundary {
+                    *reversed = edge.side < 0;
+                }
+            }
+        } else if let Some((edge, reversed)) = boundary.first_mut() {
+            *reversed = edge.side < 0;
         }
         let ring = Ring { edges: boundary };
         admit_ring(&ring, roundoff)?;
@@ -2978,9 +2990,8 @@ fn endpoint_contact(first: &Edge, second: &Edge, roundoff: f64) -> Mapping<bool>
     };
     match (first.conic(), second.conic()) {
         (None, None) => {
-            let first_delta = [first.b[0] - first.a[0], first.b[1] - first.a[1]];
-            let second_delta = [second.b[0] - second.a[0], second.b[1] - second.a[1]];
-            let determinant = cross(first_delta, second_delta);
+            let (first_delta, second_delta, _, determinant, first_num, _) =
+                line_system(first, second);
             if determinant.abs()
                 <= roundoff
                     * first_delta[0]
@@ -3000,8 +3011,7 @@ fn endpoint_contact(first: &Edge, second: &Edge, roundoff: f64) -> Mapping<bool>
                 let high = a.max(b).min(c.max(d));
                 return Ok(shared && high - low <= roundoff);
             }
-            let offset = [second.a[0] - first.a[0], second.a[1] - first.a[1]];
-            let parameter = cross(offset, second_delta) / determinant;
+            let parameter = first_num / determinant;
             Ok(endpoint([
                 first.a[0] + parameter * first_delta[0],
                 first.a[1] + parameter * first_delta[1],
@@ -3037,7 +3047,7 @@ fn ray_heights(y: f64, ay: f64, by: f64) -> (f64, f64) {
 
 fn ray_crosses_segment([x, y]: [f64; 2], [ax, ay]: [f64; 2], [bx, by]: [f64; 2]) -> bool {
     let (da, db) = ray_heights(y, ay, by);
-    (da > 0.0) != (db > 0.0) && ax - da * (bx - ax) / (db - da) > x
+    ray_crosses([x, y].into(), [ax, y + da].into(), [bx, y + db].into())
 }
 
 struct Ring {
@@ -3204,19 +3214,7 @@ fn source_loops(sketch: &str, sketches: &[SolvedSketch], budget: &mut Budget) ->
     let roundoff = boundary_roundoff(&edges);
     edges.reverse();
     budget.work(edges.len())?;
-    let mut points = PointGrid::<_, 2>::new(roundoff);
-    let joints = edges
-        .iter()
-        .enumerate()
-        .map(|(at, edge)| {
-            if edge.closed || distance(edge.a, edge.b) <= roundoff {
-                [Joint::Own(at); 2]
-            } else {
-                [edge.a, edge.b].map(|end| Joint::Met(points.weld(end)))
-            }
-        })
-        .collect::<Vec<_>>();
-    let found = loops(&joints);
+    let found = loops(&chain_joints(&edges, roundoff));
     if !found.branched.is_empty() {
         return Err(TIED_LOOPS.into());
     }

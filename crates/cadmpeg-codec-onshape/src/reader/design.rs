@@ -159,6 +159,19 @@ impl<'a> Source<'a> {
         self.record.get("featureType").and_then(Value::as_str)
     }
 
+    pub(super) fn owned_parameter(
+        &self,
+        role: &str,
+    ) -> Option<cadmpeg_ir::design::ids::ParameterId> {
+        self.parameters.iter().rev().find_map(|parameter| {
+            let Kind::Quantity(actual) = parameter.kind else {
+                return None;
+            };
+            (actual == role && parameter.owner.as_deref() == Some(self.id.as_str()))
+                .then(|| parameter.id.clone())
+        })
+    }
+
     pub(super) fn independently_projected(record: &Value) -> bool {
         operation::independently_projected(record)
     }
@@ -647,26 +660,10 @@ pub(super) fn project<'a>(
         .root_definition(ctx, part_studio, cadmpeg_ir::ExternalDocument::default())?
         .id
         .clone();
-    let owned: BTreeMap<(&str, &str), &cadmpeg_ir::design::ids::ParameterId> = history
-        .parameters
-        .iter()
-        .chain(
-            sources
-                .features
-                .iter()
-                .flat_map(|source| &source.parameters),
-        )
-        .filter_map(|parameter| {
-            let Kind::Quantity(role) = parameter.kind else {
-                return None;
-            };
-            Some(((parameter.owner.as_ref()?.as_str(), role), &parameter.id))
-        })
-        .collect();
     for source in &sources.features {
         if source.kind() == Some("sheetMetalStart") {
             ir.design.sheet_metal_rules.push(
-                operation::sheet_metal::rule(source, definition.clone(), &owned)
+                operation::sheet_metal::rule(source, definition.clone())
                     .map_err(|reason| malformed(reason.to_string()))?,
             );
         }
@@ -698,7 +695,6 @@ pub(super) fn project<'a>(
             entities: &stated_entities,
             preceding: &preceding,
             seeds: &seeds,
-            owned: &owned,
             curves: &ir.design.sketch_entities,
             arrangements: &arrangements,
             topology: inputs,

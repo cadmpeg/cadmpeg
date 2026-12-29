@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stored sheet-metal construction controls.
 
-use std::collections::BTreeMap;
-
 use super::{bound, picks, signed_angle, source_profile, Context, Source};
 use crate::loss::OnshapeLossCode;
 use crate::reader::features;
 use crate::reader::refusal::Reading;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendPosition, BendSet, BendSpec, Convert, ConvertFrom, CornerBreak, Flange,
     FlangeHeight, HeightDatum, Hem, HemForm, NormalSide, RadiusSide, Relief, ReliefShape,
@@ -171,7 +168,7 @@ pub(super) fn project<'a>(
                         cadmpeg_ir::design::options::WallSide::Outside
                     }),
                 }),
-                bend: shared_bend(source, context.owned),
+                bend: shared_bend(source),
                 vertex_bends: Vec::new(),
                 rule: rule_id.clone(),
             }
@@ -466,17 +463,12 @@ fn governing<'c, 'a>(
     starts.next().is_none().then_some(first)
 }
 
-fn shared_bend(source: &Source<'_>, owned: &BTreeMap<(&str, &str), &ParameterId>) -> BendSpec {
-    let param = |role| {
-        owned
-            .get(&(source.id.as_str(), role))
-            .map(|id| (*id).clone())
-    };
+fn shared_bend(source: &Source<'_>) -> BendSpec {
     BendSpec {
         radius: source
             .quantity("radius", NonNegativeLength::new)
             .ok()
-            .map(|v| bound(param("Radius"), v)),
+            .map(|v| bound(source.owned_parameter("Radius"), v)),
         radius_side: Some(RadiusSide::Inside),
         relief: match source.peek_tag("defaultBendReliefStyle") {
             Some("OBROUND") => {
@@ -495,13 +487,7 @@ fn shared_bend(source: &Source<'_>, owned: &BTreeMap<(&str, &str), &ParameterId>
 pub(in crate::reader::design) fn rule(
     source: &Source<'_>,
     scope: cadmpeg_ir::ids::ProductDefinitionId,
-    owned: &BTreeMap<(&str, &str), &ParameterId>,
 ) -> Reading<SheetMetalRule> {
-    let param = |role| {
-        owned
-            .get(&(source.id.as_str(), role))
-            .map(|id| (*id).clone())
-    };
     let by_factor = match features::parameter(source.record, "bendCalculationType") {
         Ok(_) => source.peek_tag("bendCalculationType") == Some("K_FACTOR"),
         Err(_) => true,
@@ -513,11 +499,11 @@ pub(in crate::reader::design) fn rule(
         thickness: source
             .quantity("thickness", PositiveLength::new)
             .ok()
-            .map(|v| bound(param("Thickness"), v)),
+            .map(|v| bound(source.owned_parameter("Thickness"), v)),
         allowance: by_factor
             .then(|| source.quantity("kFactor", FiniteReal::new).ok())
             .flatten()
-            .map(|v| BendAllowance::KFactor(bound(param("KFactor"), v))),
+            .map(|v| BendAllowance::KFactor(bound(source.owned_parameter("KFactor"), v))),
         native_options: super::super::options::stored(
             source
                 .record
@@ -527,7 +513,7 @@ pub(in crate::reader::design) fn rule(
                 .flatten()
                 .filter(|row| row["parameterId"] == "minimalClearance"),
         ),
-        ..SheetMetalRule::new(rule_id(source)?, scope, shared_bend(source, owned))
+        ..SheetMetalRule::new(rule_id(source)?, scope, shared_bend(source))
     })
 }
 
@@ -557,7 +543,7 @@ fn conversion(
             picks::selected(source, "parts")?,
             picks::selected_in(source, "faces", context.state(source).as_deref())?,
             ConvertFrom::ThinSolid,
-            shared_bend(source, context.owned),
+            shared_bend(source),
         )
     })
 }
