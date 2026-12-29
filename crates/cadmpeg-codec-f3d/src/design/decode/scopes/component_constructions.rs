@@ -396,6 +396,7 @@ fn component_insert_construction_as(
             rigid_transform_at(bytes, at).is_some_and(|stored| stored.agrees_with(transform))
         };
         let mut occurrence_key = None;
+        let mut carrier_moved = false;
         let placements = if carrier_form == InsertCarrierForm::TypedRepeatedTarget {
             let carrier_at =
                 unique_indexed_record_before(records, carrier_record_index, relation_at)?;
@@ -467,6 +468,7 @@ fn component_insert_construction_as(
                         })
                     {
                         placements.push((carrier.role, carrier.role_offset, None));
+                        carrier_moved = true;
                     } else {
                         return None;
                     }
@@ -550,13 +552,13 @@ fn component_insert_construction_as(
                         transform,
                     )?;
                 vec![(role, role_offset, carrier_transform_offset)]
-            } else if let Some((role, role_offset)) = crate::xref::grouped_component_insert_identity(
+            } else if let Some(identity) = crate::xref::grouped_component_insert_identity(
                 bytes,
                 carrier_at,
                 relation_at,
                 carrier_record_index,
             ) {
-                vec![(role.to_string(), role_offset, None)]
+                vec![(identity.role.to_string(), identity.role_offset, None)]
             } else if scope.class_tag.as_str() == "414" && scope.paired_class_tag.as_str() == "264"
             {
                 let (role, role_offset, carrier_transform_offset) =
@@ -607,6 +609,15 @@ fn component_insert_construction_as(
         }
         let (neutron_role, neutron_role_offset, carrier_transform_offset) =
             placements.into_iter().next()?;
+        let key_yields = occurrence_key.is_none();
+        if key_yields {
+            occurrence_key =
+                match carrier_occurrence_key(bytes, records, carrier_record_index, relation_at) {
+                    Ok(key) => key,
+                    Err(error) => return Some(Err(error)),
+                };
+        }
+        let key_yields = key_yields && occurrence_key.is_some();
         Some(Ok(DesignComponentInsertConstruction {
             relation_record_index,
             carrier_record_index,
@@ -614,6 +625,8 @@ fn component_insert_construction_as(
             neutron_role,
             neutron_role_offset: u64::try_from(neutron_role_offset).ok()?,
             occurrence_key,
+            carrier_moved,
+            key_yields,
             placement: match (transform_at, carrier_transform_offset) {
                 (Some(offset), carrier_offset) => {
                     Some(assembly_features::DesignComponentInsertMatrix {
@@ -750,13 +763,13 @@ fn exact_component_insert_class_426_relation<'a>(
     }
 
     let carrier_at = unique_indexed_record_before(records, carrier_record_index, relation_at)?;
-    let (role, role_offset) = crate::xref::grouped_component_insert_identity(
+    let identity = crate::xref::grouped_component_insert_identity(
         bytes,
         carrier_at,
         relation_at,
         carrier_record_index,
     )?;
-    Some((role, role_offset))
+    Some((identity.role, identity.role_offset))
 }
 
 fn exact_component_insert_carrier_334(
@@ -961,21 +974,104 @@ pub(super) fn unresolved_component_insert_placement(
         occurrence_identity,
         matrix,
         carrier_record_index: None,
+        occurrence_key: None,
     })
 }
 
+type StoredOccurrenceKey = cadmpeg_f3d_native::records::identity::Located<
+    cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+>;
+
+fn carrier_occurrence_key(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    carrier_record_index: u32,
+    relation_at: usize,
+) -> Result<Option<StoredOccurrenceKey>, CodecError> {
+    let Some(at) = unique_indexed_record_before(records, carrier_record_index, relation_at) else {
+        return Ok(None);
+    };
+    let Some(body) = next_indexed_record_offset(bytes, at + 1).and_then(|end| bytes.get(at..end))
+    else {
+        return Ok(None);
+    };
+    Ok(
+        crate::xref::placement_occurrence_key(body)?.map(|key| StoredOccurrenceKey {
+            value: key.value,
+            offset: cadmpeg_core::decode::u64_from_index(at + key.offset),
+        }),
+    )
+}
+
+/// The loss for a carrier whose second GUID is assumed to be the occurrence key.
+pub(crate) fn assumed_occurrence_key(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+) -> Result<Option<LossNote>, CodecError> {
+    let stored = scope
+        .component_insert_construction()
+        .map(|insert| (Some(insert.carrier_record_index), &insert.occurrence_key))
+        .or_else(|| {
+            scope
+                .component_insert_placement()
+                .map(|insert| (insert.carrier_record_index, &insert.occurrence_key))
+        });
+    let Some((Some(carrier), Some(key))) = stored else {
+        return Ok(None);
+    };
+    let Some(body) = usize::try_from(key.offset).ok().and_then(|key_at| {
+        let at = records
+            .offsets(carrier)
+            .iter()
+            .copied()
+            .filter(|at| *at < key_at)
+            .max()?;
+        bytes.get(at..next_indexed_record_offset(bytes, at.checked_add(1)?)?)
+    }) else {
+        return Ok(None);
+    };
+    Ok(crate::xref::assumes_occurrence_key(body)?.then(|| {
+        F3dLossCode::FeatureComponentInsertKeyAssumed.note(format!(
+            "{}: the second GUID of carrier record {carrier} is assumed to be the occurrence key of the insert (DR-550).",
+            scope.id
+        ))
+    }))
+}
+
+/// The carrier that the relation of an insert names, and its occurrence key.
 pub(super) fn unresolved_component_insert_carrier(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-) -> Option<u32> {
-    let relation = insert_relation(
-        bytes,
-        records,
-        scope,
-        relation_length(scope.canonical_name_frame_length()?),
-    )?;
-    u32::try_from(relation.step.carrier.0).ok()
+) -> Result<Option<(u32, Option<StoredOccurrenceKey>)>, CodecError> {
+    let Some(relation) = scope
+        .canonical_name_frame_length()
+        .and_then(|frame| insert_relation(bytes, records, scope, relation_length(frame)))
+    else {
+        return Ok(None);
+    };
+    let Ok(carrier) = u32::try_from(relation.step.carrier.0) else {
+        return Ok(None);
+    };
+    let key = carrier_occurrence_key(bytes, records, carrier, relation.at)?;
+    Ok(Some((carrier, key)))
+}
+
+/// Whether the relation of the insert `scope` states its item as neither
+/// suppressed nor rolled back.
+pub(super) fn component_insert_is_active(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+) -> bool {
+    let Some(index) = scope.reference_members().values().next() else {
+        return false;
+    };
+    sole(relations(bytes, records, *index, bytes.len(), |step| {
+        step.scope.0 == u64::from(scope.record_index)
+    }))
+    .is_some_and(|relation| relation.step.is_settled())
 }
 
 /// The bytes of the relation that a `Component Insert` frame of `frame_length`
@@ -1002,8 +1098,7 @@ fn insert_relation<'a>(
         usize::try_from(scope.byte_offset()).ok()?,
         |step| {
             let (target, type_guid) = step.scope;
-            step.is_settled()
-                && target == u64::from(scope.record_index)
+            target == u64::from(scope.record_index)
                 && type_guid.is_none_or(|guid| {
                     super::parameter_scope::family::from_type_guid(guid)
                         == Some(scope::DesignFeatureKind::ComponentInsert)

@@ -419,3 +419,165 @@ fn a_free_vertex_with_a_tolerance_is_written_as_a_point_and_named() {
         "{losses:?}"
     );
 }
+
+fn native_record_with_field(
+    record: &cadmpeg_ir::NativeRecord,
+    key: &str,
+    value: serde_json::Value,
+) -> cadmpeg_ir::NativeRecord {
+    let mut fields = record.fields().expect("record fields");
+    fields.insert(key.to_owned(), value);
+    cadmpeg_ir::NativeRecord::new(
+        cadmpeg_ir::ids::Identity::new(record.id().to_owned()).expect("id"),
+        fields,
+    )
+    .expect("modified native record")
+}
+
+fn default_objects_document() -> CadIr {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    // Strip the body name so all four object kinds use default object attributes.
+    ir.geometry.bodies[0].name = None;
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("cadir:model:curve#free-line").expect("id"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+                None,
+                false,
+            )
+            .expect("free line segment"),
+        )),
+    ));
+    free_point(&mut ir, "free", Point3::new(5.0, 6.0, 7.0));
+    ir.model.tessellations.push(
+        cadmpeg_ir::tessellation::Tessellation::new(
+            cadmpeg_ir::ids::TessellationId::mint("cadir:model:tessellation#tri").expect("id"),
+            cadmpeg_ir::tessellation::TessellationMesh::List {
+                vertices: vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(1.0, 0.0, 0.0),
+                    Point3::new(0.0, 1.0, 0.0),
+                ],
+                triangles: vec![[0, 1, 2]],
+            },
+            Vec::new(),
+        )
+        .expect("triangle mesh"),
+    );
+    ir.finalize();
+    ir
+}
+
+#[test]
+fn default_native_predicates_reject_non_default_and_unknown_fields() {
+    let source = default_objects_document();
+    for version in crate::RhinoArchiveVersion::ALL {
+        let decoded = super::write_and_decode(&source, version).1;
+        let ns = decoded
+            .ir()
+            .native
+            .namespace_any("rhino")
+            .expect("rhino namespace");
+        let layer = &ns.arenas()["layers"][0];
+        assert!(
+            crate::presentation::is_default_native_layer(layer),
+            "{version:?} untouched default layer must count as default: {:?}",
+            layer.fields()
+        );
+        let modified_layer = native_record_with_field(
+            layer,
+            "description",
+            serde_json::Value::String("custom".to_owned()),
+        );
+        assert!(
+            !crate::presentation::is_default_native_layer(&modified_layer),
+            "{version:?} non-default layer description must not count as default"
+        );
+        let unknown_layer =
+            native_record_with_field(layer, "unexpected_field", serde_json::Value::Bool(true));
+        assert!(
+            !crate::presentation::is_default_native_layer(&unknown_layer),
+            "{version:?} layer with unknown field must not count as default"
+        );
+
+        let presentations = &ns.arenas()["object_presentation"];
+        assert_eq!(
+            presentations.len(),
+            4,
+            "{version:?} expected body, curve, point, and mesh presentations"
+        );
+        for pres in presentations {
+            assert!(
+                crate::presentation::is_default_native_presentation(pres),
+                "{version:?} untouched default presentation {} must count as default: {:?}",
+                pres.id(),
+                pres.fields()
+            );
+            let modified_pres =
+                native_record_with_field(pres, "wire_density", serde_json::Value::from(5_i64));
+            assert!(
+                !crate::presentation::is_default_native_presentation(&modified_pres),
+                "{version:?} non-default wire_density must not count as default"
+            );
+            let unknown_pres =
+                native_record_with_field(pres, "unexpected_field", serde_json::Value::Bool(true));
+            assert!(
+                !crate::presentation::is_default_native_presentation(&unknown_pres),
+                "{version:?} presentation with unknown field must not count as default"
+            );
+        }
+    }
+}
+
+#[test]
+fn untouched_written_file_reports_no_omitted_native_record() {
+    let source = default_objects_document();
+    for version in crate::RhinoArchiveVersion::ALL {
+        let (_, first) = super::write_and_decode(&source, version);
+        let (report, _) = super::write_and_decode(first.ir(), version);
+        let omitted: Vec<_> = report
+            .losses
+            .iter()
+            .filter(|loss| loss.code.to_string() == "export/native.records-omitted")
+            .collect();
+        assert!(
+            omitted.is_empty(),
+            "{version:?} untouched written file must report no omitted native record: {omitted:?}"
+        );
+    }
+}
+
+#[test]
+fn cylinder_brep_bbox_encloses_control_points() {
+    let ir = cadmpeg_test_support::solids::solid_cylinder();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let unjoined = std::collections::BTreeSet::new();
+    let compounds = crate::writer::convert::CompoundIndex::new(&ir);
+    let (scopes, _) =
+        crate::writer::brep_scopes(&ir, &unjoined, crate::writer::Schedule::default());
+    let scope = &scopes[0];
+    let model = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let brep_style = crate::writer::BrepStyle {
+        style: crate::writer::materials::ObjectStyle::default(),
+        face_styles: std::collections::HashMap::new(),
+        fallback_name: None,
+    };
+    let mut write = crate::writer::scope_write(
+        &ctx,
+        &model,
+        &compounds,
+        scope,
+        crate::RhinoArchiveVersion::V8,
+        &brep_style,
+    )
+    .expect("scope_write");
+    let (_, built) = write.pieces.pop().expect("piece");
+    let (_, _, _, bbox) = built.expect("brep_record");
+    let arr = bbox.to_array();
+    // solid_cylinder has radius > 0 centered on origin; vertices lie only on seam x = +r, y = 0.
+    assert!(arr[0] < 0.0, "expected min_x < 0 for cylinder, got {arr:?}");
+    assert!(arr[1] < 0.0, "expected min_y < 0 for cylinder, got {arr:?}");
+}

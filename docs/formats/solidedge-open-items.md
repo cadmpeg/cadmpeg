@@ -179,11 +179,11 @@ reads its value as the radius with `feature.round-radius-assumed` (§7.3).
 
 ### DR-1099. Axial normal sense and driven dimensions
 
-**Question.** Which field states axial normal sense, and which dimension field states driving or driven status?
+**Question.** Which field states axial normal sense?
 
 **Known.** The axial flags include `0x80003000`. Bit `0x8` locks rotation. Placement relation state `0x80000200` states suppression. Planar flag bit `0x4` states a free offset. Angular operand direction bytes are `2` and `3` for original and reversed directions. The placed directions of the two axis picks of a solved axial relation (§9.7) are aligned or opposed. In the 52-byte axial form, the `u32` at offset 36 holds `0x3000`, `0x80003000` or `0x80003008`. With bit `0x80000000` clear, the two axes can be parallel and not coincident. In the 56-byte axial form, the `u32` at offset 52 takes the values `0`, `1` and `3`. No flag bit of the relation gives the solved sense. No bit at one position in the axis picks with byte `3` or `23` at offset 22 gives it.
 
-**Need.** Save a dimension with each constraint state, reopen it, and read its constraint state. Save one axial relation with aligned axes and again with opposed axes, with no other change, in the 52-byte and 64-byte forms. Compare the relation objects, the pick objects and the other objects that change.
+**Need.** Save one axial relation with aligned axes and again with opposed axes, with no other change, in the 52-byte and 64-byte forms. Compare the relation objects, the pick objects and the other objects that change.
 
 ### DR-1065. Further relation layouts and controls
 
@@ -241,9 +241,26 @@ the opaque prefix and name-extension fields.
 
 **Question.** Which objects store the seed selection and local reversal of an associative assembly mirror, and does an assembly mirror use the assembly copy definition?
 
-**Known.** A mirrored occurrence stores a proper rotation and translation. Its group stores the copy identifier at offset 17 (§9.15). An assembly mirror copy definition is a `CLSID_JAssemblyCopyFeature`. After its counted UTF-16LE name, the word at relative offset 0 is the copy kind (`3` for mirror), the word at relative offset 4 links to `CLSID_JAssemblyCopyReference` (or `0`), and the word at relative offset 8 links to its mirror plane (`JAsmRefPlane` or `ReferencePlaneObject`) (§9.16). For `kind = 3` with a `ReferencePlaneObject` plane, the 80-byte mirror entries and their `CLSID_JExtRefObject` records (mode at offset 56: `5` rotated copy, `1` opposite-hand; axis reversal selector at offset 175: `0` Z, `1` X, `2` Y; basis vector at offset 203) are decoded and geometrically verified into typed `MirrorComponents` features. Copy definitions using `JAsmRefPlane` or non-mirror copy kinds remain native.
+**Known.** A mirrored occurrence stores a proper rotation and translation.
+Its group names the result at offset 17 (§9.15). The assembly copy definition
+stores excluded seed references before its seed-to-result entries (§9.16).
+Each entry names an external reference. Its flags at offset 56 state rotated
+or mirrored mode through bit `0x4`. Its point at offset 179 and unit normal at
+203 state the part plane. Reflection in that plane, the seed placement and
+reflection in the mirror plane give the stored result position and rotation.
+Kinds `0`, `1` and `2` name the XY, YZ and XZ planes. Kinds `3` and `4` can
+place the plane away from the part origin. Definitions with readable
+`ReferencePlaneObject` and `JAsmRefPlane` planes are decoded. Linked seeds
+keep their native identifiers and charge `assembly.copy-operands-pending`.
 
-**Need.** Retain an assembly mirror feature through save and reopen. Change only its seed selection, then only its reversal control. Compare the definition and reference objects. Compare an assembly mirror feature with an assembly mirror copy of the same source. Read both `AssemblyCopies.CountEx` and `AssemblyMirrors.Count` on reopen.
+**Need.** Save an associative assembly mirror and change only the seed
+selection, then only the reversal control. Compare the definition with an
+assembly mirror copy. Save each part-plane control separately, including
+kinds `3` and `4`, and compare the plane point, normal and kind. Save one
+copy with only flag bit `0x2` changed and one with only bit `0x8` changed.
+Save the definition suppressed, and save a plain copy without a mirror plane.
+Save a result moved after the copy, and compare its stored placement with the
+placement that the definition gives.
 
 ### DR-1034. Flange constants and options
 
@@ -484,9 +501,9 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which stored fields carry the unread sheet-metal rule parameters, bend methods, relief controls, and secondary flange/hem/contour-flange/corner operands?
 
-**Known.** The contour-flange bend-method and miter slots are stated in §15.5 and §15.9. Exact document-variable relations select the rule values. Unresolved sheet-metal fields include native miter and corner treatments, sheet-metal rule operands, bend operands, base-tab operands, flange options and hem options (`sheet-metal.rule-unread`, `bend-method-unread`, `bend-operand-unread`, `bend-value-unstated`, `relief-unstated`, `base-tab-unread`, `flange-field-unread`, `hem-field-unread`, `contour-flange-unread`, and `corner-field-unread`). A close corner states a `CornerSeam` when its selection names two edges (§15.7). Not known are which seam form closure `103` is, which wall overlaps with closure `104`, which length the relief size is, and which entities the selection of the corner names in general.
+**Known.** The contour-flange bend-method and miter slots are stated in §15.5 and §15.9. Exact document-variable relations select the rule values. Unresolved sheet-metal fields include native miter and corner treatments, sheet-metal rule operands, bend operands, base-tab operands, flange options and hem options (`sheet-metal.rule-unread`, `bend-method-unread`, `bend-operand-unread`, `bend-value-unstated`, `relief-unstated`, `base-tab-unread`, `flange-field-unread`, `hem-field-unread`, `contour-flange-unread`, and `corner-field-unread`). A close corner states a `CornerSeam` when its selection names two edges (§15.7). Its object identifiers at offsets 180, 364, 392 and 420 after the function name select the relief size, relief offset, cut angle and square side. The decoder assumes a full diameter at 180, a full square side at 420, and a bisector distance from the square's near corner to the corner point at 364. It assumes that the corner point is where the developed bend centre lines meet and that square sides are parallel to those lines (`sheet-metal.corner-assumed`). The length roles, the centre, the square orientation the cut-angle reading and the centre of a square with an offset of zero need confirmation. Also open are which seam form closure `103` is, which wall overlaps with closure `104`, and which entities the selection of the corner names in general.
 
-**Need.** Save a baseline sheet-metal part with one base tab, flange, hem, contour flange, and corner treatment, then save one variant per changed rule or feature option (bend method, bend allowance/deduction, relief type, flange width/offset, hem style, corner break). Compare the changed slots in the sheet-metal rule and function objects.
+**Need.** Save a baseline sheet-metal part with one base tab, flange, hem, contour flange, and corner treatment, then save one variant per changed rule or feature option (bend method, bend allowance/deduction, relief type, flange width/offset, hem style, corner break). Compare the changed slots in the sheet-metal rule and function objects. For a close corner, change the round size, square side, square offset and cut angle separately. Compare each stored length with the full hole diameter or side and compare the relief centre with the developed bend centre lines. Change one adjacent bend angle to check the square orientation and the bisector reading.
 
 ### DR-5497. Contour flange end controls
 
@@ -672,38 +689,44 @@ folded and flattened states.
 
 ### DR-4522. Older variable-table layout, remaining dimension encodings, and feature parameter bindings
 
-**Question.** What layout does an older `Name Manager object` use? What do the
-remaining `CLSID_JDim` kind bytes, non-zero tail words, driving/driven flags,
+**Question.** What do the eight words after the owner ids of owner tag `5` in a
+`Name Manager object` state? What do the
+remaining `CLSID_JDim` kind bytes, non-zero tail words,
 and diameter-vs-radius indicators encode? What does a `1E`-prefixed relation
 formula mean?
 
 **Known.** Section 17 of [solidedge.md](solidedge.md) describes the
-`Name Manager object` (owner tags `0` to `3`), `Double Value Object` units
+`Name Manager object` (owner tags `0` to `3` and `5`, and the older entries
+without owners), `Double Value Object` units
 and flags, `CLSID_JDim` tail layout, and `Assoc subsystem Standard Relation
 implementation` (`0E` expressions and `0M` links from `CLSID_JMembassy`
 objects). The payload layout and target resolution of `CLSID_JMembassy` objects
 referenced by `0M` relations remain unread; named variables driven by `0M`
 relations keep their cached literal value and emit
-`parameters.expression-unread`. An older `Name Manager
-object` form uses a different header/entry framing without the owner-tag
-word and emits `parameters.unread`. Further `CLSID_JDim` forms hold kind byte `9`, a non-zero `f64` inside the
-52-byte tail word-`2` block, a 28-byte zero tail, or an older body without
+`parameters.expression-unread`. The owner tag `5` belongs to the distances and
+curve fractions of profile planes, and its eight words are not read. An older
+table does not state which of its dimensionless values are option codes, so the
+decoder transfers them all. Further `CLSID_JDim` forms hold kind byte `9`, a
+non-zero `f64` inside the 52-byte tail word-`2` block, a 28-byte zero tail, or an older body without
 the `0x01 0x00` tail marker. A `1E`-prefixed relation text with no input
-ports (`%>i`) carries no neutral translation and emits
-`parameters.expression-unread`. Section 17.1 lists the feature input slots
+ports (`%>i`) carries no neutral translation. It emits
+`parameters.expression-unread` for a named variable and
+`sketch.dimension-formula-unread` for a sketch dimension, which refers to a
+parameter with the stored value (section 17.3). Section 17.1 lists the feature input slots
 that link emitted parameters to typed feature fields. Two-sided asymmetric
 cutout second-direction depth (`tag == 2, (2, 342)`), disabled thin-wall
 thickness options on solid protrusions and revolutions (`tag == 3, z = 6`),
 part-copy scale factors (`JMPartCopyFunction`), reference-plane offset
 distances (`ReferencePlaneObject`), `CLSID_JPattern2d` count and spacing
 inputs driven by `0M` relations, and contour-flange neutral factor,
-deduction, allowance, and start/end angles remain unlinked. Formulas on
-emitted sketch dimensions whose inputs are unnamed `CLSID_JDim` objects keep
-their literal values and emit a grouped `parameters.expression-unread` loss.
+deduction, allowance, and start/end angles remain unlinked. Section 5.5 states
+the driving state for 38-byte sketch dimension operands and the parameters of
+formula inputs that are readable sketch dimensions. The state and selectors
+of shorter operands remain open in DR-5496.
 
-**Need.** Save a part in an early release with one named variable and one
-driven formula. Save a part with a radial/diameter dimension and change only
-driving vs driven state and diameter vs radius display. Save a part with a
+**Need.** Change the profile plane distance of one extrusion and compare the
+tag `5` words. Save a part with a radial/diameter dimension and change only
+diameter vs radius display. Save a part with a
 constant `1E`-prefixed relation, a revolve angle, a scale-body factor, and a
 two-sided asymmetric finite cutout bound to named variables, and compare the
 `Name Manager object`, `CLSID_JDim` header and tail bytes, and relation texts.
@@ -781,7 +804,7 @@ Extend the neutral IR if projected model-edge keypoints must be stated.
 **Question.** Which field encodes the angular sector of a sketch `CLSID_JDim`
 dimension of kind `3`, what does dimension kind `9` measure, what do linear
 orientation bits `0x05` equal to `0x05` in byte 11 mean, does byte 15 state
-the diameter form in kind `5` and without a trailing value, and how should hole
+the driving state of a diameter in kind `5` and without a trailing value, and how should hole
 diameters and concentric radial differences be represented in the neutral IR?
 
 **Known.** Section 5.5 defines the operand list, axis flags and value offsets
@@ -798,8 +821,7 @@ IR representation and stays unread. Kind `9` stores half the trailing value
 sufficient designs to settle. Bit `0x01` of byte 15 tells whether the header
 value of a diameter is the radius. This agrees with the trailing value of kind
 `4`, where few records have the bit clear. It is inferred for kind `5` and for
-records without a trailing value (`parameters.diameter-assumed`). Driving and
-driven state stay open in DR-1099. A
+records without a trailing value (`parameters.diameter-assumed`). A
 named `Name Manager object` entry links to a profile `CLSID_JDim` by its object
 identifier, and the decoder binds matching sketch dimension constraints to
 those parameters.
@@ -990,6 +1012,22 @@ Each value slot precedes an operand list and a one-entry value list. End kinds
 **Need.** Save a lofted surface between two section sketches. Change each end
 condition and its value separately. Add one guide curve, then close the loft.
 Compare the operand lists, values and resulting sheet surfaces.
+
+### DR-5496. State and selectors of shorter sketch dimensions
+
+**Question.** Which fields state driving status and point selectors for the
+30-byte and 22-byte sketch dimension operands?
+
+**Known.** The operand count is a `u32` at offset 92 for 30-byte operands and
+at offset 88 for 22-byte operands. Each operand starts with a `u32` curve
+identifier. The measured `f64` is 16 bytes after the last operand. Single-curve
+lengths and radii read from these fields. The state bit at header offset 15
+is settled for 38-byte operands. The shorter forms use an assumed driving
+state.
+
+**Need.** Save a sketch with a linear dimension and a circular dimension in
+each shorter form. Change only driving status, then only the selected point.
+Compare the header state and operand fields with an unchanged second save.
 
 ### DR-5426. `Attachments` stream of a drawing
 

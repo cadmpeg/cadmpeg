@@ -6,6 +6,7 @@
     clippy::uninlined_format_args
 )]
 
+mod assembly;
 mod carrier_records;
 mod chamfer_lists;
 mod coil_extents;

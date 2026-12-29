@@ -6,8 +6,8 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::node::{Node, NodeKind};
-use super::operation::PlaneFrame;
 use super::PmDcWorkPlane;
+use crate::sketch::read::PlaneFrame;
 
 use crate::units::EPS_FRAME_TIGHT;
 pub(crate) const NATIVE_KIND: &str = "WorkPlane";

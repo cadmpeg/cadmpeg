@@ -228,6 +228,7 @@ pub(crate) mod absent_curves;
 pub(crate) mod cap_regions;
 mod compact_members;
 mod crossing_loops;
+pub(crate) mod ellipse_rings;
 pub(crate) mod face_profile_sets;
 mod group_union;
 mod in_plane_regions;
@@ -238,6 +239,7 @@ mod picked_loops;
 mod region_members;
 mod region_outline;
 mod ring_names;
+pub(crate) mod separate_operands;
 mod spatial_regions;
 mod stored_loop_cap;
 mod stored_rings;
@@ -595,10 +597,10 @@ fn changed_material_profile(
         let operand = scope
             .extrude_profile()
             .filter(|operand| operand.planar_region_selection().is_some());
-        let shown_by = if shown.ruled_out == 0 {
-            ShownBy::Material
-        } else {
+        let shown_by = if shown.uses_names() {
             ShownBy::Faces
+        } else {
+            ShownBy::Material
         };
         let checked = transition_check::of_extrude(
             &shown.profile,
@@ -611,17 +613,17 @@ fn changed_material_profile(
         let contradicts_rings = match checked {
             Checked::Agrees => false,
             Checked::Assumed(assumed) if assumed == shown.profile => false,
-            Checked::Rejoined(assumed) if assumed == shown.profile => {
-                shown.rejoined = true;
+            Checked::Edited(assumed, edits) if assumed == shown.profile => {
+                shown.edits = edits;
                 false
             }
             Checked::Refused
-                if travel.operation == DesignExtrudeOperation::NewBody && shown.ruled_out == 0 =>
+                if travel.operation == DesignExtrudeOperation::NewBody && !shown.uses_names() =>
             {
                 true
             }
             Checked::Assumed(_)
-            | Checked::Rejoined(_)
+            | Checked::Edited(..)
             | Checked::Stored(_)
             | Checked::Refused
             | Checked::Unread => return Ok(None),
@@ -632,6 +634,17 @@ fn changed_material_profile(
         }));
     }
     Ok(None)
+}
+
+/// What the loss of a profile that the changed material shows says about its
+/// stored rings.
+fn outline_edits_text(edits: transition_check::OutlineEdits) -> &'static str {
+    match (edits.rejoined, edits.left) {
+        (false, false) => "no stored ring contradicts them",
+        (true, false) => "the outline runs along curves that no stored ring names only between curves of one ring that no longer meet",
+        (false, true) => "each curve of a stored exterior ring that is off the outline is assumed to have left its ring in a later edit of the Sketch",
+        (true, true) => "the outline runs along curves that no stored ring names only between curves of one ring that no longer meet, and each curve of a stored exterior ring that is off the outline is assumed to have left its ring in a later edit of the Sketch",
+    }
 }
 
 /// The losses of a profile that is read from its stored rings with the
@@ -1611,6 +1624,16 @@ fn bind_one_extrude_profile_selection_indexed(
                             false,
                             fast,
                         )
+                        .or_else(|| {
+                            ellipse_rings::whole_curve_regions(
+                                stream,
+                                profile_operand,
+                                sketch,
+                                curve_resolution.paths.curve_identities,
+                                curve_resolution.paths.sketch_entities,
+                                scoped_resolution.linear_tolerance,
+                            )
+                        })
                     });
                 let mut unresolved_region_operand = None;
                 if explicit_profiles.is_none() {
@@ -1841,7 +1864,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                 *profile = ProfileRef::Planar(stored);
                                 break 'feature_edit;
                             }
-                            Checked::Refused | Checked::Rejoined(_) => {
+                            Checked::Refused | Checked::Edited(..) => {
                                 transition_refused = use_merged;
                                 if let (true, ProfileRef::Planar(shown)) = (use_merged, merged) {
                                     refused_regions = Some(shown);
@@ -2142,8 +2165,7 @@ fn bind_one_extrude_profile_selection_indexed(
                             .ok()
                             .filter(|selected| {
                                 cut_away.as_ref().is_none_or(|(changed, _)| {
-                                    changed.shown.ruled_out > 0
-                                        || changed.shown.profile == *selected
+                                    changed.shown.uses_names() || changed.shown.profile == *selected
                                 })
                             })
                     {
@@ -2220,23 +2242,27 @@ fn bind_one_extrude_profile_selection_indexed(
                 .map(|(changed, assumptions)| {
                     let rings = if changed.contradicts_rings {
                         "the stored rings contradict them or cannot be compared with them, and a new body shows its whole profile"
-                    } else if changed.shown.rejoined {
-                        "the outline runs along curves that no stored ring names only between curves of one ring that no longer meet"
                     } else {
-                        "no stored ring contradicts them"
+                        outline_edits_text(changed.shown.edits)
                     };
                     let ChangedRegions {
-                        profile, ruled_out, ..
+                        profile,
+                        ruled_out,
+                        taken,
+                        ..
                     } = changed.shown;
-                    (ProfileRef::Planar(profile), ruled_out, assumptions, rings)
+                    let profile = ProfileRef::Planar(profile);
+                    (profile, (taken, ruled_out), assumptions, rings)
                 });
-            if let Some((selected, ruled_out, assumptions, rings)) =
+            if let Some((selected, (taken, ruled_out), assumptions, rings)) =
                 shown.filter(|(shown, ..)| !unstated(shown))
             {
                 resolution.profile_work.assume(assumptions);
                 *profile = selected;
                 *inferred = true;
-                let others = if ruled_out == 0 {
+                let others = if taken > 0 {
+                    format!("{taken} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be a part of it, because its stored rings run around more than half of each, and {ruled_out} are not")
+                } else if ruled_out == 0 {
                     "over every other region of its Sketch the step leaves material or air in its reach".to_owned()
                 } else {
                     format!("{ruled_out} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be no part of it, because its stored rings name no curve on a side of each that is older than a named curve")
@@ -2300,15 +2326,13 @@ fn bind_one_extrude_profile_selection_indexed(
         if stays_native(profile) {
             let histories =
                 histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
-            let (selected, assumptions) = resolution.profile_work.reading(|| {
-                absent_curves::beside_held_pieces(
-                    scope,
-                    curve_resolution,
-                    resolution.scoped(histories),
-                )
+            let (stale, assumptions) = resolution.profile_work.reading(|| {
+                absent_curves::from_rings(scope, curve_resolution, resolution.scoped(histories))
             });
-            let mut selected = selected?;
-            if let (Some((area, _)), true) = (&selected, transition_refused) {
+            let mut stale = stale?;
+            if let (Some(absent_curves::StaleProfile { selected: area, .. }), true) =
+                (&stale, transition_refused)
+            {
                 let shown = match (&refused_regions, planar_source) {
                     (Some(shown), Some(sketch)) => transition_check::shows_part_of(
                         shown,
@@ -2318,15 +2342,16 @@ fn bind_one_extrude_profile_selection_indexed(
                     )?,
                     _ => false,
                 };
-                selected = selected.filter(|_| shown);
+                stale = stale.filter(|_| shown);
             }
-            let selected = selected.map(|(area, absent)| (ProfileRef::Planar(area), absent));
-            if let Some((selected, absent)) = selected.filter(|(selected, _)| !unstated(selected)) {
+            if let Some(absent_curves::StaleProfile { selected, reading }) =
+                stale.filter(|stale| !unstated(&ProfileRef::Planar(stale.selected.clone())))
+            {
                 resolution.profile_work.assume(assumptions);
-                *profile = selected;
+                *profile = ProfileRef::Planar(selected);
                 *inferred = true;
                 losses.push(crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(
-                    format!("Feature {feature_id} takes its profile from its stored rings without the curves {absent:?}, which its Sketch does not hold; the listed pieces of the other curves close each ring, and each of these curves is assumed to have run along them (DR-4294).{contradiction}")
+                    format!("Feature {feature_id} takes its profile from its stored rings {reading}.{contradiction}")
                 ));
             }
         }
@@ -8089,7 +8114,7 @@ fn planar_selection_regions(
     resolution: &SketchProfileResolution<'_>,
     scoped: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
-    let flagged = resolved_sketch_profile_regions(
+    let flagged = ellipse_rings::stated_regions(
         stream,
         profile,
         sketch,

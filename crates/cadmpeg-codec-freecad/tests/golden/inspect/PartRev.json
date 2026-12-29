@@ -1,0 +1,123 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "4773",
+        "crc32": "c0ee7eaf",
+        "data_offset": "42",
+        "header_offset": "0"
+      },
+      "expanded": 18751,
+      "kind": "deflate",
+      "name": "Document.xml",
+      "role": "document",
+      "stored": 2525
+    },
+    {
+      "attributes": {
+        "central_header_offset": "4831",
+        "crc32": "4862b24f",
+        "data_offset": "2619",
+        "header_offset": "2567"
+      },
+      "expanded": 354,
+      "kind": "deflate",
+      "name": "StringHasher.Table.txt",
+      "role": "auxiliary",
+      "stored": 149
+    },
+    {
+      "attributes": {
+        "central_header_offset": "4899",
+        "crc32": "00000000",
+        "data_offset": "2823",
+        "header_offset": "2768"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "Profile.InternalShape.brp",
+      "role": "brep",
+      "stored": 2
+    },
+    {
+      "attributes": {
+        "central_header_offset": "4970",
+        "crc32": "5d9fbde6",
+        "data_offset": "2872",
+        "header_offset": "2825"
+      },
+      "expanded": 4425,
+      "kind": "deflate",
+      "name": "Profile.Shape.brp",
+      "role": "brep",
+      "stored": 509
+    },
+    {
+      "attributes": {
+        "central_header_offset": "5033",
+        "crc32": "6542fcbc",
+        "data_offset": "3432",
+        "header_offset": "3381"
+      },
+      "expanded": 267,
+      "kind": "deflate",
+      "name": "Profile.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 143
+    },
+    {
+      "attributes": {
+        "central_header_offset": "5100",
+        "crc32": "0b617ca1",
+        "data_offset": "3622",
+        "header_offset": "3575"
+      },
+      "expanded": 7873,
+      "kind": "deflate",
+      "name": "Revolve.Shape.brp",
+      "role": "brep",
+      "stored": 818
+    },
+    {
+      "attributes": {
+        "central_header_offset": "5163",
+        "crc32": "4faef153",
+        "data_offset": "4491",
+        "header_offset": "4440"
+      },
+      "expanded": 635,
+      "kind": "deflate",
+      "name": "Revolve.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 282
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_version": "1",
+          "program_version": "1.1R20260928 (Git shallow)",
+          "schema_version": "4"
+        },
+        "dialect": "fcstd:schema-4"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "SchemaVersion=4",
+    "FileVersion=1",
+    "document root=Document",
+    "document kind=part",
+    "object count=2",
+    "physical ledger spans=50 coverage=exact",
+    "ProgramVersion=1.1R20260928 (Git shallow)"
+  ]
+}

@@ -1580,6 +1580,16 @@ axis tolerances. The layout names the path sketch, `Spacing::Span` with `Count` 
 and `InstanceOrientation::Fixed`. Any other `PathArray` keeps its placed copies and emits
 `feature.array-layout-unstated` with the reason.
 
+When another object takes a `PathArray`'s stored `Shape` as an operand (such as a `Part::Cut`
+tool), it is not stated as a `ComponentPattern`. Instead, where `Shape` holds a
+readable compound of copies agreeing with the line-path rule above (with `Count` at least 1,
+`ExpandArray` absent or false, `Fuse` readable, and a single local `Base` link to a design
+object), it projects as a design `Pattern` feature with `WholeShape` seed (`join` from `Fuse`),
+`PatternLayout::Path`, `Spacing::Span` (`Count` bound when driven by an expression; span `0`
+when `Count` is `1`, and `length − StartOffset − EndOffset` when `Count` is at least `2`), and
+`InstanceOrientation::Fixed`, without emitting `feature.array-copies-unstated`. When any of
+those checks fails, the array continues to emit `feature.array-copies-unstated`.
+
 An array whose copies the file does not prove emits `feature.array-copies-unstated`, which names
 the reason. Its stored shape stays where it has one. The reasons are: `Fuse` or `ExpandArray` is
 true; `Base` is absent, in another document, a link, a datum, or a member of a `PartDesign::Body`;
@@ -2127,10 +2137,16 @@ Part `Revolution` uses `Symmetric` and `Solid`; PartDesign `Revolution` and `Gro
 `Midplane`, `Reversed`, and `AllowMultiFace`. These are `App::PropertyBool` values with direct
 `Bool` values `false` and `true` and absent defaults `false`. `Symmetric` and `Midplane` select a
 symmetric angular extent, `Solid` selects solid construction, `Reversed` reverses the resolved
-axis, and `AllowMultiFace` permits multiple profile faces. A PartDesign `Revolution` with `Reversed`
-`false` turns `Angle` right-handed about the resolved axis and turns `Angle2` the opposite way. A present carrier with another runtime
-type, without exactly one direct `Bool`, or with any other value does not select a neutral
-revolution or groove; the operation remains native.
+axis, and `AllowMultiFace` permits multiple profile faces. A positive `Angle` of a Part
+`Revolution`, PartDesign `Revolution`, or PartDesign `Groove` turns right-handed about the
+resolved axis. PartDesign `Reversed=true` turns right-handed about the reversed axis. In
+`Type=4`, `Angle2` turns the opposite way about that same axis.
+`corpus/freecad_fcstd/fixtures/PartRev.FCStd`,
+`corpus/freecad_fcstd/fixtures/GrooveFwdtwo.FCStd`,
+`corpus/freecad_fcstd/fixtures/GrooveRevtwo.FCStd`, and
+`corpus/freecad_fcstd/fixtures/RevolutionRevtwo.FCStd` store these angular travels.
+A present carrier with another runtime type, without exactly one direct `Bool`, or with any
+other value does not select a neutral revolution or groove; the operation remains native.
 Part and PartDesign thickness and Part offset `Mode` carriers use indices `0`, `1`, and `2` for
 Skin, Pipe, and BothSides. `Part::Thickness` and `Part::Offset` `Join` carriers use indices `0`,
 `1`, and `2` for Arc, Tangent, and Intersection. `PartDesign::Thickness` uses the same `Mode`

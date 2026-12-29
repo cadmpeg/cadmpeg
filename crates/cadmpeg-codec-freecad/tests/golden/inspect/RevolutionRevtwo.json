@@ -1,0 +1,188 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "9054",
+        "crc32": "7e2fb132",
+        "data_offset": "42",
+        "header_offset": "0"
+      },
+      "expanded": 39144,
+      "kind": "deflate",
+      "name": "Document.xml",
+      "role": "document",
+      "stored": 3550
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9112",
+        "crc32": "a68fe9a9",
+        "data_offset": "3644",
+        "header_offset": "3592"
+      },
+      "expanded": 468,
+      "kind": "deflate",
+      "name": "StringHasher.Table.txt",
+      "role": "auxiliary",
+      "stored": 177
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9180",
+        "crc32": "1e338e52",
+        "data_offset": "3865",
+        "header_offset": "3821"
+      },
+      "expanded": 9070,
+      "kind": "deflate",
+      "name": "Body.Shape.brp",
+      "role": "brep",
+      "stored": 1137
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9240",
+        "crc32": "2ae68f3b",
+        "data_offset": "5050",
+        "header_offset": "5002"
+      },
+      "expanded": 878,
+      "kind": "deflate",
+      "name": "Body.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 336
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9304",
+        "crc32": "00000000",
+        "data_offset": "5441",
+        "header_offset": "5386"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "Profile.InternalShape.brp",
+      "role": "brep",
+      "stored": 2
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9375",
+        "crc32": "345af1fb",
+        "data_offset": "5490",
+        "header_offset": "5443"
+      },
+      "expanded": 4900,
+      "kind": "deflate",
+      "name": "Profile.Shape.brp",
+      "role": "brep",
+      "stored": 603
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9438",
+        "crc32": "3d21f172",
+        "data_offset": "6144",
+        "header_offset": "6093"
+      },
+      "expanded": 267,
+      "kind": "deflate",
+      "name": "Profile.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 142
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9505",
+        "crc32": "8bff5e6c",
+        "data_offset": "6342",
+        "header_offset": "6286"
+      },
+      "expanded": 8204,
+      "kind": "deflate",
+      "name": "Revolution.AddSubShape.brp",
+      "role": "brep",
+      "stored": 911
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9577",
+        "crc32": "f5b6d57a",
+        "data_offset": "7313",
+        "header_offset": "7253"
+      },
+      "expanded": 851,
+      "kind": "deflate",
+      "name": "Revolution.AddSubShape.Map.txt",
+      "role": "auxiliary",
+      "stored": 327
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9653",
+        "crc32": "46c004a7",
+        "data_offset": "7690",
+        "header_offset": "7640"
+      },
+      "expanded": 8432,
+      "kind": "deflate",
+      "name": "Revolution.Shape.brp",
+      "role": "brep",
+      "stored": 921
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9719",
+        "crc32": "7e74ea32",
+        "data_offset": "8665",
+        "header_offset": "8611"
+      },
+      "expanded": 851,
+      "kind": "deflate",
+      "name": "Revolution.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 327
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9789",
+        "crc32": "00000000",
+        "data_offset": "9052",
+        "header_offset": "8992"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "Revolution.SuppressedShape.brp",
+      "role": "brep",
+      "stored": 2
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_version": "1",
+          "program_version": "1.1R20260928 (Git shallow)",
+          "schema_version": "4"
+        },
+        "dialect": "fcstd:schema-4"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "SchemaVersion=4",
+    "FileVersion=1",
+    "document root=Document",
+    "document kind=part-design",
+    "object count=11",
+    "physical ledger spans=85 coverage=exact",
+    "ProgramVersion=1.1R20260928 (Git shallow)"
+  ]
+}

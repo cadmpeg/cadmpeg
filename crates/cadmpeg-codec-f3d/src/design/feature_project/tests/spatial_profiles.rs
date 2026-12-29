@@ -195,3 +195,79 @@ fn a_line_that_hangs_on_a_spatial_loop_does_not_take_its_profile() {
         }
     }
 }
+
+#[test]
+fn small_planar_spatial_loop_is_not_dropped_by_area_length_mismatch() {
+    let sketch = SpatialSketchId::mint("synthetic:test:spatial-profile#small").unwrap();
+    let corners = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(0.02, 0.0, 0.0),
+        Point3::new(0.02, 0.02, 0.0),
+        Point3::new(0.0, 0.02, 0.0),
+    ];
+    let entities = (0..4)
+        .map(|i| {
+            SpatialSketchEntity::new(
+                SpatialSketchEntityId::mint(format!("synthetic:test:spatial-profile#s-{i}"))
+                    .unwrap(),
+                sketch.clone(),
+                SpatialSketchGeometry::line(corners[i], corners[(i + 1) % 4]).unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let refs = entities.iter().collect::<Vec<_>>();
+    let profiles = crate::test_support::with_decode_context(|decode_ctx| {
+        closed_spatial_sketch_profiles(
+            decode_ctx,
+            &refs,
+            1.0e-3,
+            &WorkBudget::new(SPATIAL_PROFILE_SEARCH_WORK),
+        )
+    })
+    .unwrap()
+    .expect("within budget");
+    assert_eq!(profiles.len(), 1);
+}
+
+#[test]
+fn non_planar_arc_in_loop_is_rejected_as_spatial_profile() {
+    let planar_curves = [
+        SpatialSketchGeometry::line(Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0))
+            .unwrap(),
+        SpatialSketchGeometry::arc(
+            Point3::new(5.0, 0.0, 0.0),
+            Vector3::new(0.0, -1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Length::new(5.0).unwrap(),
+            [
+                Angle::new(0.0).unwrap(),
+                Angle::new(std::f64::consts::PI).unwrap(),
+            ],
+        )
+        .unwrap(),
+    ];
+    let planar = profiles_of(&planar_curves);
+    assert_eq!(planar.len(), 1, "line and semicircle lie in y=0 plane");
+    assert!((planar[0].normal.as_raw().y.abs() - 1.0).abs() < EPS_PROFILE_CLOSE);
+    let three_curves = [
+        SpatialSketchGeometry::line(Point3::new(-5.0, 0.0, 0.0), Point3::new(0.0, -5.0, 0.0))
+            .unwrap(),
+        SpatialSketchGeometry::line(Point3::new(0.0, -5.0, 0.0), Point3::new(5.0, 0.0, 0.0))
+            .unwrap(),
+        SpatialSketchGeometry::arc(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, -1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Length::new(5.0).unwrap(),
+            [
+                Angle::new(0.0).unwrap(),
+                Angle::new(std::f64::consts::PI).unwrap(),
+            ],
+        )
+        .unwrap(),
+    ];
+    assert!(
+        profiles_of(&three_curves).is_empty(),
+        "3-curve loop has arc bowing out of z=0 plane"
+    );
+}
