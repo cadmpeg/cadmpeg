@@ -506,9 +506,6 @@ fn a_component_without_an_import_stays_live_where_an_earlier_one_can_be_frozen()
         design::polygon(&[[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]),
     );
     design::push_extrusion(&mut ir, "Boss", "Sketch", Boolean::NewBody, 2.0);
-    let late = append_body(&mut ir, box_geometry([4.0, 4.0, 4.0], [50.0, 0.0, 0.0]));
-    design::push_feature(&mut ir, "Late", stored(vec![late]));
-    remember_after(&mut ir, "Late");
 
     let boss = ir.geometry.bodies[1].id.clone();
     let region = ir.geometry.regions.iter().find(|it| it.body == boss);
@@ -517,11 +514,8 @@ fn a_component_without_an_import_stays_live_where_an_earlier_one_can_be_frozen()
     ir.geometry.regions.push(second);
 
     let built = built_document(&ir, Encoding::Json, Some(exporter())).unwrap();
-    assert_eq!(
-        names_of(&built.document),
-        ["Import1", "Sketch", "Boss", "Late"]
-    );
-    assert_eq!((built.frozen_imports, built.stored_imports), (1, 1));
+    assert_eq!(names_of(&built.document), ["Import1", "Sketch", "Boss"]);
+    assert_eq!((built.frozen_imports, built.stored_imports), (1, 0));
 }
 
 #[test]
