@@ -596,10 +596,10 @@ fn changed_material_profile(
         let operand = scope
             .extrude_profile()
             .filter(|operand| operand.planar_region_selection().is_some());
-        let shown_by = if shown.ruled_out == 0 {
-            ShownBy::Material
-        } else {
+        let shown_by = if shown.uses_names() {
             ShownBy::Faces
+        } else {
+            ShownBy::Material
         };
         let checked = transition_check::of_extrude(
             &shown.profile,
@@ -617,7 +617,7 @@ fn changed_material_profile(
                 false
             }
             Checked::Refused
-                if travel.operation == DesignExtrudeOperation::NewBody && shown.ruled_out == 0 =>
+                if travel.operation == DesignExtrudeOperation::NewBody && !shown.uses_names() =>
             {
                 true
             }
@@ -2164,8 +2164,7 @@ fn bind_one_extrude_profile_selection_indexed(
                             .ok()
                             .filter(|selected| {
                                 cut_away.as_ref().is_none_or(|(changed, _)| {
-                                    changed.shown.ruled_out > 0
-                                        || changed.shown.profile == *selected
+                                    changed.shown.uses_names() || changed.shown.profile == *selected
                                 })
                             })
                     {
@@ -2246,17 +2245,23 @@ fn bind_one_extrude_profile_selection_indexed(
                         outline_edits_text(changed.shown.edits)
                     };
                     let ChangedRegions {
-                        profile, ruled_out, ..
+                        profile,
+                        ruled_out,
+                        taken,
+                        ..
                     } = changed.shown;
-                    (ProfileRef::Planar(profile), ruled_out, assumptions, rings)
+                    let profile = ProfileRef::Planar(profile);
+                    (profile, (taken, ruled_out), assumptions, rings)
                 });
-            if let Some((selected, ruled_out, assumptions, rings)) =
+            if let Some((selected, (taken, ruled_out), assumptions, rings)) =
                 shown.filter(|(shown, ..)| !unstated(shown))
             {
                 resolution.profile_work.assume(assumptions);
                 *profile = selected;
                 *inferred = true;
-                let others = if ruled_out == 0 {
+                let others = if taken > 0 {
+                    format!("{taken} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be a part of it, because its stored rings run around more than half of each, and {ruled_out} are not")
+                } else if ruled_out == 0 {
                     "over every other region of its Sketch the step leaves material or air in its reach".to_owned()
                 } else {
                     format!("{ruled_out} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be no part of it, because its stored rings name no curve on a side of each that is older than a named curve")
