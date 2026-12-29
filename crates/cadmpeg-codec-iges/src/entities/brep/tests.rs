@@ -1339,3 +1339,47 @@ fn type508_pcurve_uses_source_control_interval_bounds() {
         rejected.report().losses
     );
 }
+
+#[test]
+fn overflowed_loop_vertex_use_is_not_silently_dropped() {
+    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,6,1HM,1,1.0,15H20260714.000000,0.00001,2000.0,6Hauthor,3Horg,11,0,15H20260714.000000;";
+    let bytes = crate::test_support::test_owned::owned_test_file_with_global(
+        &[
+            OwnedTestEntity::new(
+                502,
+                1,
+                "V",
+                "00010001",
+                "502,4,0,1,0,1,1,0,0,0,0,1e307,0,0;",
+            ),
+            OwnedTestEntity::new(110, 0, "E1", "00010000", "110,0,1,0,1,1,0;"),
+            OwnedTestEntity::new(110, 0, "E2", "00010000", "110,1,1,0,0,0,0;"),
+            OwnedTestEntity::new(110, 0, "E3", "00010000", "110,0,0,0,0,1,0;"),
+            OwnedTestEntity::new(
+                504,
+                1,
+                "E",
+                "00010001",
+                "504,3,3,1,1,1,2,5,1,2,1,3,7,1,3,1,1;",
+            ),
+            OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
+            OwnedTestEntity::new(
+                508,
+                1,
+                "L1",
+                "00010000",
+                "508,4,0,9,1,1,0,0,9,2,1,0,0,9,3,1,0,1,1,4,0,0;",
+            ),
+            OwnedTestEntity::new(510, 1, "F1", "00010000", "510,11,1,1,13;"),
+            OwnedTestEntity::new(514, 2, "SHELL", "00000000", "514,1,15,1;"),
+        ],
+        global,
+    );
+    let result = decode(bytes);
+    assert!(
+        result.ir().geometry.bodies.is_empty() || !result.report().losses.is_empty(),
+        "vertex use at post-scale overflow (1e307 m) must not be silently dropped: bodies={}, losses={:#?}",
+        result.ir().geometry.bodies.len(),
+        result.report().losses
+    );
+}
