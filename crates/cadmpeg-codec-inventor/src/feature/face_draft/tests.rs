@@ -320,7 +320,7 @@ fn draft_with_unresolved_faces_counts_native_loss() {
             hold: DraftHold::Face {
                 native: "hold".to_owned(),
             },
-            pull: pull.clone(),
+            pull,
             angle,
         };
         let operations = [(source.id(), operation)].into_iter().collect();
