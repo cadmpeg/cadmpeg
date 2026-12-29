@@ -266,9 +266,8 @@ macro_rules! define_model_index {
                 physical_materials: $crate::physics::PhysicalMaterial, model;
                 colliders: $crate::physics::Collider, model;
                 articulations: $crate::physics::Articulation, model;
-                physics_scenes: $crate::physics::solver::PhysicsScene, model;
+                physics_scenes: $crate::physics::PhysicsScene, model;
                 point_clouds: $crate::point_cloud::PointCloud, model;
-                features: $crate::design::feature::Feature, design;
             ]
         }
     };

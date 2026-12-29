@@ -37,7 +37,11 @@ fn error(findings: &mut Vec<Finding>, annotation: &str, message: Ruled<'_>) {
     );
 }
 
-pub(super) fn check_pmi(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
+pub(super) fn check_pmi(
+    ids: &ModelIndex<'_>,
+    design: &cadmpeg_ir::queries::design::DesignRecords<'_>,
+    findings: &mut Vec<Finding>,
+) {
     let ir: &CadIr = ids.ir();
     if ir.model.pmi.is_empty() {
         return;
@@ -159,9 +163,7 @@ pub(super) fn check_pmi(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
                     definition_of(annotation.as_str()),
                     Some(PmiDefinition::Dimension(_))
                 ),
-                PmiTarget::Feature { feature } => {
-                    ids.features(feature.as_str(), StandardIndex).is_some()
-                }
+                PmiTarget::Feature { feature } => design.features.contains_key(feature.as_str()),
                 PmiTarget::ViewElement { .. }
                 | PmiTarget::External { .. }
                 | PmiTarget::Unresolved { .. } => true,
