@@ -117,8 +117,11 @@ fn transform(
     transforms: &TransformIndex<'_>,
 ) -> Option<[[f64; 4]; 4]> {
     let transform = resolve(source, reference, transforms)?;
-    (transform.identity.type_id.as_str() == "184d8790d011f8d10008cabc0663dc09")
-        .then(|| transform.matrix.rows())
+    crate::pmdc::type_id_eq(
+        transform.identity.type_id.as_str(),
+        crate::sketch::TRANSFORM_TYPE,
+    )
+    .then(|| transform.matrix.rows())
 }
 
 fn decode<'a>(
@@ -276,17 +279,37 @@ pub(super) fn project(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<Result<FeatureResult, CodecError>> {
+    let mut refuse = |reason| {
+        losses.push(
+            crate::loss::InventorLossCode::FeatureMotionOperandsNative
+                .note(format!("Retained an Inventor Motion natively: {reason}.")),
+        );
+    };
     if !class_admits(label.class_id(), source.properties.references().len()) {
+        refuse("class or slot count differs from the 3-slot body and 13-slot face forms");
         return None;
     }
-    let motion = decode(source, &index.properties, &index.transforms)?;
-    let bodies = motion
+    let Some(motion) = decode(source, &index.properties, &index.transforms) else {
+        refuse("operands or transform differ from the admitted rigid motion forms");
+        return None;
+    };
+    let Some(bodies) = motion
         .bodies
         .into_iter()
         .map(cadmpeg_core::text::NonBlankString::new)
-        .collect::<Option<Vec<_>>>()?;
-    let result = FeatureResult::new(&source.identity, bodies, motion.selection.id()).transpose()?;
+        .collect::<Option<Vec<_>>>()
+    else {
+        refuse("body selection produced an empty native reference");
+        return None;
+    };
+    let Some(result) =
+        FeatureResult::new(&source.identity, bodies, motion.selection.id()).transpose()
+    else {
+        refuse("result body identity does not resolve");
+        return None;
+    };
     if let Err(error) = ctx
         .charge_entities(1, "project Inventor motion result topology")
         .and_then(|()| super::charge_history_feature(ctx))
@@ -337,72 +360,63 @@ pub(crate) fn property_is_valid<'a>(
     property: &PmDcFeatureProperty,
     record_type: impl Fn(PmDcReference) -> Option<&'a str>,
 ) -> bool {
+    use crate::pmdc::type_id_eq;
     let id = property.identity.type_id.as_str();
-    let (expected, member_type) = match &property.kind {
+    let (expected, member_type): ([u8; 16], Option<[u8; 16]>) = match &property.kind {
         PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::ObjectCollection,
             ..
-        } => ("ae70680ed14a1e86d76248b03c2a96e1", None),
+        } => (super::OBJECT_COLLECTION_TYPE, None),
         PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::FeatureDimensions,
             ..
-        } => ("71f23ed8d2115094a00049803603c8c9", None),
+        } => (super::FEATURE_DIMENSIONS_TYPE, None),
         PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::TransformList,
             ..
-        } => (
-            "29fe0008d511dd3510003697ab9f0ab5",
-            Some("184d8790d011f8d10008cabc0663dc09"),
-        ),
+        } => (TRANSFORM_LIST_TYPE, Some(crate::sketch::TRANSFORM_TYPE)),
         PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::BodySelection,
             ..
-        } => (
-            "83aadad54f4375dacd1003b260a8a422",
-            Some("474d8790d011f8d10008cabc0663dc09"),
-        ),
+        } => (BODY_SELECTION_TYPE, Some(super::SURFACE_BODY_TYPE)),
         PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::FaceCollection,
             ..
-        } => (
-            "f1b2bc24d01121dd0008d0bc0663dc09",
-            Some("ccb59f50d1114f6b0008a1ba32a3dc09"),
-        ),
+        } => (super::FACE_COLLECTION_TYPE, Some(super::FACE_ITEM_TYPE)),
         PmDcFeaturePropertyKind::FaceItem { index_references } => {
-            return id == "ccb59f50d1114f6b0008a1ba32a3dc09" && index_references.marker() == 2;
+            return type_id_eq(id, super::FACE_ITEM_TYPE) && index_references.marker() == 2;
         }
         PmDcFeaturePropertyKind::Enumeration {
             family: PmDcFeatureEnumFamily::Motion,
             type_value,
             ..
         } => {
-            return id == "fb7982ef3347f24f718133968efffa3f" && *type_value == 2;
+            return type_id_eq(id, MOTION_MODE_TYPE) && *type_value == 2;
         }
         PmDcFeaturePropertyKind::SurfaceBody { .. } => {
-            return id == "474d8790d011f8d10008cabc0663dc09";
+            return type_id_eq(id, super::SURFACE_BODY_TYPE);
         }
         PmDcFeaturePropertyKind::Boolean { .. } => {
-            return matches!(
-                id,
-                "284d8790d011f8d10008cabc0663dc09" | "9f8f2a40d21120e66000aaabc8433cb0"
-            );
+            return type_id_eq(id, super::BOOLEAN_TYPE)
+                || type_id_eq(id, super::split::SPLIT_BOOLEAN_TYPE);
         }
         _ => {
             return ![
-                "ae70680ed14a1e86d76248b03c2a96e1",
-                "71f23ed8d2115094a00049803603c8c9",
-                "474d8790d011f8d10008cabc0663dc09",
-                "284d8790d011f8d10008cabc0663dc09",
-                "29fe0008d511dd3510003697ab9f0ab5",
-                "83aadad54f4375dacd1003b260a8a422",
-                "f1b2bc24d01121dd0008d0bc0663dc09",
-                "ccb59f50d1114f6b0008a1ba32a3dc09",
-                "fb7982ef3347f24f718133968efffa3f",
+                super::OBJECT_COLLECTION_TYPE,
+                super::FEATURE_DIMENSIONS_TYPE,
+                super::SURFACE_BODY_TYPE,
+                super::BOOLEAN_TYPE,
+                TRANSFORM_LIST_TYPE,
+                BODY_SELECTION_TYPE,
+                super::FACE_COLLECTION_TYPE,
+                super::FACE_ITEM_TYPE,
+                MOTION_MODE_TYPE,
             ]
-            .contains(&id)
+            .into_iter()
+            .any(|reserved| type_id_eq(id, reserved));
         }
     };
-    id == expected
+    type_id_eq(id, expected)
         && match &property.kind {
             PmDcFeaturePropertyKind::References { family, items } => {
                 let selection = matches!(
@@ -417,7 +431,8 @@ pub(crate) fn property_is_valid<'a>(
                         (null_admitted && reference.index() == 0)
                             || ((!selection || distinct.insert(reference.index()))
                                 && member_type.is_none_or(|expected| {
-                                    record_type(*reference) == Some(expected)
+                                    record_type(*reference)
+                                        .is_some_and(|found| type_id_eq(found, expected))
                                 }))
                     })
             }
