@@ -1547,12 +1547,12 @@ fn role(operation: &FeatureOperation) -> Role {
             Role::Outside
         }
         // Only the item of a derive record that names no scope is a link
-        // without a body list.
+        // without a body.
         FeatureOperation::Stored {
-            bodies: None,
+            bodies,
             origin: StoredOrigin::Linked(_),
             ..
-        } => Role::Context,
+        } if bodies.as_ref().is_none_or(Vec::is_empty) => Role::Context,
         FeatureOperation::Unresolved { family, .. } => match family {
             OperationFamily::RigidGroup => Role::Inert,
             OperationFamily::Joint
