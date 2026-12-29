@@ -9,7 +9,9 @@ use crate::history::face_boundaries::{
 };
 use crate::history::face_motion::FaceMotion;
 use cadmpeg_f3d_native::history_records::surface_rows::{Carrier, StateRows};
-use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::history_records::{
+    AsmDeltaState, AsmHistoricalCone, AsmHistoricalTopology, AsmHistory,
+};
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::Vector3;
@@ -21,6 +23,10 @@ use std::collections::{BTreeSet, HashSet};
 
 const FACE_MOTION_POSITION_TOLERANCE: f64 = 1.0e-6;
 const FACE_MOTION_DIRECTION_TOLERANCE: f64 = 1.0e-9;
+
+fn same_half_angle(before: &AsmHistoricalCone, after: &AsmHistoricalCone) -> bool {
+    (after.half_angle - before.half_angle).abs() <= FACE_MOTION_DIRECTION_TOLERANCE
+}
 
 fn same_direction(left: Vector3, right: Vector3) -> Option<bool> {
     let sense = parallel::directions(
@@ -112,7 +118,7 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
         ) => {
             let shift = after.apex.vector_from(before.apex);
             same_direction(before.axis, after.axis) == Some(true)
-                && close(after.half_angle - before.half_angle)
+                && same_half_angle(before, after)
                 && (shift - direction.get().scale(distance.get())).norm()
                     <= FACE_MOTION_POSITION_TOLERANCE
         }
@@ -127,7 +133,7 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
                 || same_direction(before.axis, after.axis) == Some(false))
                 && apex.get().vector_from(after.apex).norm() <= FACE_MOTION_POSITION_TOLERANCE
                 && same_direction(axis.get(), after.axis) == Some(true)
-                && close(after.half_angle - before.half_angle)
+                && same_half_angle(before, after)
         }
         (FaceMotion::Offset { distance }, Carrier::Plane(before), Carrier::Plane(after)) => {
             let Some(normal) = before.normal.unit() else {

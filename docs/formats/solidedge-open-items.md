@@ -425,11 +425,11 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 ### DR-4525. Curve-driven smart pattern (`CLSID_JMPattern3dCurve`)
 
-**Question.** Which fields of `CLSID_JMPattern3dCurve` state the drive curve, orientation mode, counts, spacing, and alignment of a curve-driven smart pattern?
+**Question.** Which fields of `CLSID_JMPattern3dCurve` state the orientation mode, anchor point, and secondary curve or alignment options of a curve-driven smart pattern?
 
-**Known.** A `JMSmartPatternFunction` group can name a `CLSID_JMPattern3dCurve` object in its driver slot at function-name end + 68 (§8.3). The object carries the counted function name `JMPattern3dCurveAssocFunc` followed by reference triples naming a `CLSID_JMTopologyProxy` and several `Double Value Object` records. The group stays unresolved with `feature.pattern-unread`.
+**Known.** A `JMSmartPatternFunction` group can name a `CLSID_JMPattern3dCurve` object in its driver slot at function-name end + 68 (§8.3). The object stores the instance count at offset 36, the station table starting at offset 50 (`pt`, unit `tan`) and continuing at offset 98 with 58-byte records (`u16` tag `0x0022`, arc length `s`, `pt`, unit `tan`), and the counted function name `JMPattern3dCurveAssocFunc`. Relative to the function-name end, reference triples hold the drive-curve `CLSID_JMTopologyProxy` at +116, the `Double Value Object` count at +228, and the `Double Value Object` arc-length pitch in metres at +256. The decoder emits `PatternLayout::Path` with `Spacing::Pitch` and `orientation` unstated, charging `feature.pattern-curve-assumed`. The remaining `Double Value Object` slots (such as +144, +172, +200, +320 through +460, +504, and +532), the vector at offset 12, and the word at offset 40 remain unmapped.
 
-**Need.** Save a part with a protrusion and a 3D curve pattern along one edge. Save copies changing only the count, only the spacing, only the alignment mode, and only the anchor point. Compare the `CLSID_JMPattern3dCurve` triples and scalar objects.
+**Need.** Save a part with a protrusion and a 3D curve pattern along one edge. Save copies changing only the alignment mode, only the anchor point, only the spacing rule (fit vs. pitch), and adding a secondary curve or staggered offset. Compare the `CLSID_JMPattern3dCurve` triples and scalar objects.
 
 ### DR-4526. Body pattern carrier (`JMBodyPatternFunction`)
 

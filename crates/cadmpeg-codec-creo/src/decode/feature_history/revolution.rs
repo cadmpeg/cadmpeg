@@ -25,7 +25,10 @@ use super::link::{
     profile_segment_ids,
 };
 use crate::container::ContainerScan;
-use crate::decode::sketch_transfer::identity::semantic_saved_section_entities;
+use crate::decode::sketch_transfer::identity::{
+    ambiguous_section_segment_external_ids, saved_section_external_id,
+    semantic_saved_section_entities, unique_saved_section_internal_ids,
+};
 use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_revolution_extent, unique_feature_revolution_extent,
 };
@@ -185,6 +188,8 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 crate::surface::SurfaceKind::TorusOrSphere,
             ),
         };
+        let unique_saved_ids = unique_saved_section_internal_ids(definition);
+        let ambiguous_segment_ids = ambiguous_section_segment_external_ids(definition);
         let spline_bindings = match definition.order_table.as_ref() {
             None => BTreeMap::new(),
             Some(order) => ordered_family_surface_bindings_for_feature(
@@ -194,7 +199,12 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 order,
                 semantic_saved_section_entities(definition).filter_map(|entity| match entity {
                     crate::feature::definitions::FeatureSavedEntity::Spline(spline) => {
-                        order.external_id(spline.entity_id?)
+                        saved_section_external_id(
+                            order,
+                            &unique_saved_ids,
+                            &ambiguous_segment_ids,
+                            spline.entity_id?,
+                        )
                     }
                     _ => None,
                 }),
@@ -267,7 +277,12 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 semantic_saved_section_entities(definition)
                     .filter_map(saved_section_entity_geometry)
             {
-                let Some(external_id) = order.external_id(internal_id) else {
+                let Some(external_id) = saved_section_external_id(
+                    order,
+                    &unique_saved_ids,
+                    &ambiguous_segment_ids,
+                    internal_id,
+                ) else {
                     continue;
                 };
                 let Some(surface) = revolved_section_surface(transform, &section_geometry, &axis)
@@ -359,7 +374,14 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
             let native_surface = definition
                 .order_table
                 .as_ref()
-                .and_then(|order| order.external_id(spline.entity_id?))
+                .and_then(|order| {
+                    saved_section_external_id(
+                        order,
+                        &unique_saved_ids,
+                        &ambiguous_segment_ids,
+                        spline.entity_id?,
+                    )
+                })
                 .and_then(|external_id| spline_bindings.get(&external_id).copied());
             let Some(native_surface) = native_surface else {
                 continue;
