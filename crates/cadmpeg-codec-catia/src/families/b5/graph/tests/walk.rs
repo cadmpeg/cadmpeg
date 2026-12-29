@@ -197,7 +197,7 @@ fn ambiguous_implicit_pcurve_binding_reports_loss() {
     append_b5_record(&mut bytes, 0x27, 100, &b5_plane_payload([0.0; 3]));
     append_b5_record(&mut bytes, 0x27, 101, &b5_plane_payload([0.0, 0.0, 1.0]));
     // Curve wrapper 0x23 referencing implicit pcurve 200 (no record in stream).
-    append_b5_record(&mut bytes, 0x23, 250, &b5_object_ref(200));
+    append_b5_record(&mut bytes, 0x23, 250, &counted_references(&[200]));
     // Edge 0x5e with support 250, vertices 310/311, parameter incidences 320/321, terminal 0x01.
     let mut edge = vec![0x85];
     for id in [250u32, 310, 311, 320, 321] {
@@ -210,7 +210,9 @@ fn ambiguous_implicit_pcurve_binding_reports_loss() {
         loop_payload.extend_from_slice(&b5_object_ref(200));
         loop_payload.extend_from_slice(&b5_object_ref(300));
         loop_payload.extend_from_slice(&b5_object_ref(surface_id));
-        loop_payload.extend_from_slice(&[0x81, 0x05, 0x01, 0x00, 0xff, 0xff, 0x01, 0x00, 0x01]);
+        loop_payload.extend_from_slice(&[
+            0x81, 0x05, 0x05, 0x03, 0x01, 0x00, 0xff, 0xff, 0x01, 0x00, 0x01,
+        ]);
         append_b5_record(&mut bytes, 0x62, loop_id, &loop_payload);
     }
     let mut refusal = crate::nurbs::LaneRefusals::new();
@@ -219,10 +221,11 @@ fn ambiguous_implicit_pcurve_binding_reports_loss() {
     })
     .expect("parse b5 graph");
     assert!(graph.is_none());
+    let notes = refusal.take_notes();
     assert!(
-        refusal.take_notes().iter().any(|note| note.code
+        notes.iter().any(|note| note.code
             == crate::loss::CatiaLossCode::TopologyB5GraphAmbiguous.kind()
             && note.count == Some(1)),
-        "expected TopologyB5GraphAmbiguous for conflicting implicit pcurve surface binding"
+        "expected TopologyB5GraphAmbiguous(count=1) for conflicting implicit pcurve surface binding, got {notes:?}"
     );
 }
