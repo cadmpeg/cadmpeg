@@ -43,7 +43,7 @@ pub(super) fn resolve_placement2<P>(
 
 pub(super) fn pair2(record: &RawRecord, entity: &str) -> Option<[f64; 2]> {
     match named_parameter(record, entity, 1)?.list()? {
-        [x, y] => Some([x.typed_number()?, y.typed_number()?]),
+        [x, y] => Some([x.number()?, y.number()?]),
         _ => None,
     }
 }

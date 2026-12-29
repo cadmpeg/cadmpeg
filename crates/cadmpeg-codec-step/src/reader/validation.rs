@@ -660,42 +660,17 @@ fn measure_scale(
     kind: &str,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
-    let resolved = measure_unit(record)
-        .and_then(|unit| exchange.records().get(unit))
-        .and_then(derived_unit_elements)
-        .and_then(ValueExt::list);
-    let resolved = if let Some(elements) = resolved {
-        let mut scale = Some(1.0);
-        let mut dimension = 0.0;
-        for element in elements {
-            let fields = (|| {
-                let element = exchange.records().get(element.reference()?)?;
-                let element = element.partial("DERIVED_UNIT_ELEMENT")?;
-                Some((
-                    element.parameters.first()?.reference()?,
-                    element.parameters.get(1)?.number()?,
-                ))
-            })();
-            let Some((base, exponent)) = fields else {
-                scale = None;
-                break;
-            };
-            let Some(base) =
-                super::geometry::unit_scale_mm(base, exchange, &mut BTreeSet::new(), ctx)?
-            else {
-                scale = None;
-                break;
-            };
-            dimension += exponent;
-            scale = scale.map(|scale| scale * base.get().powf(exponent));
-        }
-        scale.filter(|scale| {
-            dimension == if kind == "AREA_MEASURE" { 2.0 } else { 3.0 }
-                && scale.is_finite()
-                && *scale > 0.0
-        })
-    } else {
-        None
+    let want = [
+        if kind == "AREA_MEASURE" { 2.0 } else { 3.0 },
+        0.0,
+        0.0,
+        0.0,
+    ];
+    let resolved = match measure_unit(record) {
+        Some(unit) => super::measures::derived_unit_scale(exchange, unit, ctx)?
+            .filter(|&(_, dimension)| dimension == want)
+            .map(|(scale, _)| scale),
+        None => None,
     };
     match resolved {
         Some(scale) => Ok(Some(scale)),

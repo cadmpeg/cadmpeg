@@ -402,6 +402,7 @@ pub(super) fn decode(
         let Some(items) = super::representation::items(record) else {
             continue;
         };
+        super::representation::report_non_reference_items(representation, record, &mut losses);
         for model in items {
             if exchange
                 .records()

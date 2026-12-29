@@ -1622,4 +1622,14 @@ fn curve_bounded_and_linear_extrusion_surfaces_use_surface_style_domain() {
         ));
         assert_sole_opaque_color(result.ir(), 1.0, 0.0, 0.0);
     }
+    let curve_on_surface = decode_inline(
+        "#1=COLOUR_RGB('curve_black',0.,0.,0.);
+#2=COLOUR_RGB('surface_red',1.,0.,0.);
+#3=CURVE_STYLE('',#1,$,$);
+#4=SURFACE_STYLE_RENDERING(#2,$,$,$,$,$);
+#5=PRESENTATION_STYLE_ASSIGNMENT((#3,#4));
+#6=STYLED_ITEM('',(#5),#7);
+#7=COMPOSITE_CURVE_ON_SURFACE('',(),.F.);",
+    );
+    assert_sole_opaque_color(curve_on_surface.ir(), 0.0, 0.0, 0.0);
 }

@@ -1886,12 +1886,11 @@ fn datum_reference_compartment_accepts_typed_datum_select() {
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.message.contains("names no datum"))
-        .map(|loss| loss.message.as_str())
+        .filter(|loss| loss.code == StepLossCode::PmiDatumSystemUnresolved.kind())
         .collect();
     assert!(
         losses.is_empty(),
-        "typed DATUM(#7) select should resolve without 'names no datum': {losses:?}"
+        "typed DATUM(#7) select should resolve without PmiDatumSystemUnresolved: {losses:?}"
     );
 }
 
