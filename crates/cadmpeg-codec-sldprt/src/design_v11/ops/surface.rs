@@ -421,7 +421,7 @@ fn planar_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
 /// of its object names, or else all that the object names, in stream order.
 fn composite(reader: &mut Reader<'_>) -> Option<FeatureOperation> {
     let read = reader.context.read;
-    let elements = match read.reference_lists(reader.record) {
+    let elements = match read.listed(reader.record, ExactProfiles::reference_lists) {
         [] => {
             let elements = read.components(reader.record)?.into_iter();
             elements.map(|element| reader.entity(element)).collect()
