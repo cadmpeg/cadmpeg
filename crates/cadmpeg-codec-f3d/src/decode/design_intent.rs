@@ -970,29 +970,18 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 &mut sketch_losses,
                 &mut given_up_frames,
             )?;
-            let mut sketch_points = crate::design::decode::sketch::decode_sketch_points(
+            let crate::design::decode::sketch::DecodedSketchEntities {
+                points: mut sketch_points,
+                texts: sketch_texts,
+                curve_identities: mut sketch_curve_identities,
+                geometry_groups: sketch_geometry_groups,
+            } = crate::design::decode::sketch::decode_sketch_entities(
                 scan,
                 &mut sketch_losses,
                 &mut given_up_frames,
             )?;
-            let sketch_texts =
-                crate::design::decode::sketch::decode_sketch_texts(scan, &mut given_up_frames)?;
-            let mut sketch_curve_identities =
-                crate::design::decode::sketch::decode_sketch_curve_identities(
-                    scan,
-                    &mut sketch_losses,
-                    &mut given_up_frames,
-                )?;
             let mut sketch_surfaces =
                 crate::design::decode::sketch::decode_sketch_surfaces(scan, &mut sketch_losses)?;
-            let sketch_geometry_groups =
-                crate::design::decode::sketch::decode_sketch_geometry_groups(
-                    scan,
-                    &sketch_points,
-                    &sketch_curve_identities,
-                    &mut sketch_losses,
-                    &mut given_up_frames,
-                )?;
             let sketch_derivations =
                 crate::design::decode::sketch_derivations::decode_sketch_derivations(
                     scan,

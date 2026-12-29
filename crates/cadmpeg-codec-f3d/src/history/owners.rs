@@ -224,7 +224,7 @@ pub(crate) fn attach(
         .map(|root| crate::record_ids::neutral_component_id(&root.context_uuid))
         .collect();
     let listed = sketch_owners::read(
-        ctx,
+        scan,
         scan,
         native,
         sketches,
