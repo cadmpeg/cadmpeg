@@ -1661,10 +1661,11 @@ pub(crate) fn revolution_extents(
 ) -> Vec<FeatureRevolutionExtent> {
     let mut result = Vec::new();
     for row in rows {
-        let Some((angle, offset)) = to_angle_degrees(row, dimensions) else {
+        let Some((RevolutionAngle::OneSided(degrees), offset)) = to_angle_degrees(row, dimensions)
+        else {
             continue;
         };
-        if angle.degrees() != FULL_TURN_DEGREES {
+        if degrees != FULL_TURN_DEGREES {
             continue;
         }
         result.push(FeatureRevolutionExtent {

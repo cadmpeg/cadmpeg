@@ -2335,7 +2335,7 @@ fn trim_entity_table(payload: &[u8], start: usize, end: usize) -> Option<Feature
         .filter(|&offset| offset == first_row || preceding_byte(payload, offset) == Some(0xe3));
     let (mut rows, mut solved_external_ids) = trim_entity_rows(payload, starts);
     if let Some(header) = header {
-        if named_trim_entity_prototype_complete(payload, table, first_row, header.classes) {
+        if named_trim_entity_prototype_complete(payload, table, region_end, header.classes) {
             if let Some(row) = named_trim_entity_row(payload, prototype, first_row) {
                 if !solved_external_ids.contains(&row.external_id) {
                     solved_external_ids.push(row.external_id);
