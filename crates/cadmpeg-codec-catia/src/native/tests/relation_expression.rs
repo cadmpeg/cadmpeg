@@ -160,8 +160,13 @@ fn relation_signature_whitespace_and_void_output_rules_agree() {
         assert_eq!(signature(padded), None, "{padded}");
         assert_eq!(legacy(padded), None, "{padded}");
     }
-    for mismatch in ["(#1_ : #Out Real) : Length", "(#1_ : #In Real) : VoidType"] {
-        assert_eq!(signature(mismatch), None, "{mismatch}");
-        assert_eq!(legacy(mismatch), None, "{mismatch}");
-    }
+    let mixed = "(#1_ : #Out Real) : Length";
+    assert_eq!(signature(mixed), None, "{mixed}");
+    assert_eq!(legacy(mixed), None, "{mixed}");
+    let void_without_output = "(#1_ : #In Real) : VoidType";
+    assert_eq!(legacy(void_without_output), None, "{void_without_output}");
+    assert!(
+        signature(void_without_output).is_some(),
+        "{void_without_output}"
+    );
 }

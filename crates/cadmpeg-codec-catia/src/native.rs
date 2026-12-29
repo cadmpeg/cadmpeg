@@ -242,10 +242,7 @@ fn admit_records<T>(
 pub(super) fn collect_consolidated_raw_records<P, T>(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
-    family: ConsolidatedFamily,
-    class: u8,
-    flag: Option<ConsolidatedFrameFlag>,
-    id_kind: &str,
+    (family, class, flag, id_kind): (ConsolidatedFamily, u8, Option<ConsolidatedFrameFlag>, &str),
     parse: impl Fn(&[u8]) -> Option<P>,
     build: impl Fn(
         String,
@@ -3682,7 +3679,7 @@ fn relation_expression(
 
 fn relation_type_signature(source: &str) -> Option<CatiaRelationTypeSignature> {
     let signature = RelationSignature::parse(source)
-        .filter(|signature| signature.exact && signature.outputs_match_result(true))?;
+        .filter(|signature| signature.exact && signature.outputs_match_result(false))?;
     let stated = |clauses: Vec<Clause<'_>>| {
         clauses
             .into_iter()
@@ -4996,7 +4993,7 @@ fn legacy_relation_roles(
     String,
 )> {
     let signature = RelationSignature::parse(source)
-        .filter(|signature| signature.exact && signature.outputs_match_result(false))?;
+        .filter(|signature| signature.exact && signature.outputs_match_result(true))?;
     let stated = |clause: Clause<'_>| CatiaLegacyRelationParameter {
         parameter: clause.parameter.to_owned(),
         value_type: clause.value_type.to_owned(),

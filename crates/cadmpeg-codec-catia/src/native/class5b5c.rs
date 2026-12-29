@@ -25,10 +25,8 @@ pub(crate) struct CatiaConsolidatedClass5b5cRecord {
 }
 
 impl CatiaConsolidatedClass5b5cRecord {
-    fn byte_len(&self) -> u64 {
-        self.frame
-            .byte_len()
-            .expect("consolidated frame byte length fits in u64")
+    fn byte_len(&self) -> Option<u64> {
+        self.frame.byte_len()
     }
 }
 
@@ -61,12 +59,15 @@ impl Serialize for CatiaConsolidatedClass5b5cRecord {
     where
         S: serde::Serializer,
     {
+        let byte_len = self
+            .byte_len()
+            .ok_or_else(|| serde::ser::Error::custom("consolidated frame byte length overflow"))?;
         Class5b5cWireRef {
             id: &self.id,
             header: ConsolidatedFrameHeaderWire::from_frame(&self.frame),
             source_index: self.source_index,
             source_offset: self.source_offset,
-            byte_len: self.byte_len(),
+            byte_len,
             class: self.class,
             payload: (&self.frame.payload).into(),
         }
@@ -78,7 +79,7 @@ impl Serialize for CatiaConsolidatedClass5b5cRecord {
 impl From<CatiaConsolidatedClass5b5cRecord> for Class5b5cWire {
     fn from(record: CatiaConsolidatedClass5b5cRecord) -> Self {
         Self {
-            byte_len: record.byte_len(),
+            byte_len: record.byte_len().unwrap_or(0),
             header: ConsolidatedFrameHeaderWire::from_frame(&record.frame),
             id: record.id,
             source_index: record.source_index,
@@ -105,7 +106,7 @@ impl TryFrom<Class5b5cWire> for CatiaConsolidatedClass5b5cRecord {
             source_offset: wire.source_offset,
             class: wire.class,
         };
-        if wire.byte_len != record.byte_len() {
+        if record.byte_len() != Some(wire.byte_len) {
             return Err("class-0x5b/0x5c byte_len differs from the complete frame".to_owned());
         }
         Ok(record)

@@ -145,7 +145,7 @@ fn native_a8_peer_map_survives_consolidated_header_bytes_in_previous_samples() {
 #[test]
 fn parameter_map_scan_charges_retained_bytes() {
     let bytes = frame();
-    let source = vec![crate::wire::records::SourceExtent::whole(&bytes)];
+    let source = [vec![crate::wire::records::SourceExtent::whole(&bytes)]];
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_retained_bytes = 1;

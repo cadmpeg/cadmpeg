@@ -1751,8 +1751,7 @@ fn outer_container_inventory_charged(
 }
 
 fn outer_container_inventory(data: &[u8], outer: &InnerDir) -> OuterContainerInventory {
-    outer_container_inventory_charged(None, data, outer)
-        .expect("uncharged outer container inventory cannot fail")
+    outer_container_inventory_charged(None, data, outer).unwrap_or_default()
 }
 
 #[must_use]

@@ -87,10 +87,7 @@ pub(super) fn records(
     super::collect_consolidated_raw_records(
         bytes,
         records,
-        ConsolidatedFamily::B,
-        0x60,
-        None,
-        "class60-record",
+        (ConsolidatedFamily::B, 0x60, None, "class60-record"),
         |payload| {
             if payload.len() > usize::from(u8::MAX) {
                 return None;

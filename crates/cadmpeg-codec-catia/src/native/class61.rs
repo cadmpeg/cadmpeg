@@ -98,10 +98,12 @@ pub(super) fn records(
     super::collect_consolidated_raw_records(
         bytes,
         records,
-        ConsolidatedFamily::B,
-        0x61,
-        Some(ConsolidatedFrameFlag::Flag03),
-        "class61-record",
+        (
+            ConsolidatedFamily::B,
+            0x61,
+            Some(ConsolidatedFrameFlag::Flag03),
+            "class61-record",
+        ),
         |payload| {
             let roster = packed_roster(payload)?;
             let mut members = Vec::with_capacity(roster.count);

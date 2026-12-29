@@ -51,12 +51,12 @@ impl<'a> RelationSignature<'a> {
         Some(signature)
     }
 
-    pub(crate) fn outputs_match_result(&self, allow_multiple: bool) -> bool {
+    pub(crate) fn outputs_match_result(&self, legacy: bool) -> bool {
         match (self.result_type, self.outputs.as_slice()) {
             ("VoidType", [_]) => true,
-            ("VoidType", [_, ..]) => allow_multiple,
-            ("VoidType", []) | (_, [_, ..]) => false,
+            ("VoidType", [_, ..] | []) => !legacy,
             (_, []) => true,
+            (_, [_, ..]) => false,
         }
     }
 }
