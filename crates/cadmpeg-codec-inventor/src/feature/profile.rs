@@ -157,7 +157,7 @@ fn decode_profile_body(
     record_ordinal: u32,
     payload_offset: u64,
     version: u8,
-) -> Result<Result<ProfileBody, ResourceLimit>, CodecError> {
+) -> Result<Result<(ProfileBody, IncompleteWires), ResourceLimit>, CodecError> {
     let carrier = crate::kernel::parse_carrier(
         payload,
         segment_token,
@@ -166,7 +166,7 @@ fn decode_profile_body(
         version,
     )?;
     let header = carrier.header.as_deref().map_err(CodecError::malformed)?;
-    let (wires, incomplete) = ctx.scratch(carrier.bytes.window().len(), |scratch| {
+    let wires = ctx.scratch(carrier.bytes.window().len(), |scratch| {
         let brep = crate::kernel::inspect_kernel_carrier(scratch, &carrier, header)?;
         profile_wires(
             scratch,

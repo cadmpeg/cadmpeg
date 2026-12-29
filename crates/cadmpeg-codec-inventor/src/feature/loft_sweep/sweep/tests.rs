@@ -395,7 +395,7 @@ mod proof {
     #[test]
     fn sweep_falls_back_to_history_state_when_final_model_misses_cap_face() {
         use crate::feature::history_views::{ResultStates, StateModel};
-        use cadmpeg_asm::brep::transfer::InspectionGeometry;
+        use cadmpeg_ir::CadIr;
         use std::rc::Rc;
 
         struct OneState(CadIr);
@@ -405,11 +405,9 @@ mod proof {
                 _: &cadmpeg_core::decode::DecodeContext<'_>,
                 _: u32,
             ) -> Result<Rc<StateModel>, cadmpeg_core::CodecError> {
-                Ok(Rc::new(StateModel::Model(Box::new(InspectionGeometry {
-                    geometry: self.0.geometry.clone(),
-                    attributes: self.0.model.attributes.clone(),
-                    ..InspectionGeometry::default()
-                }))))
+                Ok(Rc::new(StateModel::Model(
+                    crate::test_support::history_carrier::state_evidence(&self.0),
+                )))
             }
 
             fn introduces(&self, _: u32, _: i64) -> bool {

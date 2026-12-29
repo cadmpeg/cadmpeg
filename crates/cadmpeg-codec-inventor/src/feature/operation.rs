@@ -10,7 +10,6 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{
     Angle, Length, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, SlopeAngle,
@@ -421,7 +420,7 @@ pub(crate) struct Turn {
 }
 
 macro_rules! impl_edges {
-    ($name:ident(& $($mut_:tt)? self) -> Vec<&$($mut_)? EdgeRead>, $iter:ident) => {
+    ($name:ident, [$($mut_:tt)?], $iter:ident) => {
         pub(crate) fn $name(& $($mut_)? self) -> Vec<&$($mut_)? EdgeRead> {
             match self {
                 Self::Fillet { sets } => sets.$iter().map(|set| & $($mut_)? set.edges).collect(),
@@ -445,8 +444,8 @@ macro_rules! impl_edges {
 }
 
 impl Operation {
-    impl_edges!(edges(&self) -> Vec<&EdgeRead>, iter);
-    impl_edges!(edges_mut(&mut self) -> Vec<&mut EdgeRead>, iter_mut);
+    impl_edges!(edges, [], iter);
+    impl_edges!(edges_mut, [mut], iter_mut);
 
     pub(crate) fn faces(&self) -> Option<&FaceRead> {
         match self {
@@ -806,6 +805,7 @@ pub(crate) const NO_OPERATIONS: Operations = Operations::new();
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_ir::math::{Point3, Vector3};
 
     #[test]
     fn plane_frame_rejects_non_orthonormal_axes() {

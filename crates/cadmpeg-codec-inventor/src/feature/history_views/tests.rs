@@ -367,7 +367,8 @@ fn keep_evicts_only_the_oldest_entry() {
     for ordinal in 0..4_u32 {
         keep(&mut cache, 4, ordinal, &Rc::new(StateModel::Unavailable));
     }
-    keep(&mut cache, 4, 0, &Rc::clone(&cache[0].1));
+    let first = Rc::clone(&cache[0].1);
+    keep(&mut cache, 4, 0, &first);
     keep(&mut cache, 4, 4, &Rc::new(StateModel::Unavailable));
     let keys: Vec<_> = cache.iter().map(|(key, _)| *key).collect();
     assert_eq!(keys, [2, 3, 0, 4]);

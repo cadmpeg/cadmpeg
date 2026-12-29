@@ -25,7 +25,9 @@ use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{NonzeroVector3, UnitVector3};
 use cadmpeg_ir::transform::Transform2;
+use cadmpeg_ir::units::Tolerances;
 
 use crate::design::PmDcUnitDimension;
 use crate::loss::InventorLossCode;
@@ -113,7 +115,7 @@ impl PlaneFrame {
             normal: frame.normal,
             x_axis: frame.u_axis,
         }
-        .is_orthonormal(&cadmpeg_ir::geometry::Tolerances::default())
+        .is_orthonormal(&Tolerances::default())
         .then_some(frame)
     }
 }
