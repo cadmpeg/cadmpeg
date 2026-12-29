@@ -27,7 +27,7 @@ use cadmpeg_ir::eval::pcurve_tangent;
 use cadmpeg_ir::eval::swept::offset_base;
 use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::nurbs::bezier::{
-    homogeneous_spans, positive_controls, HomogeneousBezierSpan,
+    bernstein_product, homogeneous_spans, positive_controls, HomogeneousBezierSpan,
 };
 use cadmpeg_ir::geometry::{
     blends::BlendCrossSection, blends::BlendRadiusLaw, nurbs::NurbsCurve, pcurve::PcurveGeometry,
@@ -3565,88 +3565,6 @@ fn rational_squared_distance_derivative<const DIMENSION: usize>(
 
 fn difference_controls(values: &[f64]) -> Vec<f64> {
     values.windows(2).map(|pair| pair[1] - pair[0]).collect()
-}
-
-const BINOMIAL_TABLE_MAX: usize = 24;
-
-const BINOMIAL_TABLE: [[f64; BINOMIAL_TABLE_MAX + 1]; BINOMIAL_TABLE_MAX + 1] = {
-    let mut table = [[0.0_f64; BINOMIAL_TABLE_MAX + 1]; BINOMIAL_TABLE_MAX + 1];
-    let mut n = 0;
-    while n <= BINOMIAL_TABLE_MAX {
-        table[n][0] = 1.0;
-        let mut k = 1;
-        while k <= n {
-            table[n][k] = table[n - 1][k - 1] + table[n - 1][k];
-            k += 1;
-        }
-        n += 1;
-    }
-    table
-};
-
-fn bernstein_product_with_rows(
-    first: &[f64],
-    second: &[f64],
-    first_row: &[f64],
-    second_row: &[f64],
-    row: &[f64],
-) -> Option<Vec<f64>> {
-    let first_degree = first.len().checked_sub(1)?;
-    let second_degree = second.len().checked_sub(1)?;
-    let mut out = Vec::new();
-    out.try_reserve_exact(row.len()).ok()?;
-    for (index, &denominator) in row.iter().enumerate() {
-        let lower = index - index.min(second_degree);
-        let upper = index.min(first_degree);
-        let mut value = 0.0;
-        for first_index in lower..=upper {
-            let second_index = index - first_index;
-            value += first[first_index]
-                * second[second_index]
-                * first_row[first_index]
-                * second_row[second_index]
-                / denominator;
-        }
-        if !value.is_finite() {
-            return None;
-        }
-        out.push(value);
-    }
-    Some(out)
-}
-
-fn bernstein_product(first: &[f64], second: &[f64]) -> Option<Vec<f64>> {
-    let first_degree = first.len().checked_sub(1)?;
-    let second_degree = second.len().checked_sub(1)?;
-    let degree = first_degree.checked_add(second_degree)?;
-    if degree <= BINOMIAL_TABLE_MAX {
-        return bernstein_product_with_rows(
-            first,
-            second,
-            &BINOMIAL_TABLE[first_degree][..=first_degree],
-            &BINOMIAL_TABLE[second_degree][..=second_degree],
-            &BINOMIAL_TABLE[degree][..=degree],
-        );
-    }
-    let first_row = binomial_row(first_degree)?;
-    let second_row = binomial_row(second_degree)?;
-    let row = binomial_row(degree)?;
-    bernstein_product_with_rows(first, second, &first_row, &second_row, &row)
-}
-
-fn binomial_row(degree: usize) -> Option<Vec<f64>> {
-    (0..=degree)
-        .map(|index| binomial_coefficient(degree, index))
-        .collect()
-}
-
-fn binomial_coefficient(n: usize, k: usize) -> Option<f64> {
-    let k = k.min(n.checked_sub(k)?);
-    (1..=k).try_fold(1.0, |value, index| {
-        let next = value * cadmpeg_core::convert::f64_from_index(n - k + index)?
-            / cadmpeg_core::convert::f64_from_index(index)?;
-        next.is_finite().then_some(next)
-    })
 }
 
 fn zip_bernstein_polynomials(

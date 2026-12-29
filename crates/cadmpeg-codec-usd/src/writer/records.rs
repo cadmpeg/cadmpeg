@@ -1587,35 +1587,27 @@ pub(super) fn use_range(
     sense: Sense,
     edge: Option<[f64; 2]>,
 ) -> UseRange {
-    let stated = pcurve.stated_range_of(use_);
-    if use_.parameter_range.is_some() {
-        return stated.map_or(UseRange::Missing, UseRange::Range);
+    if let Some(range) = pcurve.directed_range_of(use_, sense) {
+        return UseRange::Range(range.endpoints());
     }
-    let [start, end] = if let Some(range) = stated {
-        range
-    } else {
-        let Some([start, end]) = edge else {
-            return UseRange::Missing;
-        };
-        if let Some([first, last]) = bounded_domain(&pcurve.geometry) {
-            let (low, high) = (first.min(last), first.max(last));
-            let tol = DOMAIN_ROUNDING * (high - low);
-            if start.min(end) < low - tol || start.max(end) > high + tol {
-                return UseRange::OutsideDomain;
-            }
-            let clamped = [start.clamp(low, high), end.clamp(low, high)];
-            if start != end && clamped[0] == clamped[1] {
-                return UseRange::OutsideDomain;
-            }
-            clamped
-        } else {
-            [start, end]
-        }
+    let Some([start, end]) = edge else {
+        return UseRange::Missing;
     };
-    UseRange::Range(match sense {
-        Sense::Forward => [start, end],
-        Sense::Reversed => [end, start],
-    })
+    let range = if let Some([first, last]) = bounded_domain(&pcurve.geometry) {
+        let (low, high) = (first.min(last), first.max(last));
+        let tol = DOMAIN_ROUNDING * (high - low);
+        if start.min(end) < low - tol || start.max(end) > high + tol {
+            return UseRange::OutsideDomain;
+        }
+        let clamped = [start.clamp(low, high), end.clamp(low, high)];
+        if start != end && clamped[0] == clamped[1] {
+            return UseRange::OutsideDomain;
+        }
+        clamped
+    } else {
+        [start, end]
+    };
+    UseRange::Range(sense.along(range))
 }
 
 fn bounded_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
