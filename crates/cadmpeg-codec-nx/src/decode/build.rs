@@ -66,6 +66,23 @@ pub(super) fn try_decode_geometry(
     };
     drop(xt_host);
 
+    let carrier_losses = decoded.finish_carriers(
+        ctx,
+        None,
+        false,
+        &cadmpeg_ir::identity_namespace!("nx", "brep", "torus-sheet"),
+        |loss| match loss {
+            cadmpeg_parasolid::xt::driver::CarrierLoss::SupportPcurvesCleared(msg) => {
+                crate::loss::NxLossCode::GeometryPcurveNotTransferred.note(msg)
+            }
+            cadmpeg_parasolid::xt::driver::CarrierLoss::TorusSheetUnresolved(msg) => {
+                crate::loss::NxLossCode::SurfaceTorusSheetUnresolved.note(msg)
+            }
+            cadmpeg_parasolid::xt::driver::CarrierLoss::TorusSheetAssumed(msg) => {
+                crate::loss::NxLossCode::SurfaceTorusSheetAssumed.note(msg)
+            }
+        },
+    )?;
     let Some(model) = host.native_model() else {
         return Err(CodecError::malformed("NX native model is not extracted"));
     };
@@ -82,6 +99,7 @@ pub(super) fn try_decode_geometry(
         },
         &decoded.ir,
     );
+    report.losses.extend(carrier_losses);
     report
         .losses
         .extend(decoded.losses.primary.iter().map(xt_loss));

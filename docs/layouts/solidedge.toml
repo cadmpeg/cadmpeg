@@ -9666,6 +9666,100 @@ source = "spec"
 anchor = "The 358-byte dimension form"
 
 [[record]]
+name = "dimension_older_348"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dimension.rs"
+section = "7.1"
+anchor = "The 348-byte dimension form"
+size = 166
+
+[[record.gap]]
+offset = 0
+size = 100
+note = "Fields before the marker are not read."
+
+[[record.field]]
+name = "marker"
+offset = 100
+type = "u32"
+value = 1
+source = "spec"
+anchor = "The 348-byte dimension form"
+
+[[record.field]]
+name = "target"
+offset = 104
+type = "u32"
+source = "spec"
+anchor = "The 348-byte dimension form"
+
+[[record.gap]]
+offset = 108
+size = 46
+note = "Fields between the target references are not read."
+
+[[record.field]]
+name = "target_repeat"
+offset = 154
+type = "u32"
+source = "spec"
+anchor = "The 348-byte dimension form"
+
+[[record.field]]
+name = "value"
+offset = 158
+type = "f64"
+source = "spec"
+anchor = "The 348-byte dimension form"
+
+[[record]]
+name = "dimension_legacy_317"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dimension.rs"
+section = "7.1"
+anchor = "The 317-byte dimension form"
+size = 142
+
+[[record.gap]]
+offset = 0
+size = 92
+note = "Fields before the marker are not read."
+
+[[record.field]]
+name = "marker"
+offset = 92
+type = "u32"
+value = 1
+source = "spec"
+anchor = "The 317-byte dimension form"
+
+[[record.field]]
+name = "target"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "The 317-byte dimension form"
+
+[[record.gap]]
+offset = 100
+size = 30
+note = "Fields between the target references are not read."
+
+[[record.field]]
+name = "target_repeat"
+offset = 130
+type = "u32"
+source = "spec"
+anchor = "The 317-byte dimension form"
+
+[[record.field]]
+name = "value"
+offset = 134
+type = "f64"
+source = "spec"
+anchor = "The 317-byte dimension form"
+
+[[record]]
 name = "dimension_legacy_325"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/dimension.rs"
