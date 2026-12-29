@@ -251,6 +251,12 @@ pub(super) fn infer_edge_parameter_ranges(
         let Some(solved) = geometry.solved() else {
             continue;
         };
+        if matches!(
+            solved.unplaced(),
+            SolvedCurveGeometry::Composite { .. } | SolvedCurveGeometry::Unknown { .. }
+        ) {
+            continue;
+        }
         let fit = model_index
             .procedural_curves_for_curve(curve.as_str(), cadmpeg_ir::index::StandardIndex)
             .and_then(|constructions| constructions.last())
