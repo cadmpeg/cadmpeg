@@ -87,7 +87,9 @@ fn has_invalid_frame(scope: DesignParameterScope) -> bool {
         .iter()
         .any(|finding| {
             finding.entity.as_deref() == Some(SCOPE_ID)
-                && finding.message == "Fusion Design parameter scope has an invalid paired frame"
+                && finding
+                    .message
+                    .starts_with("Fusion Design parameter scope has an invalid paired frame")
         })
 }
 
@@ -118,8 +120,7 @@ fn paired_frame_finding_names_the_failing_check() {
         .find(|finding| finding.entity.as_deref() == Some(SCOPE_ID))
         .expect("expected finding for invalid paired frame");
     assert_ne!(
-        finding.message,
-        "Fusion Design parameter scope has an invalid paired frame",
+        finding.message, "Fusion Design parameter scope has an invalid paired frame",
         "finding message must name the failing check, got: {}",
         finding.message
     );

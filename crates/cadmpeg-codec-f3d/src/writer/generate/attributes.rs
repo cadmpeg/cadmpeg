@@ -480,34 +480,8 @@ pub(super) fn timestamp_attribute_ref(
         .transpose()
 }
 
-fn body_persistent_links<'i, 'n>(
-    index: &'i AttributeIndex<'n>,
-    body: &Body,
-) -> &'i [&'n PersistentDesignLink] {
-    index
-        .body_links
-        .get(body.id.as_str())
-        .map_or(&[], Vec::as_slice)
-}
-
-fn face_persistent_tags<'i, 'n>(
-    index: &'i AttributeIndex<'n>,
-    face: &Face,
-) -> &'i [&'n PersistentSubentityTag] {
-    index
-        .face_tags
-        .get(face.id.as_str())
-        .map_or(&[], Vec::as_slice)
-}
-
-fn edge_persistent_tags<'i, 'n>(
-    index: &'i AttributeIndex<'n>,
-    edge: &Edge,
-) -> &'i [&'n PersistentSubentityTag] {
-    index
-        .edge_tags
-        .get(edge.id.as_str())
-        .map_or(&[], Vec::as_slice)
+fn persistent_entries<'i, T>(map: &'i HashMap<&str, Vec<T>>, id: &str) -> &'i [T] {
+    map.get(id).map_or(&[], Vec::as_slice)
 }
 
 fn body_persistent_attribute_ref(
@@ -515,23 +489,34 @@ fn body_persistent_attribute_ref(
     body: &Body,
     attribute_start: i64,
 ) -> Result<Option<i64>, CodecError> {
-    if body_persistent_links(index, body).is_empty() {
+    if persistent_entries(&index.body_links, body.id.as_str()).is_empty() {
         return Ok(None);
     }
     let ordinal = index.body_group_ordinals[body.id.as_str()];
     native_record_index(attribute_start, index.before_body_groups() + ordinal).map(Some)
 }
 
-fn body_name_attribute_ref(
+fn name_attribute_ref(
     index: &AttributeIndex<'_>,
-    body: &Body,
+    owner: AttributeOwner<'_>,
     attribute_start: i64,
 ) -> Result<Option<i64>, CodecError> {
-    if body.name.is_none() {
+    let (has_name, names, id) = match owner {
+        AttributeOwner::Body(body) => (
+            body.name.is_some(),
+            &index.counts.body_names,
+            body.id.as_str(),
+        ),
+        AttributeOwner::Face(face) => (
+            face.name.is_some(),
+            &index.counts.face_names,
+            face.id.as_str(),
+        ),
+    };
+    if !has_name {
         return Ok(None);
     }
-    let ordinal = index.counts.body_names[body.id.as_str()];
-    native_record_index(attribute_start, index.counts.colors + ordinal).map(Some)
+    native_record_index(attribute_start, index.counts.colors + names[id]).map(Some)
 }
 
 #[derive(Clone, Copy)]
@@ -540,44 +525,56 @@ pub(super) enum AttributeOwner<'a> {
     Face(&'a Face),
 }
 
+/// The `[color, name, persistent, timestamp]` attribute records for `owner`,
+/// in chain order. `last_persistent` picks the tail of a face's tag-group run.
+fn owner_chain(
+    index: &AttributeIndex<'_>,
+    owner: AttributeOwner<'_>,
+    ordinal: usize,
+    attribute_start: i64,
+    last_persistent: bool,
+) -> Result<[Option<i64>; 4], CodecError> {
+    let (has_color, color_owner, entity) = match owner {
+        AttributeOwner::Body(body) => (
+            body.color.is_some(),
+            ColorOwner::Body,
+            AttributeTarget::Body(body.id.clone()),
+        ),
+        AttributeOwner::Face(face) => (
+            face.color.is_some(),
+            ColorOwner::Face,
+            AttributeTarget::Face(face.id.clone()),
+        ),
+    };
+    let color = has_color
+        .then(|| color_attribute_ref(index, ordinal, color_owner, attribute_start))
+        .transpose()?;
+    let name = name_attribute_ref(index, owner, attribute_start)?;
+    let persistent = match owner {
+        AttributeOwner::Body(body) => body_persistent_attribute_ref(index, body, attribute_start)?,
+        AttributeOwner::Face(face) => tag_group_ref(
+            &index.face_group_ordinals,
+            index.before_face_groups(),
+            face.id.as_str(),
+            attribute_start,
+            last_persistent,
+        )?,
+    };
+    let timestamp = timestamp_attribute_ref(index, &entity, attribute_start)?;
+    Ok([color, name, persistent, timestamp])
+}
+
 pub(super) fn owner_attribute_ref(
     index: &AttributeIndex<'_>,
     owner: AttributeOwner<'_>,
     ordinal: usize,
     attribute_start: i64,
 ) -> Result<i64, CodecError> {
-    let (has_color, color_owner) = match owner {
-        AttributeOwner::Body(body) => (body.color.is_some(), ColorOwner::Body),
-        AttributeOwner::Face(face) => (face.color.is_some(), ColorOwner::Face),
-    };
-    if has_color {
-        return color_attribute_ref(index, ordinal, color_owner, attribute_start);
-    }
-    let name = match owner {
-        AttributeOwner::Body(body) => body_name_attribute_ref(index, body, attribute_start),
-        AttributeOwner::Face(face) => face_name_attribute_ref(index, face, attribute_start),
-    }?;
-    if let Some(reference) = name {
-        return Ok(reference);
-    }
-    let persistent = match owner {
-        AttributeOwner::Body(body) => body_persistent_attribute_ref(index, body, attribute_start),
-        AttributeOwner::Face(face) => tag_group_ref(
-            &index.face_group_ordinals,
-            index.before_face_groups(),
-            face.id.as_str(),
-            attribute_start,
-            false,
-        ),
-    }?;
-    if let Some(reference) = persistent {
-        return Ok(reference);
-    }
-    let entity = match owner {
-        AttributeOwner::Body(body) => AttributeTarget::Body(body.id.clone()),
-        AttributeOwner::Face(face) => AttributeTarget::Face(face.id.clone()),
-    };
-    Ok(timestamp_attribute_ref(index, &entity, attribute_start)?.unwrap_or(-1))
+    Ok(owner_chain(index, owner, ordinal, attribute_start, false)?
+        .into_iter()
+        .flatten()
+        .next()
+        .unwrap_or(-1))
 }
 
 fn tag_group_count(tags: &[&PersistentSubentityTag]) -> usize {
@@ -597,18 +594,6 @@ fn tag_group_ref(
     };
     let offset = if last { ordinal + count - 1 } else { ordinal };
     native_record_index(attribute_start, base + offset).map(Some)
-}
-
-fn face_name_attribute_ref(
-    index: &AttributeIndex<'_>,
-    face: &Face,
-    attribute_start: i64,
-) -> Result<Option<i64>, CodecError> {
-    if face.name.is_none() {
-        return Ok(None);
-    }
-    let ordinal = index.counts.face_names[face.id.as_str()];
-    native_record_index(attribute_start, index.counts.colors + ordinal).map(Some)
 }
 
 pub(super) fn edge_persistent_attribute_ref(
@@ -691,17 +676,18 @@ fn attribute_before_timestamp(
                 .get(owner_ordinal)
                 .filter(|body| body.id == *id)
                 .ok_or_else(|| CodecError::malformed(format_args!("missing F3D body {id}")))?;
-            if let Some(reference) = body_persistent_attribute_ref(index, body, attribute_start)? {
-                return Ok(reference);
-            }
-            if let Some(reference) = body_name_attribute_ref(index, body, attribute_start)? {
-                return Ok(reference);
-            }
-            if body.color.is_none() {
-                Ok(-1)
-            } else {
-                color_attribute_ref(index, owner_ordinal, ColorOwner::Body, attribute_start)
-            }
+            Ok(owner_chain(
+                index,
+                AttributeOwner::Body(body),
+                owner_ordinal,
+                attribute_start,
+                true,
+            )?[..3]
+                .into_iter()
+                .rev()
+                .flatten()
+                .next()
+                .unwrap_or(-1))
         }
         AttributeTarget::Face(id) => {
             let face = target
@@ -710,23 +696,18 @@ fn attribute_before_timestamp(
                 .get(owner_ordinal)
                 .filter(|face| face.id == *id)
                 .ok_or_else(|| CodecError::malformed(format_args!("missing F3D face {id}")))?;
-            if let Some(reference) = tag_group_ref(
-                &index.face_group_ordinals,
-                index.before_face_groups(),
-                face.id.as_str(),
+            Ok(owner_chain(
+                index,
+                AttributeOwner::Face(face),
+                owner_ordinal,
                 attribute_start,
                 true,
-            )? {
-                return Ok(reference);
-            }
-            if let Some(reference) = face_name_attribute_ref(index, face, attribute_start)? {
-                return Ok(reference);
-            }
-            if face.color.is_none() {
-                Ok(-1)
-            } else {
-                color_attribute_ref(index, owner_ordinal, ColorOwner::Face, attribute_start)
-            }
+            )?[..3]
+                .into_iter()
+                .rev()
+                .flatten()
+                .next()
+                .unwrap_or(-1))
         }
         AttributeTarget::Edge(id) => {
             let edge = target
@@ -795,12 +776,14 @@ fn native_attribute_base(records: &mut Vec<u8>, next: i64, previous: i64, owner:
     native_ref(records, owner);
 }
 
-fn native_persistent_design_attribute(
+fn native_generic_tag_attribute<T>(
     records: &mut Vec<u8>,
-    links: &[&PersistentDesignLink],
+    items: &[T],
+    count_error: &'static str,
     next: i64,
     previous: i64,
     owner: i64,
+    mut write_item: impl FnMut(&mut Vec<u8>, &T) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
     native_subident(records, "ATTRIB_CUSTOM")?;
     native_ident(records, "attrib")?;
@@ -812,22 +795,42 @@ fn native_persistent_design_attribute(
     native_string(records, "generic_tag_attrib_def ")?;
     native_i64(
         records,
-        i64::try_from(links.len())
-            .map_err(|_| CodecError::NotImplemented("too many persistent body IDs".into()))?,
+        i64::try_from(items.len()).map_err(|_| CodecError::NotImplemented(count_error.into()))?,
     );
-    for link in links {
-        let design_id = link.design_id.as_str();
-        native_i64(
-            records,
-            i64::try_from(design_id.len())
-                .map_err(|_| CodecError::NotImplemented("persistent body ID length".into()))?,
-        );
-        native_string(records, design_id)?;
-        for value in [link.design_reference, 0, 0] {
-            native_i64(records, value);
-        }
+    for item in items {
+        write_item(records, item)?;
     }
     Ok(())
+}
+
+fn native_persistent_design_attribute(
+    records: &mut Vec<u8>,
+    links: &[&PersistentDesignLink],
+    next: i64,
+    previous: i64,
+    owner: i64,
+) -> Result<(), CodecError> {
+    native_generic_tag_attribute(
+        records,
+        links,
+        "too many persistent body IDs",
+        next,
+        previous,
+        owner,
+        |records, link| {
+            let design_id = link.design_id.as_str();
+            native_i64(
+                records,
+                i64::try_from(design_id.len())
+                    .map_err(|_| CodecError::NotImplemented("persistent body ID length".into()))?,
+            );
+            native_string(records, design_id)?;
+            for value in [link.design_reference, 0, 0] {
+                native_i64(records, value);
+            }
+            Ok(())
+        },
+    )
 }
 
 fn encode_tag_groups(
@@ -865,35 +868,30 @@ fn native_persistent_subentity_attribute(
     previous: i64,
     owner: i64,
 ) -> Result<(), CodecError> {
-    native_subident(records, "ATTRIB_CUSTOM")?;
-    native_ident(records, "attrib")?;
-    native_attribute_base(records, next, previous, owner);
-    native_string(records, "generic_tag_attrib_def")?;
-    for value in [3, 3, -1] {
-        native_i64(records, value);
-    }
-    native_string(records, "generic_tag_attrib_def ")?;
-    native_i64(
+    native_generic_tag_attribute(
         records,
-        i64::try_from(tags.len())
-            .map_err(|_| CodecError::NotImplemented("too many persistent subentity tags".into()))?,
-    );
-    for tag in tags {
-        native_i64(records, tag.selector);
-        native_string(records, tag.token.as_str())?;
-        native_i64(records, i64::from(tag.token_integer));
-        native_i64(
-            records,
-            i64::try_from(tag.design_references.len()).map_err(|_| {
-                CodecError::NotImplemented("too many persistent subentity references".into())
-            })?,
-        );
-        for reference in &tag.design_references {
-            native_i64(records, *reference);
-        }
-        native_i64(records, i64::from(tag.discriminator));
-    }
-    Ok(())
+        tags,
+        "too many persistent subentity tags",
+        next,
+        previous,
+        owner,
+        |records, tag| {
+            native_i64(records, tag.selector);
+            native_string(records, tag.token.as_str())?;
+            native_i64(records, i64::from(tag.token_integer));
+            native_i64(
+                records,
+                i64::try_from(tag.design_references.len()).map_err(|_| {
+                    CodecError::NotImplemented("too many persistent subentity references".into())
+                })?,
+            );
+            for reference in &tag.design_references {
+                native_i64(records, *reference);
+            }
+            native_i64(records, i64::from(tag.discriminator));
+            Ok(())
+        },
+    )
 }
 
 fn native_sketch_link_attribute(
@@ -953,15 +951,14 @@ pub(super) fn encode_source_less_attributes(
         .enumerate()
         .filter_map(|(ordinal, body)| Some((ordinal, body, body.color?)))
     {
-        let owner_target = AttributeTarget::Body(body.id.clone());
-        let next = if let Some(reference) = body_name_attribute_ref(index, body, attribute_start)? {
-            reference
-        } else if let Some(reference) = body_persistent_attribute_ref(index, body, attribute_start)?
-        {
-            reference
-        } else {
-            timestamp_attribute_ref(index, &owner_target, attribute_start)?.unwrap_or(-1)
-        };
+        let chain = owner_chain(
+            index,
+            AttributeOwner::Body(body),
+            body_ordinal,
+            attribute_start,
+            false,
+        )?;
+        let next = chain[1..].into_iter().flatten().next().unwrap_or(-1);
         native_color_attribute(
             records,
             color,
@@ -976,20 +973,14 @@ pub(super) fn encode_source_less_attributes(
         .enumerate()
         .filter_map(|(ordinal, face)| Some((ordinal, face, face.color?)))
     {
-        let owner_target = AttributeTarget::Face(face.id.clone());
-        let next = if let Some(reference) = face_name_attribute_ref(index, face, attribute_start)? {
-            reference
-        } else if let Some(reference) = tag_group_ref(
-            &index.face_group_ordinals,
-            index.before_face_groups(),
-            face.id.as_str(),
+        let chain = owner_chain(
+            index,
+            AttributeOwner::Face(face),
+            face_ordinal,
             attribute_start,
             false,
-        )? {
-            reference
-        } else {
-            timestamp_attribute_ref(index, &owner_target, attribute_start)?.unwrap_or(-1)
-        };
+        )?;
+        let next = chain[1..].into_iter().flatten().next().unwrap_or(-1);
         native_color_attribute(
             records,
             color,
@@ -1004,18 +995,15 @@ pub(super) fn encode_source_less_attributes(
         .enumerate()
         .filter_map(|(ordinal, body)| Some((ordinal, body, body.name.as_deref()?)))
     {
-        let owner_target = AttributeTarget::Body(body.id.clone());
-        let next =
-            if let Some(reference) = body_persistent_attribute_ref(index, body, attribute_start)? {
-                reference
-            } else {
-                timestamp_attribute_ref(index, &owner_target, attribute_start)?.unwrap_or(-1)
-            };
-        let previous = if body.color.is_none() {
-            -1
-        } else {
-            color_attribute_ref(index, body_ordinal, ColorOwner::Body, attribute_start)?
-        };
+        let chain = owner_chain(
+            index,
+            AttributeOwner::Body(body),
+            body_ordinal,
+            attribute_start,
+            false,
+        )?;
+        let next = chain[2..].into_iter().flatten().next().unwrap_or(-1);
+        let previous = chain[0].unwrap_or(-1);
         native_name_attribute(
             records,
             name,
@@ -1031,23 +1019,15 @@ pub(super) fn encode_source_less_attributes(
         .enumerate()
         .filter_map(|(ordinal, face)| Some((ordinal, face, face.name.as_deref()?)))
     {
-        let owner_target = AttributeTarget::Face(face.id.clone());
-        let next = if let Some(reference) = tag_group_ref(
-            &index.face_group_ordinals,
-            index.before_face_groups(),
-            face.id.as_str(),
+        let chain = owner_chain(
+            index,
+            AttributeOwner::Face(face),
+            face_ordinal,
             attribute_start,
             false,
-        )? {
-            reference
-        } else {
-            timestamp_attribute_ref(index, &owner_target, attribute_start)?.unwrap_or(-1)
-        };
-        let previous = if face.color.is_none() {
-            -1
-        } else {
-            color_attribute_ref(index, face_ordinal, ColorOwner::Face, attribute_start)?
-        };
+        )?;
+        let next = chain[2..].into_iter().flatten().next().unwrap_or(-1);
+        let previous = chain[0].unwrap_or(-1);
         native_name_attribute(
             records,
             name,
@@ -1058,24 +1038,19 @@ pub(super) fn encode_source_less_attributes(
         records.push(0x11);
     }
     for (body_ordinal, body) in geometry.bodies.iter().enumerate() {
-        let links = body_persistent_links(index, body);
+        let links = persistent_entries(&index.body_links, body.id.as_str());
         if links.is_empty() {
             continue;
         }
-        let next = timestamp_attribute_ref(
+        let chain = owner_chain(
             index,
-            &AttributeTarget::Body(body.id.clone()),
+            AttributeOwner::Body(body),
+            body_ordinal,
             attribute_start,
-        )?
-        .unwrap_or(-1);
-        let previous =
-            if let Some(reference) = body_name_attribute_ref(index, body, attribute_start)? {
-                reference
-            } else if body.color.is_none() {
-                -1
-            } else {
-                color_attribute_ref(index, body_ordinal, ColorOwner::Body, attribute_start)?
-            };
+            false,
+        )?;
+        let next = chain[3].unwrap_or(-1);
+        let previous = chain[..2].into_iter().rev().flatten().next().unwrap_or(-1);
         native_persistent_design_attribute(
             records,
             links,
@@ -1086,24 +1061,19 @@ pub(super) fn encode_source_less_attributes(
         records.push(0x11);
     }
     for (face_ordinal, face) in geometry.faces.iter().enumerate() {
-        let tags = face_persistent_tags(index, face);
+        let tags = persistent_entries(&index.face_tags, face.id.as_str());
         if tags.is_empty() {
             continue;
         }
-        let after_all = timestamp_attribute_ref(
+        let chain = owner_chain(
             index,
-            &AttributeTarget::Face(face.id.clone()),
+            AttributeOwner::Face(face),
+            face_ordinal,
             attribute_start,
-        )?
-        .unwrap_or(-1);
-        let before_all =
-            if let Some(reference) = face_name_attribute_ref(index, face, attribute_start)? {
-                reference
-            } else if face.color.is_none() {
-                -1
-            } else {
-                color_attribute_ref(index, face_ordinal, ColorOwner::Face, attribute_start)?
-            };
+            false,
+        )?;
+        let after_all = chain[3].unwrap_or(-1);
+        let before_all = chain[..2].into_iter().rev().flatten().next().unwrap_or(-1);
         let (start_ordinal, count) = index.face_group_ordinals[face.id.as_str()];
         encode_tag_groups(
             records,
@@ -1115,7 +1085,7 @@ pub(super) fn encode_source_less_attributes(
         )?;
     }
     for (edge_ordinal, edge) in geometry.edges.iter().enumerate() {
-        let tags = edge_persistent_tags(index, edge);
+        let tags = persistent_entries(&index.edge_tags, edge.id.as_str());
         if tags.is_empty() {
             continue;
         }

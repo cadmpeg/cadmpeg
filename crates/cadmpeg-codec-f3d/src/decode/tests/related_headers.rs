@@ -88,8 +88,9 @@ fn split_face_collector_retains_metadata_selected_carrier_header_for_native_admi
         let findings = crate::test_support::with_decode_context(|ctx| {
             crate::validate::validate_native(ctx, &ir).unwrap()
         });
-        assert!(!findings.iter().any(|finding| finding.message
-            == "Fusion Design parameter scope has an invalid paired frame"));
+        assert!(!findings.iter().any(|finding| finding
+            .message
+            .starts_with("Fusion Design parameter scope has an invalid paired frame")));
     });
 }
 

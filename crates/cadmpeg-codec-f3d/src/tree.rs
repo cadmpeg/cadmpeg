@@ -137,7 +137,11 @@ pub(crate) fn place_in(model: &mut Model, owner: &ProductDefinitionId, occurrenc
     }
 }
 
-pub(crate) fn place_under(model: &mut Model, parent: Option<&OccurrenceId>, child: OccurrenceId) {
+pub(crate) fn place_under(
+    model: &mut Model,
+    parent: Option<&OccurrenceId>,
+    child: OccurrenceId,
+) -> Option<LossNote> {
     let owner = parent.and_then(|parent| {
         model
             .occurrences
@@ -146,8 +150,21 @@ pub(crate) fn place_under(model: &mut Model, parent: Option<&OccurrenceId>, chil
             .map(|occurrence| occurrence.prototype.clone())
     });
     match owner {
-        Some(owner) => place_in(model, &owner, child),
-        None => place_top_level(model, child),
+        Some(owner) => {
+            place_in(model, &owner, child);
+            None
+        }
+        None => {
+            let loss = parent.map(|parent| {
+                F3dLossCode::LocalOccurrenceOwnerUnbound.note(format!(
+                    "occurrence {} names absent parent {}; placed at the top level",
+                    child.as_str(),
+                    parent.as_str()
+                ))
+            });
+            place_top_level(model, child);
+            loss
+        }
     }
 }
 
@@ -162,7 +179,7 @@ pub(crate) fn assemble(
     local: Projected,
     external: Option<crate::xref::ExternalOccurrenceProjection>,
 ) -> Vec<LossNote> {
-    let (external, losses) = match external {
+    let (external, mut losses) = match external {
         Some(external) => (
             Projected {
                 definitions: external.definitions,
@@ -189,7 +206,7 @@ pub(crate) fn assemble(
         .into_iter()
         .partition(|(_, parent)| parent.is_none());
     for (occurrence, parent) in top.into_iter().chain(local.placements).chain(nested) {
-        place_under(model, parent.as_ref(), occurrence);
+        losses.extend(place_under(model, parent.as_ref(), occurrence));
     }
     losses
 }
@@ -467,6 +484,24 @@ struct OwnLosses {
     shared_names: NamedRecords,
 }
 
+fn definition_placements<'a>(
+    definitions: &'a [ProductDefinition],
+    occurrences: &[Occurrence],
+) -> (HashMap<&'a str, usize>, Vec<Vec<usize>>) {
+    let definition_at = definitions
+        .iter()
+        .enumerate()
+        .map(|(index, definition)| (definition.id.as_str(), index))
+        .collect::<HashMap<_, _>>();
+    let mut placements = vec![Vec::new(); definitions.len()];
+    for (index, occurrence) in occurrences.iter().enumerate() {
+        if let Some(&definition) = definition_at.get(occurrence.prototype.as_str()) {
+            placements[definition].push(index);
+        }
+    }
+    (definition_at, placements)
+}
+
 pub(crate) fn own_once(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -484,8 +519,15 @@ pub(crate) fn own_once(
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
     if roots.is_empty() {
+        let losses = if model.occurrences.is_empty() {
+            Vec::new()
+        } else {
+            vec![F3dLossCode::RootInstanceDefinitionUnbound.note(
+                "occurrences exist without a root product definition; repeated owners were not folded",
+            )]
+        };
         return Ok(Owned {
-            losses: Vec::new(),
+            losses,
             folded: HashMap::new(),
             renamed: HashMap::new(),
         });
@@ -497,17 +539,7 @@ pub(crate) fn own_once(
         .enumerate()
         .map(|(index, occurrence)| (occurrence.id.as_str(), index))
         .collect::<HashMap<_, _>>();
-    let definition_at = definitions
-        .iter()
-        .enumerate()
-        .map(|(index, definition)| (definition.id.as_str(), index))
-        .collect::<HashMap<_, _>>();
-    let mut placements = vec![Vec::new(); definitions.len()];
-    for (index, occurrence) in occurrences.iter().enumerate() {
-        if let Some(&definition) = definition_at.get(occurrence.prototype.as_str()) {
-            placements[definition].push(index);
-        }
-    }
+    let (definition_at, placements) = definition_placements(definitions, occurrences);
 
     let folds = folds(
         definitions,
@@ -1218,22 +1250,13 @@ pub(crate) fn expand(
         parent: Option<OccurrenceId>,
         top: Option<&'a Occurrence>,
         path: Vec<OccurrenceId>,
+        ancestors: Vec<usize>,
     }
     let occurrence_at = occurrences
         .iter()
         .map(|occurrence| (occurrence.id.as_str(), occurrence))
         .collect::<HashMap<_, _>>();
-    let definition_at = definitions
-        .iter()
-        .enumerate()
-        .map(|(index, definition)| (definition.id.as_str(), index))
-        .collect::<HashMap<_, _>>();
-    let mut placements = vec![Vec::new(); definitions.len()];
-    for (index, occurrence) in occurrences.iter().enumerate() {
-        if let Some(&definition) = definition_at.get(occurrence.prototype.as_str()) {
-            placements[definition].push(index);
-        }
-    }
+    let (definition_at, placements) = definition_placements(definitions, occurrences);
     let owners = owners(definitions);
     let mut assigned = BTreeMap::new();
     for (definition, row) in definitions.iter().enumerate() {
@@ -1267,13 +1290,19 @@ pub(crate) fn expand(
     }
     let mut stack = definitions
         .iter()
-        .filter(|definition| definition.is_root())
-        .flat_map(|definition| &definition.occurrences)
-        .map(|occurrence| Pending {
-            occurrence,
-            parent: None,
-            top: None,
-            path: Vec::new(),
+        .enumerate()
+        .filter(|(_, definition)| definition.is_root())
+        .flat_map(|(root, definition)| {
+            definition
+                .occurrences
+                .iter()
+                .map(move |occurrence| Pending {
+                    occurrence,
+                    parent: None,
+                    top: None,
+                    path: Vec::new(),
+                    ancestors: vec![root],
+                })
         })
         .collect::<Vec<_>>();
     stack.reverse();
@@ -1294,8 +1323,14 @@ pub(crate) fn expand(
             continue;
         }
         if cadmpeg_core::decode::u64_from_index(seen.len()) > limits.max_entities {
-            return Err(CodecError::malformed(
-                "the expanded F3D instance tree exceeds the entity limit",
+            return Err(CodecError::ResourceLimit(
+                cadmpeg_core::decode::ResourceLimit::budget_exceeded(
+                    cadmpeg_core::decode::ResourceDimension::Entities,
+                    limits.max_entities,
+                    cadmpeg_core::decode::u64_from_index(seen.len() - 1),
+                    1,
+                    "expand F3D instance tree",
+                ),
             ));
         }
         let mut copy = occurrence.clone();
@@ -1332,17 +1367,25 @@ pub(crate) fn expand(
         expanded.occurrences.push(copy);
         let top = pending.top.unwrap_or(occurrence);
         if let Some(&prototype) = definition_at.get(occurrence.prototype.as_str()) {
+            if pending.ancestors.contains(&prototype) {
+                return Err(CodecError::malformed(
+                    "the F3D instance tree contains a cycle",
+                ));
+            }
             for child in definitions[prototype].occurrences.iter().rev() {
                 if !belongs_to_placement(assigned.get(child).copied(), &occurrence.id, None) {
                     continue;
                 }
                 let mut path = pending.path.clone();
                 path.push(child.clone());
+                let mut ancestors = pending.ancestors.clone();
+                ancestors.push(prototype);
                 stack.push(Pending {
                     occurrence: child,
                     parent: Some(instance.clone()),
                     top: Some(top),
                     path,
+                    ancestors,
                 });
             }
         }

@@ -69,7 +69,7 @@ const TANGENT_DIMENSION_KIND: &str = "Tangent Dimension";
 
 const DRIVEN_TEXT_STYLE: u8 = 1;
 
-const MM_PER_CM: f64 = 10.0;
+pub(super) use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 const DIMENSION_INSTANCE_NAME: &str = "instance_name";
 

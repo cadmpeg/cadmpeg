@@ -87,7 +87,7 @@ use parameters::ParameterPlan;
 use sketch::SketchPlan;
 
 pub(super) const MIN_LINEAR_TOLERANCE: f64 = 1e-5;
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 #[cfg(test)]
 thread_local! {
@@ -414,12 +414,29 @@ impl Fallback {
         limits: &ResourceLimits,
         reason: &str,
     ) -> Result<bool, CodecError> {
+        let Some(design) = self.planned(target, missing_states, limits)? else {
+            return Ok(false);
+        };
         for part in Part::ORDER {
-            if self.drop_part(target, missing_states, limits, part, reason)? {
+            if self.reason(part).is_none() && part_written(&design, part) {
+                self.dropped.push((part, reason.to_owned()));
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    fn planned(
+        &self,
+        target: &CadIr,
+        missing_states: MissingStateForm,
+        limits: &ResourceLimits,
+    ) -> Result<Option<NeutralDesign<'_>>, CodecError> {
+        match plan(target, missing_states, limits, self) {
+            Ok(design) => Ok(design),
+            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            Err(_) => Ok(None),
+        }
     }
 
     fn drop_part(
@@ -433,20 +450,22 @@ impl Fallback {
         if self.reason(part).is_some() {
             return Ok(false);
         }
-        let writes = match plan(target, missing_states, limits, self) {
-            Ok(design) => design.is_some_and(|design| match part {
-                Part::Dimensions => design.writes_dimensions(),
-                Part::Item => !design.item.items().is_empty() || !design.rolled.is_empty(),
-                Part::Planes => !design.sketches.planes.is_empty(),
-                Part::Sketches => design.writes_sketches(),
-            }),
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => false,
-        };
+        let writes = self
+            .planned(target, missing_states, limits)?
+            .is_some_and(|design| part_written(&design, part));
         if writes {
             self.dropped.push((part, reason.to_owned()));
         }
         Ok(writes)
+    }
+}
+
+fn part_written(design: &NeutralDesign<'_>, part: Part) -> bool {
+    match part {
+        Part::Dimensions => design.writes_dimensions(),
+        Part::Item => !design.item.items().is_empty() || !design.rolled.is_empty(),
+        Part::Planes => !design.sketches.planes.is_empty(),
+        Part::Sketches => design.writes_sketches(),
     }
 }
 
@@ -1044,10 +1063,9 @@ pub(in crate::writer::generate) fn state_at_marker(
     if !current.poses.is_empty() || !item::after_the_run(&current.at, run) {
         return Ok((None, None));
     }
-    let Some(last) = run
-        .iter()
-        .rposition(|feature| !is_stateless(target, feature))
-    else {
+    let Some(last) = run.iter().rposition(|feature| {
+        !is_stateless_in(target, feature, scope.active_configuration.as_ref())
+    }) else {
         return Ok((None, None));
     };
     let positions = run[last..]
@@ -1080,7 +1098,10 @@ pub(in crate::writer::generate) fn state_at_marker(
     let Evaluated::State(at) = &evaluation.of else {
         return Ok((None, None));
     };
-    if state.records().bodies.is_empty() {
+    if state.records().bodies.is_empty()
+        || !state.poses().is_empty()
+        || !state.instance_bodies().is_empty()
+    {
         return Ok((None, None));
     }
     let mut staged = target.clone();
@@ -1860,8 +1881,16 @@ fn member_id(member: &Member) -> &str {
     }
 }
 
+fn is_stateless_in(
+    target: &CadIr,
+    feature: &FeatureId,
+    configuration: Option<&cadmpeg_ir::design::ids::ConfigurationId>,
+) -> bool {
+    target.is_stateless(feature, configuration).unwrap_or(false)
+}
+
 fn is_stateless(target: &CadIr, feature: &FeatureId) -> bool {
-    target.is_stateless(feature, None).unwrap_or(false)
+    is_stateless_in(target, feature, None)
 }
 
 /// Every feature of the scope's containers, in container order. Beside the

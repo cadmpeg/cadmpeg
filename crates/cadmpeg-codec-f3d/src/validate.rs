@@ -157,21 +157,34 @@ struct Indexes<'a> {
     sketch_owner_ids: FastMap<(&'a str, u32), &'a str>,
 }
 
+fn push_finding(
+    findings: &mut Vec<Finding>,
+    check: Check,
+    rule: cadmpeg_ir::report::check::RuleName,
+    severity: Severity,
+    message: &'static str,
+    entity: Option<String>,
+) {
+    findings.push(Finding {
+        entity,
+        ..Finding::new(check, rule, severity, message.into())
+    });
+}
+
 fn push_constant_finding(
     findings: &mut Vec<Finding>,
     check: Check,
     message: &'static str,
     entity: Option<String>,
 ) {
-    findings.push(Finding {
+    push_finding(
+        findings,
+        check,
+        cadmpeg_ir::rule_name!("f3d/validate.native-constant"),
+        Severity::Error,
+        message,
         entity,
-        ..Finding::new(
-            check,
-            cadmpeg_ir::rule_name!("f3d/validate.native-constant"),
-            Severity::Error,
-            message.into(),
-        )
-    });
+    );
 }
 
 fn push_unread_operand_finding(
@@ -180,15 +193,33 @@ fn push_unread_operand_finding(
     message: &'static str,
     entity: Option<String>,
 ) {
-    findings.push(Finding {
+    push_finding(
+        findings,
+        check,
+        cadmpeg_ir::rule_name!("f3d/validate.operand-unread"),
+        Severity::Warning,
+        message,
         entity,
-        ..Finding::new(
-            check,
-            cadmpeg_ir::rule_name!("f3d/validate.operand-unread"),
-            Severity::Warning,
-            message.into(),
-        )
-    });
+    );
+}
+
+fn record_type_matches(
+    types: &[records::entity_header::SegmentType],
+    stream: &str,
+    index: u64,
+    guid: &str,
+    version: Option<u32>,
+    base: Option<&str>,
+    module: Option<&str>,
+) -> bool {
+    let rows = records::entity_header::type_table(types, stream);
+    rows.iter().any(|row| {
+        row.is_type(guid)
+            && version.is_none_or(|version| row.version == version)
+            && base.is_none_or(|base| row.has_base(base))
+            && module.is_none_or(|module| row.module == module)
+            && row.entities.values().any(|entity| *entity == index)
+    })
 }
 
 impl<'a, 'd> Ctx<'a, 'd> {

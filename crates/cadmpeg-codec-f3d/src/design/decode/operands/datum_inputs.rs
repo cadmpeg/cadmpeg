@@ -38,7 +38,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::UnitVector3;
 use std::collections::HashMap;
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 const POINT_ON_VERTEX: [u32; 2] = [1, 10];
 

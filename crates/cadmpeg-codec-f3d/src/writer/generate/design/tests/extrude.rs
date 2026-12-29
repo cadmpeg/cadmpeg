@@ -1254,9 +1254,7 @@ fn state_at_marker_rejects_marker_evaluation_with_instance_bodies() {
         configuration: None,
     }]);
     let mut delta = StateDelta::default();
-    delta
-        .instance_bodies
-        .insert(occ_path, Some(vec![body_id]));
+    delta.instance_bodies.insert(occ_path, Some(vec![body_id]));
     ir.design.evaluations.push(Evaluation {
         content: Some(StateContent {
             base: StateBase::Current,

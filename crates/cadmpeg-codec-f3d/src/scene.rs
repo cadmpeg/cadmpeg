@@ -310,17 +310,25 @@ pub(crate) fn bind(
     ) {
         Ok(expanded) => expanded,
         Err(error) if error.is_fatal() => return Err(error),
-        Err(_) => crate::tree::Expanded {
-            definitions: ir.model.product_definitions.clone(),
-            parents: crate::tree::parent_ids(&ir.model.product_definitions, &ir.model.occurrences),
-            occurrences: ir.model.occurrences.clone(),
-            occurrence_of: ir
-                .model
-                .occurrences
-                .iter()
-                .map(|record| (record.id.clone(), record.id.clone()))
-                .collect(),
-        },
+        Err(error) => {
+            losses.push(crate::loss::F3dLossCode::LocalOccurrenceOwnerCycle.note(format!(
+                "instance tree could not be expanded for display poses ({error}); using unexpanded tree"
+            )));
+            crate::tree::Expanded {
+                definitions: ir.model.product_definitions.clone(),
+                parents: crate::tree::parent_ids(
+                    &ir.model.product_definitions,
+                    &ir.model.occurrences,
+                ),
+                occurrences: ir.model.occurrences.clone(),
+                occurrence_of: ir
+                    .model
+                    .occurrences
+                    .iter()
+                    .map(|record| (record.id.clone(), record.id.clone()))
+                    .collect(),
+            }
+        }
     };
     let occurrences = expanded
         .occurrences

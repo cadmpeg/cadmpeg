@@ -34,7 +34,7 @@ use super::item::{new_solid, Profiled, Rows};
 use super::parameters::{OwnedParameter, ParameterPlan};
 use super::sketch::{CurveGeometry, Entity, PlannedSketch};
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 /// The expression of the `AlongAngle` parameter of a full turn (f3d.md
 /// §3.1, "Angle owners").
 const FULL_TURN: &str = "360.0 deg";
@@ -463,7 +463,7 @@ fn turn<'a>(
             let value = parameters
                 .value(parameter, Quantity::ANGLE)
                 .ok_or(NOT_AN_ANGLE)?;
-            if (value - TAU).abs() > angular {
+            if (value.abs() - TAU).abs() > angular {
                 return Err(NOT_FULL_TURN);
             }
             let named = parameters.name(parameter).ok_or(NOT_AN_ANGLE)?;

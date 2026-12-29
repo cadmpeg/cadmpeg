@@ -235,9 +235,7 @@ fn parse_int<T: std::str::FromStr>(
 }
 
 fn parse_f64(name: &str, value: Option<&str>, field: &str) -> Result<FiniteReal, CodecError> {
-    value
-        .and_then(|value| value.parse().ok())
-        .and_then(FiniteReal::new)
+    FiniteReal::new(parse_int(name, value, field)?)
         .ok_or_else(|| malformed(name, format_args!("invalid {field}")))
 }
 

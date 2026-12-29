@@ -13,9 +13,9 @@ use super::super::types;
 use super::super::{Culprit, RecordFailure};
 use super::owned::{self, Owned};
 use super::sketches::{
-    item_companion, item_tail, placement_path, placement_tail, placement_transform,
-    tracked_results, transform, Classes, ItemTail, PathRecords, PlacementBase, COMPONENT,
-    NULL_GUID, ORIGIN_PLANES,
+    item_companion, item_tail, placement_path, placement_transform, tracked_results, transform,
+    write_placement_record, Classes, ItemTail, PathRecords, PlacementBase, COMPONENT, NULL_GUID,
+    ORIGIN_PLANES,
 };
 use super::{count, Context, AGGREGATE};
 use crate::writer::generate::presentation::TypeRow;
@@ -28,7 +28,6 @@ pub(super) const CONSTRUCTION_COLLECTION: u32 = 11;
 const RECORD_47C245A2: u32 = 21;
 const FAMILY: &str = "WorkPlane";
 const OFFSET_CONSTRUCTION: u32 = 0;
-const OFFSET_REF_TYPE: u32 = 2;
 const PLANE_KIND: u32 = 1;
 const PLANE_GENESIS: u64 = 0;
 /// The display corners of a plane entity, in plane coordinates in cm: a
@@ -350,36 +349,7 @@ impl Item<'_> {
     fn placement(&self, out: &mut DesignRecords) -> Result<(), CodecError> {
         let (records, classes) = (self.records, self.classes);
         let stamp = self.ctx.values.stamps.scope;
-        out.record(&classes.placement, records.placement)
-            .zeros(10)
-            .byte(0)
-            .f64(0.0)
-            .f64(0.0)
-            .f64(0.0)
-            .f64(0.0)
-            .byte(0)
-            .byte(1)
-            .byte(0)
-            .reference(records.extra[1])
-            .zeros(4)
-            .zeros(3)
-            .byte(0);
-        for value in self.planned.matrix() {
-            out.f64(value);
-        }
-        out.f64(0.0)
-            .f64(0.0)
-            .f64(0.0)
-            .u32(0)
-            .byte(0)
-            .u32(0)
-            .byte(0)
-            .byte(0)
-            .u32(OFFSET_REF_TYPE)
-            .byte(0)
-            .u32(1)
-            .reference(records.along[1]);
-        placement_tail(
+        write_placement_record(
             out,
             classes,
             &PlacementBase {
@@ -390,13 +360,14 @@ impl Item<'_> {
                 stamps: records.placement_stamps,
                 scope: records.scope,
             },
+            Some(self.planned.matrix()),
+            Some((records.extra[1], &[records.along[1]])),
             &[
                 (records.along[1], stamp),
                 (records.path, stamp),
                 (records.extra[1], stamp),
             ],
             stamp,
-        )?;
-        Ok(())
+        )
     }
 }

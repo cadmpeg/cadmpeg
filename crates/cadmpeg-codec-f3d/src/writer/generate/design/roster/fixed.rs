@@ -26,13 +26,12 @@ pub(super) fn configuration_basenames(ctx: &Context<'_>) -> [String; 2] {
         return names.clone();
     }
     [
-        format!(
-            "DesignConfigurationTable.{}.dsgcfg",
-            ctx.values.lower_guid("configuration-table")
-        ),
-        format!(
-            "DesignConfigurationRule.{}.dsgcfgrule",
-            ctx.values.lower_guid("configuration-rule")
+        ctx.values
+            .guid_basename("DesignConfigurationTable", "configuration-table", "dsgcfg"),
+        ctx.values.guid_basename(
+            "DesignConfigurationRule",
+            "configuration-rule",
+            "dsgcfgrule",
         ),
     ]
 }

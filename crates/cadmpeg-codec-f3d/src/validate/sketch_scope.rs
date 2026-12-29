@@ -30,20 +30,15 @@ pub(super) fn placement_link(ctx: &Ctx<'_, '_>, scope: &DesignParameterScope) ->
         .is_some_and(|header| {
             header.byte_offset == placement.byte_offset && header.class_tag == placement.class_tag
         })
-        && ctx.native.design_types.iter().any(|kind| {
-            cadmpeg_f3d_native::ids::design_segment(kind.id())
-                == cadmpeg_f3d_native::ids::design_segment(&scope.id)
-                && kind.is_registered_as((
-                    "7B6C3C2D-4096-4E6D-B225-699E8C2D9355",
-                    placement.type_version,
-                    "Fusion",
-                ))
-                && kind.has_base("2CA5A1CD-C99B-4C9B-91AF-57989148E841")
-                && kind
-                    .entities
-                    .values()
-                    .any(|index| *index == placement.record_index)
-        })
+        && super::record_type_matches(
+            &ctx.native.design_types,
+            stream,
+            placement.record_index,
+            "7B6C3C2D-4096-4E6D-B225-699E8C2D9355",
+            Some(placement.type_version),
+            Some("2CA5A1CD-C99B-4C9B-91AF-57989148E841"),
+            Some("Fusion"),
+        )
 }
 
 pub(super) fn profile_region_link(

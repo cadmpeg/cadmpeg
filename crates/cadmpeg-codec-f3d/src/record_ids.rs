@@ -109,39 +109,73 @@ pub(crate) fn neutral_feature_id(
     )
 }
 
+fn format_external_selector_id(
+    prefix: &str,
+    selector: &cadmpeg_f3d_native::records::feature::combine::DesignExternalSelectorHead,
+    refs: &[u64],
+    document: &cadmpeg_f3d_native::records::feature::combine::DesignExternalDocument,
+) -> String {
+    let lower = |text: &str| identity_key_component(&text.to_ascii_lowercase());
+    let selector_asset = lower(selector.selector_asset_id.as_str());
+    let selector_context = lower(selector.selector_context_id.as_str());
+    let external_asset = lower(document.external_asset_id.as_str());
+    let link_name = identity_key_component(&document.external_link_name);
+    let has_version = u8::from(document.external_version.is_some());
+    let (property_key, version_urn) = match &document.external_version {
+        Some(version) => (
+            lower(version.property_key.value.as_str()),
+            identity_key_component(version.version_urn.value.as_str()),
+        ),
+        None => (String::new(), String::new()),
+    };
+    let refs = refs
+        .iter()
+        .map(u64::to_string)
+        .collect::<Vec<_>>()
+        .join(":");
+    format!(
+        "{prefix}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
+        selector_asset.len(),
+        selector_asset,
+        selector_context.len(),
+        selector_context,
+        refs,
+        document.external_segment,
+        external_asset.len(),
+        external_asset,
+        link_name.len(),
+        link_name,
+        has_version,
+        property_key.len(),
+        property_key,
+        has_version,
+        version_urn.len(),
+        version_urn,
+    )
+}
+
 pub(crate) fn neutral_combine_external_body_id(
     identity: &DesignCombineExternalBodyIdentity,
 ) -> String {
-    let (selector, document) = (identity.selector(), identity.document());
-    let selector_asset = identity_key_component(selector.selector_asset_id.as_str());
-    let selector_context = identity_key_component(selector.selector_context_id.as_str());
-    let link_name = identity_key_component(&document.external_link_name);
-    let property_key = document
-        .external_version
-        .as_ref()
-        .map(|version| identity_key_component(version.property_key.value.as_str()))
-        .unwrap_or_default();
-    let version_urn = document
-        .external_version
-        .as_ref()
-        .map(|version| identity_key_component(version.version_urn.value.as_str()))
-        .unwrap_or_default();
-    format!(
-            "f3d:feature-input:body#combine-external:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
-            selector_asset.len(), selector_asset, selector_context.len(), selector_context,
-            selector.occurrence_reference, identity.external_body_reference(),
-            document.external_segment, selector_asset.len(), selector_asset,
-            link_name.len(), link_name, u8::from(document.external_version.is_some()),
-            property_key.len(), property_key,
-            u8::from(document.external_version.is_some()), version_urn.len(), version_urn,
-        )
+    let selector = identity.selector();
+    format_external_selector_id(
+        "f3d:feature-input:body#combine-external",
+        selector,
+        &[
+            selector.occurrence_reference,
+            identity.external_body_reference(),
+        ],
+        identity.document(),
+    )
 }
 
 pub(crate) fn neutral_combine_legacy_external_body_id(
     identity: &DesignCombineLegacyExternalBodyIdentity,
 ) -> String {
-    let selector_asset = identity_key_component(identity.selector_asset_id.as_str());
-    let selector_context = identity_key_component(identity.selector_context_id.as_str());
+    let selector_asset =
+        identity_key_component(&identity.selector_asset_id.as_str().to_ascii_lowercase());
+    let selector_context =
+        identity_key_component(&identity.selector_context_id.as_str().to_ascii_lowercase());
     format!(
         "f3d:feature-input:body#combine-legacy-external:{}:{}:{}:{}:{}:{}:{}",
         selector_asset.len(),
@@ -157,60 +191,11 @@ pub(crate) fn neutral_combine_legacy_external_body_id(
 pub(crate) fn neutral_assembly_axial_object_id(
     identity: &DesignAssemblyAxialSelectorIdentity,
 ) -> String {
-    let selector_asset = identity_key_component(
-        &identity
-            .selector
-            .selector_asset_id
-            .as_str()
-            .to_ascii_lowercase(),
-    );
-    let selector_context = identity_key_component(
-        &identity
-            .selector
-            .selector_context_id
-            .as_str()
-            .to_ascii_lowercase(),
-    );
-    let external_asset = identity_key_component(
-        &identity
-            .document
-            .external_asset_id
-            .as_str()
-            .to_ascii_lowercase(),
-    );
-    let link_name = identity_key_component(&identity.document.external_link_name);
-    let property_key = identity
-        .document
-        .external_version
-        .as_ref()
-        .map(|version| version.property_key.value.as_str())
-        .map(|value| identity_key_component(&value.to_ascii_lowercase()))
-        .unwrap_or_default();
-    let version_urn = identity
-        .document
-        .external_version
-        .as_ref()
-        .map(|version| version.version_urn.value.as_str())
-        .map(identity_key_component)
-        .unwrap_or_default();
-    format!(
-        "f3d:feature-input:connector#assembly-axial:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
-        selector_asset.len(),
-        selector_asset,
-        selector_context.len(),
-        selector_context,
-        identity.external_object_reference,
-        identity.document.external_segment,
-        external_asset.len(),
-        external_asset,
-        link_name.len(),
-        link_name,
-        u8::from(identity.document.external_version.is_some()),
-        property_key.len(),
-        property_key,
-        u8::from(identity.document.external_version.is_some()),
-        version_urn.len(),
-        version_urn,
+    format_external_selector_id(
+        "f3d:feature-input:connector#assembly-axial",
+        &identity.selector,
+        &[identity.external_object_reference],
+        &identity.document,
     )
 }
 

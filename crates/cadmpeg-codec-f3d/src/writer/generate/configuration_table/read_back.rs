@@ -267,7 +267,19 @@ impl<'a> Destination<'a> {
     }
 
     fn compare_parameters(&self, target: &CadIr, read: &CadIr, losses: &mut Vec<LossNote>) {
+        let named = self
+            .rows
+            .values()
+            .flat_map(|row| row.parameters.keys())
+            .chain(&self.configured_parameters)
+            .collect::<BTreeSet<_>>();
         if read.design.scopes.is_empty() {
+            if !named.is_empty() {
+                losses.push(F3dLossCode::WriterConfigurationReadBackUnread.note(format!(
+                    "the F3D write read back no design scope, so {} configuration parameter(s) could not be compared",
+                    named.len()
+                )));
+            }
             return;
         }
         let actual = read
@@ -276,12 +288,6 @@ impl<'a> Destination<'a> {
             .iter()
             .map(|parameter| (&parameter.id, parameter))
             .collect::<BTreeMap<_, _>>();
-        let named = self
-            .rows
-            .values()
-            .flat_map(|row| row.parameters.keys())
-            .chain(&self.configured_parameters)
-            .collect::<BTreeSet<_>>();
         losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "reads these configuration parameters from Design with a different name, own expression or value",

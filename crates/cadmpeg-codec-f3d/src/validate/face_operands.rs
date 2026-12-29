@@ -341,10 +341,10 @@ pub(super) fn validate_face_operands<'a>(
                             ) => true,
                             Some(design::DesignFeatureFamily::ReplaceFace) => {
                                 group.is_some_and(|group| {
-                                    matches!(
-                                        group.role(),
-                                        DesignOperandRole::ROLE_0X9 | DesignOperandRole::ROLE_0X10
+                                    super::construction_operands::face_group_role_admitted(
+                                        scope, group,
                                     )
+                                    .unwrap_or(false)
                                 }) && matches!(
                                     operand.recipe_kind,
                                     records::recipes::ConstructionRecipeKind::Face
@@ -369,25 +369,31 @@ pub(super) fn validate_face_operands<'a>(
                                     == records::recipes::ConstructionRecipeKind::BoundedFace
                             }
                             Some(design::DesignFeatureFamily::SurfaceOffset) => {
-                                group
-                                    .is_some_and(|group| group.role() == DesignOperandRole::PROFILE)
-                                    && operand.recipe_kind
-                                        == records::recipes::ConstructionRecipeKind::BoundedFace
+                                group.is_some_and(|group| {
+                                    super::construction_operands::face_group_role_admitted(
+                                        scope, group,
+                                    )
+                                    .unwrap_or(false)
+                                }) && operand.recipe_kind
+                                    == records::recipes::ConstructionRecipeKind::BoundedFace
                             }
                             Some(
                                 design::DesignFeatureFamily::SheetMetalBend
                                 | design::DesignFeatureFamily::SheetMetalUnfold
-                                | design::DesignFeatureFamily::SheetMetalConvert,
-                            ) => {
-                                group.is_some_and(|group| {
-                                    group.role() == DesignOperandRole::ROLE_0X10
-                                })
-                            }
-                            Some(design::DesignFeatureFamily::SheetMetalRip) => group
-                                .is_some_and(|group| group.role() == DesignOperandRole::BODIES_B),
+                                | design::DesignFeatureFamily::SheetMetalConvert
+                                | design::DesignFeatureFamily::SheetMetalRip,
+                            ) => group.is_some_and(|group| {
+                                super::construction_operands::face_group_role_admitted(
+                                    scope, group,
+                                )
+                                .unwrap_or(false)
+                            }),
                             Some(design::DesignFeatureFamily::SurfaceTrim) => {
                                 group.is_some_and(|group| {
-                                    group.role() == DesignOperandRole::ROLE_0X9
+                                    super::construction_operands::face_group_role_admitted(
+                                        scope, group,
+                                    )
+                                    .unwrap_or(false)
                                         && group.members().len() == 1
                                 }) && operand.is_terminal_face_recipe()
                             }
@@ -429,14 +435,13 @@ pub(super) fn validate_face_operands<'a>(
                                     mirror_operand_recipe_admitted(group.role(), operand.recipe_kind)
                                 })
                             }
-                            Some(design::DesignFeatureFamily::Thread) => {
+                            Some(design::DesignFeatureFamily::Thread)
+                            | Some(design::DesignFeatureFamily::Emboss) => {
                                 group.is_some_and(|group| {
-                                    group.role() == DesignOperandRole::ROLE_0X10
-                                        && scope.thread_construction().is_none_or(|construction| {
-                                            construction
-                                                .face_group_record_indices
-                                                .contains(&group.record_index)
-                                        })
+                                    super::construction_operands::face_group_role_admitted(
+                                        scope, group,
+                                    )
+                                    .unwrap_or(false)
                                 }) && operand.recipe_kind
                                     == records::recipes::ConstructionRecipeKind::BoundedFace
                             }
@@ -458,21 +463,14 @@ pub(super) fn validate_face_operands<'a>(
                                                 && identity.class_tag == operand.class_tag
                                         }))
                             }
-                            Some(design::DesignFeatureFamily::Emboss) =>
-                            {
-                                group.is_some_and(|group| {
-                                    group.role() == DesignOperandRole::ROLE_0X10
-                                        && scope.emboss_operand_construction().is_some_and(|construction| {
-                                            group.record_index == construction.face_group.value
-                                        })
-                                }) && operand.recipe_kind
-                                    == records::recipes::ConstructionRecipeKind::BoundedFace
-                            }
                             None if scope.kind()
                                 == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace =>
                             {
                                 group.is_some_and(|group| {
-                                    matches!(group.role(), DesignOperandRole::ROLE_0X9 | DesignOperandRole::ROLE_0X10)
+                                    super::construction_operands::face_group_role_admitted(
+                                        scope, group,
+                                    )
+                                    .unwrap_or(false)
                                 }) && matches!(operand.recipe_kind,
                                     records::recipes::ConstructionRecipeKind::BoundedFace | records::recipes::ConstructionRecipeKind::Face)
                             }
@@ -495,7 +493,10 @@ pub(super) fn validate_face_operands<'a>(
                             ) =>
                             {
                                 group.is_some_and(|group| {
-                                    group.role() == DesignOperandRole::ROLE_0X10
+                                    super::construction_operands::face_group_role_admitted(
+                                        scope, group,
+                                    )
+                                    .unwrap_or(false)
                                 }) && operand.recipe_kind
                                     == records::recipes::ConstructionRecipeKind::BoundedFace
                             }
