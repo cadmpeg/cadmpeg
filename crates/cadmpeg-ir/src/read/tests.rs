@@ -1029,3 +1029,69 @@ fn a_drawing_keeps_no_asset_that_is_given_up() {
         .iter()
         .any(|drawing| drawing.unstated == Some(crate::topology::Unstated::Members)));
 }
+
+#[test]
+fn a_rewritten_document_damaged_twice_at_one_offset_keeps_both_stubs() {
+    let (_, mut value) = wire();
+    points(&mut value)[0]["position"] = json!("not a point");
+    let first_text = value.to_string();
+    let first = read(first_text.as_bytes());
+    let first_stubs = first.document.native_unknowns("cadir").unwrap();
+    assert_eq!(first_stubs.len(), 1);
+    let first_offset = first_text
+        .find("\"not a point\"")
+        .expect("first damaged field present");
+    // `"native"` sorts after `"geometry"`, so carrying the first stub forward
+    // keeps `points[0]` at the exact same byte offset.
+    value["native"] = json::to_value(&first.document.native).unwrap();
+    points(&mut value)[0]["position"] = json!("not a point again");
+    let second_text = value.to_string();
+    assert_eq!(
+        &first_text.as_bytes()[..first_offset],
+        &second_text.as_bytes()[..first_offset]
+    );
+    let second = read(second_text.as_bytes());
+    let second_stubs = second.document.native_unknowns("cadir").unwrap();
+    assert_eq!(
+        second_stubs.len(),
+        2,
+        "expected two stubs, got {:?}; report: {:?}",
+        second_stubs,
+        second.report
+    );
+}
+
+#[test]
+fn with_sidecar_keeps_the_text_of_a_newly_given_up_part() {
+    let (_, mut value) = wire();
+    points(&mut value)[0]["position"] = json!("not a point");
+    let bytes = value.to_string();
+    let read = read(bytes.as_bytes());
+    let stubs = read.document.native_unknowns("cadir").unwrap();
+    let [stub] = stubs.as_slice() else {
+        panic!("one stub");
+    };
+    let read_text = read
+        .fidelity
+        .retained_record(stub.id.as_str())
+        .unwrap()
+        .data()
+        .unwrap()
+        .to_vec();
+    let mut sidecar =
+        crate::SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(bytes.as_bytes()));
+    let stale = crate::source_fidelity::RetainedSourceRecord::whole(
+        crate::stream_name!("stale"),
+        b"old text".to_vec(),
+    );
+    sidecar
+        .insert_retained_record(stub.id.clone(), stale)
+        .unwrap();
+    let (_, _, fidelity) = read.with_sidecar(sidecar).unwrap();
+    let retained = fidelity
+        .retained_record(stub.id.as_str())
+        .unwrap()
+        .data()
+        .unwrap();
+    assert_eq!(retained, read_text.as_slice());
+}

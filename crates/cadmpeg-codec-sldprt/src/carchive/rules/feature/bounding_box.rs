@@ -113,6 +113,7 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
         let c = r.u16()?;
         r.expect_zeros(14, "sketch box 14 zero")?;
         let x = r.u32()?;
+        r.note_contour_box(&v);
         if 1 < c && c < 16 && r.zeros(r.p, 2 * usize::from(c - 1)) {
             r.skip(2 * usize::from(c - 1));
         }

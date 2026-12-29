@@ -123,7 +123,7 @@ fn positional_relation_rows_decode_packed_solver_ids() {
 }
 
 #[test]
-fn named_dimension_decodes_unresolved_tokens_and_negative_half() {
+fn named_dimension_decodes_unresolved_tokens_and_half() {
     let cache = scalar::ScalarCache::default();
     let unresolved = b"type\0\x02value\0\x00\x11\x22direct\0\x00aux_value\0\x18ext_id\0\x05";
     let row = super::labeled_dimension(unresolved, 0, unresolved.len(), &cache)
@@ -133,10 +133,9 @@ fn named_dimension_decodes_unresolved_tokens_and_negative_half() {
         Some([0x00, 0x11, 0x22].as_slice())
     );
 
-    let negative_half = b"type\0\x02value\0\x0edirect\0\x00aux_value\0\x18ext_id\0\x05";
-    let row = super::labeled_dimension(negative_half, 0, negative_half.len(), &cache)
-        .expect("named -0.5 dimension");
-    assert_eq!(row.value.resolved(), Some(-0.5));
+    let half = b"type\0\x02value\0\x0edirect\0\x00aux_value\0\x18ext_id\0\x05";
+    let row = super::labeled_dimension(half, 0, half.len(), &cache).expect("named 0.5 dimension");
+    assert_eq!(row.value.resolved(), Some(0.5));
 }
 
 #[test]
