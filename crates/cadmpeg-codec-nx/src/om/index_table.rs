@@ -33,15 +33,14 @@ impl<'a> DescendingU32Edges<'a> {
         }
     }
 
-    pub(super) fn run_end(&self, start: usize) -> usize {
+    pub(super) fn run_end(&self, start: usize) -> Option<usize> {
         let offsets = &self.offsets_by_alignment[start % 4];
         let first = offsets.partition_point(|offset| *offset < start);
         if let Some(&desc) = offsets.get(first) {
-            desc + 4
+            Some(desc + 4)
         } else {
-            self.bytes
-                .len()
-                .saturating_sub(self.bytes.len().saturating_sub(start) % 4)
+            let rem = self.bytes.len().checked_sub(start)? % 4;
+            self.bytes.len().checked_sub(rem)
         }
     }
 
@@ -269,7 +268,14 @@ impl<'a> FixedObjectTable<'a> {
                 at = zero_pos + 1;
                 continue;
             }
-            let (mut lo, mut hi) = (0, edges.run_end(offs_start).saturating_sub(offs_start) / 4);
+            let Some(run_len) = edges
+                .run_end(offs_start)
+                .and_then(|e| e.checked_sub(offs_start))
+            else {
+                at = offs_start;
+                continue;
+            };
+            let (mut lo, mut hi) = (0, run_len / 4);
             while lo < hi {
                 let mid = lo + (hi - lo) / 2;
                 if View::u32_le_at(section, offs_start + mid * 4).is_some_and(|v| v <= max_off_u32)

@@ -141,8 +141,8 @@ impl<F: Binary64PairForm, O: Copy + Add<Output = O> + From<u16>> Binary64Pair<F,
     pub(crate) fn value_offsets(&self) -> [O; 2] {
         super::scalar_pair::value_offsets(
             self.offset,
-            self.discriminator_byte_len,
-            8 + self.separator_width,
+            O::from(self.discriminator_byte_len),
+            O::from(8 + self.separator_width),
         )
     }
 }
