@@ -1491,6 +1491,51 @@ fn curved_spline_spine_blend_converges_from_every_grid_start() {
 }
 
 #[test]
+fn degree_1_spine_with_valid_contacts_skips_recentering() {
+    use crate::xt::carrier::blend::blend_section_frame_with_index_and_budget_and_options;
+    use crate::xt::carrier::geometry_work::GeometryWorkBudget;
+
+    let (line_ir, surface) = two_plane_blend(Vector3::new(0.0, 0.0, 1.0));
+    let mut deg1_ir = line_ir.clone();
+    let spine = deg1_ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id.as_str() == "test:model:entity#synthetic:spine")
+        .unwrap();
+    spine.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 10.0, 10.0],
+            vec![Point3::new(2.0, 2.0, 0.0), Point3::new(2.0, 2.0, 10.0)],
+            None,
+            false,
+        )
+        .unwrap(),
+    ));
+    let frame_work = |ir: &CadIr| {
+        crate::test_support::with_decode_context(|ctx| {
+            let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+            let budget = GeometryWorkBudget::from_context(ctx, 1 << 20);
+            let mut seeds = Default::default();
+            let frame = blend_section_frame_with_index_and_budget_and_options(
+                &index, &surface, 5.0, 0, true, &mut seeds, &budget,
+            )
+            .unwrap()
+            .expect("valid contacts yield a section frame");
+            (frame, budget.consumed())
+        })
+    };
+    let (line_frame, line_work) = frame_work(&line_ir);
+    let (deg1_frame, deg1_work) = frame_work(&deg1_ir);
+    assert!(
+        deg1_work <= line_work + 16,
+        "degree-1 spine with valid contacts must skip recentering: deg1_work={deg1_work}, line_work={line_work}"
+    );
+    assert!(Point3::distance(deg1_frame.0 .0, line_frame.0 .0) < 1.0e-12);
+}
+
+#[test]
 fn a_search_from_the_same_starts_finds_the_known_feet_at_any_tolerance() {
     use crate::xt::carrier::blend::{
         blend_surface_parameter_grid_with_index_and_budget,
