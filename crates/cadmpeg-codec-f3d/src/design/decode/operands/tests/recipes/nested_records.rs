@@ -234,25 +234,26 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     bytes[usize::try_from(next_at).expect("fixture offset fits address space") + 7
         ..usize::try_from(next_at).expect("fixture offset fits address space") + 11]
         .copy_from_slice(&107u32.to_le_bytes());
-    let mut sweep_scope = scope.clone();
-    sweep_scope
-        .try_edit(|draft| {
-            draft.payload = cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Sweep
-                .try_into()
-                .unwrap();
-        })
-        .unwrap();
-    let sweep_operand = parse_edge_operand(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &sweep_scope,
-        0,
-        &record,
-        std::slice::from_ref(&recipe),
-        None,
-    )
-    .expect("Sweep edge recipe operand");
-    assert_eq!(sweep_operand.next_record_index, 107);
+    for kind in [
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Sweep,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::PathPattern,
+    ] {
+        let mut path_scope = scope.clone();
+        path_scope
+            .try_edit(|draft| draft.payload = kind.try_into().unwrap())
+            .unwrap();
+        let path_operand = parse_edge_operand(
+            &bytes,
+            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+            &path_scope,
+            0,
+            &record,
+            std::slice::from_ref(&recipe),
+            None,
+        )
+        .expect("edge recipe operand of a path");
+        assert_eq!(path_operand.next_record_index, 107);
+    }
     bytes[usize::try_from(next_at).expect("fixture offset fits address space") + 7
         ..usize::try_from(next_at).expect("fixture offset fits address space") + 11]
         .copy_from_slice(&160u32.to_le_bytes());
