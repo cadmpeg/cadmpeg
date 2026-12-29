@@ -242,6 +242,32 @@ fn take_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<u32> {
     }
 }
 
+fn is_origin_plane(framed_bytes: &[u8]) -> bool {
+    use crate::layout::constructed_plane_entity_body as body;
+    use crate::layout::constructed_plane_entity_prefix as prefix;
+    let Some(after_geometry) = PropertyBlock::read(framed_bytes, prefix::PROPERTY_PRESENCE)
+        .map(PropertyBlock::end)
+        .and_then(|start| start.checked_add(body::ENTITY_ID_CODE_UNIT_COUNT))
+    else {
+        return false;
+    };
+    let (Some(marker_end), Some(word_end), Some(name_at)) = (
+        after_geometry.checked_add(5),
+        after_geometry.checked_add(9),
+        after_geometry.checked_add(10),
+    ) else {
+        return false;
+    };
+    if framed_bytes.get(after_geometry..marker_end) != Some(&[0; 5])
+        || cadmpeg_core::decode::View::u32_le_at(framed_bytes, marker_end) != Some(u32::MAX)
+        || framed_bytes.get(word_end) != Some(&1)
+    {
+        return false;
+    }
+    cadmpeg_f3d_native::bytes::lp_utf16_bounded(framed_bytes, name_at, 2..=2)
+        .is_some_and(|(name, _)| matches!(name.as_str(), "XY" | "XZ" | "YZ"))
+}
+
 fn constructed_plane_scope(
     framed_bytes: &[u8],
     entity_id: u64,
@@ -359,7 +385,9 @@ fn decode_constructed_plane_entities(
             let Some((scope_record_index, display_name)) =
                 constructed_plane_scope(framed_bytes, frame.entity_id, version)
             else {
-                unread.push(&format!("record {} of {}", frame.entity_id, entry.name));
+                if version != WORK_PLANE_FEATURE_NAME_VERSION || !is_origin_plane(framed_bytes) {
+                    unread.push(&format!("record {} of {}", frame.entity_id, entry.name));
+                }
                 continue;
             };
 

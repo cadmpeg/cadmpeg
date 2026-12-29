@@ -595,3 +595,58 @@ fn a_member_run_sketch_on_a_foot_origin_plane_keeps_its_stored_origin() {
         [sketches[0].id.clone()]
     );
 }
+
+#[test]
+fn an_origin_plane_entity_reports_no_undecoded_display_name_loss() {
+    use crate::test_support::manifest_fixture::write_synthetic_manifests;
+    use crate::test_support::streams_fixture::design_metastream_with_records;
+    use crate::test_support::zip_fixture::with_scan;
+    use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_GEOMETRY;
+    use std::io::{Cursor, Write};
+    use zip::CompressionMethod;
+
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let meta_stream = "FusionAssetName[Active]/Design1/MetaStream.dat";
+    let mut record = Vec::new();
+    record.extend_from_slice(&3u32.to_le_bytes());
+    record.extend_from_slice(b"256");
+    record.extend_from_slice(&10u32.to_le_bytes());
+    record.extend_from_slice(&[0; 9]);
+    record.push(0); // no property block
+    record.extend_from_slice(&0u32.to_le_bytes()); // plane_kind
+    record.extend_from_slice(&0.25f64.to_le_bytes());
+    record.extend_from_slice(&0.25f64.to_le_bytes());
+    record.push(0);
+    record.extend_from_slice(&[0; 72]); // origin, u_direction, v_direction
+    record.extend_from_slice(&2.0f64.to_le_bytes());
+    record.extend_from_slice(&2.0f64.to_le_bytes());
+    record.extend_from_slice(&[0; 5]);
+    record.extend_from_slice(&u32::MAX.to_le_bytes());
+    record.push(1);
+    crate::test_support::lp_utf16(&mut record, "XY");
+    record.extend_from_slice(&[0, 0, 1]);
+    record.extend_from_slice(&[0; 8]);
+    let metastream = design_metastream_with_records(
+        &[(
+            super::WORK_PLANE_FEATURE_NAME_TYPE_GUID,
+            super::WORK_PLANE_FEATURE_NAME_BASE_TYPE_GUID,
+            super::WORK_PLANE_FEATURE_NAME_VERSION,
+            DESIGN_MODULE_GEOMETRY,
+            &[10],
+        )],
+        &[(10, 0)],
+    );
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut zip, stored);
+    zip.start_file(meta_stream, stored).unwrap();
+    zip.write_all(&metastream).unwrap();
+    zip.start_file(stream, stored).unwrap();
+    zip.write_all(&record).unwrap();
+    let archive = zip.finish().unwrap().into_inner();
+
+    with_scan(&archive, |scan| {
+        let losses = super::bind_constructed_planes(scan, &mut [], &[]);
+        assert!(losses.is_empty(), "unexpected losses: {losses:?}");
+    });
+}
