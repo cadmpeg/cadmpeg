@@ -593,6 +593,19 @@ fn the_named_line_on_the_axis_is_picked_without_an_assumption() {
 }
 
 #[test]
+fn a_deleted_line_on_the_axis_is_no_axis() {
+    let mut lines = rectangle(0.0);
+    lines.push(centreline("axis", (0.0, -5.0), (0.0, 25.0)));
+    let mut part = part(FULL, &lines, vec![about_y()]);
+    let drawn = part.read.sketch_entities.iter_mut();
+    for line in drawn.filter(|line| line.id().as_str() == entity("axis")) {
+        line.helper = Some(crate::design_read::sketches::Helper::Deleted);
+    }
+    let revolve = read(&part, "Revolve1");
+    assert_eq!(axis_pick(&revolve), (Some(entity("left")), Some(true)));
+}
+
+#[test]
 fn a_text_in_the_sketch_leaves_the_named_line_read() {
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;

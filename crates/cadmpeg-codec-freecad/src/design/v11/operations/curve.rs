@@ -26,7 +26,7 @@ use super::{
     OperationFamily, Stating, UnitVector3,
 };
 
-const FULL_TURN_TOLERANCE: f64 = 1e-9;
+use crate::native::FULL_TURN_RAD;
 
 pub(super) fn state(
     read: &ReadCurve,
@@ -144,7 +144,7 @@ fn circle(
             ))
         };
         let turn = (angles[1].get() - angles[0].get()).rem_euclid(TAU);
-        if turn <= FULL_TURN_TOLERANCE || TAU - turn <= FULL_TURN_TOLERANCE {
+        if turn <= FULL_TURN_RAD || TAU - turn <= FULL_TURN_RAD {
             return Some(CurveValue::Circle {
                 center,
                 normal,
