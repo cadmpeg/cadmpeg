@@ -49,6 +49,8 @@ struct Case {
     /// The parts of the body along u, before and after the step.
     before: Vec<[f64; 2]>,
     after: Vec<[f64; 2]>,
+    /// A post that the step leaves, along u and v.
+    post: Option<[[f64; 2]; 2]>,
     operation: DesignExtrudeOperation,
     is_placed: bool,
 }
@@ -60,6 +62,7 @@ impl Default for Case {
             further: Vec::new(),
             before: vec![[0.0, 20.0]],
             after: vec![[14.0, 20.0]],
+            post: None,
             operation: DesignExtrudeOperation::Cut,
             is_placed: true,
         }
@@ -133,22 +136,27 @@ fn bind(case: Case) -> Bound {
     let scope = typed_region_scope(&[json!({
         "region_ordinal": 0, "hole": false, "member_count_offset": 340, "members": members,
     })]);
-    let state = |id: i64, previous: Option<i64>, parts: &[[f64; 2]]| {
-        let blocks = (10 * id..)
-            .zip(parts)
-            .map(|(slot, [low, high])| Block {
-                slot,
-                x: [low + 30.0, high + 30.0],
-                y: [2.0, 12.0],
-                bottom: -1.0,
-                tops: [2.0, 2.0],
-            })
-            .collect::<Vec<_>>();
-        let mut state = linked_state(id, previous);
-        state.1 = Some(body(&blocks));
-        state
-    };
-    let states = vec![state(2, Some(1), &case.after), state(1, None, &case.before)];
+    let state =
+        |id: i64, previous: Option<i64>, parts: &[[f64; 2]], post: Option<[[f64; 2]; 2]>| {
+            let parts = parts.iter().map(|along| [*along, [0.0, 10.0]]);
+            let blocks = (10 * id..)
+                .zip(parts.chain(post))
+                .map(|(slot, [u, v])| Block {
+                    slot,
+                    x: u.map(|at| at + 30.0),
+                    y: v.map(|at| at + 2.0),
+                    bottom: -1.0,
+                    tops: [2.0, 2.0],
+                })
+                .collect::<Vec<_>>();
+            let mut state = linked_state(id, previous);
+            state.1 = Some(body(&blocks));
+            state
+        };
+    let states = vec![
+        state(2, Some(1), &case.after, case.post),
+        state(1, None, &case.before, None),
+    ];
     let (profile, inferred, losses) = bind_changed_sketch(
         &ProfileGeometryWork::new(),
         (&shapes, &[TURNED]),
@@ -194,8 +202,9 @@ fn material_that_a_join_adds_shows_the_region_too() {
     assert_eq!(bound.outlines(), [curves(&[BOTTOM, SIDE, TOP, LEFT])]);
 }
 
-/// The step changes the area of the stored ring, more than the region, or a
-/// body that the Sketch does not lie on.
+/// The step changes the area of the stored ring, more than the region, a block
+/// beside it, or a body that the Sketch does not lie on, or it leaves a post in
+/// the region.
 #[test]
 fn a_step_that_does_not_fit_the_region_keeps_the_pick() {
     let cases = [
@@ -213,6 +222,14 @@ fn a_step_that_does_not_fit_the_region_keeps_the_pick() {
         },
         Case {
             is_placed: false,
+            ..Case::default()
+        },
+        Case {
+            before: vec![[0.0, 20.0], [25.0, 28.0]],
+            ..Case::default()
+        },
+        Case {
+            post: Some([[3.0, 3.5], [2.0, 2.5]]),
             ..Case::default()
         },
     ];
