@@ -2335,16 +2335,22 @@ mod tests {
     #[test]
     fn a_point_run_whose_trim_does_not_close_counts_its_faces() {
         let mut body = point_run_body(1, 0.0);
-        // Break the trim handle count/value so display_run succeeds via plane/points
-        // while parse_trim_chain(bytes, range.start, 1, 1) fails to close.
+        // Break the trim packet header before the face row (not the face row itself)
+        // so edge_walk is None, point_run::display_run is Some, and parse_trim_chain is None.
         let trim_offset = body
-            .windows(4)
-            .position(|window| window == [0x30, 0x04, 0x04, 0xff])
+            .windows(5)
+            .position(|window| window == [0x01, 0x4a, 0x01, 0xff, 0x04])
             .expect("point run trim packet");
         body[trim_offset + 4] = 0x09;
-        let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
+        let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
         let mut bytes = mode1(&points);
         bytes.extend_from_slice(&body);
+        let [range] = crate::container::fbb_run_ranges(&bytes)
+            .try_into()
+            .expect("one face run");
+        assert!(super::edge_walk(&bytes, range.end).is_none());
+        assert!(point_run::display_run(&bytes, range.start, 1).is_some());
+        assert!(parse_trim_chain(&bytes, range.start, 1, 1).is_none());
         let (ir, report, _) = attached(&bytes);
         assert!(ir.model.tessellations.is_empty());
         let loss = report
@@ -2353,5 +2359,10 @@ mod tests {
             .find(|loss| loss.code == CatiaLossCode::GeometryDisplayMeshFacesUnmapped.kind())
             .expect("omitted point-run face");
         assert_eq!(loss.count, Some(1));
+        assert!(
+            !loss.message.contains("outside"),
+            "expected parse_runs omission, got {:?}",
+            loss.message
+        );
     }
 }
