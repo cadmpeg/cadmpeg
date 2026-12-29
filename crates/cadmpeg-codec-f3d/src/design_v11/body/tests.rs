@@ -270,7 +270,7 @@ impl Document {
                 record_index: record,
                 scope_record_index: SCOPE,
                 local_ordinal,
-                evaluated_value: value,
+                evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(value).unwrap(),
                 evaluated_value_offset: 160,
                 parameter_record_index: record - 1,
                 owned_ordinal: 0,

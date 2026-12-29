@@ -32,6 +32,131 @@ const INDEX_LEN: usize = 4;
 /// Tag of the edge header that opens a line group (§6.1, §7.2); the
 /// singular-use record of the exact stream (§8.13) has the same tag.
 const LINE_GROUP_HEADER: u32 = token::EXACT_SINGULAR_USE;
+/// Stream scope marker wrapping shaded patches (§6.5).
+const TESS_STREAM_SCOPE: u32 = 0x0100_000b;
+/// Stream group scope record holding one or two `u32` values (§6.5).
+const TESS_GROUP_SCOPE: u32 = 0x0100_000c;
+/// Patch scope record holding a finite `f32` at offset 4 (§6.5).
+const TESS_PATCH_DATA: u32 = 0x0100_0017;
+/// Patch scope record whose second `u32` can equal the patch ordinal (§6.5).
+const TESS_PATCH_INDEX: u32 = 0x0100_0018;
+const TESS_STREAM_SCOPE_LEN: usize = 0;
+const TESS_GROUP_SCOPE_LENS: [usize; 2] = [4, 8];
+const TESS_PATCH_DATA_LENS: [usize; 2] = [10, 22];
+const TESS_PATCH_DATA_FLOAT_OFFSET: usize = 4;
+const TESS_PATCH_INDEX_LEN: usize = 11;
+
+/// Counts of documented §6.5 scope records parsed inside the surface
+/// tessellation stream. Because `PVZ-15` semantics remain open, every such
+/// record also stays in [`MemberResidue::surface_records`].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SurfaceScopeSummary {
+    pub(crate) stream_scopes: usize,
+    pub(crate) group_scopes: usize,
+    pub(crate) patch_data: usize,
+    pub(crate) patch_indices: usize,
+    pub(crate) patch_ordinal_matches: usize,
+    /// `Some(true)` when a `0x0100000b`-wrapped shaded stream has only
+    /// known openers/leaves and balanced terminators, `Some(false)` when
+    /// terminators underflow or remain unclosed, and `None` otherwise.
+    pub(crate) scopes_balanced: Option<bool>,
+}
+
+impl SurfaceScopeSummary {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.stream_scopes == 0
+            && self.group_scopes == 0
+            && self.patch_data == 0
+            && self.patch_indices == 0
+    }
+
+    pub(crate) fn absorb(&mut self, other: &Self) {
+        self.stream_scopes += other.stream_scopes;
+        self.group_scopes += other.group_scopes;
+        self.patch_data += other.patch_data;
+        self.patch_indices += other.patch_indices;
+        self.patch_ordinal_matches += other.patch_ordinal_matches;
+        self.scopes_balanced = match (self.scopes_balanced, other.scopes_balanced) {
+            (None, other) | (other, None) => other,
+            (Some(a), Some(b)) => Some(a && b),
+        };
+    }
+
+    pub(crate) fn describe(&self) -> String {
+        let mut parts = vec![
+            format!("0x100000b x{}", self.stream_scopes),
+            format!("0x100000c x{}", self.group_scopes),
+            format!("0x1000017 x{}", self.patch_data),
+        ];
+        if self.patch_indices > 0 {
+            parts.push(format!(
+                "0x1000018 x{} ({} matching patch ordinals)",
+                self.patch_indices, self.patch_ordinal_matches
+            ));
+        } else {
+            parts.push("0x1000018 x0".to_owned());
+        }
+        let total = self.stream_scopes + self.group_scopes + self.patch_data + self.patch_indices;
+        let balance = match self.scopes_balanced {
+            Some(true) => ", scopes balanced",
+            Some(false) => ", scopes unbalanced",
+            None => "",
+        };
+        format!(
+            "{total} §6.5 scope records decoded ({}{balance})",
+            parts.join(", ")
+        )
+    }
+}
+
+/// Tracks terminator balance for shaded-patch streams that open `0x0100000b`.
+#[derive(Debug, Default)]
+struct ScopeTracker {
+    active: bool,
+    incomplete: bool,
+    underflowed: bool,
+    /// Starts at 1 for the `0x01000002` stream-index record already read.
+    depth: usize,
+}
+
+impl ScopeTracker {
+    fn open_stream_scope(&mut self) {
+        if !self.active {
+            self.active = true;
+            self.depth = 1;
+        }
+        self.depth += 1;
+    }
+
+    fn open(&mut self) {
+        if self.active {
+            self.depth += 1;
+        }
+    }
+
+    fn close(&mut self) {
+        if !self.active {
+            return;
+        }
+        if let Some(next) = self.depth.checked_sub(1) {
+            self.depth = next;
+        } else {
+            self.underflowed = true;
+        }
+    }
+
+    fn mark_incomplete(&mut self) {
+        self.incomplete = true;
+    }
+
+    fn balanced(&self) -> Option<bool> {
+        if !self.active || self.incomplete {
+            None
+        } else {
+            Some(!self.underflowed && self.depth == 0)
+        }
+    }
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct Mesh {
@@ -66,9 +191,11 @@ pub(crate) fn read(
     let mut patch: Option<Patch> = None;
     let mut line_group = false;
     let mut patches = 0_usize;
+    let mut tracker = ScopeTracker::default();
     while let Some(record) = tlv::next(&mut stream)? {
         match record.tag {
             token::TESS_PATCH_HEADER => {
+                tracker.open();
                 patch = Some(Patch {
                     ordinal: patches,
                     appearance: patch_appearance(record, appearances, residue)?,
@@ -77,6 +204,7 @@ pub(crate) fn read(
                 patches += 1;
             }
             LINE_GROUP_HEADER => {
+                tracker.mark_incomplete();
                 patch = None;
                 line_group = true;
                 residue.surface_records.count(record.tag);
@@ -92,6 +220,7 @@ pub(crate) fn read(
                         record.payload.start()
                     )));
                 };
+                tracker.open();
                 patch.block = Some(read_vertices(
                     record.payload,
                     patch.appearance,
@@ -118,11 +247,78 @@ pub(crate) fn read(
                     .ok_or_else(|| CodecError::malformed("vertex block names no mesh"))?;
                 triangles(record, ordinal, block, mesh)?;
             }
-            _ if record.is_terminator() => {}
-            tag => residue.surface_records.count(tag),
+            TESS_STREAM_SCOPE => {
+                if record.payload.window().len() == TESS_STREAM_SCOPE_LEN {
+                    tracker.open_stream_scope();
+                    residue.surface_scope.stream_scopes += 1;
+                } else {
+                    tracker.mark_incomplete();
+                }
+                residue.surface_records.count(record.tag);
+            }
+            TESS_GROUP_SCOPE => {
+                tracker.open();
+                if TESS_GROUP_SCOPE_LENS.contains(&record.payload.window().len()) {
+                    residue.surface_scope.group_scopes += 1;
+                } else {
+                    tracker.mark_incomplete();
+                }
+                residue.surface_records.count(record.tag);
+            }
+            TESS_PATCH_DATA => {
+                tracker.open();
+                if valid_patch_data(record.payload) {
+                    residue.surface_scope.patch_data += 1;
+                } else {
+                    tracker.mark_incomplete();
+                }
+                residue.surface_records.count(record.tag);
+            }
+            TESS_PATCH_INDEX => {
+                tracker.open();
+                if let Some(ordinal) = read_patch_index_ordinal(record.payload) {
+                    residue.surface_scope.patch_indices += 1;
+                    if patch.as_ref().is_some_and(|current| {
+                        usize::try_from(ordinal).ok() == Some(current.ordinal)
+                    }) {
+                        residue.surface_scope.patch_ordinal_matches += 1;
+                    }
+                } else {
+                    tracker.mark_incomplete();
+                }
+                residue.surface_records.count(record.tag);
+            }
+            _ if record.is_terminator() => tracker.close(),
+            tag => {
+                tracker.mark_incomplete();
+                residue.surface_records.count(tag);
+            }
         }
     }
+    residue.surface_scope.scopes_balanced = tracker.balanced();
     Ok(meshes)
+}
+
+/// Checks whether a `0x01000017` payload matches a documented §6.5 length and
+/// holds a finite `f32` at offset 4.
+fn valid_patch_data(payload: View<'_>) -> bool {
+    if !TESS_PATCH_DATA_LENS.contains(&payload.window().len()) {
+        return false;
+    }
+    at(payload, TESS_PATCH_DATA_FLOAT_OFFSET)
+        .ok()
+        .and_then(|mut view| view.req_f32_le().ok())
+        .is_some_and(f32::is_finite)
+}
+
+/// Reads the second `u32` (patch ordinal candidate) from an 11-byte
+/// `0x01000018` payload (§6.5).
+fn read_patch_index_ordinal(mut payload: View<'_>) -> Option<u32> {
+    if payload.window().len() != TESS_PATCH_INDEX_LEN {
+        return None;
+    }
+    let _first = payload.req_u32_le().ok()?;
+    payload.req_u32_le().ok()
 }
 
 /// Reads a patch header and resolves its appearance (§6.2).

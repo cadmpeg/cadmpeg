@@ -84,6 +84,7 @@ struct LegacyPlacement {
     name: String,
     transform: Option<Transform>,
     smartpaint: Option<appearance::SmartPaint>,
+    facet_mesh: Option<appearance::FacetMesh>,
 }
 
 pub(crate) fn decode(
@@ -91,7 +92,10 @@ pub(crate) fn decode(
     token: NativeToken,
     root: View<'_>,
 ) -> Result<Decoded, CodecError> {
-    let snapshot = container::open(ctx, root)?;
+    let (snapshot, kind) = container::open_classified(ctx, root)?;
+    if kind == container::DocumentKind::Drawing {
+        return crate::drawing::decode(ctx, root, &snapshot);
+    }
     let mut layers = dialect::layers();
     let mut streams = StreamLedger::default();
     let mut losses = Vec::new();
@@ -274,36 +278,37 @@ pub(crate) fn decode(
     }
     let result_bodies: Vec<Vec<BodyId>> =
         bodies.results.iter().map(|(_, ids)| ids.clone()).collect();
-    let legacy_paints: Option<Vec<Option<appearance::SmartPaint>>> =
-        scene.legacy_placements.as_ref().map(|placements| {
-            bodies
-                .results
-                .iter()
-                .map(|(ordinal, _)| placements.get(*ordinal).and_then(|p| p.smartpaint.clone()))
-                .collect()
-        });
+    let legacy_visuals = scene.legacy_placements.as_ref().map(|placements| {
+        let mut paints = Vec::with_capacity(bodies.results.len());
+        let mut facets = Vec::with_capacity(bodies.results.len());
+        for (ordinal, _) in &bodies.results {
+            let placement = placements.get(*ordinal);
+            paints.push(placement.and_then(|p| p.smartpaint.clone()));
+            facets.push(placement.and_then(|p| p.facet_mesh.clone()));
+        }
+        LegacyVisuals { paints, facets }
+    });
     let mut decoded = transfer(ctx, token, ir, bodies, scene, losses, digest)?;
-    optional_last(
-        ctx,
-        &snapshot,
-        &result_bodies,
-        legacy_paints.as_deref(),
-        &mut decoded,
-    )?;
+    optional_last(ctx, &snapshot, &result_bodies, legacy_visuals, &mut decoded)?;
     Ok(decoded)
+}
+
+struct LegacyVisuals {
+    paints: Vec<Option<appearance::SmartPaint>>,
+    facets: Vec<Option<appearance::FacetMesh>>,
 }
 
 fn optional_last(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
     result_bodies: &[Vec<BodyId>],
-    legacy_paints: Option<&[Option<appearance::SmartPaint>]>,
+    legacy_visuals: Option<LegacyVisuals>,
     decoded: &mut Decoded,
 ) -> Result<(), CodecError> {
     let ir = &mut decoded.ir;
     let mut spare = Spare::default();
-    if let Some(paints) = legacy_paints {
-        appearance::project_legacy(ctx, paints, result_bodies, ir);
+    if let Some(visuals) = legacy_visuals {
+        appearance::project_legacy(ctx, &visuals.paints, visuals.facets, result_bodies, ir);
     } else {
         appearance::project(ctx, snapshot, result_bodies, ir, &mut spare)?;
     }
@@ -1013,6 +1018,7 @@ fn decode_legacy<'a>(
                     name: part.name.clone(),
                     transform: part.transform,
                     smartpaint: part.smartpaint.clone(),
+                    facet_mesh: part.facet_mesh.clone(),
                 })
                 .collect();
             let sats: Vec<Vec<View<'a>>> = resolved.into_iter().map(|part| part.sats).collect();

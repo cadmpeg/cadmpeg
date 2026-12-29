@@ -6,7 +6,7 @@ type HashMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::
 type HashSet<T> = std::collections::HashSet<T, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 use super::super::evaluate::finite;
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::decode;
 
@@ -452,84 +452,115 @@ pub fn refine_intersection_charts(
                 (chart, key)
             })
             .collect();
-        super::ordered_on_workers(
+        let eval_chart = |ctx: &DecodeContext<'_>,
+                          chart: &(
+            usize,
+            &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+            [Side<'_>; 2],
+            f64,
+        )|
+         -> Result<
+            Option<std::sync::Arc<super::super::chart_refine::RefinedChart>>,
+            CodecError,
+        > {
+            let rolling = RollingSides {
+                ctx,
+                index: &rolling_index,
+                solved_spines,
+            };
+            let vertices = ends(chart.1).map_or_else(Vec::new, Vec::from);
+            let boundary = chart.1.pole_rows().raw_points();
+            let points = FacePoints {
+                vertices: &vertices,
+                boundary: &boundary,
+            };
+            let memo: RollingMemo<'_, '_> = std::cell::RefCell::default();
+            let mut balls = [None, None];
+            for (slot, side) in chart.2.iter().enumerate() {
+                if let Side::Ball(construction) = side {
+                    let Some(ball) = rolling.blend(construction, points, 0, &memo)? else {
+                        return Ok(None);
+                    };
+                    balls[slot] = Some(ball);
+                }
+            }
+            for blend in memo.borrow().values().flatten() {
+                blend.reset_seed();
+            }
+            let support = |slot: usize| -> Option<Support<'_, '_, '_>> {
+                Some(match chart.2[slot] {
+                    Side::Surface(surface) => Support::Analytic(surface),
+                    Side::Ball(construction) => {
+                        let ball = balls[slot].as_deref()?;
+                        match touched_support(construction, chart.2[1 - slot]) {
+                            Some(touched) => Support::Track(ball, touched),
+                            None => Support::Pipe(ball),
+                        }
+                    }
+                })
+            };
+            let (Some(first), Some(second)) = (support(0), support(1)) else {
+                return Ok(None);
+            };
+            let (on_sup, first_feet) = super::super::chart_refine::stored_on_supports_with_feet(
+                ctx,
+                chart.1,
+                [first, second],
+            )?;
+            if on_sup {
+                return Ok(None);
+            }
+            for blend in memo.borrow().values().flatten() {
+                blend.reset_seed();
+            }
+            let ch = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart.1.clone()));
+            let Some(solved) = super::super::chart_refine::refine_with_feet(
+                ctx,
+                &ch,
+                [first, second],
+                first_feet,
+            )?
+            .map(std::sync::Arc::new) else {
+                return Ok(None);
+            };
+            let reaches = match (ends(chart.1), ends(&solved.curve)) {
+                (Some(stored), Some(solved)) => {
+                    stored[0].distance(solved[0]) <= chart.3
+                        && stored[1].distance(solved[1]) <= chart.3
+                }
+                _ => false,
+            };
+            Ok((reaches && solved.chord_error_mm <= chart.3).then_some(solved))
+        };
+        super::ordered_on_workers_with_serial_warm(
             ctx,
             solves,
             MAX_FIT_WORKERS,
             &keyed,
+            |ctx, inputs| {
+                let Some(solves) = solves else {
+                    return;
+                };
+                let checkpoint = ctx.checkpoint();
+                for &(chart, ref key) in inputs {
+                    let Some(key) = key else {
+                        continue;
+                    };
+                    let arena = DecodeArena::new();
+                    let local_ctx = checkpoint.resume(&arena);
+                    if solves
+                        .try_warm_chart_arc_shared(&local_ctx, key, || {
+                            eval_chart(&local_ctx, chart)
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            },
             |ctx, &(chart, key)| {
                 let _worker_digest_scope = SurfaceDigestScope::for_surfaces(&brep.surfaces);
-                let eval = || {
-                    let rolling = RollingSides {
-                        ctx,
-                        index: &rolling_index,
-                        solved_spines,
-                    };
-                    let vertices = ends(chart.1).map_or_else(Vec::new, Vec::from);
-                    let boundary = chart.1.pole_rows().raw_points();
-                    let points = FacePoints {
-                        vertices: &vertices,
-                        boundary: &boundary,
-                    };
-                    let memo: RollingMemo<'_, '_> = std::cell::RefCell::default();
-                    let mut balls = [None, None];
-                    for (slot, side) in chart.2.iter().enumerate() {
-                        if let Side::Ball(construction) = side {
-                            let Some(ball) = rolling.blend(construction, points, 0, &memo)? else {
-                                return Ok(None);
-                            };
-                            balls[slot] = Some(ball);
-                        }
-                    }
-                    for blend in memo.borrow().values().flatten() {
-                        blend.reset_seed();
-                    }
-                    let support = |slot: usize| -> Option<Support<'_, '_, '_>> {
-                        Some(match chart.2[slot] {
-                            Side::Surface(surface) => Support::Analytic(surface),
-                            Side::Ball(construction) => {
-                                let ball = balls[slot].as_deref()?;
-                                match touched_support(construction, chart.2[1 - slot]) {
-                                    Some(touched) => Support::Track(ball, touched),
-                                    None => Support::Pipe(ball),
-                                }
-                            }
-                        })
-                    };
-                    let (Some(first), Some(second)) = (support(0), support(1)) else {
-                        return Ok(None);
-                    };
-                    let (on_sup, first_feet) =
-                        super::super::chart_refine::stored_on_supports_with_feet(
-                            ctx,
-                            chart.1,
-                            [first, second],
-                        )?;
-                    if on_sup {
-                        return Ok(None);
-                    }
-                    for blend in memo.borrow().values().flatten() {
-                        blend.reset_seed();
-                    }
-                    let ch = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart.1.clone()));
-                    let Some(solved) = super::super::chart_refine::refine_with_feet(
-                        ctx,
-                        &ch,
-                        [first, second],
-                        first_feet,
-                    )?
-                    .map(std::sync::Arc::new) else {
-                        return Ok(None);
-                    };
-                    let reaches = match (ends(chart.1), ends(&solved.curve)) {
-                        (Some(stored), Some(solved)) => {
-                            stored[0].distance(solved[0]) <= chart.3
-                                && stored[1].distance(solved[1]) <= chart.3
-                        }
-                        _ => false,
-                    };
-                    Ok((reaches && solved.chord_error_mm <= chart.3).then_some(solved))
-                };
+                let eval = || eval_chart(ctx, chart);
                 let solved = match solves {
                     Some(solves) => solves.chart_arc_shared(ctx, key, eval)?,
                     None => eval()?,
@@ -5503,7 +5534,7 @@ mod tests {
         let base = SurfaceId::mint("test:sec:base#0").unwrap();
         ir.geometry.surfaces.push(Surface::new(
             base.clone(),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane.clone())),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
         ));
         for (chain, &(depth, distance)) in chains.iter().enumerate() {
             let mut support = base.clone();
@@ -5524,7 +5555,7 @@ mod tests {
                     surface.clone(),
                     SurfaceGeometry::Procedural {
                         construction,
-                        cache: Some(SolvedSurfaceGeometry::Plane(plane.clone())),
+                        cache: Some(SolvedSurfaceGeometry::Plane(plane)),
                     },
                 ));
                 support = surface;

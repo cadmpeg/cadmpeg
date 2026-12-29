@@ -150,9 +150,63 @@ impl Family {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum PresentationFamily {
+    #[serde(rename = "DxDocDcSegmentType")]
+    Document,
+    #[serde(rename = "DxDcSegmentType")]
+    Design,
+    #[serde(rename = "DxBRxSegmentType")]
+    Browser,
+    #[serde(rename = "DxGRxSegmentType")]
+    Graphics,
+    #[serde(rename = "DxAppSegmentType")]
+    Application,
+    #[serde(rename = "DxViewSegmentType")]
+    View,
+    #[serde(rename = "IpnDocSegmentType")]
+    IpnDocument,
+    #[serde(rename = "IpnStoryboardSegmentType")]
+    Storyboard,
+    #[serde(rename = "PresentationDocSegmentType")]
+    PresentationDocument,
+}
+
+impl PresentationFamily {
+    pub(crate) fn from_type_name(name: &str) -> Option<Self> {
+        match name {
+            "DxDocDcSegmentType" => Some(Self::Document),
+            "DxDcSegmentType" => Some(Self::Design),
+            "DxBRxSegmentType" => Some(Self::Browser),
+            "DxGRxSegmentType" => Some(Self::Graphics),
+            "DxAppSegmentType" => Some(Self::Application),
+            "DxViewSegmentType" => Some(Self::View),
+            "IpnDocSegmentType" => Some(Self::IpnDocument),
+            "IpnStoryboardSegmentType" => Some(Self::Storyboard),
+            "PresentationDocSegmentType" => Some(Self::PresentationDocument),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn type_name(self) -> &'static str {
+        match self {
+            Self::Document => "DxDocDcSegmentType",
+            Self::Design => "DxDcSegmentType",
+            Self::Browser => "DxBRxSegmentType",
+            Self::Graphics => "DxGRxSegmentType",
+            Self::Application => "DxAppSegmentType",
+            Self::View => "DxViewSegmentType",
+            Self::IpnDocument => "IpnDocSegmentType",
+            Self::Storyboard => "IpnStoryboardSegmentType",
+            Self::PresentationDocument => "PresentationDocSegmentType",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SegmentKind {
     Drawing(Family),
+    Presentation(PresentationFamily),
     PmBRep,
     MbBRep,
     PmDc,
@@ -182,6 +236,8 @@ pub(crate) struct RegistryJoin {
 pub(crate) enum DocumentKind {
     Part,
     Assembly,
+    Drawing,
+    Presentation,
     Mixed,
     Unknown,
 }
@@ -191,6 +247,8 @@ impl DocumentKind {
         match self {
             Self::Part => "part",
             Self::Assembly => "assembly",
+            Self::Drawing => "drawing",
+            Self::Presentation => "presentation",
             Self::Mixed => "mixed_part_assembly",
             Self::Unknown => "unknown",
         }
@@ -201,6 +259,9 @@ impl SegmentKind {
     fn classify(display_name: &str, type_name: Option<&str>) -> Self {
         if let Some(family) = type_name.and_then(Family::from_type_name) {
             return Self::Drawing(family);
+        }
+        if let Some(family) = type_name.and_then(PresentationFamily::from_type_name) {
+            return Self::Presentation(family);
         }
         match type_name {
             Some("PmBrepSegmentType") => Self::PmBRep,
@@ -227,6 +288,7 @@ impl SegmentKind {
     pub(crate) fn label(&self) -> &str {
         match self {
             Self::Drawing(family) => family.type_name(),
+            Self::Presentation(family) => family.type_name(),
             Self::PmBRep => "pm_brep",
             Self::MbBRep => "mb_brep",
             Self::PmDc => "pm_dc",
@@ -762,11 +824,24 @@ fn document_kind_for_segments(segments: &[SegmentDescriptor<'_>]) -> DocumentKin
                 | SegmentKind::AmRx
         )
     });
+    let has_drawing = segments.iter().any(|segment| {
+        matches!(
+            segment.kind,
+            SegmentKind::Drawing(family) if family != Family::Application
+        )
+    });
+    let has_presentation = segments
+        .iter()
+        .any(|segment| matches!(segment.kind, SegmentKind::Presentation(_)));
     match (has_part, has_assembly) {
         (true, false) => DocumentKind::Part,
         (false, true) => DocumentKind::Assembly,
         (true, true) => DocumentKind::Mixed,
-        (false, false) => DocumentKind::Unknown,
+        (false, false) => match (has_drawing, has_presentation) {
+            (true, false) => DocumentKind::Drawing,
+            (false, true) => DocumentKind::Presentation,
+            _ => DocumentKind::Unknown,
+        },
     }
 }
 

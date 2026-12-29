@@ -630,6 +630,9 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeProfileGroupNative,
     FeatureExtrudeSketchTextSkipped,
     FeatureExtrudeProfileGroupUnionAssumed,
+    /// The profile of an Extrude whose Sketch is absent is read from its end
+    /// faces, or from an Extrude whose selection stores the same rings.
+    FeatureExtrudeProfileCapAssumed,
     FeatureExtrudeProfileSketchAbsent,
     FeatureExtrudeSurfaceProfileAssumed,
     FeatureExtrudeSymmetricMeasureUnstated,
@@ -1752,6 +1755,7 @@ impl F3dLossCode {
             Self::FeatureExtrudeProfileGroupUnionAssumed => {
                 "feature.extrude-profile-group-union-assumed"
             }
+            Self::FeatureExtrudeProfileCapAssumed => "feature.extrude-profile-cap-assumed",
             Self::FeatureExtrudeProfileSketchAbsent => "feature.extrude-profile-sketch-absent",
             Self::FeatureExtrudeSurfaceProfileAssumed => "feature.extrude-surface-profile-assumed",
             Self::FeatureExtrudeSymmetricMeasureUnstated => {
@@ -2852,6 +2856,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeProfileGroupNative
             | Self::FeatureExtrudeSketchTextSkipped
             | Self::FeatureExtrudeProfileGroupUnionAssumed
+            | Self::FeatureExtrudeProfileCapAssumed
             | Self::FeatureExtrudeProfileSketchAbsent
             | Self::FeatureExtrudeSurfaceProfileAssumed
             | Self::FeatureExtrudeSymmetricMeasureUnstated
@@ -3640,6 +3645,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeProfileGroupNative
             | Self::FeatureExtrudeSketchTextSkipped
             | Self::FeatureExtrudeProfileGroupUnionAssumed
+            | Self::FeatureExtrudeProfileCapAssumed
             | Self::FeatureExtrudeProfileSketchAbsent
             | Self::FeatureExtrudeSurfaceProfileAssumed
             | Self::FeatureExtrudeSymmetricMeasureUnstated
@@ -4685,6 +4691,7 @@ mod tests {
                 "feature.extrude-profile-group-native",
                 "feature.extrude-sketch-text-skipped",
                 "feature.extrude-profile-group-union-assumed",
+                "feature.extrude-profile-cap-assumed",
                 "feature.extrude-profile-sketch-absent",
                 "feature.extrude-surface-profile-assumed",
                 "feature.extrude-symmetric-measure-unstated",

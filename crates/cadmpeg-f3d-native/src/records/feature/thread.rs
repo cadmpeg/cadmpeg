@@ -7,7 +7,7 @@ use crate::layout::thread_owner_marked_scope_prefix as owner_prefix;
 use crate::layout::thread_standard_scope_prefix as direct_prefix;
 use crate::records::identity::Located;
 use cadmpeg_ir::scalar::PositiveReal;
-use serde::{ser::SerializeStruct, Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 use std::num::NonZeroU32;
 
 cadmpeg_core::named_optional_field!(
@@ -478,37 +478,28 @@ impl Serialize for DesignThreadConstruction {
                 (DesignThreadFormWire::CompactOwnersTrailing, None)
             }
         };
-        let mut fields = serializer.serialize_struct(
-            "DesignThreadConstructionWire",
-            14 + if trailing_reference.is_some() { 2 } else { 0 }
-                + usize::from(self.full_length.is_some())
-                + usize::from(self.extended.is_some()),
-        )?;
-        fields.serialize_field("form", &form)?;
-        fields.serialize_field("class", self.class.as_str())?;
-        fields.serialize_field("designation_offset", &self.designation_offset)?;
-        fields.serialize_field("designation", self.designation.as_str())?;
-        fields.serialize_field("nominal_size_text", &self.nominal_size.0)?;
-        fields.serialize_field("nominal_size", &nominal_size)?;
-        fields.serialize_field("profile", self.profile.as_str())?;
-        fields.serialize_field("major_diameter", &self.diameters.major())?;
-        fields.serialize_field("minor_diameter", &self.diameters.minor())?;
-        fields.serialize_field("pitch", &self.pitch.get())?;
-        fields.serialize_field("pitch_diameter", &self.diameters.pitch())?;
-        fields.serialize_field("modeled", &self.modeled)?;
-        fields.serialize_field("angle", &self.angle.degrees())?;
-        if let Some(reference) = trailing_reference {
-            fields.serialize_field("trailing_reference_record_index", &reference.value.get())?;
-            fields.serialize_field("trailing_reference_offset", &reference.offset)?;
+        DesignThreadConstructionWireRef {
+            form,
+            class: self.class.as_str(),
+            designation_offset: self.designation_offset,
+            designation: self.designation.as_str(),
+            nominal_size_text: &self.nominal_size.0,
+            nominal_size,
+            profile: self.profile.as_str(),
+            major_diameter: self.diameters.major(),
+            minor_diameter: self.diameters.minor(),
+            pitch: self.pitch.get(),
+            pitch_diameter: self.diameters.pitch(),
+            modeled: self.modeled,
+            angle: self.angle.degrees(),
+            trailing_reference_record_index: trailing_reference
+                .map(|reference| reference.value.get()),
+            trailing_reference_offset: trailing_reference.map(|reference| reference.offset),
+            face_group_record_indices: &self.face_group_record_indices,
+            full_length: self.full_length,
+            extended: self.extended.as_ref(),
         }
-        fields.serialize_field("face_group_record_indices", &self.face_group_record_indices)?;
-        if let Some(full_length) = &self.full_length {
-            fields.serialize_field("full_length", full_length)?;
-        }
-        if let Some(extended) = &self.extended {
-            fields.serialize_field("extended", extended)?;
-        }
-        fields.end()
+        .serialize(serializer)
     }
 }
 
@@ -532,22 +523,26 @@ enum DesignThreadFormWire {
     CompactExtended,
 }
 
-#[derive(Serialize, Deserialize)]
-struct DesignThreadConstructionWire {
+crate::wire_forms::wire_forms! {
+#[derive(Deserialize)]
+struct DesignThreadConstructionWire;
+#[derive(Serialize)]
+struct DesignThreadConstructionWireRef<'a>;
+{
     /// Standard, compact, or legacy construction form.
     form: DesignThreadFormWire,
     /// Thread class.
-    class: String,
+    class: String => &'a str,
     /// Byte offset of the designation LP-UTF16 field.
     designation_offset: u64,
     /// Standard thread designation.
-    designation: String,
+    designation: String => &'a str,
     /// Exact nominal-size text interpreted into `nominal_size`.
-    nominal_size_text: String,
+    nominal_size_text: String => &'a str,
     /// Numeric nominal size interpreted by `profile`.
     nominal_size: f64,
     /// Thread profile name.
-    profile: String,
+    profile: String => &'a str,
     /// Physical major diameter in Design length units.
     pub(super) major_diameter: f64,
     /// Physical minor diameter in Design length units.
@@ -575,7 +570,7 @@ struct DesignThreadConstructionWire {
     )]
     trailing_reference_offset: Option<u64>,
     /// Ordered counted face-selection groups referenced by the scope.
-    face_group_record_indices: Vec<u32>,
+    face_group_record_indices: Vec<u32> => &'a [u32],
     /// The full-length flag: whether the thread runs along the full face length.
     #[serde(
         default,
@@ -589,7 +584,8 @@ struct DesignThreadConstructionWire {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_extended"
     )]
-    extended: Option<DesignThreadExtended>,
+    extended: Option<DesignThreadExtended> => Option<&'a DesignThreadExtended>,
+}
 }
 
 impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
