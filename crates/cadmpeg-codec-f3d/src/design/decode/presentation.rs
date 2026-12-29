@@ -17,7 +17,7 @@ use crate::design::decode::meta::{
     scan_design_primary_frames, DesignPrimaryFrame, TypedPrimaryFrame,
 };
 use crate::design::decode::sketch::{
-    parse_genesis_entity_header, parse_settled_entity_header, NamedEntityHeader,
+    parse_genesis_entity_header, parse_settled_entity_header_unchecked, NamedEntityHeader,
 };
 use cadmpeg_f3d_native::bytes::{
     is_guid_prefix, local_reference_target, lp_utf16_bytes, take_reference,
@@ -455,7 +455,7 @@ fn body_presentation(
         )
         .map(Option::flatten)
     };
-    let named_header = match parse_settled_entity_header(framed_bytes, frame.start) {
+    let named_header = match parse_settled_entity_header_unchecked(framed_bytes, frame.start) {
         Some(header) => Some(header),
         None => parse_genesis_entity_header(framed_bytes, frame.start),
     };
