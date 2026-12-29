@@ -1708,7 +1708,7 @@ fn generated_source_less_sphere_lune_round_trips_pole_edges_without_curves() {
             ..Edge::new(id(EdgeId::mint, "edge", name), EdgeCarrier::unbounded(None))
         });
     }
-    let make_pcurve = |name: &str, start: [f64; 2], end: [f64; 2], length: f64| {
+    let mut make_pcurve = |name: &str, start: [f64; 2], end: [f64; 2], length: f64| {
         let pcurve = id(PcurveId::mint, "pcurve", name);
         ir.geometry.pcurves.push(Pcurve {
             id: pcurve.clone(),
