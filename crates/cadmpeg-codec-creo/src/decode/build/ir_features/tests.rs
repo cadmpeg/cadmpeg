@@ -42,7 +42,7 @@ fn a_feature_with_rows_alone_follows_the_operations_whose_rows_precede_it() {
 fn datum_and_pre_loop_features_keep_outputs_when_a_later_feature_refreshes() {
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::geometry::{Body, BodyKind};
+    use cadmpeg_ir::topology::{Body, BodyKind};
     use cadmpeg_ir::AnnotationBuilder;
     use cadmpeg_test_support::ids::mint;
 
