@@ -47,9 +47,7 @@ fn pointer_status_is_independent_of_nullness_and_requires_canonical_positive_sto
 fn variable_hvec_spans_stop_at_the_last_declared_value_and_keep_nonfinite_bits() {
     let declaration = b"\0\x29\x03CI\x08term_use\0\0\0\x01\x01cCZ";
     crate::test_support::with_decode_context(|_ctx| {
-        let (plan, schema_end) = crate::records::tests::read(declaration, 0)
-            .unwrap()
-            .unwrap();
+        let (plan, schema_end) = crate::records::tests::read(declaration, 0).unwrap();
         assert_eq!(schema_end, declaration.len());
         let mut bytes = 2u32.to_be_bytes().to_vec();
         bytes.extend([0, 86, b'T', b'?']);
@@ -84,9 +82,7 @@ fn variable_hvec_spans_stop_at_the_last_declared_value_and_keep_nonfinite_bits()
 fn nontransmitted_variable_fields_keep_the_count_and_zero_width_span() {
     let declaration = b"\0\x29\x02CDA\x04skip\0\0\0\x02\x01d\0Z";
     crate::test_support::with_decode_context(|_ctx| {
-        let (plan, _) = crate::records::tests::read(declaration, 0)
-            .unwrap()
-            .unwrap();
+        let (plan, _) = crate::records::tests::read(declaration, 0).unwrap();
         let bytes = [0, 0, 0, 4, 0, 9, b'T'];
         let mut view = View::over_retained(&bytes);
         let instance = super::read_status_instance(&mut view, &plan).unwrap();

@@ -869,7 +869,7 @@ fn typed_definition(
     code: u32,
     operands: &[Resolved<'_>],
 ) -> Option<SketchConstraintDefinitionInput> {
-    use ArrayKind::{Arc, Line, Point};
+    use ArrayKind::{Arc, Ellipse, Line, Point};
     use SketchConstraintDefinitionInput as Def;
     if !TYPED_CODES.contains(&code) {
         return None;
@@ -942,9 +942,9 @@ fn typed_definition(
                 entity: entity(curve)?,
             })
         }
-        (12, [Point, Line] | [Line, Point]) => Some(Def::Midpoint {
+        (12, [Point, Line | Arc] | [Line | Arc, Point]) => Some(Def::Midpoint {
             point: locus(pick(Point)?)?,
-            entity: entity(pick(Line)?)?,
+            entity: entity(others(Point).first().copied()?)?,
         }),
         (13, _) if kinds.len() == 3 && kinds.iter().filter(|&&kind| kind == Point).count() == 1 => {
             let curves = others(Point);
@@ -959,7 +959,7 @@ fn typed_definition(
             second: locus(1)?,
             axis: entity(2)?,
         }),
-        (11, [Arc, Arc, Line]) => Some(Def::Symmetric {
+        (11, [Arc, Arc, Line] | [Ellipse, Ellipse, Line]) => Some(Def::Symmetric {
             first: SketchLocus::Entity(entity(0)?),
             second: SketchLocus::Entity(entity(1)?),
             axis: entity(2)?,
@@ -1277,6 +1277,7 @@ pub(super) fn project_relation_tables_with_cache(
                 let block_owner = UnownedRow {
                     id: row_identity.clone(),
                     feature: block_feature.map(str::to_owned),
+                    applied: row.flag == 0,
                 };
                 let owner = match owners.into_iter().collect::<Vec<_>>()[..] {
                     [feature] => Some(feature),

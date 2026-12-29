@@ -967,3 +967,47 @@ fn reversed_step_ellipse_trim_preserves_source_parameterization() {
                 && end.abs() < 1.0e-12), _ => false }
     }));
 }
+
+#[test]
+fn tessellated_curve_set_inherits_repositioned_solid_and_shell_placements() {
+    let result = decode_inline(
+        "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
+#3=CARTESIAN_POINT('',(10.,20.,30.));
+#4=DIRECTION('',(0.,0.,1.));
+#5=DIRECTION('',(1.,0.,0.));
+#6=AXIS2_PLACEMENT_3D('',#3,#4,#5);
+#7=COORDINATES_LIST('',2,((0.,0.,0.),(1.,0.,0.)));
+#8=TESSELLATED_CURVE_SET('',#7,((1,2)));
+#9=(REPOSITIONED_TESSELLATED_ITEM(#6) REPRESENTATION_ITEM('') TESSELLATED_ITEM() TESSELLATED_SHELL((#8)));
+#10=TESSELLATED_SHAPE_REPRESENTATION('',(#9),#2);
+#11=COORDINATES_LIST('',2,((0.,0.,0.),(0.,1.,0.)));
+#12=TESSELLATED_CURVE_SET('',#11,((1,2)));
+#13=(REPOSITIONED_TESSELLATED_ITEM(#6) REPRESENTATION_ITEM('') TESSELLATED_ITEM() TESSELLATED_SOLID((#12)));
+#14=TESSELLATED_SHAPE_REPRESENTATION('',(#13),#2);",
+    );
+    for (curve_id, expected_end) in [
+        ("step:data:curve#8", [11.0, 20.0, 30.0]),
+        ("step:data:curve#12", [10.0, 21.0, 30.0]),
+    ] {
+        let curve = result
+            .ir()
+            .geometry
+            .curves
+            .iter()
+            .find(|curve| curve.id.as_str() == curve_id)
+            .expect("tessellated curve");
+        let Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Polyline(polyline)) =
+            curve.geometry.solved()
+        else {
+            panic!("expected polyline for {curve_id}");
+        };
+        let end = polyline.points().nth(1).expect("second point").get();
+        assert!(
+            (end.x - expected_end[0]).abs() < 1.0e-12
+                && (end.y - expected_end[1]).abs() < 1.0e-12
+                && (end.z - expected_end[2]).abs() < 1.0e-12,
+            "curve {curve_id} end = {end:?}, expected {expected_end:?}"
+        );
+    }
+}

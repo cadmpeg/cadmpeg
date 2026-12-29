@@ -245,11 +245,7 @@ pub(in crate::reader) fn decode(
 }
 
 fn item_name(record: &RawRecord) -> Option<&Value> {
-    record
-        .partial("REPRESENTATION_ITEM")
-        .or_else(|| record.partial("INTEGER_REPRESENTATION_ITEM"))?
-        .parameters
-        .first()
+    super::super::item_name_value(record, &["INTEGER_REPRESENTATION_ITEM"])
 }
 
 enum Whole {

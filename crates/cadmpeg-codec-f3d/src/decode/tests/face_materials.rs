@@ -319,7 +319,7 @@ fn a_translucent_body_fades_the_colours_of_its_bindings() {
 
 fn synthetic_body_presentation_payloads(entity: u64, body_name: &str) -> (Vec<u8>, Vec<u8>) {
     use crate::test_support::streams_fixture::design_metastream_with_records;
-    use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
+    use crate::test_support::{lp_utf16, push_reference_u64};
     use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_BODY;
     use cadmpeg_f3d_native::records::presentation::{
         BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_TYPE_GUID,
@@ -327,12 +327,13 @@ fn synthetic_body_presentation_payloads(entity: u64, body_name: &str) -> (Vec<u8
         BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION, MODERN_APPEARANCE_LIBRARY_IDS,
         PHYSICAL_MATERIAL_LIBRARY_ID,
     };
+    use cadmpeg_test_support::bytes::push_lp;
 
     let body_tag = 256u32;
     let node_guid = "11111111-2222-8333-A444-555555555555";
     let visual_guid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE_Post2015";
     let mut bulk = Vec::new();
-    lp_ascii(&mut bulk, &body_tag.to_string());
+    push_lp(&mut bulk, body_tag.to_string());
     bulk.extend_from_slice(&entity.to_le_bytes());
     bulk.extend_from_slice(&[0; 6]);
     lp_utf16(&mut bulk, &format!("0_{entity}"));

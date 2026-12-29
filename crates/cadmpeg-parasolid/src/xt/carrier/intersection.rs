@@ -35,7 +35,8 @@ pub(crate) mod seam;
 pub mod support_uv_values;
 use support_uv_values::{SupportUvPacking, SupportUvValues};
 
-use chart_samples::{ChartPreamble, ChartSamples, SourceChartData, MISSING_PARAMETER};
+use crate::records::fields::{is_null_real, NULL_REAL};
+use chart_samples::{ChartPreamble, ChartSamples, SourceChartData};
 use native_parameters::PointChart;
 
 use crate::xmt::{NonNullXmt, XmtTarget};
@@ -59,7 +60,7 @@ impl SupportUvLane {
     pub(super) fn from_present_values(values: Vec<[f64; 2]>) -> Option<Self> {
         let mut checked = Vec::new();
         for pair in values {
-            if pair.contains(&MISSING_PARAMETER) {
+            if pair.iter().copied().any(is_null_real) {
                 return None;
             }
             checked.push(FiniteVector::new(pair)?);
@@ -118,7 +119,7 @@ pub enum ChartPointLayout {
 }
 
 impl ChartPointLayout {
-    const fn row_width(self) -> usize {
+    pub(super) const fn row_width(self) -> usize {
         match self {
             Self::Xyz3 => 24,
             Self::Ext11 => 88,
@@ -1127,7 +1128,7 @@ pub fn chart_source_record_at(
         ) else { return None; };
         let chart_rows = cadmpeg_core::decode::index_from_u32(chart_count);
         let rows_after_chart = count.checked_sub(chart_rows)?;
-        if [e0, e1] != [MISSING_PARAMETER, MISSING_PARAMETER] {
+        if [e0, e1] != [NULL_REAL, NULL_REAL] {
             return None;
         }
         let preamble_values =
@@ -1180,13 +1181,14 @@ fn chart_points(
     let mut native_parameters = Vec::new();
     let mut ext_support_uv = [Some(Vec::new()), Some(Vec::new())];
     for index in 0..count {
-        let (point, parameter, lanes) = chart_ext_point_at(stream, block + index * 88)?;
+        let (point, parameter, lanes) =
+            chart_ext_point_at(stream, block + index * ChartPointLayout::Ext11.row_width())?;
         points.push(point);
         native_parameters.push(parameter);
         for lane in 0..2 {
             if lanes[lane]
                 .iter()
-                .all(|value| value.is_finite() && *value != MISSING_PARAMETER)
+                .all(|value| value.is_finite() && !is_null_real(*value))
             {
                 if let Some(values) = &mut ext_support_uv[lane] {
                     values.push(lanes[lane]);
@@ -1201,19 +1203,29 @@ fn chart_points(
         .map(|data| (data, end))
 }
 
-fn chart_ext_point_at(stream: &[u8], at: usize) -> Option<(Point3, f64, [[f64; 2]; 2])> {
-    let point = Point3::from(point_m(stream, at)?.get());
-    let mut mid = View::over_retained(stream).child(at.checked_add(24)?, at.checked_add(88)?)?;
-    let (u0, u1, v0, v1) = (mid.f64_be()?, mid.f64_be()?, mid.f64_be()?, mid.f64_be()?);
+pub(super) fn is_unit_tangent(tangent: [f64; 3]) -> bool {
+    let [x, y, z] = tangent;
+    (x.hypot(y).hypot(z) - 1.0).abs() < EPS_INTERSECTION_CHART_POINTS_E9
+}
+
+pub(super) fn read_ext11_row(
+    stream: &[u8],
+    at: usize,
+) -> Option<(FiniteVector<3>, [f64; 4], [f64; 3], f64)> {
+    let xyz_width = ChartPointLayout::Xyz3.row_width();
+    let ext_width = ChartPointLayout::Ext11.row_width();
+    let point = point_m(stream, at)?;
+    let mut mid = View::over_retained(stream)
+        .child(at.checked_add(xyz_width)?, at.checked_add(ext_width)?)?;
+    let uv = [mid.f64_be()?, mid.f64_be()?, mid.f64_be()?, mid.f64_be()?];
     let tangent = [mid.f64_be()?, mid.f64_be()?, mid.f64_be()?];
     let parameter = mid.f64_be()?;
-    let norm = tangent.iter().map(|v| v * v).sum::<f64>().sqrt();
-    let parameter_lanes = [[u0, v0], [u1, v1]];
-    ((norm - 1.0).abs() < EPS_INTERSECTION_CHART_POINTS_E9).then_some((
-        point,
-        parameter,
-        parameter_lanes,
-    ))
+    is_unit_tangent(tangent).then_some((point, uv, tangent, parameter))
+}
+
+fn chart_ext_point_at(stream: &[u8], at: usize) -> Option<(Point3, f64, [[f64; 2]; 2])> {
+    let (point, [u0, u1, v0, v1], _, parameter) = read_ext11_row(stream, at)?;
+    Some((Point3::from(point.get()), parameter, [[u0, v0], [u1, v1]]))
 }
 
 fn term_records(

@@ -427,7 +427,7 @@ fn nx_part_attributes_require_typed_atomic_xml() {
     assert_eq!(attributes[0].title, "Material");
     assert_eq!(attributes[0].value, "Steel");
     assert_eq!(attributes[0].value_type, "StringAttributeType");
-    assert!(!attributes[0].pdm_based);
+    assert_eq!(attributes[0].pdm_based, Some(false));
     assert!(attributes[0].source_offset > 100);
 
     let mut terminated = xml.to_vec();
