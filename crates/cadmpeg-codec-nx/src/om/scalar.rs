@@ -230,7 +230,7 @@ impl PayloadScalarAtom {
             |a| a.raw().len(),
             |a| (a.value().get(), a.encoding()),
             "raw_values must contain complete scalar atoms",
-            "values and encodings must match raw_values",
+            "values must match raw_values",
         )
     }
 }
