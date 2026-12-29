@@ -157,8 +157,7 @@ fn agrees(envelope: Envelope, frame: PositionalCylinderFrame, exact: bool) -> bo
         let ext = ENVELOPE_EXTENT_TOLERANCE * scale;
         let tol = EPS_INLINE_WITNESS * scale;
         let equal = exact || axis[i].abs() >= 1.0 - super::EPS_INLINE_FRAME;
-        stored[0] >= computed[0] - ext
-            && stored[1] <= computed[1] + ext
+        super::box_interval_excess(stored, computed, ext).is_some()
             && (!equal
                 || ((stored[0] - computed[0]).abs() <= tol
                     && (stored[1] - computed[1]).abs() <= tol))

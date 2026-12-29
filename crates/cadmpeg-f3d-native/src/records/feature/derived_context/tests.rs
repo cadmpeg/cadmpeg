@@ -72,6 +72,22 @@ fn a_derived_context_keeps_its_fields_in_the_native_namespace() {
 }
 
 #[test]
+fn only_a_derived_context_without_a_scope_states_an_empty_body_container() {
+    let mut empty = cadmpeg_core::json!({
+        "id": "f3d:Design/BulkStream.dat:design-derived-context#900",
+        "empty_body_container": true, "byte_offset": 900, "record_index": 40, "ordinal": 1,
+        "source_name": "Source v17", "scopes": []
+    });
+    let context = read(empty.clone()).unwrap();
+    assert_eq!(json::to_value(&context).unwrap(), empty);
+    let mut external = empty.clone();
+    external["external_derived"] = cadmpeg_core::json!(true);
+    assert!(refused(external));
+    empty["scopes"] = cadmpeg_core::json!([{ "scope_record_index": 41 }]);
+    assert!(refused(empty));
+}
+
+#[test]
 fn a_derived_context_off_its_rules_is_refused() {
     let scope = |index: u32| cadmpeg_core::json!({ "scope_record_index": index });
     let no_body = cadmpeg_core::json!([{

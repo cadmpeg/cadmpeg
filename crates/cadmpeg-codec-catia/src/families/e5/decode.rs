@@ -109,6 +109,9 @@ pub(in crate::families) fn try_decode_e5(
         refusal,
     )?;
     for jet in crate::families::e5::records::e5_rolling_ball_jets(stream) {
+        if jet.chord_angles > 0 {
+            refusal.push_rolling_ball_chord_angles(jet.record_id, jet.chord_angles);
+        }
         let construction = crate::resource::compose_index_id(
             &cadmpeg_ir::identity_namespace!("catia", "e5", "procedural-surf"),
             surfaces.len(),
