@@ -592,6 +592,75 @@ fn radial_locus_groups_use_direct_curves_then_unique_center_witnesses() {
 }
 
 #[test]
+fn radial_locus_respects_document_linear_tolerance() {
+    let sketch = SketchId::mint("f3d:model:sketch#radial-tol").unwrap();
+    let circle = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#circle-tol").unwrap(),
+        sketch.clone(),
+        SketchGeometry::circle(Point2::new(2.0, 3.0), Length::new(10.000_005).unwrap()).unwrap(),
+    );
+    let center = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#center-tol").unwrap(),
+        sketch,
+        SketchGeometry::point(Point2::new(2.000_005, 3.0)).unwrap(),
+    );
+    let all = [circle.clone(), center.clone()];
+    let parameter =
+        ParameterId::mint("synthetic:test:parameter#radial-tol").expect("identity grammar");
+    assert!(matches!(
+        radial_locus_dimension_definition(&[&circle], &all, "Radial Dimension-2", 1.0, &parameter),
+        Some(SketchConstraintDefinition::Radius { .. })
+    ));
+    assert!(matches!(
+        radial_locus_dimension_definition(
+            &[&center],
+            &all,
+            "Diameter Dimension-2",
+            2.0,
+            &parameter,
+        ),
+        Some(SketchConstraintDefinition::Diameter { .. })
+    ));
+}
+
+#[test]
+fn spatial_parallel_line_dimension_respects_document_linear_tolerance() {
+    use crate::design::sketches::SpatialSketchEntity;
+    use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
+
+    let sketch = SpatialSketchId::mint("synthetic:test:spatial-sketch#par-tol").unwrap();
+    let line = |name: &str, y: f64| {
+        SpatialSketchEntity::new(
+            SpatialSketchEntityId::mint(format!("synthetic:test:spatial-line#{name}")).unwrap(),
+            sketch.clone(),
+            SpatialSketchGeometry::line(Point3::new(0.0, y, 0.0), Point3::new(10.0, y, 0.0))
+                .unwrap(),
+        )
+    };
+    let entities = [line("a", 0.0), line("b", 10.000_005)];
+    let parameter = parse_design_parameter_record(&parameter_record(
+        Some(1),
+        "10 mm",
+        "Linear Dimension-2",
+        Some("mm"),
+        "d1",
+        1.0,
+    ))
+    .expect("linear parameter");
+    let parameter_id =
+        ParameterId::mint("synthetic:test:parameter#par-tol").expect("identity grammar");
+    assert!(
+        crate::design::dimensions::unique_spatial_parallel_line_dimension_definition(
+            &entities,
+            &sketch,
+            &parameter,
+            &parameter_id,
+        )
+        .is_some()
+    );
+}
+
+#[test]
 fn radial_extension_annotations_require_a_point_on_the_line_carrier() {
     let sketch = SketchId::mint("f3d:model:sketch#radial-extension").unwrap();
     let entity = |id: &str, geometry| {

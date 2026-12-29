@@ -898,4 +898,180 @@ fn conflicting_dimension_loci_clear_owner_reference_and_emit_loss() {
         .any(|loss| loss.code == crate::loss::F3dLossCode::SketchOwnerConflict.kind()));
 }
 
+#[test]
+fn spatial_counted_offset_accepts_single_curve_pair() {
+    let stream = "f3d:synthetic";
+    let sketch_id = SpatialSketchId::mint("synthetic:test:spatial-sketch#single-offset").unwrap();
+    let entity = |record_index, geometry| {
+        SpatialSketchEntity::new(
+            SpatialSketchEntityId::mint(format!("synthetic:test:spatial-curve#{record_index}"))
+                .unwrap(),
+            sketch_id.clone(),
+            geometry,
+        )
+        .with_native_ref(Some(format!("{stream}:sketch-curve#{record_index}")))
+    };
+    let source = entity(
+        1,
+        SpatialSketchGeometry::line(Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0))
+            .unwrap(),
+    );
+    let result = entity(
+        2,
+        SpatialSketchGeometry::line(Point3::new(0.0, 3.0, 0.0), Point3::new(10.0, 3.0, 0.0))
+            .unwrap(),
+    );
+    let profile = SpatialSketchProfile::new(
+        Point3::new(0.0, 3.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        vec![SpatialSketchEntityUse {
+            entity: result.id().clone(),
+            reversed: false,
+        }],
+    )
+    .unwrap();
+    let sketch = SpatialSketch {
+        id: sketch_id.clone(),
+        name: None,
+        visible: None,
+        profiles: vec![profile],
+        native_ref: None,
+    };
+    let operand =
+        |name: &'static str, role, record, native_kind: &'static str| SketchNativeOperand {
+            native_kind: cadmpeg_core::text::NonBlankString::new(native_kind).unwrap(),
+            field: Some(crate::design::sketches::NativeOperandField {
+                name: cadmpeg_core::text::NonBlankString::new(name).unwrap(),
+                role,
+            }),
+            object_index: Some(record),
+            native_ref: Some(format!("{stream}:sketch-curve#{record}")),
+        };
+    let operands = vec![
+        operand("locus", Some(1), 1, "curve"),
+        operand("locus", Some(0), 2, "curve"),
+        operand("owner", Some(0), 100, "record"),
+        operand("return", None, 1, "curve"),
+        operand("return", None, 2, "curve"),
+    ];
+    let by_record = HashMap::from([((stream, 1), &source), ((stream, 2), &result)]);
+    let parameter =
+        ParameterId::mint("synthetic:test:parameter#single-offset").expect("identity grammar");
+    assert!(spatial_counted_offset_dimension_definition(
+        ("Linear Dimension-1", Some(0x20), &operands),
+        (&parameter, 3.0, 3.0),
+        &sketch_id,
+        std::slice::from_ref(&sketch),
+        &by_record,
+    )
+    .is_some());
+}
+
+#[test]
+fn spatial_counted_offset_rejects_mismatched_curve_pair() {
+    let stream = "f3d:synthetic";
+    let sketch_id = SpatialSketchId::mint("synthetic:test:spatial-sketch#bad-offset").unwrap();
+    let entity = |record_index, geometry| {
+        SpatialSketchEntity::new(
+            SpatialSketchEntityId::mint(format!("synthetic:test:spatial-curve#{record_index}"))
+                .unwrap(),
+            sketch_id.clone(),
+            geometry,
+        )
+        .with_native_ref(Some(format!("{stream}:sketch-curve#{record_index}")))
+    };
+    let sources = [
+        entity(
+            1,
+            SpatialSketchGeometry::line(Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0))
+                .unwrap(),
+        ),
+        entity(
+            2,
+            SpatialSketchGeometry::line(Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 10.0, 0.0))
+                .unwrap(),
+        ),
+    ];
+    let results = [
+        entity(
+            11,
+            SpatialSketchGeometry::line(Point3::new(0.0, 7.0, 0.0), Point3::new(10.0, 9.0, 0.0))
+                .unwrap(),
+        ),
+        entity(
+            12,
+            SpatialSketchGeometry::line(Point3::new(5.0, 0.0, 0.0), Point3::new(5.0, 10.0, 0.0))
+                .unwrap(),
+        ),
+    ];
+    let profile = SpatialSketchProfile::new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        results
+            .iter()
+            .map(|entity| SpatialSketchEntityUse {
+                entity: entity.id().clone(),
+                reversed: false,
+            })
+            .collect(),
+    )
+    .unwrap();
+    let sketch = SpatialSketch {
+        id: sketch_id.clone(),
+        name: None,
+        visible: None,
+        profiles: vec![profile],
+        native_ref: None,
+    };
+    let operand =
+        |name: &'static str, role, record, native_kind: &'static str| SketchNativeOperand {
+            native_kind: cadmpeg_core::text::NonBlankString::new(native_kind).unwrap(),
+            field: Some(crate::design::sketches::NativeOperandField {
+                name: cadmpeg_core::text::NonBlankString::new(name).unwrap(),
+                role,
+            }),
+            object_index: Some(record),
+            native_ref: Some(format!("{stream}:sketch-curve#{record}")),
+        };
+    let operands = vec![
+        operand("locus", Some(1), 1, "curve"),
+        operand("locus", Some(1), 2, "curve"),
+        operand("locus", Some(0), 11, "curve"),
+        operand("locus", Some(0), 12, "curve"),
+        operand("owner", Some(0), 100, "record"),
+        operand("return", None, 1, "curve"),
+        operand("return", None, 11, "curve"),
+        operand("return", None, 2, "curve"),
+        operand("return", None, 12, "curve"),
+    ];
+    let by_record = sources
+        .iter()
+        .chain(&results)
+        .map(|entity| {
+            let record = entity
+                .native_ref
+                .as_deref()
+                .unwrap()
+                .rsplit_once('#')
+                .unwrap()
+                .1
+                .parse()
+                .unwrap();
+            ((stream, record), entity)
+        })
+        .collect::<HashMap<_, _>>();
+    let parameter =
+        ParameterId::mint("synthetic:test:parameter#bad-offset").expect("identity grammar");
+    assert!(spatial_counted_offset_dimension_definition(
+        ("Linear Dimension-1", Some(0x20), &operands),
+        (&parameter, 3.0, 3.0),
+        &sketch_id,
+        std::slice::from_ref(&sketch),
+        &by_record,
+    )
+    .is_none());
+}
+
 mod counted_role_relation;

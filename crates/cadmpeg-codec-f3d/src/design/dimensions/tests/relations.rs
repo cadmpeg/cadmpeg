@@ -1574,3 +1574,52 @@ fn parallel_group_binds_one_common_axis_angle() {
         .is_none()
     );
 }
+
+#[test]
+fn counted_horizontal_line_respects_document_linear_tolerance() {
+    let line = sketch_entity(
+        "generated:test:line#horiz-tol",
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(10.0, 1.0e-5)).unwrap(),
+    );
+    assert!(matches!(
+        crate::design::dimensions::counted_role_relation_at_tolerance(
+            &[&line],
+            &[SketchConstraintKind::Horizontal],
+            1.0e-4,
+        ),
+        Some(SketchConstraintDefinition::Horizontal { .. })
+    ));
+}
+
+#[test]
+fn atomic_midpoint_and_symmetry_respect_document_linear_tolerance() {
+    let line = sketch_entity(
+        "generated:test:line#mid",
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)).unwrap(),
+    );
+    let point = sketch_entity(
+        "generated:test:point#mid",
+        SketchGeometry::point(Point2::new(5.000_01, 0.0)).unwrap(),
+    );
+    assert!(matches!(
+        exact_atomic_constraint(SketchConstraintKind::Midpoint, &[&line, &point]),
+        Some(SketchConstraintDefinition::Midpoint { .. })
+    ));
+
+    let left = sketch_entity(
+        "generated:test:point#sym-l",
+        SketchGeometry::point(Point2::new(-2.0, 3.0)).unwrap(),
+    );
+    let axis = sketch_entity(
+        "generated:test:line#sym-axis",
+        SketchGeometry::line(Point2::new(0.0, -5.0), Point2::new(0.0, 5.0)).unwrap(),
+    );
+    let right = sketch_entity(
+        "generated:test:point#sym-r",
+        SketchGeometry::point(Point2::new(2.000_01, 3.0)).unwrap(),
+    );
+    assert!(matches!(
+        exact_atomic_constraint(SketchConstraintKind::Symmetry, &[&left, &axis, &right]),
+        Some(SketchConstraintDefinition::Symmetric { .. })
+    ));
+}

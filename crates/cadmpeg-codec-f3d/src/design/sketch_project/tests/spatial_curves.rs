@@ -339,3 +339,78 @@ fn a_later_non_spatial_placement_with_the_same_owner_does_not_hide_a_spatial_con
     );
     assert_eq!(constraints.len(), 1);
 }
+
+#[test]
+fn spatial_midpoint_accepts_arc() {
+    let placement = placement();
+    let sketch = crate::record_ids::neutral_spatial_sketch_id(&placement);
+    let point = SketchPoint::try_from(
+        cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
+            id: "f3d:Design/BulkStream.dat:point#201".into(),
+            record_index: 201,
+            owner_reference: Some(42),
+            geometry_group: None,
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "301".to_owned(),
+            )
+            .unwrap(),
+            byte_offset: 201,
+            coordinate_offset: 0,
+            record_form:
+                cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::Versioned {
+                    persistent_id: std::num::NonZeroU64::new(1).unwrap(),
+                    flags: [0; 4],
+                    closure: 0,
+                    entity_genesis: None,
+                },
+            companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
+                id: "f3d:Design/BulkStream.dat:point-companion#201".into(),
+                byte_offset: 0,
+                incident_curves: Vec::new(),
+            },
+            paired_reference: None,
+            coordinates: cadmpeg_ir::math::Point2::new(0.0, 5.0),
+        },
+    )
+    .unwrap();
+    let arc_curve = curve(202, 2, None);
+    let entities = [
+        SpatialSketchEntity::new(
+            cadmpeg_f3d_native::ids::neutral_sketch_point_id(&sketch, 1),
+            sketch.clone(),
+            SpatialSketchGeometry::point(Point3::new(0.0, 5.0, 0.0)).unwrap(),
+        )
+        .with_native_ref(Some(point.id.clone())),
+        SpatialSketchEntity::new(
+            cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch, 2, 0),
+            sketch.clone(),
+            SpatialSketchGeometry::arc(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                cadmpeg_ir::scalar::Length::new(5.0).unwrap(),
+                [
+                    Angle::new(0.0).unwrap(),
+                    Angle::new(std::f64::consts::PI).unwrap(),
+                ],
+            )
+            .unwrap(),
+        )
+        .with_native_ref(Some(arc_curve.id.clone())),
+    ];
+    let constraints = project_spatial_sketch_constraints(
+        &[placement],
+        &[relation(0x1000, [201, 202])],
+        &[point],
+        &[arc_curve],
+        &[],
+        &entities,
+    );
+    assert!(matches!(
+        constraints.as_slice(),
+        [constraint] if matches!(
+            constraint.definition,
+            SpatialSketchConstraintDefinition::Midpoint { .. }
+        )
+    ));
+}
