@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Focused validation checks for carriers parameterization.
 
-use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::queries::carrier_use::{unreached, CarrierUse};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
@@ -42,14 +42,10 @@ pub(super) fn check_carrier_reachability(
 
 pub(super) fn check_parameter_domains(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &CadIr,
+    ids: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let curves = cadmpeg_ir::index::identities::BorrowedIdentities::build(|add| {
-        for curve in &ir.geometry.curves {
-            add(curve.id.as_str(), &curve.geometry);
-        }
-    });
+    let ir = ids.ir();
     let subset_spans = cadmpeg_ir::index::identities::BorrowedIdentities::build(|add| {
         for procedural in &ir.geometry.procedural_curves {
             if let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(
@@ -67,10 +63,12 @@ pub(super) fn check_parameter_domains(
         else {
             continue;
         };
-        let subset_span = edge
+        let curve = edge
             .curve()
-            .and_then(|id| curves.get(id.as_str()))
-            .and_then(|geometry| geometry.procedural_construction())
+            .and_then(|id| ids.curves(id.as_str(), StandardIndex))
+            .map(|curve| &curve.geometry);
+        let subset_span = curve
+            .and_then(CurveGeometry::procedural_construction)
             .and_then(|construction| subset_spans.get(construction.as_str()))
             .map(|range| {
                 let [first, last] = range.endpoints();
@@ -95,10 +93,6 @@ pub(super) fn check_parameter_domains(
             }
         }
         let mut valid = true;
-        let curve = match edge.curve() {
-            Some(id) => curves.get(id.as_str()).copied(),
-            None => None,
-        };
         if let Some(curve) = curve {
             let tau = std::f64::consts::TAU;
             match curve {
@@ -134,15 +128,13 @@ pub(super) fn check_parameter_domains(
             );
         }
     }
-    let pcurves = cadmpeg_ir::index::identities::BorrowedIdentities::build(|add| {
-        for pcurve in &ir.geometry.pcurves {
-            add(pcurve.id.as_str(), &pcurve.geometry);
-        }
-    });
     for coedge in &ir.geometry.coedges {
         if let Some(use_curve) = &coedge.use_curve {
             let [start, end] = use_curve.parameter_range.endpoints();
-            match curves.get(use_curve.curve.as_str()).copied() {
+            match ids
+                .curves(use_curve.curve.as_str(), StandardIndex)
+                .map(|curve| &curve.geometry)
+            {
                 None => super::record_finding(
                     findings,
                     Check::ParameterDomain,
@@ -182,7 +174,9 @@ pub(super) fn check_parameter_domains(
             else {
                 continue;
             };
-            let geometry = pcurves.get(use_.pcurve.as_str()).copied();
+            let geometry = ids
+                .pcurves(use_.pcurve.as_str(), StandardIndex)
+                .map(|pcurve| &pcurve.geometry);
             let mut valid = geometry.is_some();
             if let Some(geometry) = geometry {
                 let domain = geometry
