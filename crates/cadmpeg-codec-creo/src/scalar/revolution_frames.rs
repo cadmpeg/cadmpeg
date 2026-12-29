@@ -133,6 +133,7 @@ pub(crate) fn parameter_literal(body: &[u8], cursor: usize) -> Option<(f64, usiz
         0x14 => Some(3.0 * std::f64::consts::FRAC_PI_2),
         0x15 => Some(-std::f64::consts::PI),
         0x16 => Some(-std::f64::consts::FRAC_PI_2),
+        0x17 => Some(-std::f64::consts::TAU),
         _ => None,
     };
     let value = match view.u8()? {
@@ -141,7 +142,7 @@ pub(crate) fn parameter_literal(body: &[u8], cursor: usize) -> Option<(f64, usiz
             raw[7] = view.u8()?;
             super::be_f64(raw)
         }
-        tag @ 0x11..=0x16 => constant(tag)?,
+        tag @ 0x11..=0x17 => constant(tag)?,
         _ => return None,
     };
     Some((value, view.read_len()))

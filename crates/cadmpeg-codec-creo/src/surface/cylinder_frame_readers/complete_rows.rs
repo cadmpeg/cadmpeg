@@ -44,11 +44,18 @@ fn constant(selector: u8) -> Option<f64> {
     }
 }
 
+fn replacement_constant(selector: u8) -> Option<f64> {
+    if selector == 0x0c {
+        return Some(0.1);
+    }
+    constant(selector)
+}
+
 fn token(view: &mut View<'_>) -> Option<Token> {
     let head = view.u8()?;
     let value = match head {
         0x00..=0x02 => {
-            let mut raw = constant(view.u8()?)?.to_be_bytes();
+            let mut raw = replacement_constant(view.u8()?)?.to_be_bytes();
             let low = usize::from(head).checked_add(1)?;
             raw.get_mut(8usize.checked_sub(low)?..)?
                 .copy_from_slice(view.take(low)?);
@@ -254,7 +261,7 @@ fn prototype_fields(prototype: &SurfacePrototypeRecord) -> Option<([f64; 12], f6
         [] | [FRAME_END] => Some((slots, radius)),
         tail @ [0xf1, ENTITY_REF, ..] => {
             let (reference, end) = psb::reference_id(tail, 2).ok()?;
-            (reference != 0 && matches!(tail.get(end..), Some([] | [COMPOUND_CLOSE])))
+            (reference != 0 && matches!(tail.get(end..), Some([] | [COMPOUND_CLOSE | FRAME_END])))
                 .then_some((slots, radius))
         }
         _ => None,

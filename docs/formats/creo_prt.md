@@ -1476,7 +1476,7 @@ The lane has these tokens:
 | `0b` `0d` `0e` `0f` `10`   | 0.06, 0.25, 0.5, 1, -1                                                                 |
 | `11` `12` `13` `14`        | pi, pi/2, 2 pi, 3 pi/2                                                                 |
 | `15` `16` `18`             | -pi, -pi/2, 0                                                                          |
-| `00` `01` `02`             | the next byte selects a constant above; one, two, or three bytes replace its low bytes |
+| `00` `01` `02`             | the next byte selects a constant above (or `0c` = 0.1); one, two, or three bytes replace its low bytes |
 | `19..4a`                   | the grouped lattice of §9.1, except the fourth form of each group                       |
 | `4b..df`                   | the DICT form of §9.1; `a4 <tail6>` gives `bf c0 <tail6>`                              |
 | `e4` `e5` `e6`, `e7 <n>`   | one, two, three, or `n` copies of the preceding slot                                   |
@@ -2054,6 +2054,10 @@ prototype only when both records are in the same section and the prototype's
 `c_pnts f8 04 f7 <start> fb` expands to the replay's four control-point IDs in
 the same order. A missing or non-unique join leaves the prototype chart origin
 undefined.
+
+The `tab_cyl` surface `v` parameter runs over `[0, |sweep|]` in document
+length units along the unit sweep direction, matching the stored pcurve `v`
+coordinates on adjacent edges.
 
 The direction/directrix form of a `geom_type = 2c` positional body begins with
 a three-scalar model-space sweep-direction frame followed by the bytes
@@ -2697,6 +2701,7 @@ The complete row uses the following scalar tokens in both groups:
 
 | Token | Value |
 | --- | --- |
+| `00`, `01`, `02` | Next byte selects `04`, `0c` (0.1), `0f`, or `10`; one, two, or three bytes replace its low bytes |
 | `04` | Largest binary64 value below one |
 | `0d`, `0e`, `0f`, `10`, `18` | 0.25, 0.5, 1, -1, 0 |
 | `19..31` | Positive five-head lattice |
@@ -3034,8 +3039,10 @@ The positional plane Y-rotation production stores these rows before its origin:
 The zero components are literal `18` bytes. The middle row is `18 0f 18` for
 `s = +1` or `18 10 18` for `s = -1`. The four other direction components are
 nonzero explicit scalars with openers `41`, `45`, `71`, or `b9` in their
-signed coordinate lanes. Other DICT direction forms belong to the generic
-support-frame production. The compact paired
+signed coordinate lanes, prefix `a4 <tail6>` mapped to IEEE high bytes `bf c0`,
+or any seven-byte DICT prefix `4b..=df` in §2.3 (excluding `71`, `a4`, and `b9`).
+Other DICT direction forms that do not form an orthonormal Y-rotation belong to
+the generic support-frame production. The compact paired
 `4e` component in slot 6 and compact negated `50` component in slot 8 belong
 to the generic support-frame production. Unit, orthogonal direction columns
 establish the Y-rotation prefix before its origin is read. All three matrix columns are finite unit
@@ -3676,14 +3683,22 @@ endpoint evidence, and vertex-domain agreement use a `1e-5` relative
 tolerance on the largest coordinate to accommodate stored sample rounding.
 
 The pcurve and cylinder-rotation scalar streams define `11` as positive pi
-and `13` as positive two pi. The pcurve, two-chart, and cylinder-rotation
+and `13` as positive two pi; pcurve and revolution-endpoint streams also read
+the signed and quarter-turn angular constants `14` (`3*pi/2`), `15` (`-pi`),
+`16` (`-pi/2`), and `17` (`-2*pi`), along with `00 K B` for those angular
+selectors. Two-chart constant replacement (`00..=02 K <low>`) also reads `17`
+(`-2*pi`). The pcurve, two-chart, and cylinder-rotation
 scalar streams also read the nine-byte section full-width scalar `ed <tail8>`
-as a big-endian binary64 value; the opener is not part of the IEEE word and a
+as a big-endian binary64 value; pcurve streams also read the eight-byte
+zero-padded scalar `ec <tail7>` and DICT prefix `a4 <tail6>` mapped to IEEE
+high bytes `bf c0`. The opener is not part of the IEEE word and a
 non-finite value is refused. The three-byte form `00 K B`, with
-`K` in `03`, `0c`, `0d`, `0e`, `0f`, `10`, `11`, `12`, or `13`, replaces the low IEEE-754
-byte of the corresponding constant with `B`. Those constants are positive one
-eighth, positive one tenth, positive one quarter, positive one half, positive
-one, negative one, positive pi, positive pi/2, and positive two pi. The three-byte scalar `1b X Y` reconstructs IEEE-754 bytes
+`K` in `03`, `0c`, `0d`, `0e`, `0f`, `10`, `11`, `12`, `13`, `14`, `15`, `16`,
+or `17`, replaces the low IEEE-754 byte of the corresponding constant with `B`.
+Those constants are positive one eighth, positive one tenth, positive one
+quarter, positive one half, positive one, negative one, positive pi, positive
+pi/2, positive two pi, `3*pi/2`, `-pi`, `-pi/2`, and `-2*pi`. The three-byte
+scalar `1b X Y` reconstructs IEEE-754 bytes
 `3c X Y 00 00 00 00 00`; `34 X Y` reconstructs
 `bc X Y 00 00 00 00 00`. A bare `04` token is the largest double below one
 in the angular, legacy two-chart, revolution-endpoint, and pcurve streams. A
@@ -3697,7 +3712,7 @@ The scalar stream uses the direct eight-slot pcurve literals and bounded
 repeats, including `12` positive pi/2 and `e7 <count>`. The first scalar is
 a literal. A counted body also reads constant-replacement heads `00..=02`
 with selector `03` (one eighth), `04` (largest double below one), `0c` (one
-tenth), `0d`, `0e`, `0f`, `10`, `11..=16` (angular literals), or `18` (zero) and
+tenth), `0d`, `0e`, `0f`, `10`, `11..=17` (angular literals), or `18` (zero) and
 `n + 1` low-byte replacements, the five-byte zero-padded big-endian binary64
 prefix `eb <b0..b3>` (finite values only), and
 the grouped lattice prefixes `19..=4a` of §9.1 (forms 0, 1, 2, and 4 as listed;
