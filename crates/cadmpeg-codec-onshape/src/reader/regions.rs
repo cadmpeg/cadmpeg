@@ -10,8 +10,6 @@ use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
 use cadmpeg_ir::design::regions::nesting::{admit_simple_ring, Nesting};
 use cadmpeg_ir::design::regions::Arrangement;
-#[cfg(test)]
-use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
@@ -1234,6 +1232,7 @@ fn walk_boundary(
     if !remaining.is_empty() {
         return Ok(false);
     }
+    let mut by_id = BTreeMap::new();
     let mut entities = Vec::new();
     for entity in solved.all_entities().filter(|e| !e.construction) {
         if matches!(entity.geometry.kind(), "point" | "text") {
@@ -1242,6 +1241,7 @@ fn walk_boundary(
         let Ok(planar) = entity.planar(&solved.id) else {
             return Ok(false);
         };
+        by_id.insert(&entity.id, entity);
         entities.push(planar);
     }
     let extra_cuts: Vec<Point2> = ordered.iter().flat_map(|(_, ends)| *ends).collect();
@@ -1254,7 +1254,7 @@ fn walk_boundary(
         return Ok(false);
     };
     for (entity_id, from, to) in pieces {
-        let Some(entity) = solved.all_entities().find(|e| e.id == entity_id) else {
+        let Some(&entity) = by_id.get(&entity_id) else {
             return Ok(false);
         };
         edges.push(closing_edge(entity, peers, [from.u, from.v], [to.u, to.v])?);
@@ -1340,60 +1340,6 @@ fn line_cuts<'a>(
     cuts.sort_by(f64::total_cmp);
     cuts.dedup_by(|a, b| (*a - *b).abs() * length <= roundoff);
     cuts
-}
-
-#[cfg(test)]
-fn interior_line_trees(
-    curves: &[Edge],
-    on_boundary: impl Fn([f64; 2]) -> bool,
-    inside: impl Fn([f64; 2]) -> bool,
-    roundoff: f64,
-    budget: &mut Budget,
-) -> Mapping<bool> {
-    let mut vertices = PointGrid::<_, 2>::new(roundoff);
-    let mut segments = BTreeSet::new();
-    budget.work(curves.len().checked_mul(curves.len()).ok_or(BUDGET_LOSS)?)?;
-    for line in curves {
-        if line.kind != EdgeKind::Line {
-            if [line.a, line.b]
-                .into_iter()
-                .any(|p| !on_boundary(p) && inside(p))
-            {
-                return Ok(false);
-            }
-            continue;
-        }
-        let delta = [line.b[0] - line.a[0], line.b[1] - line.a[1]];
-        let cuts = line_cuts(line, curves, [], roundoff);
-        for (&from, &to) in cuts.iter().zip(cuts.iter().skip(1)) {
-            let at = |t: f64| [line.a[0] + t * delta[0], line.a[1] + t * delta[1]];
-            let mid = at(f64::midpoint(from, to));
-            if on_boundary(mid) || !inside(mid) {
-                continue;
-            }
-            budget.work(1)?;
-            let [a, b] = [from, to].map(|t| vertices.weld(at(t)));
-            if a != b {
-                segments.insert((a.min(b), a.max(b)));
-            }
-        }
-    }
-    let vertices = vertices.points();
-    budget.work(vertices.len() + segments.len())?;
-    let mut parents: Vec<_> = (0..vertices.len()).collect();
-    for &(a, b) in &segments {
-        // An edge within one tree closes a loop.
-        if disjoint_set::root(&mut parents, a) == disjoint_set::root(&mut parents, b) {
-            return Ok(false);
-        }
-        disjoint_set::union(&mut parents, a, b);
-    }
-    let mut attached = BTreeSet::new();
-    Ok(vertices
-        .iter()
-        .enumerate()
-        .filter(|(_, at)| on_boundary(**at))
-        .all(|(index, _)| attached.insert(disjoint_set::root(&mut parents, index))))
 }
 
 fn vertex_order(vertex: &Value) -> Mapping<Option<usize>> {

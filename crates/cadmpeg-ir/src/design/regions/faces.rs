@@ -589,6 +589,12 @@ impl<'a> Graph<'a> {
         self.edges[half / 2].joints[half % 2]
     }
 
+    fn ends(&self, half: usize) -> (Point2, Point2) {
+        let [from, to] = self.range(half);
+        let curve = self.curve(half);
+        (curve.point_at(from), curve.point_at(to))
+    }
+
     /// The halves that leave each joint, counterclockwise by where they leave
     /// a circle about the joint that each of them crosses once.
     fn order(&self) -> Vec<Vec<usize>> {
@@ -825,6 +831,10 @@ impl Arrangement {
     }
 }
 
+fn is_line(curve: &Curve) -> bool {
+    matches!(curve, Curve::Line { .. })
+}
+
 fn on_listed_segment(ha: Point2, hb: Point2, from: Point2, to: Point2, tol: f64) -> bool {
     let dir = (to.u - from.u) * (hb.u - ha.u) + (to.v - from.v) * (hb.v - ha.v);
     dir > 0.0
@@ -835,9 +845,10 @@ fn on_listed_segment(ha: Point2, hb: Point2, from: Point2, to: Point2, tol: f64)
 impl Arrangement {
     /// The ordered line pieces that complete a pre-listed open chain of
     /// directed line segments into the simple closed face on the chain's left,
-    /// walking counterclockwise. Returns `Ok(None)` when the chain cannot be
-    /// closed uniquely by unused lines without corner ties, holes, or non-line
-    /// curves inside that face.
+    /// walking counterclockwise. Returns `Ok(None)` when any curve is unread or
+    /// lost, or when the chain cannot be closed uniquely by unused, non-doubled
+    /// lines without corner ties, pinching, holes, or non-line curves inside
+    /// that face.
     ///
     /// # Errors
     ///
@@ -846,7 +857,7 @@ impl Arrangement {
         &self,
         listed: &[(&SketchEntityId, [Point2; 2])],
     ) -> Projected<Option<Vec<(SketchEntityId, Point2, Point2)>>> {
-        if listed.is_empty() {
+        if listed.is_empty() || !self.every_curve_is_read() {
             return Ok(None);
         }
         let listed_ids: BTreeSet<&SketchEntityId> = listed.iter().map(|(id, _)| *id).collect();
@@ -854,12 +865,6 @@ impl Arrangement {
         let walks = graph.prune();
         let faces = self.build_faces(&graph, &walks, pieces);
         let gap = self.near.gap;
-        let ends = |half: usize| {
-            let [from, to] = graph.range(half);
-            let curve = graph.curve(half);
-            (curve.point_at(from), curve.point_at(to))
-        };
-        let is_line = |curve: &Curve| matches!(curve, Curve::Line { .. });
         let outer = walks
             .iter()
             .filter(|walk| walk.doubled_area > 0.0)
@@ -869,7 +874,8 @@ impl Arrangement {
                 continue;
             };
             let face = &faces.bounded[face_idx];
-            if !face.holes.is_empty()
+            if face.pinched
+                || !face.holes.is_empty()
                 || face.open.iter().any(|id| {
                     matches!(
                         self.slots.get(id),
@@ -885,21 +891,23 @@ impl Arrangement {
                 let pos = (start_pos + offset) % len;
                 let half = walk.halves[pos];
                 let back = walk.halves[(pos + len - 1) % len] ^ 1;
-                let entity = &self.entities[graph.edges[half / 2].curve];
-                if !is_line(graph.curve(half)) || listed_ids.contains(entity) {
+                let edge = &graph.edges[half / 2];
+                let entity = &self.entities[edge.curve];
+                if !is_line(graph.curve(half)) || edge.doubled || listed_ids.contains(entity) {
                     return Ok(None);
                 }
                 let joint = graph.start(half);
                 let away = graph.away(&graph.leaving[joint]);
                 let heading = graph.curve(half).heading(graph.range(half), away);
-                let (ha, hb) = ends(half);
+                let (ha, hb) = graph.ends(half);
                 let tied = graph.leaving[joint].iter().copied().any(|other| {
                     if other == half || other == back {
                         return false;
                     }
                     let diff = (graph.curve(other).heading(graph.range(other), away) - heading)
                         .rem_euclid(TAU);
-                    distance(ends(other).1, hb) > gap && diff.min(TAU - diff) <= 64.0 * f64::EPSILON
+                    distance(graph.ends(other).1, hb) > gap
+                        && diff.min(TAU - diff) <= 64.0 * f64::EPSILON
                 });
                 if tied {
                     return Ok(None);
@@ -919,16 +927,10 @@ impl Arrangement {
         gap: f64,
     ) -> Option<(usize, usize)> {
         let len = walk.halves.len();
-        let ends = |half: usize| {
-            let [from, to] = graph.range(half);
-            let curve = graph.curve(half);
-            (curve.point_at(from), curve.point_at(to))
-        };
-        let is_line = |half: usize| matches!(graph.curve(half), Curve::Line { .. });
         let start_pos = (0..len).find(|&pos| {
             let half = walk.halves[pos];
-            let (ha, hb) = ends(half);
-            is_line(half)
+            let (ha, hb) = graph.ends(half);
+            is_line(graph.curve(half))
                 && &self.entities[graph.edges[half / 2].curve] == listed[0].0
                 && distance(ha, listed[0].1[0]) <= gap
                 && on_listed_segment(ha, hb, listed[0].1[0], listed[0].1[1], gap)
@@ -936,9 +938,9 @@ impl Arrangement {
         let (mut listed_idx, mut matched) = (0, 0);
         while matched < len && listed_idx < listed.len() {
             let half = walk.halves[(start_pos + matched) % len];
-            let (ha, hb) = ends(half);
+            let (ha, hb) = graph.ends(half);
             let (seg_id, [from, to]) = listed[listed_idx];
-            if !is_line(half)
+            if !is_line(graph.curve(half))
                 || &self.entities[graph.edges[half / 2].curve] != seg_id
                 || !on_listed_segment(ha, hb, from, to, gap)
             {
