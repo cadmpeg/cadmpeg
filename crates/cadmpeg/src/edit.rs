@@ -237,7 +237,6 @@ fn edit_parameters(
     let mut summary = Vec::with_capacity(edits.len());
     {
         let edited = document.as_ref().map(DesignIndex::new);
-        let after_index = edited.as_ref().unwrap_or(&index);
         for edit in edits {
             let did_change = changed.contains(&edit.id);
             applied.push(applied_parameter(
@@ -245,7 +244,10 @@ fn edit_parameters(
             ));
             let old = parameter_value_text(&index, &edit.id, before.get(&edit.id));
             if did_change {
-                let new = parameter_value_text(after_index, &edit.id, after_ref.get(&edit.id));
+                let new = match edited.as_ref() {
+                    Some(edited) => parameter_value_text(edited, &edit.id, after_ref.get(&edit.id)),
+                    None => old.clone(),
+                };
                 summary.push(format!("edit: {} {old} -> {new}", edit.name));
             } else {
                 summary.push(format!(
