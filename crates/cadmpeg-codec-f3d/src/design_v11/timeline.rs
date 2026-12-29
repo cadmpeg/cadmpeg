@@ -618,6 +618,7 @@ fn native(kind: &str, marker: Option<TimelineMarker>) -> FeatureOperation {
     FeatureOperation::Native {
         kind,
         marker,
+        geometry: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }
@@ -644,32 +645,36 @@ impl<'a> ItemTypes<'a> {
     }
 }
 
+fn derived_timeline_identity(
+    source: &str,
+    namespace: cadmpeg_ir::ids::IdentityNamespace,
+    record: Option<u64>,
+) -> cadmpeg_ir::ids::Identity {
+    let (namespace, encoded) = cadmpeg_f3d_native::ids::derived(source, namespace);
+    let encoded = IdentityKeyTail::percent_encode(&encoded);
+    let key = cadmpeg_ir::ids::IdentityKey::from(encoded.as_str().len())
+        .then(cadmpeg_ir::identity_key!(":"))
+        .with_tail(&encoded);
+    let key = match record {
+        Some(record) => key.colon(record),
+        None => key,
+    };
+    cadmpeg_ir::ids::Identity::compose(&namespace, key)
+}
+
 pub(super) fn item_feature_id(stream: &str, record: u64) -> FeatureId {
-    let (namespace, stream) = cadmpeg_f3d_native::ids::derived(
+    FeatureId::from(derived_timeline_identity(
         stream,
         cadmpeg_ir::identity_namespace!("f3d", "design", "timeline-item"),
-    );
-    let stream = IdentityKeyTail::percent_encode(&stream);
-    FeatureId::compose(
-        &namespace,
-        cadmpeg_ir::ids::IdentityKey::from(stream.as_str().len())
-            .then(cadmpeg_ir::identity_key!(":"))
-            .with_tail(&stream)
-            .colon(record),
-    )
+        Some(record),
+    ))
 }
 
 pub(super) fn container_id(native: &str) -> ContainerId {
-    let (namespace, native) = cadmpeg_f3d_native::ids::derived(
+    ContainerId::from(derived_timeline_identity(
         native,
         cadmpeg_ir::identity_namespace!("f3d", "design", "timeline"),
-    );
-    let native = IdentityKeyTail::percent_encode(&native);
-    ContainerId::from(cadmpeg_ir::ids::Identity::compose(
-        &namespace,
-        cadmpeg_ir::ids::IdentityKey::from(native.as_str().len())
-            .then(cadmpeg_ir::identity_key!(":"))
-            .with_tail(&native),
+        None,
     ))
 }
 

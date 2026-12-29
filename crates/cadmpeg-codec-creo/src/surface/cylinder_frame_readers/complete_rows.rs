@@ -44,11 +44,18 @@ fn constant(selector: u8) -> Option<f64> {
     }
 }
 
+fn replacement_constant(selector: u8) -> Option<f64> {
+    if selector == 0x0c {
+        return Some(0.1);
+    }
+    constant(selector)
+}
+
 fn token(view: &mut View<'_>) -> Option<Token> {
     let head = view.u8()?;
     let value = match head {
         0x00..=0x02 => {
-            let mut raw = constant(view.u8()?)?.to_be_bytes();
+            let mut raw = replacement_constant(view.u8()?)?.to_be_bytes();
             let low = usize::from(head).checked_add(1)?;
             raw.get_mut(8usize.checked_sub(low)?..)?
                 .copy_from_slice(view.take(low)?);
@@ -158,11 +165,12 @@ impl Envelope {
                 .map(f64::abs)
                 .fold(radius.max(1.0), f64::max);
         frame
-            .patch_box([self.angular, self.axial])
-            .into_iter()
-            .zip(first.into_iter().zip(second))
-            .all(|([low, high], (a, b))| {
-                (low - a.min(b)).abs() <= tolerance && (high - a.max(b)).abs() <= tolerance
+            .patch_box_intervals([self.angular, self.axial], self.corners)
+            .is_some_and(|axes| {
+                axes.into_iter().all(|[stored, computed]| {
+                    (stored[0] - computed[0]).abs() <= tolerance
+                        && (stored[1] - computed[1]).abs() <= tolerance
+                })
             })
     }
 }
@@ -224,10 +232,7 @@ pub(in crate::surface) fn envelope_len_before_prototype(bytes: &[u8]) -> Option<
     let mut view = View::over_retained(bytes);
     Envelope::read(bytes, &mut view)?;
     let end = view.read_len();
-    bytes
-        .get(end..)?
-        .starts_with(b"\xe0\x00srf_prim_ptr(cylinder)\0")
-        .then_some(end)
+    super::super::starts_with_cylinder_prototype(bytes, end).then_some(end)
 }
 
 /// The length of the scalar of a named `radius` field that ends at its record
@@ -254,7 +259,7 @@ fn prototype_fields(prototype: &SurfacePrototypeRecord) -> Option<([f64; 12], f6
         [] | [FRAME_END] => Some((slots, radius)),
         tail @ [0xf1, ENTITY_REF, ..] => {
             let (reference, end) = psb::reference_id(tail, 2).ok()?;
-            (reference != 0 && matches!(tail.get(end..), Some([] | [COMPOUND_CLOSE])))
+            (reference != 0 && matches!(tail.get(end..), Some([] | [COMPOUND_CLOSE | FRAME_END])))
                 .then_some((slots, radius))
         }
         _ => None,

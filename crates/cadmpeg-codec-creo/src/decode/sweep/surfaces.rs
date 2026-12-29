@@ -6,13 +6,12 @@ use super::super::feature_history::link::{
     analytic_surface_id_for_feature, generated_surface_id_for_feature, surface_kind_for_geometry,
 };
 use super::super::native::annotate;
-use super::super::sketch::coordinates::resolved_section_points;
 use super::super::sketch::geometry::{
     resolved_section_segment_geometry, saved_section_entity_geometry,
 };
 use super::super::sketch::intersect::section_point_in_model;
 use super::super::sketch::radii::trim_segment_id;
-use super::super::sketch::skamp::complete_section_segment_rows;
+use super::super::sketch::skamp::section_segment_rows;
 use super::super::uniqueness::{
     unique_feature_definition_for_transform, unique_section_transforms,
 };
@@ -30,7 +29,10 @@ use crate::decode::analytic::pcurves::{
 };
 use crate::decode::analytic::stored_samples::{self, EPS_STORED_SAMPLE};
 use crate::decode::operation::RevolutionAxis;
-use crate::decode::sketch_transfer::identity::semantic_saved_section_entities;
+use crate::decode::sketch_transfer::identity::{
+    ambiguous_section_segment_external_ids, saved_section_external_id,
+    semantic_saved_section_entities, unique_saved_section_internal_ids,
+};
 use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use crate::decode::surfaces::intersection_resolve::curve_contains_points;
 use crate::decode::surfaces::prototypes::unique_surface_prototype_associations;
@@ -423,6 +425,7 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let schema_classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
+    let resolved_sections = source_carriers.resolved_sections();
     let mut transferred = 0;
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(definition) =
@@ -439,9 +442,21 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
         let Some(order_table) = &definition.order_table else {
             continue;
         };
-        let points = resolved_section_points(ctx, definition)?;
+        let unique_saved_ids = unique_saved_section_internal_ids(definition);
+        let ambiguous_segment_ids = ambiguous_section_segment_external_ids(definition);
+        let points = crate::decode::source_carriers::resolved_points_in_cache(
+            resolved_sections.as_deref(),
+            ctx,
+            definition,
+        )?;
         let solved = extrusion_solved_segment_ids(definition);
-        for segment in complete_section_segment_rows(definition)
+        let segments = definition
+            .segments
+            .as_ref()
+            .filter(|table| table.is_complete())
+            .map(|_| section_segment_rows(definition))
+            .unwrap_or_default();
+        for segment in segments
             .iter()
             .filter(|segment| solved.contains(&segment.external_id))
         {
@@ -484,7 +499,12 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
         for (internal_id, section_geometry, offset) in
             semantic_saved_section_entities(definition).filter_map(saved_section_entity_geometry)
         {
-            let Some(external_id) = order_table.external_id(internal_id) else {
+            let Some(external_id) = saved_section_external_id(
+                order_table,
+                &unique_saved_ids,
+                &ambiguous_segment_ids,
+                internal_id,
+            ) else {
                 continue;
             };
             let Some(native_surface_id) = generated_surface_id_for_feature(
@@ -534,7 +554,12 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
             })
             .filter_map(|spline| {
                 let internal_id = spline.entity_id?;
-                let external_id = order_table.external_id(internal_id)?;
+                let external_id = saved_section_external_id(
+                    order_table,
+                    &unique_saved_ids,
+                    &ambiguous_segment_ids,
+                    internal_id,
+                )?;
                 let surface_id = generated_surface_id_for_feature(
                     &scan.features.entity_tables,
                     feature_id,

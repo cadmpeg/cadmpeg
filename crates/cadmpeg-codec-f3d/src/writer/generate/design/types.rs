@@ -65,12 +65,17 @@ pub(super) const BODY_TRACKING: TypeRow = row(
     2,
     "Fusion",
 );
-pub(super) const TRACKED_RESULTS: TypeRow = row(
-    "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA",
-    DATA_MODEL_OBJECT_GUID,
-    2,
-    "Fusion",
-);
+const fn from_registration(reg: &crate::design::registrations::Registration) -> TypeRow {
+    TypeRow {
+        guid: reg.guid,
+        base: Some(reg.base),
+        version: reg.version,
+        module: reg.module,
+    }
+}
+
+pub(super) const TRACKED_RESULTS: TypeRow =
+    from_registration(&crate::design::registrations::TRACKED_RESULTS_TABLE);
 pub(super) const ITEM_TAIL_COMPANION: TypeRow = row(
     "5FBE538E-139B-46D4-BCAF-CC796D1E1F78",
     DATA_MODEL_ROOT_GUID,
@@ -317,12 +322,8 @@ pub(super) const CARRIER_LINK: TypeRow = row(
     2,
     "EntityTracking",
 );
-pub(super) const PLACEMENT_TRACKING_FLAG: TypeRow = row(
-    "2DF7DA30-A4E4-4260-AFD1-D9C7154CB44B",
-    "872045B4-F653-4691-9752-ABC7684834BF",
-    0,
-    "EntityTracking",
-);
+pub(super) const PLACEMENT_TRACKING_FLAG: TypeRow =
+    from_registration(&crate::design::registrations::PLACEMENT_TRACKING_FLAG);
 pub(super) const SKETCHES_ROOT: TypeRow = row(
     "3A7E4411-2E8A-4FA8-96A3-9902E1ACAF2F",
     "5EAF2F0F-4AEE-4f20-B569-119A7BD1F36D",
@@ -441,18 +442,10 @@ pub(super) const PARAMETER_OWNER: TypeRow = row(
     0,
     "Fusion",
 );
-pub(super) const SIDE_ENTRY: TypeRow = row(
-    "335CC7BD-BBE5-40AA-9E8C-5EC99D427A3A",
-    TRACKING_ENTRY_GUID,
-    0,
-    "EntityTracking",
-);
-pub(super) const CURVE_IDENTITIES: TypeRow = row(
-    "2DEE34BE-FA70-4D54-979C-164D86FDA786",
-    ENTITY_TRACKING_GUID,
-    2,
-    "EntityTracking",
-);
+pub(super) const SIDE_ENTRY: TypeRow =
+    from_registration(&crate::design::registrations::TRACKING_WRAPPER);
+pub(super) const CURVE_IDENTITIES: TypeRow =
+    from_registration(&crate::design::registrations::TRACKING_CARRIER);
 pub(super) const BODY_ENTRY: TypeRow = row(
     "ABA79BE7-D8D2-4C17-B59B-C2035E111F77",
     TRACKING_ENTRY_GUID,

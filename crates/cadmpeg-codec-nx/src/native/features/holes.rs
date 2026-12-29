@@ -116,13 +116,12 @@ impl FeatureSymbolicThread {
     }
 
     pub(in crate::native) fn mode(&self) -> Option<&str> {
-        let mut modes = self
-            .text_frames
-            .iter()
-            .map(|frame| frame.value.as_str())
-            .filter(|value| super::symbolic_thread::is_mode(value));
-        let mode = modes.next()?;
-        modes.next().is_none().then_some(mode)
+        crate::om::unique_candidate(
+            self.text_frames
+                .iter()
+                .map(|frame| frame.value.as_str())
+                .filter(|value| super::symbolic_thread::is_mode(value)),
+        )
     }
 }
 
@@ -993,24 +992,12 @@ pub(in crate::native) fn feature_simple_hole_construction_groups(
     lanes: &[FeatureSimpleHoleRepeatedScalarLane],
     references: &[FeatureSimpleHoleRepeatedScalarLaneBlockReferences],
 ) -> Result<Vec<FeatureSimpleHoleConstructionGroup>, cadmpeg_core::CodecError> {
-    let mut chronology = Vec::new();
-    for (index, label) in labels.iter().enumerate() {
-        let first_offset = labels
-            .iter()
-            .filter(|other| other.section_link == label.section_link)
-            .map(|other| other.source_offset)
-            .fold(label.source_offset, u64::min);
-        chronology.push((index, label, first_offset));
-    }
-    chronology.sort_unstable_by(
-        |(left_index, left, left_first), (right_index, right, right_first)| {
-            left_first
-                .cmp(right_first)
-                .then_with(|| left.section_link.cmp(&right.section_link))
-                .then_with(|| right.source_offset.cmp(&left.source_offset))
-                .then_with(|| left_index.cmp(right_index))
-        },
-    );
+    let chronology = super::feature_operation_chronological_labels(labels);
+    let positions = chronology
+        .iter()
+        .enumerate()
+        .map(|(position, label)| (label.id.as_str(), position))
+        .collect::<BTreeMap<_, _>>();
 
     let mut grouped = BTreeMap::<
         ([&str; 2], [&str; 2]),
@@ -1054,10 +1041,7 @@ pub(in crate::native) fn feature_simple_hole_construction_groups(
         let mut positioned = Vec::new();
         let mut missing = false;
         for (index, (reference, lane)) in candidates.into_iter().enumerate() {
-            let Some(position) = chronology
-                .iter()
-                .rposition(|(_, label, _)| label.id == reference.operation_label)
-            else {
+            let Some(&position) = positions.get(reference.operation_label.as_str()) else {
                 missing = true;
                 break;
             };
@@ -1218,10 +1202,11 @@ pub(in crate::native) fn feature_hole_package_construction_group_uses(
         {
             continue;
         }
-        let mut matching_lanes = lanes
-            .iter()
-            .filter(|lane| hole_package_lane_key(lane) == key);
-        let (Some(lane), None) = (matching_lanes.next(), matching_lanes.next()) else {
+        let Some(lane) = crate::om::unique_candidate(
+            lanes
+                .iter()
+                .filter(|lane| hole_package_lane_key(lane) == key),
+        ) else {
             continue;
         };
         matches.push((group, lane));

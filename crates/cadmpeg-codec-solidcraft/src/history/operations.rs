@@ -959,10 +959,10 @@ impl Inputs<'_> {
             return None;
         }
         let orientation = match record.get("orientation") {
-            None | Some(Value::Null) => SweepOrientation::FollowPath,
+            None | Some(Value::Null) => None,
             Some(Value::String(name)) => match name.as_str() {
-                "perpendicular" => SweepOrientation::FollowPath,
-                "parallel" => SweepOrientation::Fixed,
+                "perpendicular" => Some(SweepOrientation::FollowPath),
+                "parallel" => Some(SweepOrientation::Fixed),
                 _ => return None,
             },
             Some(_) => return None,
@@ -990,7 +990,7 @@ impl Inputs<'_> {
             SweepSection::Profile(self.section(record)?),
             self.path_curves(record)?,
             SweepControls {
-                orientation: Some(orientation),
+                orientation,
                 twist,
                 scaling,
                 ..SweepControls::new()

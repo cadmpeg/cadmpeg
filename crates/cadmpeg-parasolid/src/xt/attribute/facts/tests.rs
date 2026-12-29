@@ -368,6 +368,76 @@ fn a_zero_field_instance_of_a_class_with_fields_is_refused_with_a_fact() {
 }
 
 #[test]
+fn equal_copies_of_one_attribute_record_stay_one_record() {
+    let class = [
+        key(60, "CLASS"),
+        definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[1]),
+    ];
+    let mut repeated_instance = class.to_vec();
+    repeated_instance.extend([
+        integers(101, &[5]),
+        instance(40, 7, 50, 300, &[101]),
+        instance(40, 7, 50, 300, &[101]),
+    ]);
+    let mut repeated_definition = class.to_vec();
+    repeated_definition.push(definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[1]));
+    repeated_definition.extend([integers(101, &[5]), instance(40, 7, 50, 300, &[101])]);
+    let names = field_name_list(70, &[102, 103]);
+    let framed_names = {
+        let mut bytes = header();
+        bytes.extend(names.clone());
+        bytes.extend(names);
+        bytes.extend(END);
+        crate::xt::attribute::field_names_records(&bytes)
+            .len()
+            .to_string()
+    };
+    let got = [
+        record_shape(&stream_of(&repeated_instance, true)),
+        record_shape(&stream_of(&repeated_instance, false)),
+        record_shape(&stream_of(&repeated_definition, true)),
+        record_shape(&stream_of(&repeated_definition, false)),
+        format!("field-name lists {framed_names}"),
+    ];
+    assert_eq!(
+        got,
+        [
+            "terminated classes 1 instances 1 unresolved 0".to_owned(),
+            "scanned classes 1 instances 1 unresolved 0".to_owned(),
+            "terminated classes 1 instances 1 unresolved 0".to_owned(),
+            "scanned classes 1 instances 1 unresolved 0".to_owned(),
+            "field-name lists 1".to_owned(),
+        ],
+        "equal fields are one record (parasolid.md §7)"
+    );
+}
+
+fn stream_of(nodes: &[Vec<u8>], terminated: bool) -> Vec<u8> {
+    let mut bytes = header();
+    for node in nodes {
+        bytes.extend(node);
+    }
+    if terminated {
+        bytes.extend(END);
+    }
+    bytes
+}
+
+fn record_shape(bytes: &[u8]) -> String {
+    let facts = attribute_facts(bytes).unwrap();
+    let path = match facts.path {
+        AttributeFactsPath::Terminated => "terminated",
+        AttributeFactsPath::Scanned => "scanned",
+    };
+    format!(
+        "{path} classes {} instances {} unresolved {}",
+        facts.classes.len(),
+        facts.instances.len(),
+        facts.unresolved.len()
+    )
+}
+
+#[test]
 fn a_duplicate_instance_identity_is_refused_with_a_fact() {
     let fixture = Fixture::new(&[
         key(60, "CLASS"),

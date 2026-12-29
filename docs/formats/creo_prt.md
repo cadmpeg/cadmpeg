@@ -745,6 +745,14 @@ optional separator reference `f7 <reference_ci>` before the next contour. The
 terminal `e1` closes the chain; row-tail data follows it. A chain requires its
 terminal marker and all four envelope slots for every entry.
 The contour role byte follows the complete two-byte curve-header reference.
+Three-byte packed compact-integer headers (`c0..df` lead) are not yet decoded
+as contour chains; the reader treats them as header leads and reports them as
+unresolved rather than absent. An ordinary contourless row whose tail after
+the local-system close consists solely of a nonzero canonical two-byte
+identifier followed by `e1 e3` (or `e1 f4 <byte>` at the end of a frame) carries
+no contour chain; a positional plane row whose `local_sys` closes with the
+optional null contour pointer `e1` before `e3`, `e1 e3|e0`, or
+`f7 <reference> e3` likewise carries no contour chain.
 `trv = 01` identifies an outer boundary; `trv = f6` identifies an inner
 boundary. The role is independent of chain order and surface-row orientation.
 The role does not change the envelope coordinates. The values `00`, `02`, and
@@ -1433,7 +1441,8 @@ The axis has one coordinate within `1e-9` of `+1` or `-1` and two coordinates
 within `1e-9` of zero; stored rotation components can differ from the exact
 coordinate axis by floating-point roundoff.
 Each radial corner coordinate lies between
-the stored origin coordinate minus and plus the radius. The axial corner
+the stored origin coordinate minus and plus the radius, and the stored radial
+interval covers the computed patch-box extrema within scaled `1e-9` tolerance. The axial corner
 pair equals the origin plus the signed axis times each axial parameter bound,
 in either order. The origin, axis, reference direction, radius, and axial
 span define the instance carrier. Complete scalar consumption and all corner
@@ -1476,7 +1485,7 @@ The lane has these tokens:
 | `0b` `0d` `0e` `0f` `10`   | 0.06, 0.25, 0.5, 1, -1                                                                 |
 | `11` `12` `13` `14`        | pi, pi/2, 2 pi, 3 pi/2                                                                 |
 | `15` `16` `18`             | -pi, -pi/2, 0                                                                          |
-| `00` `01` `02`             | the next byte selects a constant above; one, two, or three bytes replace its low bytes |
+| `00` `01` `02`             | the next byte selects a constant above (or `0c` = 0.1); one, two, or three bytes replace its low bytes |
 | `19..4a`                   | the grouped lattice of §9.1, except the fourth form of each group                       |
 | `4b..df`                   | the DICT form of §9.1; `a4 <tail6>` gives `bf c0 <tail6>`                              |
 | `e4` `e5` `e6`, `e7 <n>`   | one, two, three, or `n` copies of the preceding slot                                   |
@@ -2054,6 +2063,10 @@ prototype only when both records are in the same section and the prototype's
 `c_pnts f8 04 f7 <start> fb` expands to the replay's four control-point IDs in
 the same order. A missing or non-unique join leaves the prototype chart origin
 undefined.
+
+The `tab_cyl` surface `v` parameter runs over `[0, |sweep|]` in document
+length units along the unit sweep direction, matching the stored pcurve `v`
+coordinates on adjacent edges.
 
 The direction/directrix form of a `geom_type = 2c` positional body begins with
 a three-scalar model-space sweep-direction frame followed by the bytes
@@ -2697,6 +2710,7 @@ The complete row uses the following scalar tokens in both groups:
 
 | Token | Value |
 | --- | --- |
+| `00`, `01`, `02` | Next byte selects `04`, `0c` (0.1), `0f`, or `10`; one, two, or three bytes replace its low bytes |
 | `04` | Largest binary64 value below one |
 | `0d`, `0e`, `0f`, `10`, `18` | 0.25, 0.5, 1, -1, 0 |
 | `19..31` | Positive five-head lattice |
@@ -3034,8 +3048,10 @@ The positional plane Y-rotation production stores these rows before its origin:
 The zero components are literal `18` bytes. The middle row is `18 0f 18` for
 `s = +1` or `18 10 18` for `s = -1`. The four other direction components are
 nonzero explicit scalars with openers `41`, `45`, `71`, or `b9` in their
-signed coordinate lanes. Other DICT direction forms belong to the generic
-support-frame production. The compact paired
+signed coordinate lanes, prefix `a4 <tail6>` mapped to IEEE high bytes `bf c0`,
+or any seven-byte DICT prefix `4b..=df` in §2.3 (excluding `71`, `a4`, and `b9`).
+Other DICT direction forms that do not form an orthonormal Y-rotation belong to
+the generic support-frame production. The compact paired
 `4e` component in slot 6 and compact negated `50` component in slot 8 belong
 to the generic support-frame production. Unit, orthogonal direction columns
 establish the Y-rotation prefix before its origin is read. All three matrix columns are finite unit
@@ -3676,14 +3692,22 @@ endpoint evidence, and vertex-domain agreement use a `1e-5` relative
 tolerance on the largest coordinate to accommodate stored sample rounding.
 
 The pcurve and cylinder-rotation scalar streams define `11` as positive pi
-and `13` as positive two pi. The pcurve, two-chart, and cylinder-rotation
+and `13` as positive two pi; pcurve and revolution-endpoint streams also read
+the signed and quarter-turn angular constants `14` (`3*pi/2`), `15` (`-pi`),
+`16` (`-pi/2`), and `17` (`-2*pi`), along with `00 K B` for those angular
+selectors. Two-chart constant replacement (`00..=02 K <low>`) also reads `17`
+(`-2*pi`). The pcurve, two-chart, and cylinder-rotation
 scalar streams also read the nine-byte section full-width scalar `ed <tail8>`
-as a big-endian binary64 value; the opener is not part of the IEEE word and a
+as a big-endian binary64 value; pcurve streams also read the eight-byte
+zero-padded scalar `ec <tail7>` and DICT prefix `a4 <tail6>` mapped to IEEE
+high bytes `bf c0`. The opener is not part of the IEEE word and a
 non-finite value is refused. The three-byte form `00 K B`, with
-`K` in `0d`, `0e`, `0f`, `10`, `11`, `12`, or `13`, replaces the low IEEE-754
-byte of the corresponding constant with `B`. Those constants are positive one
+`K` in `03`, `0c`, `0d`, `0e`, `0f`, `10`, `11`, `12`, `13`, `14`, `15`, `16`,
+or `17`, replaces the low IEEE-754 byte of the corresponding constant with `B`.
+Those constants are positive one eighth, positive one tenth, positive one
 quarter, positive one half, positive one, negative one, positive pi, positive
-pi/2, and positive two pi. The three-byte scalar `1b X Y` reconstructs IEEE-754 bytes
+pi/2, positive two pi, `3*pi/2`, `-pi`, `-pi/2`, and `-2*pi`. The three-byte
+scalar `1b X Y` reconstructs IEEE-754 bytes
 `3c X Y 00 00 00 00 00`; `34 X Y` reconstructs
 `bc X Y 00 00 00 00 00`. A bare `04` token is the largest double below one
 in the angular, legacy two-chart, revolution-endpoint, and pcurve streams. A
@@ -3696,8 +3720,10 @@ use `e4`, `e5`, and `e6`; pcurve streams also admit the counted `e7` form.
 The scalar stream uses the direct eight-slot pcurve literals and bounded
 repeats, including `12` positive pi/2 and `e7 <count>`. The first scalar is
 a literal. A counted body also reads constant-replacement heads `00..=02`
-with selector `04` (largest double below one), `0d`, `0e`, `0f`, `10`, `11..=16`
-(angular literals), or `18` (zero) and `n + 1` low-byte replacements, and
+with selector `03` (one eighth), `04` (largest double below one), `0c` (one
+tenth), `0d`, `0e`, `0f`, `10`, `11..=17` (angular literals), or `18` (zero) and
+`n + 1` low-byte replacements, the five-byte zero-padded big-endian binary64
+prefix `eb <b0..b3>` (finite values only), and
 the grouped lattice prefixes `19..=4a` of §9.1 (forms 0, 1, 2, and 4 as listed;
 form 3 as the four-byte `lead x y z 00 00 00 00` image). Prefix
 `a4 <tail6>` maps to the IEEE high bytes `bf c0`. In complete direct, replay,
@@ -3782,13 +3808,15 @@ exactly one directed circular interval. That interval supplies the edge's
 oriented circle and parameter range. The cap pcurve is the circle's complete
 projection through the admitted plane chart.
 
-A type-two named `crv_pnt_arr f9 <count> 04` stores the angular stream in
-`count` four-scalar rows, with `count >= 2`. Its bounded body ends at the
-following type-one `crv_hdr_geom_ptr[0]` field. Its unique prototype topology
-supplies both face identifiers. The first and final rows give the endpoints;
-all intermediate rows retain their corresponding chart samples. The array
-count, both face references, complete field boundary, and angular scalar
-production must all be defined.
+A type-two named `crv_pnt_arr f9 <count> 04` stores the angular or legacy
+two-chart stream in `count` four-scalar rows, with `count >= 2`. Its bounded
+body ends at the following type-one `crv_hdr_geom_ptr[0]` field. Its unique
+prototype topology supplies both face identifiers. The first and final rows
+give the endpoints; all intermediate rows retain their corresponding chart
+samples. The array count, both face references, complete field boundary, and
+angular or legacy scalar production must all be defined. When the legacy
+fallback decodes a named array that contains no angular token, the record is
+not marked as angular.
 
 The angular chart construction uses two independently defined, complete
 incident-face frames for its model-space constraints. Every corresponding model-space point is finite, and the two
@@ -4741,13 +4769,17 @@ distance uses the Euclidean distance. A rejected binding retains the native
 relation and operands without a parameter and charges
 `section.dimension-binding-contradiction`. This test only rejects the selected
 parameter; it does not select a replacement parameter.
-When the selected dimension is schema-defined with stored value zero, the same
+When the selected dimension is schema-defined with stored value zero, or when
+a type-zero relation has sign zero and dimension selector zero while the two
+endpoints of the joined line agree on the fixed coordinate, the same
 type-zero linear operand vectors instead replay an orientation incidence only
 when the relation joins exactly one active unary type-one or type-two incidence
 on the same line, the vector point pair is that line's endpoint pair, and the
 line's independent orientation selectors agree with the incidence kind. The
 relation transfers as the joined horizontal or vertical line constraint without
-a dimensional parameter. A nonzero schema-defined value remains native.
+a dimensional parameter. When an unindexed sign-zero row does not satisfy those
+orientation-replay conditions, it falls through to ordinary distance transfer.
+A nonzero schema-defined value remains native.
 The same locus and entity mappings apply when the joined incidence is disabled;
 the resulting distance is inactive and does not require its equation to be
 satisfied by resolved geometry.
@@ -5627,6 +5659,12 @@ and root schema class pair identifies one row; a later candidate with the
 same pair does not create a separate boundary. A feature identifier and
 row-shaped bytes inside an existing row do not create a boundary.
 
+A feature that the model-feature namespaces do not list, such as the internal
+sketch of another feature, also has a row in the stream. Its head ends the row
+before it, so its tables and identifiers do not belong to that row. The row has
+the head described for datum-table discovery, and its feature identifier can have
+the packed form `c0..df XX YY`. The row can hold a saved section. It states no model feature.
+
 The root schema class dispatches the row to its operation-definition grammar.
 Class 916 is a subtractive section-sweep definition and class 917 is an
 additive section-sweep definition; their feature form and recipes discriminate linear
@@ -5943,9 +5981,68 @@ the other radial coordinate. The first axial coordinate and the common signed
 axial delta supply the entry coordinate and direction. This cross-record form
 does not make other cone terminal triples model-space origins.
 
+A keyed class-911 definition array begins
+`e0 00 feat_defs_911 00 [f2 | f4 <int>] f8 <count> f7 <class> fb e3 f7 03`.
+It ends at the next `e0 00 feat_defs_` field. Its distinct keys are feature
+identifiers, and the number of entries equals `count`. The first entry starts
+with its head; each later entry starts with `e3` and its head. A head is
+`<key> f6 02 <group> [f7 <class>] e3`. The group is `e1`, or
+`e3 [f7 <class>] <id> <kind> <header> e1`.
+
+The head is followed by twelve scalar slots in model units. The first nine
+are a matrix by rows whose columns are the axes x, y and z. The last three
+are the origin. Slots use the member-frame scalar lane of §9.1 and its bounded
+repeat tokens. The three axes are unit vectors perpendicular to each other.
+`f6 00` follows the frame. The placement-instruction array is
+`[f7 <class>] f8 <count> f7 <class> fb e3 [f7 <member>]`.
+
+Each instruction starts with `type value dim_id ref_id geometry1 geometry2`,
+then two member operands, three or four integer attributes, and a null (`f6`)
+or array-valued line-information field. The attribute count is constant in an
+entry. A line-information array begins
+`f8 <count> f7 <class> fb e3 [f7 <member>]`; its class is constant across the
+instructions that have one. Later instructions start after `e3`. Identifiers,
+counts and types use compact integers, including `c0..df XX YY`. An identifier
+operand is an integer, `f6` for null, or `f5 <int>` for a reserved value.
+Instruction values use the frame scalar lane with `0d` for 0.25 and `0e` for
+0.5. A following `f2 f7 <class> f8 <count> f7 <same-class> fb e3` array bounds
+the instruction list. Its contents remain unread for placement. All declared
+instructions must be read, including those whose values do not place the hole.
+An incomplete instruction list or repeated placement instruction leaves the
+entry unread. Duplicate entry keys leave the array unread.
+
+| Placement instruction | Value read for placement |
+|---|---|
+| 5104 | Bore diameter; zero for a sketched hole. |
+| 5528 | Presence of a drill point. |
+| 5538 | Positive profile length. |
+
+Without instruction 5538, the origin is the start and +z is the drilling
+direction. An entry with instruction 5528 and without 5538 is
+unread. With instruction 5538, +y points out of the bore and the origin
+lies at the profile end. With instruction 5528, that origin is one bore radius
+along +x from the axis; subtract half the positive diameter along x to reach
+the axis. Without 5528, the origin is already on the axis. Add the profile
+length along +y to obtain the start. The drilling direction is −y. The profile
+length is a placement input here; it supplies no hole depth by itself.
+
+A stored placement fills a missing position. It replaces a generated placement
+only when both axes are the same line, independent of sense. It then supplies
+the stored drilling sense without `feature.hole-direction-assumed`. A different
+axis keeps the generated placement and records `feature.hole-placement-conflict`.
+When the generated placement is directed and has another start, its entry face is
+not the start face and is left out. The depth of that bore then goes from the
+stored start to the far end of the generated bore, along the stored sense. A
+bore that lies behind the stored start leaves no depth. An operand that is left
+out records `feature.hole-start-operands-unread`. A depth, an entry face or a
+counterbore without a generated start stays as it is.
+Apply this placement only to a feature in the model with current visible
+surface rows and an admitted feature state. Geometry carriers and bodies keep
+their existing construction.
+
 The current class-911 outer-entry key selects the dimensional table. The
 admitted array header is `e0 00 feat_defs_911 00 f4 06 f8 <stored-value>
-f7 <class> fb e3 f7 03 <current-key> f6 02`. The stored array value is not an
+f7 <class> fb e3 f7 03 <current-key> f6 02`. In this dimensional-table form, the stored array value is not an
 explicit count of ordinary keyed entries. An ordinary entry begins
 `e3 <current-key> f6 02` after the complete footer
 `e3 00 00 e2 00 18 e5 e2 18 18 18`, with optional `f4 05` between the footer
@@ -6138,10 +6235,9 @@ states. In both forms, the ordered table identifiers equal the entry
 identifiers. This structure establishes the simple cylindrical form
 independently of whether the cylinder parameters are evaluable. A complete
 positional cylinder frame supplies the stored hole-axis position, axis, blind
-length, and diameter. The table does not identify a placement face, and no
-record read so far ties the stored axis sign to the drilling sense. The design
-projection states the stored axis as the drilling direction and records
-`feature.hole-direction-assumed`.
+length, and diameter. The table does not identify a placement face. When no agreeing keyed
+definition placement is read, the design projection assumes that the cylinder
+axis sign is the drilling sense and records `feature.hole-direction-assumed`.
 
 A class-917 circular section sweep uses the same four-entry order: first cap
 plane, second cap plane, first cylinder use, and second cylinder use. The cap
@@ -6501,12 +6597,15 @@ define this pcurve.
 A partial stored cylinder domain selects a circular edge interval when the
 circle has the same axis line and radius, both endpoint heights agree and
 lie inside the axial limits, both endpoint angles have unique lifts inside
-the angular limits, and the angular midpoint maps onto the circle. All
-incident partial domains select the same directed arc. A full-turn domain
-leaves arc selection to the boundary chart. The edge starts at angle zero
-in its oriented circle frame and ends at the selected positive angular span.
-An agreeing native endpoint pair witnesses the complete projected circle
-pcurve with that interval.
+the angular limits, and the angular midpoint maps onto the circle. The edge
+endpoints and the angular midpoint lie on the circle within the same
+position-relative tolerance used to match the cylinder frame and radius
+(`1e-9` times the larger of the circle radius, coordinate magnitudes, and
+`1.0`). All incident partial domains select the same directed arc. A
+full-turn domain leaves arc selection to the boundary chart. The edge starts
+at angle zero in its oriented circle frame and ends at the selected positive
+angular span. An agreeing native endpoint pair witnesses the complete
+projected circle pcurve with that interval.
 
 Two partial cylinder domains define a shared straight generator when their
 axis lines and radii agree, exactly one angular boundary of each domain
@@ -6970,9 +7069,11 @@ A hidden plane with distinct outline corners stores a bounding box. The four
 parameter-rectangle corners, mapped through the stored frame, reproduce the
 coordinate minima and maxima of that box. The limits are increasing in both
 parameter directions. This rule applies to tilted planes as well as planes
-parallel to a model coordinate plane. A one-point outline supplies no extent;
-its point lies in the stored frame plane. The complete frame supplies the
-plane equation and parameter axes.
+parallel to a model coordinate plane. A one-point outline supplies no extent
+and need not lie in the stored frame plane of a hidden construction plane
+(`NovisGeom`). The complete right-handed orthonormal frame supplies the plane
+equation and parameter axes. An active datum plane (`ActDatums`) still requires
+the outline point to lie in the stored frame plane.
 
 A stored construction frame requires a complete counted row.
 Each materialized plane row in an incomplete counted array reports
@@ -8207,10 +8308,18 @@ An annotation dimension's `dim_array` element stores `p_sld_info` as
 fields `ref_type` and `ref_id`. `ref_id` and `ref_type` equal the `AE_Id` and
 `AE_Type` of the dimension's annotation element. The `attach_ptr` chain
 follows. Each link stores the attachment fields of a tolerance placement,
-and `next_attach_ptr` stores the next link. An annotation dimension stores two
-links. Attachment type `25` selects a surface and type `1` selects an edge.
-A type-`25` `attach_id` names a `VisibGeom` surface or an `ActDatums`
-surface.
+with a framed `att_offsets` header (`f8 <count> f7 <class> fb` for nonzero
+counts), and `next_attach_ptr` stores the next link. Nested compounds inside
+`att_offsets` do not carry that framed header and are not `attach_ptr` links.
+An annotation dimension stores one or two links. Attachment type `25` selects
+a surface and type `1` selects an edge. A single type-`25` link selects the
+faces of that surface. A mixed type-`25` and type-`1` pair selects the
+surface's faces and the referenced edge directly in stored order when both
+resolve. Two type-`1` links that share a face select each edge's unique
+unshared face; two identical type-`1` links select that edge directly, and two
+distinct type-`1` links that share no face select both edges directly when both
+exist in the topology. A type-`25` `attach_id` names a `VisibGeom` surface or
+an `ActDatums` surface.
 
 The `set_datum_tag_xar` named prototype stores a datum label in
 `p_datum_tag_name` and a zero-based `gtol_datum_def_xar` slot in `dtm_def_id`.

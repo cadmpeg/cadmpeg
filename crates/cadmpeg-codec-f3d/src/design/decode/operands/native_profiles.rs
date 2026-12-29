@@ -2,9 +2,7 @@
 //! The reason of each Extrude and Sweep profile that stays a native pick and
 //! that no other loss gives.
 
-use std::collections::HashMap;
-
-use super::face_sources::indexed_operand_headers;
+use super::face_sources::OperandHeaderIndex;
 use super::sketch_profiles::{composable_sketch_profiles, parse_sketch_profile};
 use crate::container::ContainerScan;
 use crate::design::extrusions::Extrusion;
@@ -13,7 +11,6 @@ use crate::loss::F3dLossCode;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::native_stream;
-use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignParameterScope, DesignScopePayload, DesignSweepScope,
@@ -140,7 +137,7 @@ pub(crate) fn charge_native_profiles<'e>(
 
 pub(crate) struct SketchOperands<'a, 's> {
     pub(crate) scan: &'a ContainerScan<'s>,
-    pub(crate) headers: &'a [DesignRecordHeader],
+    pub(crate) headers: &'a OperandHeaderIndex<'a>,
     pub(crate) entities: &'a [DesignEntityHeader],
 }
 
@@ -149,7 +146,6 @@ pub(crate) fn unstated_sweep_profile_losses(
     records: &MemberRecords<'_>,
     operands: &SketchOperands<'_, '_>,
 ) -> Result<Vec<LossNote>, CodecError> {
-    let headers = indexed_operand_headers(operands.headers);
     let mut losses = Vec::new();
     for scope in scopes {
         let DesignScopePayload::Sweep(Some(DesignSweepScope {
@@ -181,7 +177,7 @@ pub(crate) fn unstated_sweep_profile_losses(
                 entities: Vec::new(),
                 ..members(scope, stream, &groups, records)
             };
-            let mut causes = operands.take(group, stream, &headers, &mut found.unread)?;
+            let mut causes = operands.take(group, stream, operands.headers, &mut found.unread)?;
             if found != Members::default() {
                 causes.push(found.reason());
             }
@@ -202,7 +198,7 @@ impl SketchOperands<'_, '_> {
         &self,
         group: &DesignConstructionOperandGroup,
         stream: &str,
-        headers: &HashMap<(&str, u32), &DesignRecordHeader>,
+        headers: &OperandHeaderIndex,
         unread: &mut Vec<u32>,
     ) -> Result<Vec<String>, CodecError> {
         let mut causes = Vec::new();

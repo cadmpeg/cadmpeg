@@ -197,7 +197,11 @@ fn body_records(
             .real("res_size")
             .zip(res_linear)
             .is_some_and(|(size, linear)| super::body_resolution_plausible(size, linear));
-        if let Some(body_type) = node.byte("body_type").filter(|_| framed) {
+        if let Some(body_type) = node
+            .byte("body_type")
+            .or_else(|| node.integer("body_type").and_then(|v| u8::try_from(v).ok()))
+            .filter(|_| framed)
+        {
             types.insert(node.index(), body_type);
         }
     };
