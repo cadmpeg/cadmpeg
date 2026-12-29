@@ -1106,6 +1106,12 @@ See [`formats/jt.md`](formats/jt.md) and [`formats/jt-open-items.md`](formats/jt
 
 | Dialect       | Read     | Write |
 | ------------- | -------- | ----- |
+| `dwg:ac1.40`  | detected | none  |
+| `dwg:ac2.10`  | detected | none  |
+| `dwg:ac1003`  | detected | none  |
+| `dwg:ac1004`  | detected | none  |
+| `dwg:ac1006`  | detected | none  |
+| `dwg:ac1009`  | detected | none  |
 | `dwg:ac1012`  | detected | none  |
 | `dwg:ac1014`  | detected | none  |
 | `dwg:ac1015`  | detected | none  |

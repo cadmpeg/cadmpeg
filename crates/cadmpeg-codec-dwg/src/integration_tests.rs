@@ -11,7 +11,8 @@ use cadmpeg_ir::ContainerKind;
 
 use crate::loss::DwgLossCode;
 use crate::test_support::{
-    build_r13_dwg, build_r2004_dwg, build_r2007_dwg, R2004Fault, R2004FixtureSpec,
+    build_db_dwg, build_r13_dwg, build_r2004_dwg, build_r2007_dwg, DbFault, R2004Fault,
+    R2004FixtureSpec,
 };
 use crate::DwgCodec;
 
@@ -416,4 +417,368 @@ fn respects_decode_policy_input_size_refusal() {
         err,
         DecodeFailure::Codec(CodecError::ResourceLimit(_))
     ));
+}
+
+#[test]
+fn decodes_database_sections_across_all_three_containers_and_validates_ir() {
+    let options = DecodeOptions::default();
+    for tag in [*b"AC1015", *b"AC1021", *b"AC1032"] {
+        let dwg = build_db_dwg(tag, 4, Some(0), DbFault::None);
+        let decoded = DwgCodec.decode(&mut Cursor::new(&dwg), &options).unwrap();
+        let attrs = &decoded.ir().source.as_ref().unwrap().attributes;
+        assert_eq!(
+            attrs.get("dwg.units").map(String::as_str),
+            Some("millimeters")
+        );
+        assert_eq!(
+            attrs.get("dwg.handle_map_entries").map(String::as_str),
+            Some("4")
+        );
+        assert_eq!(attrs.get("dwg.object_count").map(String::as_str), Some("4"));
+        assert!(!attrs.contains_key("dwg.malformed_records"));
+        assert!(!attrs.contains_key("dwg.unconsumed_records"));
+        assert!(!attrs.contains_key("dwg.dangling_handles"));
+        assert!(!attrs.contains_key("dwg.owner_cycles"));
+        assert!(!attrs.contains_key("dwg.handle_crc_mismatches"));
+        assert_eq!(
+            decoded.ir().model.product_definitions[0]
+                .units
+                .as_ref()
+                .map(|u| u.length),
+            Some(cadmpeg_ir::design::units::UnitSymbol::Mm)
+        );
+        let report = cadmpeg_check::validate::validate_neutral(decoded.ir()).unwrap();
+        assert!(
+            report.findings.is_empty(),
+            "validation failed for {}: {:?}",
+            String::from_utf8_lossy(&tag),
+            report.findings
+        );
+    }
+}
+
+#[test]
+fn resolves_units_from_insunits_then_measurement_then_unstated() {
+    let options = DecodeOptions::default();
+    // INSUNITS=0 falls back to MEASUREMENT=0 (inches).
+    let meas_dwg = build_db_dwg(*b"AC1032", 0, Some(0), DbFault::None);
+    let dec = DwgCodec
+        .decode(&mut Cursor::new(&meas_dwg), &options)
+        .unwrap();
+    assert_eq!(
+        dec.ir()
+            .source
+            .as_ref()
+            .unwrap()
+            .attributes
+            .get("dwg.units")
+            .map(String::as_str),
+        Some("inches")
+    );
+    assert!(!dec
+        .report()
+        .losses
+        .iter()
+        .any(|n| DwgLossCode::UnitsUnstated.matches(n)));
+
+    // Neither INSUNITS nor AcDb:Template emits UnitsUnstated and leaves units None.
+    let unstated_dwg = build_db_dwg(*b"AC1021", 0, None, DbFault::None);
+    let dec = DwgCodec
+        .decode(&mut Cursor::new(&unstated_dwg), &options)
+        .unwrap();
+    assert_eq!(
+        dec.ir()
+            .source
+            .as_ref()
+            .unwrap()
+            .attributes
+            .get("dwg.units")
+            .map(String::as_str),
+        Some("unstated")
+    );
+    assert!(dec.ir().model.product_definitions[0].units.is_none());
+    assert!(dec
+        .report()
+        .losses
+        .iter()
+        .any(|n| DwgLossCode::UnitsUnstated.matches(n)));
+}
+
+#[test]
+fn isolates_malformed_and_unconsumed_records_and_reports_graph_faults() {
+    let options = DecodeOptions::default();
+
+    // Cut-off record before surviving PLACEHOLDER 0x31.
+    let cutoff = build_db_dwg(*b"AC1032", 4, Some(1), DbFault::CutOffRecord);
+    let dec = DwgCodec
+        .decode(&mut Cursor::new(&cutoff), &options)
+        .unwrap();
+    let attrs = &dec.ir().source.as_ref().unwrap().attributes;
+    assert_eq!(attrs.get("dwg.object_count").map(String::as_str), Some("5"));
+    assert_eq!(
+        attrs.get("dwg.malformed_records").map(String::as_str),
+        Some("1")
+    );
+    assert!(dec
+        .report()
+        .losses
+        .iter()
+        .any(|n| DwgLossCode::ObjectRecordMalformed.matches(n)));
+
+    // False MS length past section end isolates only that record.
+    let bad_ms = build_db_dwg(*b"AC1015", 4, Some(1), DbFault::FalseMsSize);
+    let dec = DwgCodec
+        .decode(&mut Cursor::new(&bad_ms), &options)
+        .unwrap();
+    assert_eq!(
+        dec.ir()
+            .source
+            .as_ref()
+            .unwrap()
+            .attributes
+            .get("dwg.malformed_records")
+            .map(String::as_str),
+        Some("1")
+    );
+
+    // False R2010+ handle stream length isolates only that record.
+    let bad_hs = build_db_dwg(*b"AC1032", 4, Some(1), DbFault::FalseHandleStreamSize);
+    let dec = DwgCodec
+        .decode(&mut Cursor::new(&bad_hs), &options)
+        .unwrap();
+    assert_eq!(
+        dec.ir()
+            .source
+            .as_ref()
+            .unwrap()
+            .attributes
+            .get("dwg.malformed_records")
+            .map(String::as_str),
+        Some("1")
+    );
+
+    // Trailing unconsumed bits report ObjectRecordUnconsumed without failing decode.
+    let uncons = build_db_dwg(*b"AC1032", 4, Some(1), DbFault::UnconsumedBits);
+    let dec = DwgCodec
+        .decode(&mut Cursor::new(&uncons), &options)
+        .unwrap();
+    assert_eq!(
+        dec.ir()
+            .source
+            .as_ref()
+            .unwrap()
+            .attributes
+            .get("dwg.unconsumed_records")
+            .map(String::as_str),
+        Some("1")
+    );
+    assert!(dec
+        .report()
+        .losses
+        .iter()
+        .any(|n| DwgLossCode::ObjectRecordUnconsumed.matches(n)));
+
+    // Dangling handle reports HandleDangling.
+    let dangling = build_db_dwg(*b"AC1032", 4, Some(1), DbFault::DanglingHandle);
+    let dec = DwgCodec
+        .decode(&mut Cursor::new(&dangling), &options)
+        .unwrap();
+    assert!(dec
+        .report()
+        .losses
+        .iter()
+        .any(|n| DwgLossCode::HandleDangling.matches(n)));
+
+    // Owner cycle reports OwnerCycle without looping.
+    let cycle = build_db_dwg(*b"AC1032", 4, Some(1), DbFault::OwnerCycle);
+    let dec = DwgCodec.decode(&mut Cursor::new(&cycle), &options).unwrap();
+    assert!(dec
+        .report()
+        .losses
+        .iter()
+        .any(|n| DwgLossCode::OwnerCycle.matches(n)));
+
+    // Unparsed class type names the class in ObjectTypeUnparsed loss.
+    let unparsed = build_db_dwg(*b"AC1032", 4, Some(1), DbFault::UnparsedClass);
+    let dec = DwgCodec
+        .decode(&mut Cursor::new(&unparsed), &options)
+        .unwrap();
+    assert!(dec.report().losses.iter().any(|n| {
+        DwgLossCode::ObjectTypeUnparsed.matches(n) && n.message.contains("MY_CUSTOM_WIDGET")
+    }));
+
+    // R2000 second-header fallback recovers handle map when locator 2 is missing.
+    let fallback = build_db_dwg(*b"AC1015", 4, Some(1), DbFault::SecondHeaderFallback);
+    let dec = DwgCodec
+        .decode(&mut Cursor::new(&fallback), &options)
+        .unwrap();
+    assert_eq!(
+        dec.ir()
+            .source
+            .as_ref()
+            .unwrap()
+            .attributes
+            .get("dwg.object_count")
+            .map(String::as_str),
+        Some("4")
+    );
+    assert!(dec
+        .report()
+        .losses
+        .iter()
+        .any(|n| DwgLossCode::HandleMapFallback.matches(n)));
+
+    // Encrypted database refuses object decoding cleanly.
+    let encrypted = build_db_dwg(*b"AC1032", 4, Some(1), DbFault::Encrypted);
+    let dec = DwgCodec
+        .decode(&mut Cursor::new(&encrypted), &options)
+        .unwrap();
+    assert!(dec
+        .report()
+        .losses
+        .iter()
+        .any(|n| DwgLossCode::SectionEncrypted.matches(n)));
+    assert!(!dec
+        .ir()
+        .source
+        .as_ref()
+        .unwrap()
+        .attributes
+        .contains_key("dwg.object_count"));
+}
+
+#[test]
+fn refuses_oversized_logical_section_before_allocating() {
+    use std::collections::BTreeMap;
+
+    use crate::container::{
+        read_logical_section, FileMetadataHeader, OpenedDocument, SectionEntry, SectionPageRef,
+    };
+    use crate::dialect::DwgVersion;
+    use cadmpeg_core::decode::WorkBudget;
+
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_decompressed_bytes_per_expand = 1024 * 1024;
+    let (ctx, root) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let opened = OpenedDocument {
+        header: FileMetadataHeader {
+            version: DwgVersion::Ac1032,
+            maintenance_version: 0,
+            preview_addr: 0,
+            app_version: None,
+            app_maintenance_version: None,
+            codepage: 30,
+            security_flags: 0,
+            summary_info_addr: 0,
+            vba_project_addr: 0,
+            app_info_addr: 0,
+        },
+        sections: vec![SectionEntry {
+            name: "AcDb:AcDbObjects".to_owned(),
+            logical_size: 64 * 1024 * 1024,
+            page_count: 1,
+            max_page_size: 0x7400,
+            compressed: false,
+            encrypted: false,
+            encoding: 1,
+            flat_offset: None,
+            pages: vec![SectionPageRef {
+                page_id: 1,
+                data_size: 0,
+                uncomp_size: 0,
+                start_offset: 0,
+            }],
+        }],
+        page_map: BTreeMap::new(),
+        page_count: 0,
+        gap_count: 0,
+        directory_loaded: true,
+        losses: Vec::new(),
+    };
+    let work = WorkBudget::new(2 * 1024 * 1024);
+    let mut losses = Vec::new();
+    let view = read_logical_section(&ctx, root, &opened, "AcDb:AcDbObjects", &work, &mut losses)
+        .expect("oversized section should refuse with loss, not hard-error");
+    assert!(view.is_none());
+    assert!(losses
+        .iter()
+        .any(|n| DwgLossCode::SectionDirectoryUnreadable.matches(n)));
+    ctx.finish_session().unwrap();
+}
+
+#[test]
+fn charges_actual_retained_bytes_for_eed_and_xrecord_records() {
+    use crate::bits::{EedChunk, RawHandle};
+    use crate::ids::ObjectKey;
+    use crate::model::{DwgDatabase, ObjectPayload, ObjectRecord, XRecordData};
+    use crate::record::{CommonData, CommonEntityData};
+
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let mut db = DwgDatabase::new(crate::dialect::DwgVersion::Ac1032, 30);
+    let rec = ObjectRecord {
+        key: ObjectKey::Handle(0x42),
+        handle: 0x42,
+        type_code: 0x4F,
+        is_entity: false,
+        common: CommonData::Entity(Box::new(CommonEntityData {
+            handle: 0x42,
+            eed: vec![EedChunk {
+                app_handle: RawHandle {
+                    code: 0,
+                    size: 1,
+                    value: 0x10,
+                },
+                bytes: vec![0xAA; 2048],
+            }],
+            ..CommonEntityData::default()
+        })),
+        payload: ObjectPayload::XRecord(Box::new(XRecordData {
+            raw_bytes: vec![0x55; 4096],
+            cloning: Some(1),
+            objid_handles: vec![0x10; 16],
+        })),
+        unconsumed_bits: 0,
+    };
+    db.push_object(&ctx, rec).unwrap();
+    assert!(
+        db.retained_bytes >= 2048 + 4096 + 128,
+        "retained_bytes={} must charge EED and XRECORD payloads",
+        db.retained_bytes
+    );
+    ctx.finish_session().unwrap();
+}
+
+#[test]
+fn class_index_resolves_ten_thousand_classes_accurately() {
+    use crate::model::DwgDatabase;
+    use crate::record::ClassEntry;
+
+    let mut db = DwgDatabase::new(crate::dialect::DwgVersion::Ac1032, 30);
+    let classes: Vec<ClassEntry> = (0..10_000_u16)
+        .map(|i| ClassEntry {
+            number: 500 + i,
+            proxy_flags: 0,
+            app_name: "App".to_owned(),
+            cpp_name: format!("Cpp{i}"),
+            dxf_name: format!("DXF_{i}"),
+            is_zombie: false,
+            item_class_id: 0x1F2,
+            num_instances: 0,
+            dwg_version: 0,
+            maint_version: 0,
+        })
+        .collect();
+    db.set_classes(classes);
+    assert_eq!(db.class_index.len(), 10_000);
+    assert_eq!(
+        db.class_by_number(500).map(|c| c.dxf_name.as_str()),
+        Some("DXF_0")
+    );
+    assert_eq!(
+        db.class_by_number(10_499).map(|c| c.dxf_name.as_str()),
+        Some("DXF_9999")
+    );
+    assert!(db.class_by_number(10_500).is_none());
 }

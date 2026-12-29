@@ -1841,6 +1841,12 @@ decode returns UnsupportedDialect"""
 [format.dwg]
 level = 0
 scored = [
+  "dwg:ac1.40",
+  "dwg:ac2.10",
+  "dwg:ac1003",
+  "dwg:ac1004",
+  "dwg:ac1006",
+  "dwg:ac1009",
   "dwg:ac1012",
   "dwg:ac1014",
   "dwg:ac1015",
@@ -1850,6 +1856,42 @@ scored = [
   "dwg:ac1027",
   "dwg:ac1032",
 ]
+
+[[support]]
+dialect = "dwg:ac1.40"
+read = "detected"
+write = "none"
+reason = "Content detection, early fixed header variables, and 2-byte-type entity record parsing into the shared drawing database. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac2.10"
+read = "detected"
+write = "none"
+reason = "Content detection, five-table directory, header variables, framed entity records including REPEAT/ENDREP, and conversion into the shared drawing database. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac1003"
+read = "detected"
+write = "none"
+reason = "Content detection, five-table directory, 122 header variables, 3DLINE, 3DFACE, and DIMENSION entity decoding into the shared drawing database. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac1004"
+read = "detected"
+write = "none"
+reason = "Content detection, five-table directory, 129 header variables, JUMP transitions into EXTRAS, and conversion into the shared drawing database. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac1006"
+read = "detected"
+write = "none"
+reason = "Content detection, table directory including UCS, VPORT, and APPID, R10 3D entity coordinates, and conversion into the shared drawing database. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac1009"
+read = "detected"
+write = "none"
+reason = "Content detection, ten-table directory with 16-byte sentinels and CRC-16 checks, VIEWPORT, EED, auxiliary header verification, and conversion into the shared drawing database. No committed binary fixtures exist, so the dialect row remains detected."
 
 [[support]]
 dialect = "dwg:ac1012"
@@ -1905,7 +1947,7 @@ read = "refused"
 write = "none"
 refusal = "no-framing-grammar"
 reason = """
-`dwg:unknown` means no AutoCAD R13-R2018+ DWG header identity matched.
+`dwg:unknown` means no recognized AutoCAD DWG header identity matched.
 Detection returns Confidence::No and the forced codec path returns WrongFormat"""
 
 # --------------------------------------------------------------------------

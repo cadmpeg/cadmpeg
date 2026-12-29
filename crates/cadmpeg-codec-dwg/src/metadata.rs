@@ -6,9 +6,13 @@ use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::container::{read_r2004_uncompressed_page, OpenedDocument, SECURITY_ENCRYPT_PROPERTIES};
+use crate::bits::decode_codepage_bytes;
+use crate::container::{
+    read_logical_section, read_r2004_uncompressed_page, OpenedDocument, SECURITY_ENCRYPT_PROPERTIES,
+};
 use crate::dialect::ContainerGeneration;
 use crate::loss::DwgLossCode;
+use cadmpeg_core::decode::WorkBudget;
 
 /// 16-byte start sentinel for `AcDb:Preview` (R13C3 through R2018+).
 pub(crate) const PREVIEW_START_SENTINEL: [u8; 16] = [
@@ -36,11 +40,20 @@ const MAX_METADATA_STRING_BYTES: usize = 16 * 1024;
 // resource-cap: MAX_DIRECT_METADATA_BYTES = 2
 const MAX_DIRECT_METADATA_BYTES: usize = 64 * 1024;
 
+/// Maximum custom property pairs read from `AcDb:SummaryInfo`.
+// resource-cap: MAX_CUSTOM_PROPERTIES = 2
+const MAX_CUSTOM_PROPERTIES: usize = 256;
+
+/// Maximum preview image bytes extracted for embedded CADIR asset storage.
+// resource-cap: MAX_PREVIEW_ASSET_BYTES = 2
+const MAX_PREVIEW_ASSET_BYTES: usize = 16 * 1024 * 1024;
+
 /// Parsed preview image inventory from `AcDb:Preview`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct PreviewSummary {
     pub(crate) formats: Vec<String>,
     pub(crate) image_bytes: u64,
+    pub(crate) image: Option<(&'static str, &'static str, Vec<u8>)>,
 }
 
 /// Parsed drawing summary metadata from `AcDb:SummaryInfo`.
@@ -55,6 +68,7 @@ pub(crate) struct SummaryInfo {
     pub(crate) revision_number: Option<String>,
     pub(crate) hyperlink_base: Option<String>,
     pub(crate) custom_property_count: Option<u16>,
+    pub(crate) custom_properties: Vec<(String, String)>,
 }
 
 /// Parsed application metadata from `AcDb:AppInfo`.
@@ -122,6 +136,8 @@ pub(crate) fn extract_preview(
 
     let mut formats = Vec::new();
     let mut image_bytes: u64 = 0;
+    let mut best_rank: u8 = 0;
+    let mut image: Option<(&'static str, &'static str, Vec<u8>)> = None;
 
     for _ in 0..entry_count {
         let Some(code) = cursor.u8() else {
@@ -146,6 +162,18 @@ pub(crate) fn extract_preview(
             if let Some(next) = image_bytes.checked_add(u64::from(size)) {
                 image_bytes = next;
             }
+            let rank = match code {
+                6 => 3,
+                2 => 2,
+                3 => 1,
+                _ => 0,
+            };
+            if rank > best_rank {
+                if let Some(extracted) = extract_preview_payload(root, code, start_abs, size) {
+                    best_rank = rank;
+                    image = Some(extracted);
+                }
+            }
         }
         formats.push(label);
     }
@@ -160,6 +188,7 @@ pub(crate) fn extract_preview(
     Some(PreviewSummary {
         formats,
         image_bytes,
+        image,
     })
 }
 
@@ -168,6 +197,7 @@ pub(crate) fn extract_summary_info(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
     opened: &OpenedDocument,
+    work: &WorkBudget,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<SummaryInfo>, CodecError> {
     if opened.header.version.generation() == ContainerGeneration::R13ToR15 {
@@ -177,21 +207,28 @@ pub(crate) fn extract_summary_info(
         return Ok(None);
     }
 
-    let Some(view) = locate_section_view(
+    let Some(view) = locate_metadata_section_view(
+        ctx,
         root,
         opened,
-        "AcDb:SummaryInfo",
-        opened.header.summary_info_addr,
-        Some(MAX_DIRECT_METADATA_BYTES),
-    ) else {
+        MetadataSectionRef {
+            name: "AcDb:SummaryInfo",
+            direct_addr: opened.header.summary_info_addr,
+            direct_max_len: Some(MAX_DIRECT_METADATA_BYTES),
+        },
+        work,
+        losses,
+    )?
+    else {
         return Ok(None);
     };
 
     let utf16 = opened.header.version.uses_utf16_metadata();
+    let codepage = opened.header.codepage;
     let mut cursor = view;
 
     let mut read_field = |cur: &mut View<'_>, label: &str| -> Result<MetaString, CodecError> {
-        let value = read_length_prefixed_string(ctx, cur, utf16)?;
+        let value = read_length_prefixed_string(ctx, cur, utf16, codepage)?;
         if matches!(value, MetaString::Truncated) {
             losses.push(DwgLossCode::MetadataUnreadable.note(format!(
                 "AcDb:SummaryInfo is truncated while reading {label}"
@@ -238,6 +275,25 @@ pub(crate) fn extract_summary_info(
     } else {
         None
     };
+    let mut custom_properties = Vec::new();
+    if let Some(count) = custom_property_count {
+        let bounded = usize::from(count).min(MAX_CUSTOM_PROPERTIES);
+        for _ in 0..bounded {
+            let key = match read_length_prefixed_string(ctx, &mut cursor, utf16, codepage)? {
+                MetaString::Value(s) => Some(s),
+                MetaString::Empty => None,
+                MetaString::Truncated => break,
+            };
+            let value = match read_length_prefixed_string(ctx, &mut cursor, utf16, codepage)? {
+                MetaString::Value(s) => s,
+                MetaString::Empty => String::new(),
+                MetaString::Truncated => break,
+            };
+            if let Some(k) = key {
+                custom_properties.push((k, value));
+            }
+        }
+    }
 
     Ok(Some(SummaryInfo {
         title,
@@ -249,6 +305,7 @@ pub(crate) fn extract_summary_info(
         revision_number,
         hyperlink_base,
         custom_property_count,
+        custom_properties,
     }))
 }
 
@@ -257,31 +314,40 @@ pub(crate) fn extract_app_info(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
     opened: &OpenedDocument,
+    work: &WorkBudget,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Option<AppInfo>, CodecError> {
     if opened.header.version.generation() == ContainerGeneration::R13ToR15 {
         return Ok(None);
     }
 
-    let Some(view) = locate_section_view(
+    let Some(view) = locate_metadata_section_view(
+        ctx,
         root,
         opened,
-        "AcDb:AppInfo",
-        opened.header.app_info_addr,
-        Some(MAX_DIRECT_METADATA_BYTES),
-    ) else {
+        MetadataSectionRef {
+            name: "AcDb:AppInfo",
+            direct_addr: opened.header.app_info_addr,
+            direct_max_len: Some(MAX_DIRECT_METADATA_BYTES),
+        },
+        work,
+        losses,
+    )?
+    else {
         return Ok(None);
     };
 
-    if let Some(parsed) = parse_app_info_utf16(ctx, view)? {
+    if let Some(parsed) = parse_app_info_utf16(ctx, view, opened.header.codepage)? {
         return Ok(Some(parsed));
     }
 
-    parse_app_info_ansi(ctx, view)
+    parse_app_info_ansi(ctx, view, opened.header.codepage)
 }
 
 fn parse_app_info_utf16(
     ctx: &DecodeContext<'_>,
     mut cursor: View<'_>,
+    codepage: u16,
 ) -> Result<Option<AppInfo>, CodecError> {
     let Some(class_ver) = cursor.u32_le() else {
         return Ok(None);
@@ -289,7 +355,8 @@ fn parse_app_info_utf16(
     if !matches!(class_ver, 2 | 3) {
         return Ok(None);
     }
-    let MetaString::Value(name) = read_length_prefixed_string(ctx, &mut cursor, true)? else {
+    let MetaString::Value(name) = read_length_prefixed_string(ctx, &mut cursor, true, codepage)?
+    else {
         return Ok(None);
     };
     if name != "AppInfoDataList" {
@@ -308,7 +375,7 @@ fn parse_app_info_utf16(
         if cursor.skip(16).is_none() {
             break;
         }
-        let val = read_length_prefixed_string(ctx, &mut cursor, true)?;
+        let val = read_length_prefixed_string(ctx, &mut cursor, true, codepage)?;
         if matches!(val, MetaString::Truncated) {
             break;
         }
@@ -339,8 +406,10 @@ fn parse_app_info_utf16(
 fn parse_app_info_ansi(
     ctx: &DecodeContext<'_>,
     mut cursor: View<'_>,
+    codepage: u16,
 ) -> Result<Option<AppInfo>, CodecError> {
-    let MetaString::Value(name) = read_length_prefixed_string(ctx, &mut cursor, false)? else {
+    let MetaString::Value(name) = read_length_prefixed_string(ctx, &mut cursor, false, codepage)?
+    else {
         return Ok(None);
     };
     if name != "AppInfoDataList" {
@@ -348,7 +417,7 @@ fn parse_app_info_ansi(
     }
     if cursor.skip(4).is_none()
         || matches!(
-            read_length_prefixed_string(ctx, &mut cursor, false)?,
+            read_length_prefixed_string(ctx, &mut cursor, false, codepage)?,
             MetaString::Truncated
         )
     {
@@ -358,13 +427,42 @@ fn parse_app_info_ansi(
             product: None,
         }));
     }
-    let product = read_length_prefixed_string(ctx, &mut cursor, false)?.into_option();
-    let version = read_length_prefixed_string(ctx, &mut cursor, false)?.into_option();
+    let product = read_length_prefixed_string(ctx, &mut cursor, false, codepage)?.into_option();
+    let version = read_length_prefixed_string(ctx, &mut cursor, false, codepage)?.into_option();
     Ok(Some(AppInfo {
         name: Some(name),
         version,
         product,
     }))
+}
+
+#[derive(Clone, Copy)]
+struct MetadataSectionRef<'a> {
+    name: &'a str,
+    direct_addr: u32,
+    direct_max_len: Option<usize>,
+}
+
+fn locate_metadata_section_view<'a>(
+    ctx: &DecodeContext<'a>,
+    root: View<'a>,
+    opened: &OpenedDocument,
+    spec: MetadataSectionRef<'_>,
+    work: &WorkBudget,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<View<'a>>, CodecError> {
+    if opened.header.version.generation() != ContainerGeneration::R13ToR15 {
+        if let Some(view) = read_logical_section(ctx, root, opened, spec.name, work, losses)? {
+            return Ok(Some(view));
+        }
+    }
+    Ok(locate_section_view(
+        root,
+        opened,
+        spec.name,
+        spec.direct_addr,
+        spec.direct_max_len,
+    ))
 }
 
 fn locate_section_view<'a>(
@@ -446,10 +544,68 @@ fn check_preview_end_sentinel(preview: View<'_>, overall_size: u32) -> bool {
     preview.window().get(end_off..end_sentinel_end) == Some(PREVIEW_END_SENTINEL.as_slice())
 }
 
+fn extract_preview_payload(
+    root: View<'_>,
+    code: u8,
+    start_abs: u32,
+    size: u32,
+) -> Option<(&'static str, &'static str, Vec<u8>)> {
+    let start = index_from_u32(start_abs);
+    let len = index_from_u32(size);
+    if len == 0 || len > MAX_PREVIEW_ASSET_BYTES {
+        return None;
+    }
+    let slice = start
+        .checked_add(len)
+        .and_then(|end| root.window().get(start..end))?;
+    match code {
+        6 if slice.get(..4) == Some(PNG_SIGNATURE.as_slice()) => {
+            Some(("preview.png", "image/png", slice.to_vec()))
+        }
+        2 if slice.get(..4) == Some(DIB_HEADER_SIZE_LE.as_slice()) => {
+            let file_size = u32::try_from(14_usize.checked_add(slice.len())?).ok()?;
+            let mut out = Vec::with_capacity(14 + slice.len());
+            out.extend_from_slice(b"BM");
+            out.extend_from_slice(&file_size.to_le_bytes());
+            out.extend_from_slice(&0_u32.to_le_bytes());
+            // endian-exception: reconstructed-scalar
+            let hdr_size = u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]);
+            let bit_count = if slice.len() >= 16 {
+                // endian-exception: reconstructed-scalar
+                u16::from_le_bytes([slice[14], slice[15]])
+            } else {
+                0
+            };
+            let colors_used = if slice.len() >= 36 {
+                // endian-exception: reconstructed-scalar
+                u32::from_le_bytes([slice[32], slice[33], slice[34], slice[35]])
+            } else {
+                0
+            };
+            let palette_entries = if colors_used != 0 {
+                colors_used
+            } else if bit_count > 0 && bit_count <= 8 {
+                1_u32 << u32::from(bit_count)
+            } else {
+                0
+            };
+            let pix_off = 14_u32
+                .checked_add(hdr_size)?
+                .checked_add(palette_entries.checked_mul(4)?)?;
+            out.extend_from_slice(&pix_off.to_le_bytes());
+            out.extend_from_slice(slice);
+            Some(("preview.bmp", "image/bmp", out))
+        }
+        3 => Some(("preview.wmf", "image/wmf", slice.to_vec())),
+        _ => None,
+    }
+}
+
 fn read_length_prefixed_string(
     _ctx: &DecodeContext<'_>,
     cursor: &mut View<'_>,
     utf16: bool,
+    codepage: u16,
 ) -> Result<MetaString, CodecError> {
     let Some(count_u16) = cursor.u16_le() else {
         return Ok(MetaString::Truncated);
@@ -475,9 +631,7 @@ fn read_length_prefixed_string(
     let decoded = if utf16 {
         cadmpeg_core::decode::utf16le_lossy_text(raw, count, true)?
     } else {
-        let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
-        let trimmed = raw.get(..end).unwrap_or(&[]);
-        trimmed.iter().map(|&b| char::from(b)).collect::<String>()
+        decode_codepage_bytes(raw, codepage)
     };
     let cleaned = decoded.trim();
     if cleaned.is_empty() {
@@ -488,6 +642,7 @@ fn read_length_prefixed_string(
 }
 
 /// Returns whether a section named `section_name` is present with nonzero size.
+#[cfg(test)]
 pub(crate) fn has_nonempty_section(opened: &OpenedDocument, section_name: &str) -> bool {
     opened
         .sections
@@ -500,11 +655,20 @@ pub(crate) fn has_encrypted_section(opened: &OpenedDocument) -> bool {
     opened.sections.iter().any(|s| s.encrypted)
 }
 
-/// Sums the logical sizes of all discovered sections (returning `None` on overflow).
+/// Sums the upper-bound assembled sizes of all discovered sections (returning
+/// `None` on overflow), accounting for R2004+ page-aligned allocation capacity.
 pub(crate) fn total_section_bytes(opened: &OpenedDocument) -> Option<u64> {
     let mut sum: u64 = 0;
     for sec in &opened.sections {
-        sum = sum.checked_add(sec.logical_size)?;
+        let pages_cap = u64::try_from(sec.pages.len())
+            .ok()?
+            .checked_mul(sec.max_page_size)?;
+        let bound = if sec.logical_size > pages_cap {
+            sec.logical_size.checked_add(sec.max_page_size)?
+        } else {
+            sec.logical_size.max(pages_cap)
+        };
+        sum = sum.checked_add(bound)?;
     }
     Some(sum)
 }
@@ -528,4 +692,26 @@ pub(crate) fn acis_storage_size(opened: &OpenedDocument) -> Option<u64> {
         .iter()
         .find(|s| s.name == "AcDb:AcDsPrototype_1b" && s.logical_size > 0)
         .map(|s| s.logical_size)
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
+
+    use super::*;
+    use crate::container;
+    use crate::test_support::{build_r2004_dwg, R2004FixtureSpec};
+
+    #[test]
+    fn detects_nonempty_sections() {
+        let bytes = build_r2004_dwg(&R2004FixtureSpec::default());
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
+        let work = WorkBudget::new(100_000);
+        let opened = container::open(&ctx, root, true, &work).unwrap();
+        assert!(has_nonempty_section(&opened, "AcDb:Header"));
+        assert!(!has_nonempty_section(&opened, "AcDb:Missing"));
+        ctx.finish_session().unwrap();
+    }
 }
