@@ -152,6 +152,39 @@ fn a_block_definition_is_a_sketch_without_a_plane_that_its_timeline_feature_owns
     assert!(!has_group(&ir), "{:#?}", ir.design.containers);
 }
 
+/// `docs/formats/sldprt.md`, "Sketch objects": a dimension with an operand or a parameter that the
+/// design does not name states no relation, and a loss counts it.
+#[test]
+fn a_dimension_without_a_named_operand_or_parameter_is_counted() {
+    use crate::design_read::relations::RowDimension;
+
+    let (mut ir, native, mut read) = sketch_and_extrude();
+    let sketch = read.sketches[0].id.clone();
+    read.sketch_constraints.clear();
+    let dimension = |key: &str, name: &str, operands| RowDimension {
+        id: mint(&format!("sldprt:model:sketch-constraint#dimension:{key}")),
+        sketch: sketch.clone(),
+        class: "sgPntPntDist".to_owned(),
+        name: name.to_owned(),
+        measure: Some(1),
+        operands,
+    };
+    read.row_relations.dimensions = vec![
+        dimension("operand", "D1", None),
+        dimension("parameter", "D99", Some(Vec::new())),
+    ];
+    let losses = project_read(
+        &mut ir,
+        &read,
+        &native.feature_histories,
+        &native.feature_input_lanes,
+    );
+    let code = SldprtLossCode::DesignSketchDimensionUnstated.kind();
+    let note = losses.iter().find(|note| note.code == code);
+    let note = note.expect("a loss for the dimensions");
+    assert!(note.message.starts_with("2 "), "{note:#?}");
+}
+
 #[test]
 fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
     const SPATIAL: &str = "sldprt:model:spatial-sketch#path";

@@ -18,9 +18,11 @@ default = [
   "alibre",
   "brep",
   "brlcad",
+  "c3d",
   "catia",
   "catiav4",
   "cgr",
+  "ckd",
   "cocreate",
   "creo",
   "dgn",
@@ -38,6 +40,7 @@ default = [
   "inventor",
   "ironcad",
   "jt",
+  "kompas",
   "nwd",
   "nx",
   "onshape",
@@ -59,6 +62,7 @@ default = [
   "solidedge",
   "step",
   "svg",
+  "topsolid",
   "u3d",
   "usd",
   "vda",
@@ -73,9 +77,11 @@ default = [
 alibre = ["_reader", "dep:cadmpeg-codec-alibre"]
 brep = ["_writer", "dep:cadmpeg-codec-brep", "fcstd"]
 brlcad = ["_reader", "dep:cadmpeg-codec-brlcad"]
+c3d = ["_reader", "dep:cadmpeg-codec-c3d"]
 catia = ["_reader", "dep:cadmpeg-codec-catia"]
 catiav4 = ["_reader", "dep:cadmpeg-codec-catiav4"]
 cgr = ["_reader", "dep:cadmpeg-codec-cgr"]
+ckd = ["_reader", "dep:cadmpeg-codec-ckd"]
 cocreate = ["_reader", "dep:cadmpeg-codec-cocreate"]
 creo = ["_reader", "dep:cadmpeg-codec-creo"]
 dgn = ["_reader", "dep:cadmpeg-codec-dgn"]
@@ -93,6 +99,7 @@ iges = ["_writer", "dep:cadmpeg-codec-iges"]
 inventor = ["_reader", "dep:cadmpeg-codec-inventor"]
 ironcad = ["_reader", "dep:cadmpeg-codec-ironcad"]
 jt = ["_reader", "dep:cadmpeg-codec-jt"]
+kompas = ["_reader", "dep:cadmpeg-codec-kompas"]
 nwd = ["_reader", "dep:cadmpeg-codec-nwd"]
 nx = ["_reader", "dep:cadmpeg-codec-nx"]
 onshape = ["_reader", "dep:cadmpeg-codec-onshape", "step"]
@@ -114,6 +121,7 @@ solidcraft = ["_binary", "dep:cadmpeg-codec-solidcraft"]
 solidedge = ["_reader", "dep:cadmpeg-codec-solidedge"]
 step = ["_writer", "dep:cadmpeg-codec-step"]
 svg = ["_reader", "dep:cadmpeg-codec-svg"]
+topsolid = ["_reader", "dep:cadmpeg-codec-topsolid"]
 u3d = ["_reader", "dep:cadmpeg-codec-u3d"]
 usd = ["_writer", "dep:cadmpeg-codec-usd"]
 vda = ["_reader", "dep:cadmpeg-codec-vda"]
@@ -141,9 +149,11 @@ cadmpeg-codec-3dxml = { workspace = true, optional = true }
 cadmpeg-codec-alibre = { workspace = true, optional = true }
 cadmpeg-codec-brep = { workspace = true, optional = true }
 cadmpeg-codec-brlcad = { workspace = true, optional = true }
+cadmpeg-codec-c3d = { workspace = true, optional = true }
 cadmpeg-codec-catia = { workspace = true, optional = true }
 cadmpeg-codec-catiav4 = { workspace = true, optional = true }
 cadmpeg-codec-cgr = { workspace = true, optional = true }
+cadmpeg-codec-ckd = { workspace = true, optional = true }
 cadmpeg-codec-cocreate = { workspace = true, optional = true }
 cadmpeg-codec-creo = { workspace = true, optional = true }
 cadmpeg-codec-dgn = { workspace = true, optional = true }
@@ -161,6 +171,7 @@ cadmpeg-codec-iges = { workspace = true, optional = true }
 cadmpeg-codec-inventor = { workspace = true, optional = true }
 cadmpeg-codec-ironcad = { workspace = true, optional = true }
 cadmpeg-codec-jt = { workspace = true, optional = true }
+cadmpeg-codec-kompas = { workspace = true, optional = true }
 cadmpeg-codec-nwd = { workspace = true, optional = true }
 cadmpeg-codec-nx = { workspace = true, optional = true }
 cadmpeg-codec-onshape = { workspace = true, optional = true }
@@ -182,6 +193,7 @@ cadmpeg-codec-solidcraft = { workspace = true, optional = true }
 cadmpeg-codec-solidedge = { workspace = true, optional = true }
 cadmpeg-codec-step = { workspace = true, optional = true }
 cadmpeg-codec-svg = { workspace = true, optional = true }
+cadmpeg-codec-topsolid = { workspace = true, optional = true }
 cadmpeg-codec-u3d = { workspace = true, optional = true }
 cadmpeg-codec-usd = { workspace = true, optional = true }
 cadmpeg-codec-vda = { workspace = true, optional = true }

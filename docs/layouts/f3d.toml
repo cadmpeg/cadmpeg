@@ -62177,8 +62177,20 @@ anchor = "Its scalar-parameter owner is the marked reference at offset 21."
 
 [[record.gap]]
 offset = 32
-size = 16
-note = "Zero run and two u32 words before the first point reference."
+size = 8
+note = "Zero run."
+
+[[record.field]]
+name = "sense_word"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "The u32 sense word of an angular relation at offset 40"
+
+[[record.gap]]
+offset = 44
+size = 4
+note = "The u32 one before the first point reference."
 
 [[record.field]]
 name = "first_point"
