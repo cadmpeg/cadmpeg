@@ -1110,7 +1110,11 @@ fn native_cached_procedural_surface(
         ProceduralSurfaceDefinition::Extrusion(definition_payload) => {
             let directrix = definition_payload.directrix();
             let (parameter_interval, native_position) =
-                extrusion_bounds(model, definition_payload)?;
+                extrusion_bounds(model, definition_payload)?.ok_or_else(|| {
+                    CodecError::Malformed(
+                        "source-less F3D extrusion lacks its native interval or position".into(),
+                    )
+                })?;
             let direction = definition_payload.direction();
             let revision_form = definition_payload
                 .revision_form()
@@ -1846,7 +1850,11 @@ fn native_cacheless_procedural_surface(
 ) -> Result<bool, CodecError> {
     if let ProceduralSurfaceDefinition::Extrusion(definition_payload) = procedural.definition() {
         let directrix = definition_payload.directrix();
-        let (parameter_interval, native_position) = extrusion_bounds(model, definition_payload)?;
+        let Some((parameter_interval, native_position)) =
+            extrusion_bounds(model, definition_payload)?
+        else {
+            return Ok(false);
+        };
         let direction = definition_payload.direction();
         let revision_form = definition_payload
             .revision_form()
@@ -2798,25 +2806,19 @@ struct ExtrusionSurfaceRecord<'a> {
 fn extrusion_bounds(
     model: &Carriers<'_>,
     payload: &cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction,
-) -> Result<([f64; 2], cadmpeg_ir::math::Point3), CodecError> {
+) -> Result<Option<([f64; 2], cadmpeg_ir::math::Point3)>, CodecError> {
     let curve = model.curve(payload.directrix())?;
     let interval = match payload.parameter_interval() {
         Some(interval) => interval.endpoints(),
         None => match curve {
             SolvedCurveGeometry::Nurbs(nurbs) => {
-                cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
-                    .ok_or_else(|| {
-                        CodecError::Malformed(
-                            "source-less F3D extrusion directrix lacks a parameter domain".into(),
-                        )
-                    })?
-                    .endpoints()
+                let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                else {
+                    return Ok(None);
+                };
+                domain.endpoints()
             }
-            _ => {
-                return Err(CodecError::Malformed(
-                    "source-less F3D extrusion lacks its native interval".into(),
-                ));
-            }
+            _ => return Ok(None),
         },
     };
     let position = match payload.native_position() {
@@ -2836,14 +2838,10 @@ fn extrusion_bounds(
                 ),
             })?
             .get(),
-            _ => {
-                return Err(CodecError::Malformed(
-                    "source-less F3D extrusion lacks its native position".into(),
-                ));
-            }
+            _ => return Ok(None),
         },
     };
-    Ok((interval, position))
+    Ok(Some((interval, position)))
 }
 
 fn encode_native_extrusion(

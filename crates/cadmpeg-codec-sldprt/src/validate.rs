@@ -27,12 +27,16 @@ pub(crate) fn validate_native(
                 namespace,
                 ir.tolerances.linear,
             )?;
-            Ok(validate_loaded(ir, &native))
+            validate_loaded(ctx, ir, &native)
         },
     )
 }
 
-fn validate_loaded(ir: &cadmpeg_ir::CadIr, native: &crate::native::SldprtNative) -> Vec<Finding> {
+fn validate_loaded(
+    ctx: &DecodeContext<'_>,
+    ir: &cadmpeg_ir::CadIr,
+    native: &crate::native::SldprtNative,
+) -> Result<Vec<Finding>, cadmpeg_ir::NativeConvertError> {
     let mut findings = Vec::new();
     for history in &native.feature_histories {
         if let Err(error) = crate::history::validate_feature_graph(&history.features) {
@@ -246,7 +250,7 @@ fn validate_loaded(ir: &cadmpeg_ir::CadIr, native: &crate::native::SldprtNative)
         }
     }
 
-    findings
+    Ok(findings)
 }
 
 #[cfg(test)]

@@ -108,7 +108,7 @@ pub(super) fn plan<'a>(
             .length(parameter)
             .ok_or("its depth parameter is not written as a length")?,
     };
-    if raw_distance.is_nan() || raw_distance == 0.0 {
+    if !raw_distance.is_finite() || raw_distance == 0.0 {
         return Err("its extent is not one-sided blind");
     }
     let reversed = base_reversed ^ (raw_distance < 0.0);
