@@ -1580,8 +1580,10 @@ The decoder reads a second kind `13`, `14` or `16` as the start limit of the
 span, against the first direction. A protrusion uses this reading with
 `feature.second-extent-assumed` (DR-5493). A recognized second kind `15` or
 `72`, an invalid opposite side, or an unread finite depth keeps the first
-extent, marks the feature members unstated and charges `feature.extent-unread`. A missing slot or an object other
-than a double with a recognized extent kind supplies no second extent.
+extent, marks the feature members unstated and charges `feature.extent-unread`.
+A nonzero second kind slot that follows a slot header, but names no recognized
+extent kind, has the same result. Other slots that name no recognized extent
+kind supply no second extent.
 A sheet-metal cutout uses +352 as its cut option (§6.1).
 
 A missing slot, another side value, a zero start reference, a reference

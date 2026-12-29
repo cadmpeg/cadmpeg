@@ -54,8 +54,8 @@ use crate::psm::{Cluster, Object, TypeTable};
 use crate::selection::input_selection;
 use crate::slots::ScalarSlot::{Double, JDim, Measure};
 use crate::slots::{
-    is, named, profile_side, scalar_value, single_side, unit_axis, vec3_at, ScalarSlot, MARK_REF,
-    SIDE_AGAINST, SIDE_ALONG,
+    has_slot_header, is, named, profile_side, scalar_value, single_side, unit_axis, vec3_at,
+    ScalarSlot, MARK_REF, SIDE_AGAINST, SIDE_ALONG, SLOT_HEADER_LEN,
 };
 use crate::units::MM_PER_M;
 
@@ -651,22 +651,28 @@ fn second_limit(
     against: bool,
 ) -> Result<Option<Limit<Length>>, String> {
     let slots = FeatureSlots::new(cluster, types, object, end);
-    let Some(kind) = slots
-        .scalar(extent_slots::SECOND_KIND, "second extent kind", Double)
-        .ok()
-        .filter(|kind| {
-            [
-                KIND_FINITE,
-                KIND_THROUGH_NEXT,
-                KIND_FROM_TO,
-                KIND_THROUGH_ALL,
-                KIND_KEY_POINT,
-            ]
-            .iter()
-            .any(|code| is(*kind, *code))
-        })
-    else {
-        return Ok(None);
+    let stored = slots.scalar(extent_slots::SECOND_KIND, "second extent kind", Double);
+    let Some(kind) = stored.as_ref().ok().copied().filter(|kind| {
+        [
+            KIND_FINITE,
+            KIND_THROUGH_NEXT,
+            KIND_FROM_TO,
+            KIND_THROUGH_ALL,
+            KIND_KEY_POINT,
+        ]
+        .iter()
+        .any(|code| is(*kind, *code))
+    }) else {
+        let holds_kind = end
+            .checked_add(extent_slots::SECOND_KIND - SLOT_HEADER_LEN)
+            .is_some_and(|at| has_slot_header(object.bytes, at))
+            && slot(object, end, extent_slots::SECOND_KIND)? != 0;
+        return if holds_kind {
+            let kind = stored?;
+            Err(format!("the second extent kind {kind} is not known"))
+        } else {
+            Ok(None)
+        };
     };
     let side = slots.scalar(extent_slots::SECOND_SIDE, "second side", Double)?;
     let opposite = if against { SIDE_ALONG } else { SIDE_AGAINST };

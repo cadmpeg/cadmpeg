@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::test_support::two_extent_document;
+use crate::test_support::{two_extent_document, two_extent_document_with_header};
 
 fn limits(extrude: &Extrude) -> [&Limit<cadmpeg_ir::scalar::Length>; 2] {
     match extrude.span.as_ref().unwrap() {
@@ -117,6 +117,36 @@ fn absent_or_unrecognized_second_kind_keeps_the_first_extent() {
         ));
         assert_eq!(one_sided(extrude_of(&result)), &expected(13.0, 7.0));
         assert!(!codes(&result).contains(&"feature.second-extent-assumed".to_owned()));
+    }
+}
+
+#[test]
+fn a_slot_header_makes_an_unknown_second_kind_a_loss() {
+    for (second_kind, unread) in [
+        (Slot::Empty, false),
+        (Slot::Dim(13.0), true),
+        (Slot::Double(181.0), true),
+        (Slot::Double(f64::NAN), true),
+    ] {
+        let result = decode(two_extent_document_with_header(
+            CUTOUT,
+            &XY,
+            &[
+                (Slot::Double(13.0), Slot::Double(2.0), Slot::Dim(0.007)),
+                (second_kind, Slot::Empty, Slot::Empty),
+            ],
+            1,
+            true,
+        ));
+        assert_eq!(one_sided(extrude_of(&result)), &expected(13.0, 7.0));
+        assert_eq!(
+            codes(&result).contains(&"feature.extent-unread".to_owned()),
+            unread
+        );
+        assert_eq!(
+            result.ir().design.features[0].unstated,
+            unread.then_some(cadmpeg_ir::topology::Unstated::Members)
+        );
     }
 }
 

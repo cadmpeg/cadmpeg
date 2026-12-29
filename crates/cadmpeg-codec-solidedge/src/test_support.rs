@@ -1213,10 +1213,27 @@ pub(crate) fn two_extent_document(
     extents: &[(Slot, Slot, Slot); 2],
     count: usize,
 ) -> Vec<u8> {
+    two_extent_document_with_header(function, frame, extents, count, false)
+}
+
+/// As [`two_extent_document`]; `header` writes the slot header before the
+/// second extent kind.
+pub(crate) fn two_extent_document_with_header(
+    function: &str,
+    frame: &ProfileFrame,
+    extents: &[(Slot, Slot, Slot); 2],
+    count: usize,
+    header: bool,
+) -> Vec<u8> {
     let mut body = part_body_with_profile(function, 72, run_profile(0));
     let end = body.len() - 76;
     let shift = 20 * (count - 1);
     body.resize(end + shift + 412, 0);
+    if header {
+        let at = end + shift + 344;
+        body[at..at + 4].copy_from_slice(&0x10_u32.to_le_bytes());
+        body[at + 4..at + 8].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+    }
     let mut extra = Vec::new();
     for index in 0..count {
         let set = run_profile(index) - 1;
