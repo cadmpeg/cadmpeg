@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete E5 correspondence programs indexed by physical source record.
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
@@ -21,29 +21,28 @@ pub(crate) struct CatiaE5CurveSupportRecord {
 }
 
 pub(super) fn derive(
-    _ctx: &DecodeContext<'_>,
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Vec<CatiaE5CurveSupportRecord>, CodecError> {
-    let mut output = Vec::new();
-    for span in crate::container::all_e5_record_spans(bytes) {
-        let frame = &bytes[span.clone()];
-        let class = frame[3];
-        if !matches!(class, 0xbf..=0xc1) {
-            continue;
-        }
-        let Some(support) = support::parse(class, &frame[13..]) else {
-            continue;
-        };
-        let record_id = View::u32_le_at(frame, 9)
-            .ok_or_else(|| CodecError::malformed("E5 support frame has no record identity"))?;
-        output.push(CatiaE5CurveSupportRecord {
-            id: format!("catia:e5:curve-support#{}", span.start),
-            byte_offset: u64_from_index(span.start),
-            record_id,
-            support,
-        });
-    }
-    Ok(output)
+    super::derive_e5_records(
+        ctx,
+        bytes,
+        "curve-support",
+        "admit CATIA E5 curve support records",
+        |header, payload| {
+            let class = header.class_word.to_le_bytes()[0];
+            if !matches!(class, 0xbf..=0xc1) {
+                return None;
+            }
+            let support = support::parse(class, payload)?;
+            Some(CatiaE5CurveSupportRecord {
+                id: header.id,
+                byte_offset: header.byte_offset,
+                record_id: header.record_id,
+                support,
+            })
+        },
+    )
 }
 
 #[cfg(test)]

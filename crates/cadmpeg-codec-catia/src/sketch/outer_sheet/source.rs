@@ -65,10 +65,7 @@ fn names<'a>(entity: &CatiaEntityRecord, catalog: &'a CatiaCatalog) -> Option<[&
 }
 
 fn definition_identity(entity: &CatiaEntityRecord) -> Option<(u32, u32)> {
-    match entity.definition_class_and_keys()? {
-        (class, [Some(key), None] | [None, Some(key)]) => Some((class, key)),
-        _ => None,
-    }
+    entity.definition_class_and_key()
 }
 
 impl<'a, 's> Graph<'a, 's> {
@@ -558,6 +555,19 @@ fn components(
     if !valid_components(ctx, &result)? {
         result.clear();
     }
+    let scale = result
+        .iter()
+        .flatten()
+        .flat_map(|line| [line.start, line.end])
+        .chain(
+            lines
+                .iter()
+                .flatten()
+                .flat_map(|line| [line.start, line.end]),
+        )
+        .flat_map(|point| [point.u.abs(), point.v.abs()])
+        .fold(1.0, f64::max);
+    let tolerance = CONTOUR_TOLERANCE * scale;
     for line in lines.iter().flatten() {
         if result
             .iter()
@@ -572,13 +582,7 @@ fn components(
                 .zip(component.iter().cycle().skip(1))
                 .take(component.len())
             {
-                if segments_intersect(
-                    line.start,
-                    line.end,
-                    vertex(a),
-                    vertex(b),
-                    CONTOUR_TOLERANCE,
-                ) {
+                if segments_intersect(line.start, line.end, vertex(a), vertex(b), tolerance) {
                     return Ok(Vec::new());
                 }
             }
@@ -656,9 +660,9 @@ pub(super) fn plans(
     native: &CatiaNative,
     scope: &ModelingGraphScope,
     linear_tolerance: f64,
-) -> Result<Vec<SheetPlan>, CodecError> {
+) -> Result<(Vec<SheetPlan>, usize), CodecError> {
     if !linear_tolerance.is_finite() || linear_tolerance <= 0.0 {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     let linear_tolerance = ENDPOINT_TOLERANCE.min(linear_tolerance);
     let mut by_graph = std::collections::BTreeMap::new();
@@ -678,7 +682,7 @@ pub(super) fn plans(
     );
     let catalog =
         |graph: &CatiaObjectGraph| catalogs.get(graph.catalog.as_deref()?).copied().flatten();
-    let fill_count = native
+    let fill_count: usize = native
         .object_graphs
         .iter()
         .filter(|graph| scope.contains(&graph.id))
@@ -690,7 +694,7 @@ pub(super) fn plans(
         })
         .sum();
     if fill_count == 0 {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     let mut result = allocate(
         ctx,
@@ -704,22 +708,31 @@ pub(super) fn plans(
         },
     )?;
     let mut count = 0;
+    let mut refused = 0;
     for graph in &native.object_graphs {
-        if !scope.contains(&graph.id) || !unique_graphs.contains(graph.id.as_str()) {
+        if !scope.contains(&graph.id) {
             continue;
         }
         let Some(catalog) = catalog(graph) else {
             continue;
         };
-        if !records(&graph.id).any(|entity| names(entity, catalog) == Some(["GSMFill", "GSMFill"]))
-        {
+        let graph_fills = records(&graph.id)
+            .filter(|entity| names(entity, catalog) == Some(["GSMFill", "GSMFill"]))
+            .count();
+        if graph_fills == 0 {
+            continue;
+        }
+        if !unique_graphs.contains(graph.id.as_str()) {
+            refused += graph_fills;
             continue;
         }
         let Some(graph_view) = framed(source, graph.byte_offset, graph.byte_len, 8) else {
+            refused += graph_fills;
             continue;
         };
         let selected = || records(&graph.id);
         let Some(first) = selected().next() else {
+            refused += graph_fills;
             continue;
         };
         let mut entities = allocate(ctx, selected().count(), first)?;
@@ -738,16 +751,19 @@ pub(super) fn plans(
                 continue;
             }
             let Some(fill) = graph.record(entity.entity_id) else {
+                refused += 1;
                 continue;
             };
             if let Some(plan) = graph.plan(ctx, fill, linear_tolerance)? {
                 result[count] = plan;
                 count += 1;
+            } else {
+                refused += 1;
             }
         }
     }
     result.truncate(count);
-    Ok(result)
+    Ok((result, refused))
 }
 
 #[cfg(test)]
