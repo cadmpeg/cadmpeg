@@ -87,6 +87,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::AnnotationBuilder;
@@ -3899,9 +3900,12 @@ fn empty_sketch(
     inward: bool,
 ) -> Sketch {
     let placement = frame.and_then(|(origin, normal, u_axis)| {
-        let level = u_axis - normal.scale(normal.dot(u_axis) / normal.dot(normal));
-        let placed = |u_axis| SketchPlacement::try_resolved(origin, normal, u_axis).ok();
-        placed(u_axis).or_else(|| placed(level))
+        let placed = |axis| SketchPlacement::try_resolved(origin, normal, axis).ok();
+        placed(u_axis).or_else(|| {
+            let axis = UnitVector3::normalized(normal)?;
+            let level = axis.perpendicular_direction(u_axis)?;
+            placed(*level.as_raw())
+        })
     });
     Sketch {
         id,

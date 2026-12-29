@@ -512,6 +512,17 @@ uuid[uuid_count]
 uuid_index:u8[occurrence_count]
 ```
 
+A second `/Root/FastLoad/Structure` entry, a missing payload, an envelope
+other than that twelve-byte frame, or a recognized component roster that breaks
+its own counts or ends leaves the component roster unread and reports
+`record.unreadable`. A framed stream whose `MODEL` metadata list is followed by
+five zero bytes (empty state, occurrence, reference, prototype, and UUID lanes)
+and either a sixth zero byte or a tagged string list is a valid single-part
+stream with an empty roster and no such loss. A framed stream with neither a
+recognized roster anchor nor that empty single-part form reports
+`record.undecoded`. A part with no such entry has no component roster and no
+such loss. The rest of the part is kept.
+
 Each `metadata` and `prototype` is `04 record_len:u8`, followed by
 `record_len - 2` non-control UTF-8 bytes and a zero terminator; `record_len`
 counts its own length byte, the string bytes, and the terminator. The first
@@ -2747,7 +2758,7 @@ A topology record that depends on a given-up record is dropped alongside it and 
 
 ### Container and object-model parts
 
-When the section search for an indexed object-model entry hits its work limit, the decoder gives up the entry as an `om-entry` part in stream `nx:container` at its file offset, named by its entry path. The part retains the entry bytes when they fit within the session's `max_retained_bytes` limit; otherwise it retains only the length and digest and reports the ceiling in its loss message.
+When the section search for an indexed object-model entry hits its work limit, the decoder gives up the entry as an `om-entry` part in stream `nx:container` at its file offset, named by its entry path. The part retains the entry bytes when they fit within the session's `max_retained_bytes` limit; otherwise it retains only the length and digest and reports the ceiling in its loss message. Inspection reports `source.scan-bounded` for that entry, naming the entry path and the same work bound.
 
 When the arrangement table breaks a rule of its grammar, the decoder gives up each `/Root/part/arrangements` entry as an `arrangements` part in stream `nx:container` at its file offset, named by its entry path. The document then states no arrangement.
 
