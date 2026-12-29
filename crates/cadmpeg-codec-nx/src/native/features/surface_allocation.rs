@@ -120,12 +120,7 @@ fn group_by_operation<'a, T>(
     grouped
 }
 
-fn has_dense_ordinals<T>(items: &[&T], ordinal: impl Fn(&T) -> u32) -> bool {
-    items
-        .iter()
-        .enumerate()
-        .all(|(i, item)| u32::try_from(i) == Ok(ordinal(item)))
-}
+use super::has_dense_ordinals;
 
 fn collect_ordered_references<'a, const N: usize>(
     mut group: Vec<&'a FeatureSurfaceConstructionReference>,

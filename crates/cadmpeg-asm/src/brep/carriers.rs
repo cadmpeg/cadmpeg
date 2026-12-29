@@ -170,8 +170,7 @@ type FrozenMap<T> = crate::fast_hash::FastMap<CarrierKey, FrozenKept<T>>;
 
 struct FrozenKept<T> {
     keep_alive: Option<TokenSlice>,
-    value: Option<T>,
-    trace: DecodeTrace,
+    traced: Traced<T>,
 }
 
 impl FrozenCarriers {
@@ -196,19 +195,9 @@ fn freeze_map<T>(decoded: Decoded<T>) -> FrozenMap<T> {
         .into_iter()
         .map(|(key, kept)| {
             let Kept {
-                keep_alive,
-                value,
-                trace,
-                ..
+                keep_alive, traced, ..
             } = kept;
-            (
-                key,
-                FrozenKept {
-                    keep_alive,
-                    value,
-                    trace,
-                },
-            )
+            (key, FrozenKept { keep_alive, traced })
         })
         .collect()
 }
@@ -644,10 +633,43 @@ impl CarrierDecodes<'_> {
     }
 }
 
+pub(super) struct Traced<T> {
+    pub(super) value: Option<T>,
+    trace: DecodeTrace,
+}
+
+impl<T: Clone> Traced<T> {
+    pub(super) fn record(
+        ctx: &DecodeContext<'_>,
+        decode: impl FnOnce() -> Option<Result<T, CodecError>>,
+    ) -> Result<(Option<Self>, Option<T>), CodecError> {
+        let (value, trace) = ctx.record_trace(decode);
+        let value = value.transpose()?;
+        if ctx.resource_refusal().is_some() {
+            return Ok((None, value));
+        }
+        Ok((Some(Self { value, trace }), None))
+    }
+
+    pub(super) fn accepted(&self, ctx: &DecodeContext<'_>) -> bool {
+        ctx.accept_trace(&self.trace)
+    }
+
+    pub(super) fn or_decode(
+        recorded: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        decode: impl FnOnce() -> Option<Result<T, CodecError>>,
+    ) -> Option<Result<T, CodecError>> {
+        match recorded {
+            Some(entry) if entry.accepted(ctx) => entry.value.clone().map(Ok),
+            _ => decode(),
+        }
+    }
+}
+
 struct Kept<T> {
     keep_alive: Option<TokenSlice>,
-    value: Option<T>,
-    trace: DecodeTrace,
+    traced: Traced<T>,
     table: u64,
 }
 
@@ -690,36 +712,37 @@ fn decode_keyed<T: Clone>(
         {
             return run();
         }
-        if ctx.accept_trace(&kept.trace) {
-            return kept.value.clone().map(Ok);
+        if kept.traced.accepted(ctx) {
+            return kept.traced.value.clone().map(Ok);
         }
         return run();
     }
     let reused = decoded.0.borrow_mut().get_mut(&key).map(|kept| {
         kept.table = table;
-        ctx.accept_trace(&kept.trace).then(|| kept.value.clone())
+        kept.traced.accepted(ctx).then(|| kept.traced.value.clone())
     });
     match reused {
         Some(Some(value)) => return value.map(Ok),
         Some(None) => return run(),
         None => {}
     }
-    let (value, trace) = ctx.record_trace(run);
-    let value = match value {
-        Some(Err(error)) => return Some(Err(error)),
-        Some(Ok(value)) => Some(value),
-        None => None,
+    let (kept, value) = match Traced::record(ctx, run) {
+        Ok(recorded) => recorded,
+        Err(error) => return Some(Err(error)),
     };
-    if ctx.resource_refusal().is_none() {
-        decoded.0.borrow_mut().insert(
-            key,
-            Kept {
-                keep_alive: pin_tokens.cloned(),
-                value: value.clone(),
-                trace,
-                table,
-            },
-        );
+    match kept {
+        Some(traced) => {
+            let value = traced.value.clone();
+            decoded.0.borrow_mut().insert(
+                key,
+                Kept {
+                    keep_alive: pin_tokens.cloned(),
+                    traced,
+                    table,
+                },
+            );
+            value.map(Ok)
+        }
+        None => value.map(Ok),
     }
-    value.map(Ok)
 }
