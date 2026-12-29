@@ -277,11 +277,14 @@ pub fn attribute_facts_with_primary(
         Some(_) => AttributeFactsPath::Terminated,
         None => AttributeFactsPath::Scanned,
     };
-    let (instances, refused_scans) = match primary {
-        Some(_) => (readers::entity_51_records_in(bytes, primary), Vec::new()),
+    let (instances, instance_copies, refused_scans) = match primary {
+        Some(primary) => {
+            let kept = super::attribute_nodes::attributes(primary);
+            (kept.records, kept.copy_offsets, Vec::new())
+        }
         None => {
             let scan = readers::scanned_entity_51(bytes);
-            (scan.records, scan.refused)
+            (scan.records, Vec::new(), scan.refused)
         }
     };
     let readers::Settled {
@@ -293,15 +296,25 @@ pub fn attribute_facts_with_primary(
     let (definitions, values) = match primary {
         Some(primary) => {
             let declarations = super::attribute_nodes::declarations(bytes, primary);
-            refused_definitions(primary, &declarations, &mut unresolved);
+            record_refused_nodes(
+                primary,
+                ATTRIB_DEF,
+                declarations
+                    .records
+                    .iter()
+                    .map(|definition| definition.offset)
+                    .chain(declarations.copy_offsets.iter().copied()),
+                &mut unresolved,
+                |offset, xmt| AttributeUnresolved::DefinitionRefused { offset, xmt },
+            );
             let references = readers::referenced_xmts(
                 &instances,
                 &field_names,
-                &super::attribute_nodes::name_lists(&declarations),
+                &super::attribute_nodes::name_lists(&declarations.records),
             );
             let value_records =
                 readers::value_records_of_references(bytes, Some(primary), &references)?;
-            (declarations, ValueIndex::new(&value_records))
+            (declarations.records, ValueIndex::new(&value_records))
         }
         None => {
             let identifiers = readers::attribute_identifiers(bytes);
@@ -347,7 +360,16 @@ pub fn attribute_facts_with_primary(
         });
     }
     match primary {
-        Some(primary) => refused_instances(primary, &instances, &mut unresolved),
+        Some(primary) => record_refused_nodes(
+            primary,
+            ATTRIBUTE,
+            instances
+                .iter()
+                .map(|record| record.offset)
+                .chain(instance_copies),
+            &mut unresolved,
+            |offset, xmt| AttributeUnresolved::InstanceRefused { offset, xmt },
+        ),
         None => unresolved.extend(refused_scans.into_iter().map(|(offset, xmt)| {
             AttributeUnresolved::InstanceRefused {
                 offset,
@@ -376,42 +398,18 @@ impl AttributeFacts {
     }
 }
 
-fn refused_definitions(
+fn record_refused_nodes(
     primary: &PrimaryRecords<'_>,
-    definitions: &[Declaration<'_>],
+    kind: u16,
+    accepted: impl IntoIterator<Item = usize>,
     unresolved: &mut Vec<AttributeUnresolved>,
+    refuse: impl Fn(usize, u32) -> AttributeUnresolved,
 ) {
-    let accepted = definitions
-        .iter()
-        .map(|definition| definition.offset)
-        .collect::<BTreeSet<_>>();
-    for node in primary.nodes().filter(|node| node.kind() == ATTRIB_DEF) {
+    let accepted = accepted.into_iter().collect::<BTreeSet<_>>();
+    for node in primary.nodes().filter(|node| node.kind() == kind) {
         let offset = node.range().start;
         if !accepted.contains(&offset) {
-            unresolved.push(AttributeUnresolved::DefinitionRefused {
-                offset,
-                xmt: node.index(),
-            });
-        }
-    }
-}
-
-fn refused_instances(
-    primary: &PrimaryRecords<'_>,
-    records: &[Entity51Record],
-    unresolved: &mut Vec<AttributeUnresolved>,
-) {
-    let accepted = records
-        .iter()
-        .map(|record| record.offset)
-        .collect::<BTreeSet<_>>();
-    for node in primary.nodes().filter(|node| node.kind() == ATTRIBUTE) {
-        let offset = node.range().start;
-        if !accepted.contains(&offset) {
-            unresolved.push(AttributeUnresolved::InstanceRefused {
-                offset,
-                xmt: node.index(),
-            });
+            unresolved.push(refuse(offset, node.index()));
         }
     }
 }

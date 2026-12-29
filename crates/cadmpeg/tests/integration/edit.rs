@@ -103,6 +103,7 @@ fn parametric_cube() -> CadIr {
         FeatureDefinition::new(FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("test:width"),
             marker: None,
+            geometry: None,
             native_options: NativeOptions::from([(
                 cadmpeg_ir::codec_name!("test:length"),
                 NativeOption::Length(Dimension::Parameter(width.clone())),

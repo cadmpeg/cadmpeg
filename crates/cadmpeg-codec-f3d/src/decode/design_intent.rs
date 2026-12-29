@@ -40,10 +40,10 @@ use cadmpeg_f3d_native::records::{
     decal::{DesignDecalImage, DesignRecordHeader},
     dimension_locus_arenas::{DesignDimensionLocusPairs, DesignDimensionNullLocusPairs},
     dimensions::{
-        DesignDimensionAnnotationFrame, DesignDimensionLocusGroup,
+        DesignDimensionAnnotationFrame, DesignDimensionLocusGroup, DesignDimensionLocusPair,
         DesignDimensionPresentationFrame, DesignDimensionRecipeRecord,
     },
-    entity_header::DesignFeatureTimeline,
+    entity_header::{DesignEntityHeader, DesignFeatureTimeline},
     feature::{
         scope::DesignParameterScope, surface_ops::DesignSurfaceTrimOperation,
         work_geometry::DesignEdgeTreatmentVertexOperand,
@@ -748,6 +748,57 @@ mod tests {
     };
 
     #[test]
+    fn a_typed_frame_outside_the_payloads_yields_to_each_other_record_of_its_dimension() {
+        use crate::design::test_support::{
+            annotation_frame, typed_dimension_frame as typed, AnnotationFrameSpec,
+        };
+
+        let frame = typed::Frame {
+            holding_companion: None,
+            ..typed::Frame::default()
+        };
+        let alone = frame.decode_with(|inputs, headers, _| {
+            let mut frames = Vec::new();
+            super::add_typed_dimension_frames(
+                inputs,
+                headers,
+                &mut frames,
+                &[],
+                [&[], &[]],
+                &mut Vec::new(),
+            )
+            .unwrap();
+            frames
+        });
+        assert_eq!(alone.len(), 1);
+        assert_eq!(alone[0].governing_companion_record_index, typed::COMPANION);
+        let beside_another = frame.decode_with(|inputs, headers, _| {
+            let stream = cadmpeg_f3d_native::ids::native_stream(inputs.owners[0].id()).unwrap();
+            let mut frames = vec![annotation_frame(&AnnotationFrameSpec {
+                stream,
+                typed: false,
+                container: 31,
+                governed_companion: typed::COMPANION,
+                governing_owner: typed::OWNER,
+                sketch: typed::SKETCH,
+                member: typed::FIRST,
+            })];
+            super::add_typed_dimension_frames(
+                inputs,
+                headers,
+                &mut frames,
+                &[],
+                [&[], &[]],
+                &mut Vec::new(),
+            )
+            .unwrap();
+            frames
+        });
+        assert_eq!(beside_another.len(), 1);
+        assert_ne!(beside_another[0].id, alone[0].id);
+    }
+
+    #[test]
     fn history_runs_preserve_order_and_retry_at_the_serial_limits() {
         let stream = DesignScale {
             states: 12,
@@ -1286,13 +1337,6 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                                         "{count} annotated dimension frame(s) in {stream} are read across a Position scope without ordered references that stands between the frame and its parameter or parameter owner (f3d-open-items.md DR-4471)."
                                     )));
                                 }
-                                let typed_frames = frames::typed::decode_typed_dimension_frames(
-                                    dim_inputs,
-                                    headers,
-                                    &mut dim_losses,
-                                )?;
-                                annotations.extend(typed_frames);
-                                annotations.sort_by(|a, b| a.id.cmp(&b.id));
                                 let presentations = presentations?;
                                 let groups = groups?;
                                 let null_pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs =
@@ -1303,6 +1347,14 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                                     )?
                                     .try_into()
                                     .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
+                                add_typed_dimension_frames(
+                                    dim_inputs,
+                                    headers,
+                                    &mut annotations,
+                                    &presentations,
+                                    [&pairs, &null_pairs],
+                                    &mut dim_losses,
+                                )?;
                                 Ok((pairs, annotations, presentations, groups, null_pairs, dim_losses))
                             })
                         });
@@ -1414,13 +1466,6 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                                         "{count} annotated dimension frame(s) in {stream} are read across a Position scope without ordered references that stands between the frame and its parameter or parameter owner (f3d-open-items.md DR-4471)."
                                     )));
                                 }
-                                let typed_frames = frames::typed::decode_typed_dimension_frames(
-                                    dim_inputs,
-                                    headers,
-                                    &mut dim_losses,
-                                )?;
-                                annotations.extend(typed_frames);
-                                annotations.sort_by(|a, b| a.id.cmp(&b.id));
                                 let null_pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs =
                                     crate::design::decode::dimension_frames::decode_dimension_null_locus_pairs(
                                         dim_inputs,
@@ -1429,6 +1474,14 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                                     )?
                                     .try_into()
                                     .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
+                                add_typed_dimension_frames(
+                                    dim_inputs,
+                                    headers,
+                                    &mut annotations,
+                                    &presentations,
+                                    [&pairs, &null_pairs],
+                                    &mut dim_losses,
+                                )?;
                                 Ok((
                                     pairs,
                                     annotations,
@@ -1876,6 +1929,11 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             parameters: &prereqs.design_parameters,
         },
     )?;
+    let group_places = crate::design::decode::operands::limit_places::read(
+        scan,
+        &design.design_parameter_scopes,
+        &design.design_construction_operand_groups,
+    )?;
     let mut revolutions = crate::design::revolutions::read(
         &design.design_parameter_scopes,
         &crate::design::revolutions::Sources {
@@ -1890,6 +1948,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 types: &prereqs.design_types,
             },
             body: (geometry.faces, geometry.surfaces),
+            places: &group_places.profiles,
         },
     );
     losses.extend(
@@ -2053,11 +2112,6 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &design.design_construction_operand_groups,
         &design.design_profile_curve_selections,
         &design.sketch_curve_identities,
-    )?;
-    let group_places = crate::design::decode::operands::limit_places::read(
-        scan,
-        &design.design_parameter_scopes,
-        &design.design_construction_operand_groups,
     )?;
     crate::design::decode::operands::limit_places::bind_extrude_profiles(
         &mut extrusions,
@@ -2289,6 +2343,15 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &design.design_record_headers,
         &extrusions,
     )?;
+    sketchless.extend(
+        crate::design::decode::operands::sketch_profiles::unregistered_sketch_profiles(
+            scan,
+            &design.design_construction_operand_groups,
+            &design.design_profile_curve_selections,
+            &prereqs.design_entity_headers,
+            &extrusions,
+        )?,
+    );
     crate::history::extrude_target::absent_sketch::component_turn::drop_turned(
         scan,
         &mut sketchless,
@@ -2376,6 +2439,11 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &mut design.design_parameter_scopes,
         opposed_normals,
     );
+    crate::design::decode::operands::limit_places::combine_tools::bind(
+        scan,
+        &mut design.design_parameter_scopes,
+        &design.design_body_recipe_operands,
+    )?;
     crate::history::extrude_target::absent_sketch::state(
         &mut design.design_parameter_scopes,
         cap_profiles,
@@ -2620,6 +2688,21 @@ fn charge_unread_dimension_frames(
     Ok(())
 }
 
+fn add_typed_dimension_frames(
+    inputs: &frames::DimensionDecodeInputs<'_>,
+    headers: &[DesignEntityHeader],
+    annotations: &mut Vec<DesignDimensionAnnotationFrame>,
+    presentations: &[DesignDimensionPresentationFrame],
+    pairs: [&[DesignDimensionLocusPair]; 2],
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let stated = frames::typed::companions_of_other_records(annotations, presentations, pairs);
+    let typed = frames::typed::decode_typed_dimension_frames(inputs, headers, &stated, losses)?;
+    annotations.extend(typed);
+    annotations.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(())
+}
+
 fn settle_companion_payloads(
     prereqs: &ProductPrereqs,
     design: &mut DesignNative,
@@ -2634,13 +2717,13 @@ fn settle_companion_payloads(
         &design.design_record_headers,
     );
     let recipes = prereqs.construction_recipes.iter();
-    let annotations = design.design_dimension_annotation_frames.iter();
+    let annotations = frames::typed::payload_followers(&design.design_dimension_annotation_frames);
     let pairs = design.design_dimension_locus_pairs.iter();
     let null_pairs = design.design_dimension_null_locus_pairs.iter();
     let groups = design.design_dimension_locus_groups.iter();
     let followers = recipes
         .map(|recipe| (recipe.id.as_str(), recipe.byte_offset))
-        .chain(annotations.map(|frame| (frame.id.as_str(), frame.byte_offset())))
+        .chain(annotations)
         .chain(pairs.map(|pair| (pair.id.as_str(), pair.byte_offset())))
         .chain(null_pairs.map(|pair| (pair.id.as_str(), pair.byte_offset())))
         .chain(groups.map(|group| (group.id.as_str(), group.byte_offset)));

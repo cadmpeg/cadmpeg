@@ -207,19 +207,10 @@ fn resolve_expression_name<'a>(
     exp_tables: &[ExpressionObjectTable<'a>],
 ) -> Option<&'a str> {
     let link = ext_links.get(ref_index)?;
-    let mut found = None;
-    for table in exp_tables {
-        let Some(idx) = table.index_by_oid(link.object_id) else {
-            continue;
-        };
-        if let Some(name) = table.expression_name(idx) {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(name);
-        }
-    }
-    found
+    super::unique_candidate(exp_tables.iter().filter_map(|table| {
+        let idx = table.index_by_oid(link.object_id)?;
+        table.expression_name(idx)
+    }))
 }
 
 fn resolve_constant_scalar(
@@ -228,19 +219,10 @@ fn resolve_constant_scalar(
     exp_tables: &[ExpressionObjectTable<'_>],
 ) -> Option<f64> {
     let link = ext_links.get(ref_index)?;
-    let mut found = None;
-    for table in exp_tables {
-        let Some(idx) = table.index_by_oid(link.object_id) else {
-            continue;
-        };
-        if let Some(value) = table.constant_scalar(idx) {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(value);
-        }
-    }
-    found
+    super::unique_candidate(exp_tables.iter().filter_map(|table| {
+        let idx = table.index_by_oid(link.object_id)?;
+        table.constant_scalar(idx)
+    }))
 }
 
 fn iter_payload_refs(payload: &[u8]) -> Vec<(usize, PayloadIndexToken)> {

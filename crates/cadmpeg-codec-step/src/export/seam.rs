@@ -1442,10 +1442,7 @@ impl<'ov> SeamState<'ov> {
                     let c2 = self.mint_coedge(owner_loop.clone(), &e2, sense, old_cid.clone())?;
                     e1_coedges.push(c1.clone());
                     e2_coedges.push(c2.clone());
-                    let pair = match sense {
-                        Sense::Forward => [c1, c2],
-                        Sense::Reversed => [c2, c1],
-                    };
+                    let pair = sense.along([c1, c2]);
                     replacements.insert(old_cid.as_str().to_owned(), pair.clone());
 
                     // Replace `old_cid` in its owning loop (on BOTH the round face

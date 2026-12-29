@@ -34,6 +34,7 @@ pub(super) mod overlap;
 pub(super) mod placed;
 pub(super) mod section_face;
 pub(super) mod spatial;
+pub(super) mod turned;
 
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileBoundaryUse;

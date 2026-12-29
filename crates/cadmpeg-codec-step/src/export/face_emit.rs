@@ -812,10 +812,7 @@ impl<'a> ModelTables<'a> {
         let (Some(start), Some(end)) = (at(start)?, at(end)?) else {
             return Ok(None);
         };
-        Ok(Some(match coedge.sense {
-            Sense::Forward => (start, end),
-            Sense::Reversed => (end, start),
-        }))
+        Ok(Some(coedge.sense.along([start, end]).into()))
     }
 
     fn has_single_vertex_edge(&self, lp: &Loop) -> bool {

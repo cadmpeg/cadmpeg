@@ -19722,6 +19722,10 @@
                   "description": "The known effect of a non-modeling timeline item, if established.",
                   "$ref": "#/$defs/TimelineMarker"
                 },
+                "geometry": {
+                  "description": "What the source states about the feature's geometry, including\nbodies, faces, edges, and sketches. An absent field means unknown.",
+                  "$ref": "#/$defs/NativeGeometry"
+                },
                 "native_options": {
                   "description": "Options whose meaning is not established.",
                   "type": "object",
@@ -33803,6 +33807,21 @@
           "$ref": "#/$defs/NativeNamespace"
         }
       }
+    },
+    "NativeGeometry": {
+      "description": "What the source states about a native feature's geometric result.",
+      "oneOf": [
+        {
+          "description": "The source states no geometry for the feature.",
+          "type": "string",
+          "const": "none"
+        },
+        {
+          "description": "The source states geometry for the feature that the decoder did not read.",
+          "type": "string",
+          "const": "unread"
+        }
+      ]
     },
     "NativeName": {
       "description": "The source's own name for an entity or a state, tagged with its codec.",
@@ -70205,6 +70224,58 @@
             "parameters",
             "curve",
             "curve_endpoints"
+          ]
+        },
+        {
+          "description": "Exact 3D boundary curve paired with its unit-offset normal curve.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "exact"
+            },
+            "curve": {
+              "description": "Boundary curve.",
+              "$ref": "#/$defs/CurveId"
+            },
+            "curve_endpoints": {
+              "description": "Optional native curve parameter endpoints stored by the\nrevision-gated layout.",
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "offset_curve": {
+              "description": "Offset curve displaced along the adjacent surface normal\n(`curve + normal`).",
+              "$ref": "#/$defs/CurveId"
+            },
+            "offset_curve_endpoints": {
+              "description": "Optional native offset-curve parameter endpoints stored by the\nrevision-gated layout.",
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "curve",
+            "curve_endpoints",
+            "offset_curve",
+            "offset_curve_endpoints"
           ]
         }
       ]
