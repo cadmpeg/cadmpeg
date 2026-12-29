@@ -15,6 +15,9 @@ use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 
 use super::super::geometry::SourceSequences;
+use super::super::properties::{
+    attached_properties, attached_property, PropertyRead, PropertyValue,
+};
 use super::super::{
     entity_record, pointer, push_attributed_loss, push_entity_loss, push_entity_loss_needing,
     retained_note,
@@ -27,7 +30,7 @@ use super::{
 use crate::directory::{stated_target, DirectoryEntry};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
-use crate::parameter::ParameterRecord;
+use crate::parameter::{ParameterRecord, TrailingPointerAnalysis};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Subfigure {
@@ -73,6 +76,7 @@ pub(super) struct Sources<'a> {
     pub(super) records: &'a BTreeMap<u32, &'a ParameterRecord>,
     pub(super) global: &'a ProjectedGlobal,
     pub(super) sequences: &'a SourceSequences,
+    pub(super) trailing_pointer_analysis: &'a BTreeMap<u32, TrailingPointerAnalysis>,
 }
 
 struct Definition {
@@ -109,6 +113,31 @@ impl<'a> Sources<'a> {
         self.directory
             .iter()
             .filter(move |entry| entry.entity_type == entity_type && entry.form == 0)
+    }
+
+    /// The name that the Type 406 Form 15 properties of an instance state.
+    fn instance_name(&self, entry: &DirectoryEntry, losses: &mut Vec<LossNote>) -> Option<String> {
+        match attached_property(
+            attached_properties(self.trailing_pointer_analysis, entry.sequence),
+            15,
+            self.entries,
+            self.records,
+        ) {
+            PropertyRead::Conflicting => {
+                push_attributed_loss(
+                    losses,
+                    entry,
+                    IgesLossCode::OccurrenceNameAmbiguous,
+                    format_args!("instance has conflicting valid Type 406 Form 15 names"),
+                );
+                None
+            }
+            PropertyRead::Value {
+                value: PropertyValue::Name(name),
+                ..
+            } => Some(String::from_utf8_lossy(name).into_owned()),
+            _ => None,
+        }
     }
 
     fn network_fields(
@@ -366,7 +395,7 @@ pub(super) fn project(
     let (projected_instances, root_occurrences) = if ctx.container_only() {
         (BTreeSet::new(), Vec::new())
     } else {
-        project_neutral_subfigures(ir, sources, &definitions, &instances, decoded, ctx)?
+        project_neutral_subfigures(ir, sources, &definitions, &instances, decoded, losses, ctx)?
     };
     for kind in Subfigure::ALL {
         for (sequence, instance) in instances.iter().filter(|(_, row)| row.kind == kind) {
@@ -441,6 +470,7 @@ fn project_neutral_subfigures(
     definitions: &BTreeMap<u32, Definition>,
     instances: &BTreeMap<u32, Instance>,
     decoded: &BTreeSet<u32>,
+    losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
 ) -> Result<(BTreeSet<u32>, Vec<OccurrenceId>), CodecError> {
     let entries = sources.entries;
@@ -650,6 +680,7 @@ fn project_neutral_subfigures(
         if !entries[&inst_seq].status.is_visible() {
             occurrence.visible = Some(false);
         }
+        occurrence.name = sources.instance_name(entries[&inst_seq], losses);
         occurrence.native_ref = Some(entity_record(inst_seq));
         ir.model.occurrences.push(occurrence);
     }
