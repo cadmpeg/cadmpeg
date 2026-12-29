@@ -890,18 +890,12 @@ fn a_restated_evaluation_past_the_chain_ceiling_refuses_the_session() {
         &scope.definition,
         &BTreeMap::new(),
     );
-    let extrudes = built_extrudes(&decoded);
-    let end = features
-        .iter()
-        .position(|feature| **feature == extrudes[0])
-        .expect("built extrude")
-        + 1;
     let decision = crate::writer::generate::design::item::plan(
         &decoded,
         scope,
         crate::writer::generate::design::item::Run {
-            features: &features[..end],
-            ends: true,
+            features: &features,
+            ends: false,
         },
         &sketches,
         &mut parameters,
