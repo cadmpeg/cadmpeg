@@ -11,8 +11,8 @@ use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::numeric::planar::boxes_overlap;
 use cadmpeg_ir::numeric::planar::segment::{directed_angle_parameter, on_circle, PlanarSegment};
+use cadmpeg_ir::numeric::planar::{boxes_overlap, line_projection_parameter};
 use std::collections::HashSet;
 
 #[derive(Debug, PartialEq)]
@@ -200,12 +200,7 @@ fn piece_enters_boundary(piece: &CertifiedPiece, boundary: &ProfileBoundary) -> 
 fn segment_parameter(segment: &PlanarSegment, point: Point2) -> Option<f64> {
     match segment {
         PlanarSegment::Line { start, end } => {
-            let (dx, dy) = (end.u - start.u, end.v - start.v);
-            let len_sq = dx * dx + dy * dy;
-            if len_sq == 0.0 || !len_sq.is_finite() {
-                return None;
-            }
-            let t = (dx * (point.u - start.u) + dy * (point.v - start.v)) / len_sq;
+            let t = line_projection_parameter(*start, *end, point)?.get();
             (0.0..=1.0).contains(&t).then_some(t)
         }
         PlanarSegment::Arc {
