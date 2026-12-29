@@ -515,12 +515,22 @@ fn attach_records(
             broken.stream_ordinal, broken.group_node_id
         )));
     }
+    if !model.om.part_attributes_assumptions.is_empty() {
+        losses.push(NxLossCode::PartAttributesSchemaAssumed.note(format!(
+            "{}: {}.",
+            PART_ATTRIBUTES_ENTRY,
+            model.om.part_attributes_assumptions.join("; ")
+        )));
+    }
+    for message in &model.om.part_attributes_skipped {
+        losses.push(Cause::Unreadable.note(message.clone()));
+    }
     let has_object_sections = !scan.container.indexed_om_sections().is_empty();
-    let has_material_textures = scan.container.entries.iter().any(|entry| {
-        entry
-            .name
-            .starts_with(crate::native::om::material_texture::TEXTURE_PREFIX)
-    });
+    let has_material_textures = scan
+        .container
+        .entries
+        .iter()
+        .any(crate::native::om::material_texture::is_material_texture_entry);
     let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     if model.is_empty() && !has_object_sections && !has_material_textures {
         return Ok(History::default());
@@ -1066,6 +1076,10 @@ fn attach_jpeg_family(
         .enumerate()
     {
         let Some((source_offset, bytes)) = entry.payload_in(&scan.container.data) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "JPEG preview/model-view image '{}' has no readable payload.",
+                entry.name
+            )));
             continue;
         };
         let preview = family.id(ordinal);
@@ -1116,11 +1130,7 @@ fn attach_material_texture_assets(
         .container
         .entries
         .iter()
-        .filter(|entry| {
-            entry
-                .name
-                .starts_with(crate::native::om::material_texture::TEXTURE_PREFIX)
-        })
+        .filter(|entry| crate::native::om::material_texture::is_material_texture_entry(entry))
         .enumerate()
     {
         let Some((source_offset, bytes)) = entry.payload_in(&scan.container.data) else {
@@ -1149,22 +1159,45 @@ fn attach_material_texture_assets(
         )?;
     }
     let mut sources = Vec::new();
-    for texture in textures {
-        let Some(start) = usize::try_from(texture.source_offset).ok() else {
-            return Ok(());
-        };
-        let Some(byte_len) = usize::try_from(texture.byte_len()).ok() else {
-            return Ok(());
-        };
-        let Some(end) = start.checked_add(byte_len) else {
-            return Ok(());
-        };
-        let Some(bytes) = scan.container.data.get(start..end) else {
-            return Ok(());
+    for (index, texture) in textures.iter().enumerate() {
+        let Some(bytes) = usize::try_from(texture.source_offset)
+            .ok()
+            .zip(usize::try_from(texture.byte_len()).ok())
+            .and_then(|(start, len)| start.checked_add(len).map(|end| (start, end)))
+            .and_then(|(start, end)| scan.container.data.get(start..end))
+        else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "TIFF material texture '{}' has an unreadable offset or length.",
+                texture.source_entry()
+            )));
+            continue;
         };
         let digest = cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes);
         if digest != texture.sha256 {
-            return Ok(());
+            retain_unreadable_asset(
+                ctx,
+                annotations,
+                unknowns,
+                losses,
+                &stream,
+                (
+                    IdScope::container().id(
+                        &cadmpeg_ir::identity_component!("mismatched-material-texture"),
+                        index,
+                    ),
+                    "INVALID_MATERIAL_TEXTURE_ASSET",
+                    "retain unreadable NX TIFF material texture",
+                ),
+                (
+                    texture.source_offset,
+                    bytes,
+                    format!(
+                        "TIFF material texture '{}' digest mismatch; raw bytes were retained as an unknown record.",
+                        texture.source_entry()
+                    ),
+                ),
+            )?;
+            continue;
         }
         sources.push((texture, bytes));
     }
@@ -1185,9 +1218,6 @@ fn attach_material_texture_assets(
         )?
         .ok_or_else(|| CodecError::malformed("asset data must not be empty"))?;
         asset.native_ref = native_record_id(texture.id.clone());
-        assets.push(asset);
-    }
-    for (texture, asset) in textures.iter().zip(&assets) {
         annotations.note(
             &asset.id,
             &stream,
@@ -1204,6 +1234,7 @@ fn attach_material_texture_assets(
         annotations
             .derived(&asset.id, "native_ref")
             .map_err(cadmpeg_core::CodecError::from)?;
+        assets.push(asset);
     }
 
     ir.model.assets.extend(assets);
@@ -1596,7 +1627,7 @@ fn attach_feature_operations(
 
         if !projects_neutral_feature(&label.value)
             || features.feature_delete_stand_ins.contains(&label.id)
-            || hole_packages.internal_operations.contains(&label.id)
+            || hole_packages.internal_operations.contains_key(&label.id)
         {
             continue;
         }
@@ -1682,11 +1713,21 @@ fn attach_feature_operations(
             .map(|frame| frame.operation_record.as_str()),
     );
     let offset_columns = crate::native::segments::offset_store_columns(data_blocks);
-    for label in chronological_labels {
+    let mut absorbed_writes_by_owner =
+        BTreeMap::<&str, Vec<&crate::native::features::FeatureOperationBodyWrite>>::new();
+    for (internal_op, owner_op) in &hole_packages.internal_operations {
+        if let Some(writes) = body_writes_by_operation.get(internal_op.as_str()) {
+            absorbed_writes_by_owner
+                .entry(owner_op.as_str())
+                .or_default()
+                .extend(writes.iter().copied());
+        }
+    }
+    for label in chronological_labels.iter().copied() {
         let source_id = feature_ids_by_operation
             .get(label.id.as_str())
             .filter(|_| projects_neutral_feature(&label.value))
-            .filter(|_| !hole_packages.internal_operations.contains(&label.id));
+            .filter(|_| !hole_packages.internal_operations.contains_key(&label.id));
         let combined = feature_bodies
             .get(&label.id)
             .filter(|_| label.chain_place.is_some())
@@ -2410,49 +2451,35 @@ fn attach_feature_operations(
             combined,
         };
         history.operations.push(operation);
-        if !deletes_body && !operation_body_writes.is_empty() {
-            let mut members = ResultMembers::default();
-            let mut members_valid = true;
-            for write in operation_body_writes {
-                let result_members = operation_body_write_result_group_members(
-                    write.id.as_str(),
+        let absorbed_writes = absorbed_writes_by_owner
+            .get(label.id.as_str())
+            .map_or([].as_slice(), Vec::as_slice);
+        if !deletes_body && (!operation_body_writes.is_empty() || !absorbed_writes.is_empty()) {
+            let writes = operation_body_writes
+                .iter()
+                .copied()
+                .chain(absorbed_writes.iter().copied())
+                .map(|write| write.id.as_str());
+            if let Some(result) = collect_feature_result_state(
+                ctx,
+                (&id, label.id.as_str()),
+                writes,
+                (
                     operation_body_partition_uses,
                     body_write_group_partition_uses,
                     &parasolid_group_members,
-                )?;
-                for (target, incoming) in [
-                    (&mut members.faces, result_members.faces),
-                    (&mut members.edges, result_members.edges),
-                    (&mut members.vertices, result_members.vertices),
-                ] {
-                    members_valid &= append_distinct_result_members(ctx, target, incoming);
-                }
-            }
-            if members_valid {
-                history.results.push(ResultState {
-                    feature: id.clone(),
-                    members,
-                });
-            } else {
-                let message = format!(
-                    "The result of feature {id} has repeated GROUP member claims; native operation {} is retained",
-                    label.id
-                );
-                losses.push(NxLossCode::FeatureOutputLineageIncomplete.note(message));
+                ),
+                losses,
+            )? {
+                history.results.push(result);
             }
         }
     }
-    let writers_by_operation: BTreeMap<_, _> = history
-        .operations
-        .iter()
-        .map(|operation| {
-            let writer = lineage::Writer {
-                feature: operation.id.clone(),
-                family: lineage::WriterFamily::of_label(&operation.label),
-            };
-            (operation.native_ref.as_str(), writer)
-        })
-        .collect();
+    let writers_by_operation = build_writers_by_operation(
+        &history.operations,
+        &hole_packages.internal_operations,
+        &feature_ids_by_operation,
+    );
     let writers = features
         .feature_operation_body_writes
         .iter()
@@ -2486,6 +2513,76 @@ fn append_distinct_result_members(
         }
     }
     true
+}
+
+fn collect_feature_result_state<'a>(
+    ctx: &DecodeContext<'_>,
+    (id, operation_label): (&FeatureId, &str),
+    writes: impl IntoIterator<Item = &'a str>,
+    (image_partition_uses, group_partition_uses, group_members): (
+        &[crate::native::features::FeatureOperationBodyPartitionUse],
+        &[crate::native::features::FeatureBodyWriteGroupPartitionUse],
+        &HashMap<&str, Option<&crate::native::parasolid::ParasolidGroupMember>>,
+    ),
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<ResultState>, CodecError> {
+    let mut members = ResultMembers::default();
+    let mut members_valid = true;
+    for write in writes {
+        let result_members = operation_body_write_result_group_members(
+            write,
+            image_partition_uses,
+            group_partition_uses,
+            group_members,
+        )?;
+        for (target, incoming) in [
+            (&mut members.faces, result_members.faces),
+            (&mut members.edges, result_members.edges),
+            (&mut members.vertices, result_members.vertices),
+        ] {
+            members_valid &= append_distinct_result_members(ctx, target, incoming);
+        }
+    }
+    if members_valid {
+        Ok(Some(ResultState {
+            feature: id.clone(),
+            members,
+        }))
+    } else {
+        losses.push(NxLossCode::FeatureOutputLineageIncomplete.note(format!(
+            "The result of feature {id} has repeated GROUP member claims; native operation {operation_label} is retained"
+        )));
+        Ok(None)
+    }
+}
+
+fn build_writers_by_operation<'a>(
+    operations: &'a [Operation],
+    internal_operations: &'a BTreeMap<String, String>,
+    feature_ids_by_operation: &BTreeMap<&str, FeatureId>,
+) -> BTreeMap<&'a str, lineage::Writer> {
+    let mut writers_by_operation: BTreeMap<&'a str, lineage::Writer> = operations
+        .iter()
+        .map(|operation| {
+            let writer = lineage::Writer {
+                feature: operation.id.clone(),
+                family: lineage::WriterFamily::of_label(&operation.label),
+            };
+            (operation.native_ref.as_str(), writer)
+        })
+        .collect();
+    for (internal_op, owner_op) in internal_operations {
+        if let Some(owner_id) = feature_ids_by_operation.get(owner_op.as_str()) {
+            writers_by_operation.insert(
+                internal_op.as_str(),
+                lineage::Writer {
+                    feature: owner_id.clone(),
+                    family: lineage::WriterFamily::Hole,
+                },
+            );
+        }
+    }
+    writers_by_operation
 }
 
 fn operation_body_write_result_group_members(
