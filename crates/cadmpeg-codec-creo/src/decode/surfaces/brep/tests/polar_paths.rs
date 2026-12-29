@@ -208,8 +208,8 @@ fn inch_cylinder_intersection_fallback_scales_sampled_chart_pcurve() {
         };
         loop_zero.push(he_zero);
         loop_one.push(he_one);
-        vertex_half_edges[(start_v - 1) as usize].push(he_zero);
-        vertex_half_edges[(end_v - 1) as usize].push(he_one);
+        vertex_half_edges[usize::try_from(start_v - 1).expect("vertex index")].push(he_zero);
+        vertex_half_edges[usize::try_from(end_v - 1).expect("vertex index")].push(he_one);
         for (half_edge, face, from, to) in [
             (he_zero, first_face, start_v, end_v),
             (he_one, second_face, end_v, start_v),
