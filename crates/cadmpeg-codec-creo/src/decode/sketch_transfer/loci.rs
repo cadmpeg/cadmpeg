@@ -998,10 +998,10 @@ pub(in super::super) fn section_skamp_line_midpoint_sources(
             f64::midpoint(first_v, second_v),
         ])?;
         crate::decode::section::distinct_section_endpoints(
-            Point2::new(first_u, first_v),
-            Point2::new(second_u, second_v),
-        )
-        .then_some([
+            cadmpeg_ir::math::Point2::new(first_u, first_v),
+            cadmpeg_ir::math::Point2::new(second_u, second_v),
+        )?;
+        Some([
             SectionPointSource::Value(midpoint),
             SectionPointSource::Value(midpoint),
         ])
@@ -1972,20 +1972,21 @@ mod tests {
                     declared_count: 1,
                     has_elided_prototype: false,
                     entity_ref: None,
-                    rows: vec![crate::feature::segment_rows::SegmentRow::Ordinary(
-                        crate::feature::definitions::FeatureSegment {
-                            kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
-                            directions: [None; 3],
-                            center_id: Some(3),
-                            arc_orientation: orientation,
-                            vertical_horizontal: None,
-                            radius_ref: None,
-                            radius2_ref: None,
-                            external_id: 10,
-                            body: Vec::new(),
-                            offset: 10,
-                        },
-                    )],
+                    rows: vec![crate::feature::definitions::FeatureSegment {
+                        kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
+                        directions: [None; 3],
+                        center_id: Some(3),
+                        arc_orientation: orientation,
+                        vertical_horizontal: None,
+                        radius_ref: None,
+                        radius2_ref: None,
+                        external_id: 10,
+                        body: Vec::new(),
+                        offset: 10,
+                    }]
+                    .into_iter()
+                    .map(crate::feature::segment_rows::SegmentRow::Ordinary)
+                    .collect(),
                     offset: 0,
                 }),
                 ..blank_definition(917, None)
@@ -2000,7 +2001,7 @@ mod tests {
                 "arc orientation {orientation:?} must not assign a directed locus"
             );
             assert!(
-                section_point_locus(&definition, 1).is_none(),
+                section_point_locus(&definition, &sketch, 1).is_none(),
                 "arc orientation {orientation:?} must not assign a directed point locus"
             );
         }

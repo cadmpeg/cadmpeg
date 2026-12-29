@@ -260,45 +260,31 @@ impl ScaleProceduralLengths for cadmpeg_ir::geometry::procedural_curves::Procedu
 }
 
 pub(in crate::decode) trait ScaledProceduralGeometry {
-    fn scale_definition(
-        &mut self,
-        scale: PositiveReal,
-    ) -> Result<(), cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError>;
-    fn scale_tolerance(
-        &mut self,
-        scale: PositiveReal,
-    ) -> Result<(), cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError>;
+    fn scale_definition(&mut self, scale: PositiveReal) -> Result<(), String>;
+    fn scale_tolerance(&mut self, scale: PositiveReal) -> Result<(), String>;
 }
 
 impl ScaledProceduralGeometry for cadmpeg_ir::geometry::ProceduralSurface {
-    fn scale_definition(
-        &mut self,
-        scale: PositiveReal,
-    ) -> Result<(), cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError> {
+    fn scale_definition(&mut self, scale: PositiveReal) -> Result<(), String> {
         self.edit_definition(|definition| definition.scale_lengths(scale))
+            .map_err(|error| error.to_string())
     }
 
-    fn scale_tolerance(
-        &mut self,
-        scale: PositiveReal,
-    ) -> Result<(), cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError> {
+    fn scale_tolerance(&mut self, scale: PositiveReal) -> Result<(), String> {
         self.scale_cache_fit_tolerance(scale)
+            .map_err(|error| error.to_string())
     }
 }
 
 impl ScaledProceduralGeometry for cadmpeg_ir::geometry::ProceduralCurve {
-    fn scale_definition(
-        &mut self,
-        scale: PositiveReal,
-    ) -> Result<(), cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError> {
+    fn scale_definition(&mut self, scale: PositiveReal) -> Result<(), String> {
         self.edit_definition(|definition| definition.scale_lengths(scale))
+            .map_err(|error| error.to_string())
     }
 
-    fn scale_tolerance(
-        &mut self,
-        scale: PositiveReal,
-    ) -> Result<(), cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError> {
+    fn scale_tolerance(&mut self, scale: PositiveReal) -> Result<(), String> {
         self.scale_cache_fit_tolerance(scale)
+            .map_err(|error| error.to_string())
     }
 }
 

@@ -344,7 +344,7 @@ fn section_of_one_side() -> Section {
 #[test]
 fn generated_side_coverage_rejects_duplicate_surface_rows() {
     {
-        let definition = definition();
+        let _ = definition();
         let mut scan = crate::test_support::empty_container_scan();
         scan.features.entity_tables.push(generated_side_table());
         scan.surfaces
@@ -376,7 +376,7 @@ fn generated_side_coverage_rejects_duplicate_surface_rows() {
 #[test]
 fn generated_side_coverage_accepts_explicit_rowless_results() {
     {
-        let definition = definition();
+        let _ = definition();
         let mut scan = crate::test_support::empty_container_scan();
         let mut table = generated_side_table();
         let cap = |entity_id, class_id| table_entry(entity_id, class_id, None);

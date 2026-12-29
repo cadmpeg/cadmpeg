@@ -395,7 +395,7 @@ pub(in super::super) fn ordered_family_surface_bindings_for_feature(
 }
 
 pub(in super::super) fn profile_segment_ids(
-    sketch: &SketchId,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     segments: &[&crate::feature::definitions::FeatureSegment],
     profiles: &[Vec<SectionUse>],
 ) -> BTreeSet<u32> {

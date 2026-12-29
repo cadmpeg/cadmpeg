@@ -151,7 +151,9 @@ pub(super) fn emit_model_features(
         source_carriers.admit_feature(FeatureRecord::new(id, datum_operation(scan, datum)));
     }
     let mut geometry_generator_feature_count = 0;
-    let mut pending_outputs = false;
+    let mut refreshed = 0;
+    let mut positions = BTreeMap::new();
+    FeatureOutputIndex::index_features(&mut positions, source_carriers.features(), 0);
     for generator in geometry_generator_features(scan) {
         let feature_id = generator.feature_id;
         let id = compose_feature_id(feature_id)?;
@@ -173,9 +175,16 @@ pub(super) fn emit_model_features(
             .iter()
             .any(|round| round.feature_id == feature_id)
         {
-            if pending_outputs {
-                refresh_feature_outputs(&output_index, source_carriers)?;
-                pending_outputs = false;
+            if refreshed < source_carriers.features().len() {
+                if FeatureOutputIndex::index_features(
+                    &mut positions,
+                    source_carriers.features(),
+                    refreshed,
+                ) {
+                    refreshed = 0;
+                }
+                refresh_outputs_from(&output_index, source_carriers, &positions, refreshed)?;
+                refreshed = source_carriers.features().len();
             }
             schema_operation(
                 ctx,
@@ -191,14 +200,14 @@ pub(super) fn emit_model_features(
         };
         admitted_ids.insert(id.clone());
         source_carriers.admit_feature(FeatureRecord::new(id, operation));
-        pending_outputs = true;
         geometry_generator_feature_count += 1;
     }
-    let mut refreshed = 0;
-    let mut positions = BTreeMap::new();
-    FeatureOutputIndex::index_features(&mut positions, source_carriers.features(), 0);
-    if pending_outputs {
-        refresh_outputs_from(&output_index, source_carriers, &positions, 0)?;
+    if refreshed < source_carriers.features().len() {
+        if FeatureOutputIndex::index_features(&mut positions, source_carriers.features(), refreshed)
+        {
+            refreshed = 0;
+        }
+        refresh_outputs_from(&output_index, source_carriers, &positions, refreshed)?;
         refreshed = source_carriers.features().len();
     }
     let listing_count = listings.len();

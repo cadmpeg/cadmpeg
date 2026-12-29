@@ -345,7 +345,9 @@ fn stored_number(
     length_unit: Option<UnitSymbol>,
 ) -> Expression {
     let literal = match reading {
-        Some(ParameterReading::Length(value)) => Node::stored(value.get(), length_unit?.into()),
+        Some(ParameterReading::Length(value)) => {
+            length_unit.and_then(|unit| Node::stored(value.get(), unit.into()))
+        }
         Some(ParameterReading::Angle(value)) => Node::stored(value.get(), UnitSymbol::Rad.into()),
         Some(ParameterReading::Real(value)) => Node::stored(value.get(), Unit::default()),
         Some(ParameterReading::Text(_) | ParameterReading::Quantity(_)) | None => None,

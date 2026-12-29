@@ -107,7 +107,7 @@ pub(super) fn preserve_passthrough_sections(
                         )
                     } else {
                         (
-                            &expanded.data,
+                            expanded.data.as_slice(),
                             expanded.source_offset,
                             "opaque_thumbnail_section",
                             Exactness::Unknown,

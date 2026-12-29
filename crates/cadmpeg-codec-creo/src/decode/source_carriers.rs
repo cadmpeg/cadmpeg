@@ -447,7 +447,10 @@ impl SourceUnitCarriers {
         self.resolved_sections.get().map(std::rc::Rc::clone)
     }
 
-    pub(super) fn definition_counts(&self, scan: &ContainerScan) -> &BTreeMap<u32, usize> {
+    pub(super) fn definition_counts(
+        &self,
+        scan: &crate::container::ContainerScan,
+    ) -> &BTreeMap<u32, usize> {
         self.definition_counts
             .get_or_init(|| super::sketch_ids::definition_id_counts(scan))
     }
