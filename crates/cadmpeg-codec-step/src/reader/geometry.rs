@@ -32,8 +32,8 @@ use cadmpeg_ir::geometry::{
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    AttributeId, CurveId, IdentityKey, PcurveId, PointId, ProceduralCurveId, ProceduralSurfaceId,
-    SurfaceId,
+    AttributeId, CurveId, EdgeId, IdentityKey, PcurveId, PointId, ProceduralCurveId,
+    ProceduralSurfaceId, SurfaceId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -198,11 +198,14 @@ pub(super) fn placement_transform(
     Transform::affine(rows)
 }
 
+/// Returns each tolerance computed for an edge whose vertex lies off its
+/// carrier.
 pub(super) fn infer_edge_parameter_ranges(
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<BTreeMap<EdgeId, PositiveLength>, CodecError> {
+    let mut computed = BTreeMap::new();
     let mut needed = false;
     for edge in &ir.geometry.edges {
         if edge.param_range().is_none() && edge.curve().is_some() {
@@ -211,7 +214,7 @@ pub(super) fn infer_edge_parameter_ranges(
         }
     }
     if !needed {
-        return Ok(());
+        return Ok(computed);
     }
     let model_index = cadmpeg_ir::index::ModelIndex::build(ir);
     let tolerance = model_index.ir().tolerances.linear.get();
@@ -372,18 +375,17 @@ pub(super) fn infer_edge_parameter_ranges(
             let curve = edge.curve().cloned();
             edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(curve, Some(range))
                 .map_err(CodecError::malformed)?;
-            if let Some(bound) = edge_tolerance {
-                edge.tolerance = Some(edge.tolerance.map_or(bound, |stated| {
-                    if stated.get() >= bound.get() {
-                        stated
-                    } else {
-                        bound
-                    }
-                }));
+            let raised = edge_tolerance.filter(|bound| {
+                edge.tolerance
+                    .is_none_or(|stated| stated.get() < bound.get())
+            });
+            if let Some(bound) = raised {
+                edge.tolerance = Some(bound);
+                computed.insert(edge.id.clone(), bound);
             }
         }
     }
-    Ok(())
+    Ok(computed)
 }
 
 /// The part of a vertex's distance to a circular carrier that NO parameter can

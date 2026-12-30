@@ -228,13 +228,30 @@ pub(crate) fn f3d_with_reference_entries(
     let json = format!(
         r#"{{"docstruct":{{"version":"1.0.0","type":"{doc_type}","subtype":"synthetic","attributes":{{}}}}}}"#
     );
-    let mut properties = u32::try_from(json.len()).unwrap().to_le_bytes().to_vec();
-    properties.extend_from_slice(json.as_bytes());
     manifest_archive(&[
-        ("Properties.dat", &properties),
+        ("Properties.dat", &properties_payload(json.as_bytes())),
         ("ComponentReferenceData.json", component_references),
         ("RedirectionsStream.dat", redirections),
     ])
+}
+
+/// A `Properties.dat` payload: a u32 byte count, then the JSON bytes.
+pub(crate) fn properties_payload(json: &[u8]) -> Vec<u8> {
+    let mut properties = u32::try_from(json.len()).unwrap().to_le_bytes().to_vec();
+    properties.extend_from_slice(json);
+    properties
+}
+
+/// A document without a B-rep stream that references `part.f3d` and stores
+/// `properties` as its `Properties.dat` entry.
+pub(crate) fn referencing_f3d_with_properties(properties: Option<&[u8]>) -> Vec<u8> {
+    let redirections = redirections_json("root.f3d", &[("part.f3d", "role")]);
+    let mut entries: Vec<(&str, &[u8])> = vec![
+        ("ComponentReferenceData.json", b"{}"),
+        ("RedirectionsStream.dat", redirections.as_bytes()),
+    ];
+    entries.extend(properties.map(|properties| ("Properties.dat", properties)));
+    manifest_archive(&entries)
 }
 
 fn synthetic_asm_text_stream() -> Vec<u8> {

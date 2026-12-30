@@ -158,8 +158,10 @@ fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
     let ctx = service_decode_context();
     let mut ir = derived_document(&ctx, None);
     let followed = followed(vec![275, 276]);
-    let mut losses = vec![F3dLossCode::FeatureDesignOperandOmitted
-        .note("feature f3d:model:feature#0: the design operation does not state the source of the derived bodies.")];
+    let mut losses = vec![crate::design_v11::omitted_operands_loss(
+        &FeatureId::mint("f3d:model:feature#0").unwrap(),
+        ["the source of the derived bodies"],
+    )];
     let mut notes = Vec::new();
     apply(
         &ctx,
@@ -288,17 +290,20 @@ fn apply_removes_derived_source_when_another_operand_remains() {
     let ctx = service_decode_context();
     for (initial, expected) in [
         (
-            "feature f3d:model:feature#0: the design operation does not state the source of the derived bodies, the bodies of the other components.",
+            ["the source of the derived bodies", "the bodies of the other components"],
             "feature f3d:model:feature#0: the design operation does not state the bodies of the other components.",
         ),
         (
-            "feature f3d:model:feature#0: the design operation does not state the source and the frame of the derived bodies, the bodies of the other components.",
+            ["the source and the frame of the derived bodies", "the bodies of the other components"],
             "feature f3d:model:feature#0: the design operation does not state the frame of the derived bodies, the bodies of the other components.",
         ),
     ] {
         let mut ir = derived_document(&ctx, None);
         let followed = followed(vec![275, 276]);
-        let mut losses = vec![F3dLossCode::FeatureDesignOperandOmitted.note(initial)];
+        let mut losses = vec![crate::design_v11::omitted_operands_loss(
+            &FeatureId::mint("f3d:model:feature#0").unwrap(),
+            initial,
+        )];
         apply(
             &ctx,
             cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),

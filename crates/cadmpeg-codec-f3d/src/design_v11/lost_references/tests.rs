@@ -134,7 +134,10 @@ fn a_lost_profile_member_and_an_asm_face_number_are_not_charged() {
     let id = &features[0].id;
     let member = |record: u32| {
         let text = format!("Feature {id} profile member record {record}: a reason.");
-        vec![F3dLossCode::FeatureProfileMemberReferenceLost.note(text)]
+        vec![F3dLossCode::FeatureProfileMemberReferenceLost
+            .note(text)
+            .about(id)
+            .with_fields([record.to_string()])]
     };
     let none = BTreeSet::new();
     assert!(charged(&lost(), &none, &features, member(FACE)).is_empty());

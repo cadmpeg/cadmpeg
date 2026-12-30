@@ -19,12 +19,12 @@ use std::borrow::Cow;
 use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
 
-use super::configured::occurrence_overrides;
+use super::configured::{configured_statements, nested_statements, occurrence_overrides};
 use super::EditError;
 use crate::appearance::{AppearanceBinding, AppearanceTarget};
 use crate::brep::Topology;
 use crate::design::configuration::AppearancePrecedence;
-use crate::design::configuration::{Arrangement, ArrangementRef, OccurrenceOverride, Overrides};
+use crate::design::configuration::{Arrangement, ArrangementRef, OccurrenceOverride};
 use crate::design::ids::{ConfigurationId, ParameterId};
 use crate::design::parameter::ParameterValue;
 use crate::design::refs::{ConfigurationRef, StateRef};
@@ -953,30 +953,25 @@ impl PathResolver<'_> {
             (Some(stated), _) => Some(stated.clone()),
             (None, None) => None,
             (None, Some(scope)) => {
-                let from = |overrides: &Overrides| {
-                    overrides
-                        .occurrences
-                        .get(level.occurrence)
-                        .and_then(|state| state.configuration.clone())
+                let chain = match &level.configuration {
+                    Some(configuration) => self.design.configuration_chain(configuration)?,
+                    None => Vec::new(),
                 };
-                let arranged = level
-                    .arrangements
-                    .iter()
-                    .find_map(|arrangement| from(&arrangement.overrides));
-                let configured = match &level.configuration {
-                    Some(configuration) => self
-                        .design
-                        .configuration_chain(configuration)?
-                        .into_iter()
-                        .find_map(|state| from(&state.overrides)),
-                    None => None,
-                };
-                arranged.or(configured).or_else(|| {
-                    scope
-                        .occurrences
-                        .get(level.occurrence)
-                        .and_then(|design| design.configuration.clone())
-                })
+                let statements = configured_statements(&chain, level.record);
+                let own = scope.occurrences.get(level.occurrence);
+                let selected = self.design.selected_of(
+                    level.prototype,
+                    &level.arrangements,
+                    &statements,
+                    level.record,
+                    own,
+                );
+                let stated = own.is_some_and(|own| own.configuration.is_some())
+                    || (statements.iter()).any(|(entry, _)| entry.configuration.is_some());
+                if selected.is_none() && stated {
+                    self.passed_over.set(true);
+                }
+                selected.cloned()
             }
         })
     }
@@ -1141,7 +1136,7 @@ impl PathResolver<'_> {
                     self.applies_below(parent, path.0[at - 1].configuration.as_ref(), scope)?
                 }
             };
-            let prototype = self.prototype_in_force(occurrence, record, configuration.as_ref())?;
+            let prototype = self.prototype_in_force(record, configuration.as_ref())?;
             levels.push(Level {
                 occurrence,
                 record,
@@ -1161,25 +1156,16 @@ impl PathResolver<'_> {
     /// (§5.11). An arrangement's override states no prototype (part 10).
     fn prototype_in_force<'a>(
         &'a self,
-        occurrence: &OccurrenceId,
         record: &'a Occurrence,
         configuration: Option<&ConfigurationId>,
     ) -> Result<&'a ProductDefinitionId, EditError> {
         let Some(configuration) = configuration else {
             return Ok(&record.prototype);
         };
-        Ok(self
-            .design
-            .configuration_chain(configuration)?
-            .into_iter()
-            .find_map(|state| {
-                state
-                    .overrides
-                    .occurrences
-                    .get(occurrence)
-                    .and_then(|entry| entry.prototype.as_ref())
-            })
-            .unwrap_or(&record.prototype))
+        let chain = self.design.configuration_chain(configuration)?;
+        Ok(configured_statements(&chain, record)
+            .first()
+            .map_or(&record.prototype, |(_, prototype)| *prototype))
     }
 
     fn resolve_level(
@@ -1210,9 +1196,9 @@ impl PathResolver<'_> {
     }
 
     /// The nested overrides that the occurrences above the one at `at` state
-    /// for it, per field: for one occurrence above, its configuration's entry
-    /// before its parent's resolved entry before its base list's; across
-    /// them the outermost occurrence's value holds (§4, §5.11).
+    /// for it, per field: for one occurrence above, in the order of
+    /// [`nested_statements`]; across them the outermost occurrence's value
+    /// holds (§4).
     fn nested_for(
         &self,
         levels: &[Level<'_>],
@@ -1227,24 +1213,11 @@ impl PathResolver<'_> {
                 Some(configuration) => self.design.configuration_chain(configuration)?,
                 None => Vec::new(),
             };
-            for overrides in occurrence_overrides(&outer.arrangements, &chain) {
-                if let Some(entry) = overrides.occurrences.get(outer.occurrence) {
-                    for entry in entry
-                        .nested
-                        .iter()
-                        .filter(|entry| names(&entry.path, below))
-                    {
-                        nested = nested.or(entry.into());
-                    }
+            let levels = occurrence_overrides(&outer.arrangements, &chain);
+            for entry in nested_statements(levels, outer.record) {
+                if names(&entry.path, below) {
+                    nested = nested.or(entry.into());
                 }
-            }
-            for entry in outer
-                .record
-                .overrides
-                .iter()
-                .filter(|entry| names(&entry.path, below))
-            {
-                nested = nested.or(entry.into());
             }
         }
         Ok(nested)

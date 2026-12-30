@@ -8,6 +8,7 @@ use std::path::Path;
 use cadmpeg_container::{ArchiveSnapshot, MemberPath};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::xml::{local_name, root_tag};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 
@@ -457,73 +458,8 @@ const IFCXML_NAMESPACES: [&[u8]; 3] = [
 ];
 
 fn xml_root(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
-    let bytes = &bytes[..bytes.len().min(4096)];
-    let mut cursor = if bytes.starts_with(b"\xef\xbb\xbf") {
-        3
-    } else {
-        0
-    };
-    loop {
-        while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-            cursor = cursor.checked_add(1)?;
-        }
-        let rest = bytes.get(cursor..)?;
-        if !rest.starts_with(b"<") {
-            return None;
-        }
-        if let Some(body) = rest.strip_prefix(b"<?") {
-            let rel = body.windows(2).position(|w| w == b"?>")?;
-            let step = rel.checked_add(4)?;
-            cursor = cursor.checked_add(step)?;
-            continue;
-        }
-        if let Some(body) = rest.strip_prefix(b"<!--") {
-            let rel = body.windows(3).position(|w| w == b"-->")?;
-            let step = rel.checked_add(7)?;
-            cursor = cursor.checked_add(step)?;
-            continue;
-        }
-        if let Some(body) = rest.strip_prefix(b"<!") {
-            let rel = body.iter().position(|b| *b == b'>')?;
-            let step = rel.checked_add(3)?;
-            cursor = cursor.checked_add(step)?;
-            continue;
-        }
-        break;
-    }
-    let name_start = cursor.checked_add(1)?;
-    let tag_end = find_xml_tag_end(bytes, name_start)?;
-    let mut name_end = name_start;
-    while bytes
-        .get(name_end)
-        .is_some_and(|b| !b.is_ascii_whitespace() && *b != b'/' && *b != b'>')
-    {
-        name_end = name_end.checked_add(1)?;
-    }
-    if name_end == name_start {
-        return None;
-    }
-    let name = bytes.get(name_start..name_end)?;
-    let local = match name.iter().rposition(|b| *b == b':') {
-        Some(sep) => name.get(sep.checked_add(1)?..)?,
-        None => name,
-    };
-    Some((local, bytes.get(name_end..tag_end)?))
-}
-
-fn find_xml_tag_end(bytes: &[u8], mut cursor: usize) -> Option<usize> {
-    let mut quote = None;
-    while let Some(&byte) = bytes.get(cursor) {
-        match quote {
-            Some(delim) if byte == delim => quote = None,
-            Some(_) => {}
-            None if byte == b'\'' || byte == b'"' => quote = Some(byte),
-            None if byte == b'>' => return Some(cursor),
-            None => {}
-        }
-        cursor = cursor.checked_add(1)?;
-    }
-    None
+    let (name, attributes) = root_tag(&bytes[..bytes.len().min(4096)])?;
+    Some((local_name(name), attributes))
 }
 
 fn has_namespace_value(attributes: &[u8], expected_prefix: &[u8]) -> bool {
