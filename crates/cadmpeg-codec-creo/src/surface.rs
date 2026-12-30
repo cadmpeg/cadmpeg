@@ -3719,9 +3719,24 @@ fn parsed_named_surface_value(
                 | "end_tangts"
         );
         let array = if spline_field {
-            let slots =
-                named_spline_scalar_slots(family, name, remaining, slot_count, cache, refusal)?;
-            arrays::DimensionedScalars::from_tokens(extent, slots)?
+            if let Some((grouped, _)) = (name == "end_tangts" && slot_count == 6)
+                .then(|| scalar::decode_grouped_frame_scalars_prefix::<6>(remaining))
+                .flatten()
+                .filter(|(_, end)| *end == remaining.len())
+            {
+                let mut values = match ctx.alloc_filled(6, None, "creo grouped end_tangts") {
+                    Ok(values) => values,
+                    Err(error) => return Some(Err(error)),
+                };
+                for (value, scalar) in values.iter_mut().zip(grouped.get()) {
+                    *value = Some(scalar);
+                }
+                arrays::DimensionedScalars::from_values(extent, values)?
+            } else {
+                let slots =
+                    named_spline_scalar_slots(family, name, remaining, slot_count, cache, refusal)?;
+                arrays::DimensionedScalars::from_tokens(extent, slots)?
+            }
         } else if name == "local_sys" {
             let compact_plane = (matches!(family, SurfacePrototypeFamily::Plane)
                 && slot_count == 12)
@@ -3759,6 +3774,19 @@ fn parsed_named_surface_value(
                         return None;
                     }
                 }
+            } else if let Some((matrix, _)) = (dimensions == 4 && count == 3)
+                .then(|| scalar::decode_grouped_frame_local_system_prefix(remaining))
+                .flatten()
+                .filter(|(_, end)| *end == remaining.len())
+            {
+                let mut values = match ctx.alloc_filled(12, None, "creo grouped local system") {
+                    Ok(values) => values,
+                    Err(error) => return Some(Err(error)),
+                };
+                for (value, scalar) in values.iter_mut().zip(matrix.get()) {
+                    *value = Some(scalar);
+                }
+                values
             } else if dimensions == 4
                 && count == 3
                 && scalar::axis_unit_matrix_body(remaining, cache)
@@ -4041,8 +4069,10 @@ fn named_prototype_frames_cached<'a>(
                     let closes = |length: &usize| {
                         field.get(*length..).is_some_and(|remaining| {
                             remaining.is_empty()
+                                || remaining == [0xe1]
                                 || remaining.first() == Some(&psb::token::COMPOUND_CLOSE)
                                 || starts_with_prototype_block_close(remaining)
+                                || starts_with_named_field_close(remaining)
                         })
                     };
                     if let Some(length) = bounded_local_system_body_len(field, cache)
@@ -4083,6 +4113,12 @@ fn named_prototype_frames_cached<'a>(
                             value_end = value_offset + close;
                         }
                     }
+                }
+            } else if matches!(name, "u_params" | "v_params")
+                && payload.get(value_offset) == Some(&psb::token::ARRAY_OPEN)
+            {
+                if let Some(close) = prototype_block_close(&payload[value_offset..value_end]) {
+                    value_end = value_offset + close;
                 }
             }
             let filter_end = if truncated_at_close {
@@ -4132,6 +4168,21 @@ fn starts_with_prototype_block_close(body: &[u8]) -> bool {
         })
 }
 
+/// Whether `body` starts with a structural `f1 f7 <nonzero ref>` or
+/// `f2 f7 <nonzero ref>` close terminated by end-of-slice, `e3`, or `e1`.
+/// Only called immediately after a complete twelve-slot right-handed `local_sys`
+/// frame has been decoded.
+fn starts_with_named_field_close(body: &[u8]) -> bool {
+    matches!(body.first(), Some(0xf1 | 0xf2))
+        && body.get(1) == Some(&psb::token::ENTITY_REF)
+        && psb::reference_id(body, 2).is_ok_and(|(reference, end)| {
+            reference != 0
+                && body
+                    .get(end)
+                    .is_none_or(|byte| matches!(*byte, psb::token::COMPOUND_CLOSE | 0xe1))
+        })
+}
+
 /// The start of the first prototype block close in the last field of a
 /// prototype.
 fn first_prototype_block_close(body: &[u8]) -> Option<usize> {
@@ -4147,6 +4198,13 @@ fn bounded_local_system_body_len(body: &[u8], cache: &scalar::ScalarCache) -> Op
         values_start,
         ..
     } = scalar::dimensioned_scalar_header(body)?;
+    if slot_count == 12 {
+        if let Some((_, consumed)) =
+            scalar::decode_grouped_frame_local_system_prefix(&body[values_start..])
+        {
+            return Some(values_start + consumed);
+        }
+    }
     let mut refusal = ScalarBodyRefusal::default();
     let (_, consumed) = sequential_named_local_system_prefix(
         &body[values_start..],
@@ -7108,6 +7166,13 @@ fn named_vector_scalar_body_len(
         values_start,
         ..
     } = scalar::dimensioned_scalar_header(body)?;
+    if name == "end_tangts" && slot_count == 6 {
+        if let Some((_, consumed)) =
+            scalar::decode_grouped_frame_scalars_prefix::<6>(&body[values_start..])
+        {
+            return Some(values_start + consumed);
+        }
+    }
     let (filled, end) = walk_named_spline_scalar_slots(
         family,
         name,
@@ -7245,6 +7310,18 @@ fn named_spline_scalar_slot(
     let head = *body.get(offset)?;
     if head == 0x18 && offset + 1 == body.len() {
         return Some((Some(0.0), offset + 1));
+    }
+    if matches!(name, "u_params" | "v_params")
+        && head == 0x18
+        && body
+            .get(offset + 1)
+            .is_some_and(|next| matches!(next, 0x5b..=0xa3))
+    {
+        return Some((Some(0.0), offset + 1));
+    }
+    if matches!(name, "u_params" | "v_params") && head == 0x00 {
+        return scalar::decode_old_constant_override(body, offset)
+            .map(|(value, next)| (Some(value), next));
     }
     if matches!(head, 0x28 | 0x41) {
         return scalar::ieee8(body, offset, 0x3f).map(|(value, next)| (Some(value), next));
