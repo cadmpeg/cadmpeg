@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The block of a flex (`moBendingData_c`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::reader::Reader;
 use crate::layout::{flex_data as data, flex_tail as tail};
 
@@ -63,7 +65,13 @@ fn flex(reader: &Reader<'_>, index: usize) -> Option<WalkedFlex> {
         let value = reader.pf64(block.checked_add(offset)?).ok()?;
         value.is_finite().then_some(value)
     };
-    let triple = |offset: usize| Some([value(offset)?, value(offset + 8)?, value(offset + 16)?]);
+    let triple = |offset: usize| {
+        Some([
+            value(offset)?,
+            value(offset.checked_add(8_usize)?)?,
+            value(offset.checked_add(16_usize)?)?,
+        ])
+    };
     let length_m = value(data::LENGTH)?;
     let planes = value(data::BELOW)? + value(data::ABOVE)?;
     let fits = (planes - length_m).abs() <= EPS_FLEX_LENGTH_M;
@@ -75,8 +83,8 @@ fn flex(reader: &Reader<'_>, index: usize) -> Option<WalkedFlex> {
         origin_m: triple(data::ORIGIN)?,
         axes: [
             triple(data::AXES)?,
-            triple(data::AXES + 24)?,
-            triple(data::AXES + 48)?,
+            triple(data::AXES.checked_add(24_usize)?)?,
+            triple(data::AXES.checked_add(48_usize)?)?,
         ],
         angle: value(data::ANGLE)?,
         length_m,
@@ -88,12 +96,14 @@ fn flex(reader: &Reader<'_>, index: usize) -> Option<WalkedFlex> {
 /// The trims at the end of the flex, which stands between `from` and `end`.
 fn trims(reader: &Reader<'_>, from: usize, end: usize) -> Option<[f64; 2]> {
     let at = end.checked_sub(tail::LEN).filter(|at| *at >= from)?;
-    let word = |offset: usize| reader.pu32(at + offset).ok();
+    let word = |offset: usize| reader.pu32(at.checked_add(offset)?).ok();
     let framed = word(tail::WORD)? == tail::WORD_VALUE
         && word(tail::LAST)? == tail::LAST_VALUE
-        && reader.eq(at + tail::ZERO, &tail::ZERO_VALUE);
+        && reader.eq(at.checked_add(tail::ZERO)?, &tail::ZERO_VALUE);
     let value = |offset: usize| {
-        let value = reader.pf64(at + tail::TRIMS + offset).ok()?;
+        let value = reader
+            .pf64(at.checked_add(tail::TRIMS)?.checked_add(offset)?)
+            .ok()?;
         value.is_finite().then_some(value)
     };
     framed.then_some([value(0)?, value(8)?])

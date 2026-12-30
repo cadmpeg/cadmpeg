@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sweeps, lofts and ribs.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -612,9 +614,12 @@ fn one_chain(lines: &[AxisTail]) -> bool {
         here.count() > 2
     });
     let mut reached = vec![0];
-    let mut next = 0;
+    let mut next = 0_usize;
     while let Some(&from) = reached.get(next) {
-        next += 1;
+        let Some(after) = next.checked_add(1_usize) else {
+            break;
+        };
+        next = after;
         for (place, line) in ends.iter().enumerate() {
             let near = || {
                 line.iter()
@@ -818,7 +823,7 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
     }
     let mut sections = Vec::with_capacity(records.len());
     let mut unread = Vec::new();
-    for (index, record) in records.iter().enumerate() {
+    for (section_number, record) in (1_usize..).zip(records) {
         let profile = match record {
             Ok(record) => reader
                 .sketch(record)
@@ -826,7 +831,7 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
             Err(reason) => Err(reason.clone()),
         };
         sections.push(section(profile.unwrap_or_else(|reason| {
-            unread.push(format!("section {}: {reason}", index + 1));
+            unread.push(format!("section {section_number}: {reason}"));
             reader.unread_picks("the sections of a loft")
         })));
     }

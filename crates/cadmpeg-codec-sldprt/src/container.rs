@@ -7,6 +7,8 @@
 //! invariants, validates block CRC-32 values, inflates payloads, decodes stored
 //! section names, and extracts embedded Parasolid streams.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::ascii_case::contains_ascii_case_insensitive;
 use crate::parasolid::WRAPPED_PAYLOAD_MAGIC;
 use crate::sole::sole;
@@ -351,7 +353,9 @@ pub(crate) fn compound_paths_are_sldprt(
         resolved_features |= parent.eq_ignore_ascii_case("Contents")
             && name.len() > RESOLVED_FEATURES_SUFFIX.len()
             && name
-                .get(name.len() - RESOLVED_FEATURES_SUFFIX.len()..)
+                .len()
+                .checked_sub(RESOLVED_FEATURES_SUFFIX.len())
+                .and_then(|start| name.get(start..))
                 .is_some_and(|tail| tail.eq_ignore_ascii_case(RESOLVED_FEATURES_SUFFIX));
         model_version |= storage_version(path).is_some();
         false
@@ -365,13 +369,14 @@ pub(crate) fn looks_like_sldprt(
     ctx: &DecodeContext<'_>,
     prefix: &[u8],
 ) -> Result<bool, CodecError> {
+    const HEADER_PREFIX_LEN: usize = outer_hdr::LEN + MARKER.len();
     if prefix.starts_with(&COMPOUND_FILE_MAGIC) {
         let probe = CompoundPrefixProbe::inspect(ctx, View::over_retained(prefix))?;
         return Ok(probe
             .paths()
             .is_some_and(|paths| compound_paths_are_sldprt(|test| paths.any(test))));
     }
-    if prefix.len() < outer_hdr::LEN + MARKER.len() {
+    if prefix.len() < HEADER_PREFIX_LEN {
         return Ok(false);
     }
     let mut header = View::over_retained(prefix);
@@ -495,8 +500,9 @@ fn try_block_fork(ctx: &DecodeContext<'_>, root: View<'_>, off: usize) -> Option
         return Some(ForkedBlock::Mismatched(inflated));
     }
     let preamble_len = index_from_u32(frame.pre_sz);
-    let preamble = bytes
-        .get(off + block_hdr::LEN..payload_start)
+    let preamble = off
+        .checked_add(block_hdr::LEN)
+        .and_then(|start| bytes.get(start..payload_start))
         .unwrap_or(&[]);
     let section = nibble_swap_name(preamble);
     let extracted = ctx
@@ -534,8 +540,8 @@ fn record_unadmitted_frame(
     oversized: &mut Vec<native_layout::OversizedFrame>,
 ) {
     let Some((frame, _, end)) = read_block_frame(bytes, off).filter(|(_, start, _)| {
-        bytes
-            .get(off + block_hdr::LEN..*start)
+        off.checked_add(block_hdr::LEN)
+            .and_then(|begin| bytes.get(begin..*start))
             .and_then(nibble_swap_name)
             .is_some()
     }) else {
@@ -567,7 +573,7 @@ fn walk_native_markers_with_workers(
     let mut given_up_in = Vec::new();
     let offsets: Vec<usize> = if bytes.len() > outer_hdr::LEN {
         memchr::memmem::find_iter(&bytes[outer_hdr::LEN..], &MARKER)
-            .map(|rel| outer_hdr::LEN + rel)
+            .filter_map(|rel| outer_hdr::LEN.checked_add(rel))
             .collect()
     } else {
         Vec::new()
@@ -634,10 +640,12 @@ fn walk_native_markers_with_workers(
         given_up_in.resize(given_up.len(), off);
         match block {
             LocalFrame::Valid(block) => {
-                cursor = block.offset
-                    + block_hdr::LEN
-                    + block.preamble_len
-                    + index_from_u32(block.comp_sz);
+                cursor = block
+                    .offset
+                    .checked_add(block_hdr::LEN)
+                    .and_then(|pos| pos.checked_add(block.preamble_len))
+                    .and_then(|pos| pos.checked_add(index_from_u32(block.comp_sz)))
+                    .ok_or_else(|| CodecError::malformed("native block cursor overflow"))?;
                 blocks.push(block.into_block());
                 continue;
             }
@@ -659,7 +667,9 @@ fn walk_native_markers_with_workers(
                 &mut oversized_frames,
             );
         }
-        cursor = off + 1;
+        cursor = off
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("native marker cursor overflow"))?;
     }
     let tail = native_layout::envelope(bytes, &blocks, &unreadable_frames, &oversized_frames);
     let mut noncanonical = Vec::new();
@@ -780,7 +790,7 @@ impl Walk<'_> {
         self.cells.retain(|cell| !in_payload(cell.offset));
         let mut frames = self.given_up_in.iter();
         self.given_up
-            .retain(|_| !frames.next().is_some_and(|frame| in_payload(*frame)));
+            .retain(|_| frames.next().is_none_or(|frame| !in_payload(*frame)));
         self.given_up.append(&mut unread);
         Ok(Some(format!(
             "native ZIP directory of {} members: no member that holds bytes matches its crc32 \
@@ -799,9 +809,12 @@ fn native_block_part(bytes: &[u8], offset: usize, end: usize) -> Part<'_> {
         SECTION_HOLDS,
     )
     .digest_only();
-    match read_block_frame(bytes, offset)
-        .and_then(|(_, start, _)| nibble_swap_name(bytes.get(offset + block_hdr::LEN..start)?))
-    {
+    match read_block_frame(bytes, offset).and_then(|(_, start, _)| {
+        offset
+            .checked_add(block_hdr::LEN)
+            .and_then(|begin| bytes.get(begin..start))
+            .and_then(nibble_swap_name)
+    }) {
         Some(name) => part.named(name),
         None => part,
     }
@@ -1153,8 +1166,12 @@ fn decode_imploded_payload(
     source: View<'_>,
 ) -> Result<(Vec<u8>, Option<u32>), CodecError> {
     let mut counted_error = None;
-    let counted = View::u32_le_at(source.window(), 0)
-        .zip(source.child(source.start() + COUNTED_MEMBER_OFFSET, source.end()));
+    let counted = View::u32_le_at(source.window(), 0).zip(
+        source
+            .start()
+            .checked_add(COUNTED_MEMBER_OFFSET)
+            .and_then(|start| source.child(start, source.end())),
+    );
     if let Some((count, member)) = counted {
         match explode_dcl_owned(ctx, member) {
             Ok(exploded) => {
@@ -1261,18 +1278,18 @@ struct BlockFrame {
 }
 
 fn read_block_frame(bytes: &[u8], off: usize) -> Option<(BlockFrame, usize, usize)> {
-    let type_id = View::u32_le_at(bytes, off + block_hdr::TYPE_ID)?;
-    let crc = View::u32_le_at(bytes, off + block_hdr::CRC32)?;
-    let comp_sz = View::u32_le_at(bytes, off + block_hdr::COMP_SZ)?;
-    let uncomp_sz = View::u32_le_at(bytes, off + block_hdr::UNCOMP_SZ)?;
-    let pre_sz = View::u32_le_at(bytes, off + block_hdr::PRE_SZ)?;
+    let type_id = View::u32_le_at(bytes, off.checked_add(block_hdr::TYPE_ID)?)?;
+    let crc = View::u32_le_at(bytes, off.checked_add(block_hdr::CRC32)?)?;
+    let comp_sz = View::u32_le_at(bytes, off.checked_add(block_hdr::COMP_SZ)?)?;
+    let uncomp_sz = View::u32_le_at(bytes, off.checked_add(block_hdr::UNCOMP_SZ)?)?;
+    let pre_sz = View::u32_le_at(bytes, off.checked_add(block_hdr::PRE_SZ)?)?;
 
     let comp = index_from_u32(comp_sz);
     let pre = index_from_u32(pre_sz);
     if comp == 0 {
         return None;
     }
-    let payload_start = off + block_hdr::LEN + pre;
+    let payload_start = off.checked_add(block_hdr::LEN)?.checked_add(pre)?;
     let payload_end = payload_start.checked_add(comp)?;
     // discarded-value: the payload range is proven to lie in the block; ? states the refusal and the slice has no reader
     let _ = bytes.get(payload_start..payload_end)?;
@@ -1297,12 +1314,17 @@ fn admit_block(
     inflated: Vec<u8>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<RawBlock, CodecError> {
-    let payload_start = off + block_hdr::LEN + index_from_u32(frame.pre_sz);
-    let preamble = bytes
-        .get(off + block_hdr::LEN..payload_start)
-        .unwrap_or(&[]);
+    let preamble_start = off
+        .checked_add(block_hdr::LEN)
+        .ok_or_else(|| CodecError::malformed("native block preamble overflow"))?;
+    let payload_start = preamble_start
+        .checked_add(index_from_u32(frame.pre_sz))
+        .ok_or_else(|| CodecError::malformed("native block payload start overflow"))?;
+    let preamble = bytes.get(preamble_start..payload_start).unwrap_or(&[]);
     let section = nibble_swap_name(preamble);
-    let payload_end = payload_start + index_from_u32(frame.comp_sz);
+    let payload_end = payload_start
+        .checked_add(index_from_u32(frame.comp_sz))
+        .ok_or_else(|| CodecError::malformed("native block payload end overflow"))?;
     let mut part = Part::at(
         "sldprt",
         PARASOLID_STREAMS_PART,
@@ -1381,21 +1403,22 @@ fn try_block(
 fn try_cache_cell(bytes: &[u8], off: usize) -> Option<CacheCell> {
     let (two_l, half_l, l, name_len) = (|| {
         Some((
-            View::u32_le_at(bytes, off + cache_hdr::TWO_L)?,
-            View::u32_le_at(bytes, off + cache_hdr::HALF_L)?,
-            View::u32_le_at(bytes, off + cache_hdr::L)?,
-            View::u32_le_at(bytes, off + cache_hdr::NAME_LEN)?,
+            View::u32_le_at(bytes, off.checked_add(cache_hdr::TWO_L)?)?,
+            View::u32_le_at(bytes, off.checked_add(cache_hdr::HALF_L)?)?,
+            View::u32_le_at(bytes, off.checked_add(cache_hdr::L)?)?,
+            View::u32_le_at(bytes, off.checked_add(cache_hdr::NAME_LEN)?)?,
         ))
     })()?;
 
-    if l == 0 || l.checked_mul(2) != Some(two_l) || half_l != l / 2 {
+    if l == 0 || l.checked_mul(2) != Some(two_l) || l.checked_div(2) != Some(half_l) {
         return None;
     }
     if name_len == 0 || name_len >= 500 {
         return None;
     }
-    let name_start = off + cache_hdr::LEN;
-    let raw = bytes.get(name_start..name_start + index_from_u32(name_len))?;
+    let name_start = off.checked_add(cache_hdr::LEN)?;
+    let name_end = name_start.checked_add(index_from_u32(name_len))?;
+    let raw = bytes.get(name_start..name_end)?;
     let name = nibble_swap_name(raw)?;
     Some(CacheCell {
         offset: off,
@@ -1408,11 +1431,11 @@ fn try_cache_cell(bytes: &[u8], off: usize) -> Option<CacheCell> {
 fn try_directory_entry(bytes: &[u8], off: usize) -> Option<DirectoryEntry> {
     let (type_id, zero_a, size, zero_b, name_len) = (|| {
         Some((
-            View::u32_le_at(bytes, off + dir_ent::TYPE_ID)?,
-            View::u32_le_at(bytes, off + dir_ent::ZERO_AT_10)?,
-            View::u32_le_at(bytes, off + dir_ent::SIZE)?,
-            View::u32_le_at(bytes, off + dir_ent::ZERO_AT_18)?,
-            View::u32_le_at(bytes, off + dir_ent::NAME_LEN)?,
+            View::u32_le_at(bytes, off.checked_add(dir_ent::TYPE_ID)?)?,
+            View::u32_le_at(bytes, off.checked_add(dir_ent::ZERO_AT_10)?)?,
+            View::u32_le_at(bytes, off.checked_add(dir_ent::SIZE)?)?,
+            View::u32_le_at(bytes, off.checked_add(dir_ent::ZERO_AT_18)?)?,
+            View::u32_le_at(bytes, off.checked_add(dir_ent::NAME_LEN)?)?,
         ))
     })()?;
     if zero_a != 0 || zero_b != 0 {
@@ -1421,12 +1444,13 @@ fn try_directory_entry(bytes: &[u8], off: usize) -> Option<DirectoryEntry> {
     if name_len == 0 || name_len >= 500 {
         return None;
     }
-    let name_start = off + dir_ent::LEN;
-    let raw = bytes.get(name_start..name_start + index_from_u32(name_len))?;
+    let name_start = off.checked_add(dir_ent::LEN)?;
+    let name_end = name_start.checked_add(index_from_u32(name_len))?;
+    let raw = bytes.get(name_start..name_end)?;
     let descriptor = bytes
-        .get(off + dir_ent::DESCRIPTOR..off + dir_ent::LEN)
+        .get(off.checked_add(dir_ent::DESCRIPTOR)?..name_start)
         .and_then(|value| value.try_into().ok())?;
-    bytes.get(name_start + index_from_u32(name_len)..name_start + index_from_u32(name_len) + 6)?;
+    bytes.get(name_end..name_end.checked_add(6)?)?;
     let name = nibble_swap_name(raw)?;
     Some(DirectoryEntry {
         offset: off,
@@ -1809,13 +1833,14 @@ pub(crate) fn configuration_index(section: &str) -> Option<usize> {
         .as_bytes()
         .windows(b"config-".len())
         .position(|window| window.eq_ignore_ascii_case(b"config-"))?
-        + b"config-".len();
+        .checked_add(b"config-".len())?;
     let digit_count = section.as_bytes()[start..]
         .iter()
         .take_while(|byte| byte.is_ascii_digit())
         .count();
+    let end = start.checked_add(digit_count)?;
     (digit_count > 0)
-        .then(|| section[start..start + digit_count].parse().ok())
+        .then(|| section[start..end].parse().ok())
         .flatten()
 }
 
@@ -1985,7 +2010,11 @@ pub(crate) fn decode_xml_text(
         bytes
     };
     if let Some(body) = bytes.strip_prefix(&[0xff, 0xfe]) {
-        admit_utf16(body.len() / 2)?;
+        let units = body
+            .len()
+            .checked_div(2)
+            .ok_or_else(|| CodecError::malformed("invalid UTF-16 byte length divisor"))?;
+        admit_utf16(units)?;
         let (text, utf16_damaged) = match utf16le(body) {
             Some(text) => (text, false),
             None => (utf16le_lossy(body), true),

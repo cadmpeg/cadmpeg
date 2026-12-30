@@ -298,7 +298,7 @@ fn arc_curve(arc: &record::SpatialArc) -> Option<SpatialCurve> {
     let turn = if arc.start == arc.end {
         TAU
     } else {
-        angle.rem_euclid(TAU)
+        f64::rem_euclid(angle, TAU)
     };
     let circle = CircleCurve::try_new(center, normal, across, radius).ok()?;
     Some(SpatialCurve::Bounded(BoundedCurve {

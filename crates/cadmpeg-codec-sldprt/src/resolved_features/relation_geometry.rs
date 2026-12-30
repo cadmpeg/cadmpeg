@@ -1,5 +1,7 @@
 //! Relation point and solved geometry projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::curve_cells::{marker_locus, Locus};
 use super::curves::slot_curve_and_center_indices;
 use super::endpoints::{
@@ -1235,7 +1237,7 @@ pub(crate) fn project_relation_solved_line_geometry(
             };
             let roster_ends = |index: u16| {
                 let pair = usize::from(index).checked_mul(2)?;
-                Some([*points.get(pair)?, *points.get(pair + 1)?])
+                Some([*points.get(pair)?, *points.get(pair.checked_add(1)?)?])
             };
             let point_position = || {
                 let explicit = first_operand.entity_ref.as_deref().and_then(in_lane);
@@ -1794,7 +1796,7 @@ pub(super) fn declared_slot_handle_dimension_center<'a>(
         }
         Some(usize::from(View::u16_le_at(
             &lane.native_payload,
-            offset + 2,
+            offset.checked_add(2)?,
         )?))
     });
     let (Some(slot_index), Some(center_index), None) = (
@@ -2811,12 +2813,11 @@ pub(super) fn relation_display_scalar_for_parameter<'a>(
     }
     let &first = scalars.first()?;
     if scalars.windows(2).any(|pair| {
-        pair[1].ordinal
-            != if pair[0].ordinal == u32::MAX {
-                pair[0].ordinal
-            } else {
-                pair[0].ordinal + 1
-            }
+        if let Some(next) = pair[0].ordinal.checked_add(1) {
+            pair[1].ordinal != next
+        } else {
+            pair[1].ordinal != pair[0].ordinal
+        }
     }) {
         return None;
     }

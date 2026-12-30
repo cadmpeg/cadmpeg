@@ -34,7 +34,10 @@ impl DisplayPlacements {
             .enumerate()
             .filter(|(_, window)| *window == STRING_MARKER);
         for (offset, _) in markers {
-            if !payload.get(..offset).is_some_and(opens_instance_object) {
+            if payload
+                .get(..offset)
+                .is_none_or(|head| !opens_instance_object(head))
+            {
                 continue;
             }
             let Some((path, pose)) = instance_record(ctx, payload, offset)? else {

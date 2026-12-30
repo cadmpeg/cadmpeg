@@ -5,6 +5,7 @@
 //! The section is a part of an MFC `CArchive` object graph. The reader does not
 //! walk the graph. It finds each mate by the shape of its head and reads the
 //! fields at fixed distances from the end of the mate name.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -137,11 +138,11 @@ pub(super) fn read_list(
     instances: &InstanceNames,
     mates: &mut Mates,
 ) -> Result<(), CodecError> {
+    const COMPACT_HEADER_END: usize = compact_header::LEN + NEW_CLASS.len();
     let list = format!("mate list {configuration}");
     let heads = heads(ctx, bytes)?;
     let compact = bytes.len() == compact_header::LEN
-        || bytes.get(compact_header::LEN..compact_header::LEN + NEW_CLASS.len())
-            == Some(NEW_CLASS.as_slice());
+        || bytes.get(compact_header::LEN..COMPACT_HEADER_END) == Some(NEW_CLASS.as_slice());
     let (base, declared, header_len) = if compact {
         (
             None,
@@ -185,7 +186,10 @@ pub(super) fn read_list(
         ctx.charge_entities(1, "read SolidWorks mate record")?;
         let ordinal = u32::try_from(index)
             .map_err(|_| CodecError::malformed("SolidWorks mate ordinal exceeds u32"))?;
-        let end = heads.get(index + 1).map_or(bytes.len(), |next| next.start);
+        let end = index
+            .checked_add(1)
+            .and_then(|next| heads.get(next))
+            .map_or(bytes.len(), |next| next.start);
         let label = format!("{list} mate {}", head.name);
         let class = match &head.class {
             ClassTag::Declared(name) => {
@@ -211,7 +215,11 @@ pub(super) fn read_list(
         let operands = operands(bytes, head.name_end, end);
         let suppressed = bytes
             .get(..end)
-            .and_then(|record| record.get(head.name_end + name_tail::SUPPRESSED))
+            .and_then(|record| {
+                head.name_end
+                    .checked_add(name_tail::SUPPRESSED)
+                    .and_then(|at| record.get(at))
+            })
             .and_then(|value| match value {
                 0 => Some(false),
                 1 => Some(true),
@@ -351,14 +359,14 @@ fn markers(bytes: &[u8], start: usize, end: usize) -> impl Iterator<Item = usize
         .windows(STRING_MARKER.len())
         .enumerate()
         .filter(|(_, window)| *window == STRING_MARKER)
-        .map(move |(offset, _)| start + offset)
+        .filter_map(move |(offset, _)| start.checked_add(offset))
 }
 
 fn heads(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<Head>, CodecError> {
     let mut heads = Vec::new();
     let declared = declarations(bytes)
         .filter(|declaration| declaration.name.starts_with(CLASS_PREFIX))
-        .map(|declaration| (declaration.body(), declaration))
+        .filter_map(|declaration| Some((declaration.body()?, declaration)))
         .collect::<HashMap<_, _>>();
     for offset in markers(bytes, 0, bytes.len()) {
         let Some(tag_end) = offset.checked_sub(2) else {
@@ -374,7 +382,10 @@ fn heads(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<Head>, CodecError>
         if !has_name_tail(bytes, name_end) {
             continue;
         }
-        let Some(source_id) = View::u32_le_at(bytes, name_end + name_tail::SOURCE_ID) else {
+        let Some(source_id) = name_end
+            .checked_add(name_tail::SOURCE_ID)
+            .and_then(|at| View::u32_le_at(bytes, at))
+        else {
             continue;
         };
         if source_id == u32::MAX {
@@ -412,30 +423,44 @@ fn heads(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<Head>, CodecError>
 }
 
 fn has_name_tail(bytes: &[u8], name_end: usize) -> bool {
-    View::u32_le_at(bytes, name_end + name_tail::MARK) == Some(name_tail::MARK_VALUE)
-        && View::u32_le_at(bytes, name_end + name_tail::ZERO) == Some(name_tail::ZERO_VALUE)
+    let Some(mark) = name_end.checked_add(name_tail::MARK) else {
+        return false;
+    };
+    let Some(zero) = name_end.checked_add(name_tail::ZERO) else {
+        return false;
+    };
+    View::u32_le_at(bytes, mark) == Some(name_tail::MARK_VALUE)
+        && View::u32_le_at(bytes, zero) == Some(name_tail::ZERO_VALUE)
 }
 
 /// The operand-list head of the record whose name ends at `name_end`, or
 /// `None` where the record does not have the form of §11.3.
 fn operands(bytes: &[u8], name_end: usize, end: usize) -> Option<Operands> {
     let record = bytes.get(..end)?;
-    let head = name_end + name_tail::LEN;
-    let zero_pair = head + operand_head::ZERO_PAIR;
-    if record.get(zero_pair..zero_pair + operand_head::ZERO_PAIR_VALUE.len())?
-        != operand_head::ZERO_PAIR_VALUE
-        || *record.get(head + operand_head::FLAG)? > 1
-        || View::u32_le_at(record, head + operand_head::ZERO)? != operand_head::ZERO_VALUE
-        || record.len() <= head + operand_head::LEN
+    let head = name_end.checked_add(name_tail::LEN)?;
+    let zero_pair = head.checked_add(operand_head::ZERO_PAIR)?;
+    let zero_pair_end = zero_pair.checked_add(operand_head::ZERO_PAIR_VALUE.len())?;
+    let flag = head.checked_add(operand_head::FLAG)?;
+    let zero = head.checked_add(operand_head::ZERO)?;
+    let head_end = head.checked_add(operand_head::LEN)?;
+    if record.get(zero_pair..zero_pair_end)? != operand_head::ZERO_PAIR_VALUE
+        || *record.get(flag)? > 1
+        || View::u32_le_at(record, zero)? != operand_head::ZERO_VALUE
+        || record.len() <= head_end
     {
         return None;
     }
-    let count = View::u32_le_at(record, head + operand_head::COUNT)?;
-    if count == 0 || u64::from(count) > u64_from_index((end - head) / 2) {
+    let count = View::u32_le_at(record, head.checked_add(operand_head::COUNT)?)?;
+    let remaining = end.checked_sub(head)?;
+    if count == 0
+        || u64::from(count)
+            .checked_mul(2)
+            .is_none_or(|needed| needed > u64_from_index(remaining))
+    {
         return None;
     }
     Some(Operands {
-        alignment: View::u16_le_at(record, head + operand_head::ALIGNMENT)?,
+        alignment: View::u16_le_at(record, head.checked_add(operand_head::ALIGNMENT)?)?,
         count,
     })
 }
@@ -471,16 +496,16 @@ fn is_instance_text(text: &str) -> bool {
 fn parameter(bytes: &[u8], start: usize, end: usize) -> Option<f64> {
     let record = bytes.get(..end)?;
     let values = markers(record, start, end).filter_map(|offset| {
-        if record.get(offset..offset + VALUE_PARAMETER_NAME.len())? != VALUE_PARAMETER_NAME {
+        let name_end = offset.checked_add(VALUE_PARAMETER_NAME.len())?;
+        if record.get(offset..name_end)? != VALUE_PARAMETER_NAME {
             return None;
         }
-        let name_end = offset + VALUE_PARAMETER_NAME.len();
-        if !has_name_tail(record, name_end)
-            || View::u32_le_at(record, name_end + name_tail::SOURCE_ID)? != u32::MAX
-        {
+        let source_id_at = name_end.checked_add(name_tail::SOURCE_ID)?;
+        if !has_name_tail(record, name_end) || View::u32_le_at(record, source_id_at)? != u32::MAX {
             return None;
         }
-        View::f64_le_at(record, name_end + parameter_value::VALUE)
+        let value_at = name_end.checked_add(parameter_value::VALUE)?;
+        View::f64_le_at(record, value_at)
     });
     sole(values)
 }

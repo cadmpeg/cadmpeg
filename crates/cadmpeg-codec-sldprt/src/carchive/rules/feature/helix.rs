@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The helix feature (`moHelix_c`).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{displays, f64s, feature, isblob, len_v, list, ptrs, sketch, BLOB_MARK};
 use crate::carchive::reader::{bad, HelixWords, Reader, Res, V};
@@ -25,9 +26,10 @@ pub(super) fn skip_helix_zeros(reader: &mut Reader<'_>) {
 /// [`HELIX_RECORD_HEAD`], a u32 count of `1` or `2` and that many f64. Returns the values of each record, empty where
 /// the table is absent.
 pub(super) fn helix_table(reader: &mut Reader<'_>) -> Res<Vec<Vec<f64>>> {
-    if !reader.eq(reader.p, &HELIX_TABLE_MARK)
-        || !reader.eq(reader.p + HELIX_TABLE_MARK.len(), &HELIX_RECORD_HEAD)
-    {
+    let Some(record_at) = reader.p.checked_add(HELIX_TABLE_MARK.len()) else {
+        return Ok(Vec::new());
+    };
+    if !reader.eq(reader.p, &HELIX_TABLE_MARK) || !reader.eq(record_at, &HELIX_RECORD_HEAD) {
         return Ok(Vec::new());
     }
     reader.skip(HELIX_TABLE_MARK.len());
@@ -65,9 +67,15 @@ pub(crate) fn helix(reader: &mut Reader<'_>) -> Res<V> {
     reader.expect_bytes(&[0, 0], "helix u16 0")?;
     let found = reader.u16()?;
     ptrs(reader, usize::from(found))?;
-    let mut length = 142;
-    for found in std::iter::once(142_usize).chain((136..160).step_by(2)) {
-        if isblob(reader, reader.p + found)? && reader.eq(reader.p + found + 10, &BLOB_MARK) {
+    let mut length = 142_usize;
+    for found in std::iter::once(142_usize).chain((136_usize..160).step_by(2)) {
+        let Some(blob_at) = reader.p.checked_add(found) else {
+            continue;
+        };
+        let Some(mark_at) = blob_at.checked_add(10) else {
+            continue;
+        };
+        if isblob(reader, blob_at)? && reader.eq(mark_at, &BLOB_MARK) {
             length = found;
             break;
         }
@@ -81,7 +89,11 @@ pub(crate) fn helix(reader: &mut Reader<'_>) -> Res<V> {
     if flag == 0 && first > 1 {
         return Err(bad(format!("helix flags {first} {flag}")));
     }
-    let pitch_m = reader.pf64(reader.p + size_of::<f64>())?;
+    let pitch_at = reader
+        .p
+        .checked_add(size_of::<f64>())
+        .ok_or(crate::carchive::reader::Stop::End(reader.p))?;
+    let pitch_m = reader.pf64(pitch_at)?;
     let value = f64s(reader, 5)?;
     let number = reader.open.last().map(|(_, at)| *at);
     let number = number.and_then(|at| reader.feature_numbers.get(&at).copied());

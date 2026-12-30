@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edges and faces a record stores.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -1023,16 +1025,21 @@ fn post_stop_plane_face_markers(
             continue;
         };
         if h < start
-            || payload.get(h..h + 8) != Some(&[1, 0, 0, 0, 0, 0, 0, 0])
+            || h.checked_add(8).and_then(|end_h| payload.get(h..end_h))
+                != Some(&[1, 0, 0, 0, 0, 0, 0, 0])
             || component_vector_at(payload, marker).is_none()
         {
             continue;
         }
-        let inline_face_ref = h >= start + INLINE_FACE_REF.len()
-            && &payload[h - INLINE_FACE_REF.len()..h] == INLINE_FACE_REF;
-        let tag_before = (h >= start + 2)
-            .then(|| cadmpeg_core::decode::View::u16_le_at(payload, h - 2))
-            .flatten()
+        let inline_face_ref = h
+            .checked_sub(INLINE_FACE_REF.len())
+            .filter(|&from| from >= start)
+            .and_then(|from| payload.get(from..h))
+            == Some(INLINE_FACE_REF);
+        let tag_before = h
+            .checked_sub(2)
+            .filter(|&at| at >= start)
+            .and_then(|at| cadmpeg_core::decode::View::u16_le_at(payload, at))
             .filter(|&tag| is_class_token(tag));
         if !inline_face_ref && tag_before.is_none() {
             continue;
@@ -1069,22 +1076,25 @@ fn post_stop_plane_face_markers(
         } else {
             h.checked_sub(2).unwrap_or(h)
         };
-        let compface_in_refplane = body_before_tag >= start + 24 && {
+        let has_room_24 = start
+            .checked_add(24)
+            .is_some_and(|min| body_before_tag >= min);
+        let compface_in_refplane = has_room_24 && {
             let win_start = body_before_tag
                 .checked_sub(96)
                 .map_or(start, |w| w.max(start));
-            let window = &payload[win_start..body_before_tag];
+            let window = payload.get(win_start..body_before_tag).unwrap_or_default();
             window.ends_with(&[0; 16])
                 && window
                     .windows(REFPLN_TRAILER.len())
                     .any(|w| w == REFPLN_TRAILER)
                 && window.windows(4).any(|w| w == [2, 0, 0, 0])
         };
-        let trailer_in_planetrailer = body_before_tag >= start + 24 && {
+        let trailer_in_planetrailer = has_room_24 && {
             let win_start = body_before_tag
                 .checked_sub(72)
                 .map_or(start, |w| w.max(start));
-            let window = &payload[win_start..body_before_tag];
+            let window = payload.get(win_start..body_before_tag).unwrap_or_default();
             window.ends_with(&[0; 16]) && window.windows(12).any(|w| w == [0xff; 12])
         };
         if has_known_plane_context || compface_in_refplane || trailer_in_planetrailer {

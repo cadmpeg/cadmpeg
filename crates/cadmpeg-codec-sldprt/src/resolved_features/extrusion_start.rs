@@ -11,6 +11,7 @@
 //! both, and of every other type, is unresolved. The decoder and the native validator both
 //! reach the definition through [`condition`], so a start that is not type `0`
 //! cannot be reported as the profile plane.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::is_class_token;
 use crate::carchive::start_blocks::plain_block_at;
@@ -62,21 +63,27 @@ pub(crate) fn common_condition(conditions: &[StartCondition]) -> StartCondition 
 }
 
 pub(crate) fn object_pointer_at(payload: &[u8], offset: usize) -> bool {
-    payload
-        .get(offset..offset + 2)
+    offset
+        .checked_add(2)
+        .and_then(|end| payload.get(offset..end))
         .and_then(|bytes| View::u16_le_at(bytes, 0))
         .is_some_and(|word| is_class_token(word) || word == u16::MAX)
 }
 
 fn start_at(payload: &[u8], object: usize) -> Option<(usize, u32)> {
-    let body = if payload.get(object..object + DECLARATION.len()) == Some(DECLARATION) {
-        object + DECLARATION.len()
-    } else if payload
-        .get(object..object + 2)
+    let body = if object
+        .checked_add(DECLARATION.len())
+        .and_then(|end| payload.get(object..end))
+        == Some(DECLARATION)
+    {
+        object.checked_add(DECLARATION.len())?
+    } else if object
+        .checked_add(2)
+        .and_then(|end| payload.get(object..end))
         .and_then(|bytes| View::u16_le_at(bytes, 0))
         .is_some_and(is_class_token)
     {
-        object + 2
+        object.checked_add(2)?
     } else {
         return None;
     };
@@ -84,7 +91,11 @@ fn start_at(payload: &[u8], object: usize) -> Option<(usize, u32)> {
     if kind > MAX_START_TYPE {
         return None;
     }
-    (kind == START_PROFILE_PLANE || object_pointer_at(payload, body + 4)).then_some((body, kind))
+    (kind == START_PROFILE_PLANE
+        || body
+            .checked_add(4)
+            .is_some_and(|at| object_pointer_at(payload, at)))
+    .then_some((body, kind))
 }
 
 fn drafted_tail_ends_at(payload: &[u8], end: usize) -> bool {
@@ -113,23 +124,26 @@ fn start_after_block(payload: &[u8], anchor: usize) -> Option<(usize, u32)> {
     if !plain_block_at(payload, anchor) {
         return None;
     }
-    let at = |field: usize| anchor + field - block::ANCHOR;
+    let at = |field: usize| anchor.checked_add(field)?.checked_sub(block::ANCHOR);
     [WORD_BLOCK_LEN, SHORT_BLOCK_LEN]
         .into_iter()
         .filter(|&len| {
-            zeros_at(
-                payload,
-                at(block::TRAILING_ZEROS),
-                len - block::TRAILING_ZEROS,
-            )
+            at(block::TRAILING_ZEROS)
+                .zip(len.checked_sub(block::TRAILING_ZEROS))
+                .is_some_and(|(start, count)| zeros_at(payload, start, count))
         })
-        .find_map(|len| start_at(payload, at(len)))
+        .find_map(|len| start_at(payload, at(len)?))
 }
 
 fn identified_starts(payload: &[u8], span: std::ops::Range<usize>) -> Vec<(usize, u32)> {
     let end = span.end.min(payload.len());
     let mut starts = (span.start..end)
-        .filter(|&offset| payload.get(offset..offset + BLOCK_ANCHOR.len()) == Some(&BLOCK_ANCHOR))
+        .filter(|&offset| {
+            offset
+                .checked_add(BLOCK_ANCHOR.len())
+                .and_then(|slice_end| payload.get(offset..slice_end))
+                == Some(&BLOCK_ANCHOR)
+        })
         .filter_map(|anchor| start_after_block(payload, anchor))
         .filter(|&(body, _)| body < end)
         .collect::<Vec<_>>();
@@ -138,7 +152,7 @@ fn identified_starts(payload: &[u8], span: std::ops::Range<usize>) -> Vec<(usize
             payload.get(span.start..end).unwrap_or_default(),
             DECLARATION,
         )
-        .filter_map(|offset| start_at(payload, span.start + offset)),
+        .filter_map(|offset| start_at(payload, span.start.checked_add(offset)?)),
     );
     starts
 }

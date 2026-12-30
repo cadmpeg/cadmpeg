@@ -461,7 +461,7 @@ impl PathReader<'_> {
         for _ in 0..count {
             let object = if cursor == self.declaration.offset {
                 self.declaration
-                    .body()
+                    .body()?
                     .checked_sub(feature_reference::OBJECT_ID)?
             } else if tag.is_some() && View::u16_le_at(self.archive, cursor) == tag {
                 cursor
