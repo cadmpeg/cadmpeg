@@ -707,5 +707,57 @@ impl ClampedBezierUnit {
     }
 }
 
+/// Blends `work[..=degree]` in place with de Boor's recurrence for the span
+/// starting at `first` at parameter `t`. Returns `None` if `knots`, `work`, or
+/// `weights` is too short for the recurrence.
+///
+/// Spans with `|denom| <= min_denom` take `alpha = 0.0`. When `weights` is
+/// `Some`, it blends the matching weight slots with the same `alpha`.
+#[inline]
+#[must_use]
+pub fn de_boor_blend<const N: usize>(
+    degree: usize,
+    knots: &[f64],
+    first: usize,
+    t: f64,
+    work: &mut [[f64; N]],
+    mut weights: Option<&mut [f64]>,
+    min_denom: f64,
+) -> Option<()> {
+    if degree == 0 {
+        return (!work.is_empty()).then_some(());
+    }
+    let last_knot = first.checked_add(degree)?.checked_add(degree)?;
+    if knots.len() <= last_knot || work.len() <= degree {
+        return None;
+    }
+    if weights.as_ref().is_some_and(|ww| ww.len() <= degree) {
+        return None;
+    }
+    for level in 1..=degree {
+        let base = first + degree + 1 - level;
+        for j in (level..=degree).rev() {
+            let index = first + j;
+            let left = knots[index];
+            let right = knots[base + j];
+            let denom = right - left;
+            let alpha = if denom.abs() <= min_denom {
+                0.0
+            } else {
+                (t - left) / denom
+            };
+            let one_minus = 1.0 - alpha;
+            let prev = work[j - 1];
+            for (dst, prev_val) in work[j].iter_mut().zip(prev) {
+                *dst = alpha * *dst + one_minus * prev_val;
+            }
+            if let Some(ww) = weights.as_deref_mut() {
+                ww[j] = alpha * ww[j] + one_minus * ww[j - 1];
+            }
+        }
+    }
+    Some(())
+}
+
 #[cfg(test)]
 mod tests;

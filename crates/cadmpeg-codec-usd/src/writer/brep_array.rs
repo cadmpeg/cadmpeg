@@ -78,7 +78,7 @@ fn outward(value: f64, upper: bool) -> f32 {
         f64::from(rounded) > value
     };
     if !inside {
-        return crate::text::value::unsigned_zero(rounded);
+        return rounded + 0.0;
     }
     let bits = rounded.to_bits();
     let away = (rounded >= 0.0) == upper;
