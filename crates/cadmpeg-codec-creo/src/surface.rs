@@ -3280,10 +3280,8 @@ fn framed_rows(
     }
     let mut framed = Vec::new();
     let mut overfull = Vec::new();
-    let mut saw_framed_candidate = false;
     for frame in frames {
         let inside = rows_within(&candidates, &frame.span);
-        saw_framed_candidate |= !inside.is_empty();
         if inside.len() <= frame.count {
             framed.extend_from_slice(inside);
         } else {
@@ -3296,13 +3294,7 @@ fn framed_rows(
             });
         }
     }
-    if saw_framed_candidate {
-        (framed, overfull)
-    } else if frames.iter().all(|frame| frame.count == 0) {
-        (Vec::new(), overfull)
-    } else {
-        (candidates, Vec::new())
-    }
+    (framed, overfull)
 }
 
 const READING_CHOICE_BOUNDARY_FILTERS: [&[BoundaryType]; 2] = [
@@ -3612,11 +3604,7 @@ fn row_candidates(
     result.retain(|candidate| {
         frame_containing(&fields.parameters, candidate.row.offset, |span| span).is_none()
     });
-    if !fields.frames.is_empty()
-        && result.iter().any(|candidate| {
-            frame_containing(&fields.frames, candidate.row.offset, |frame| &frame.span).is_some()
-        })
-    {
+    if !fields.frames.is_empty() {
         result.retain(|candidate| {
             frame_containing(&fields.frames, candidate.row.offset, |frame| &frame.span).is_some()
         });

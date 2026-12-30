@@ -550,4 +550,8 @@ fn an_unmatched_counted_table_admits_no_header_outside_it() {
     let (found, readings) = crate::surface::rows_with_packed_readings(&payload);
     assert_eq!(found, []);
     assert_eq!(readings, []);
+
+    let mut payload = b"srf_array\0\xf8\x01\x0f\xe3crv_array\0\xf8\x01\xe3".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    assert_eq!(rows(&payload), []);
 }
