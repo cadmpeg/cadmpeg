@@ -7,6 +7,12 @@ use crate::scalar::sum::scaled_ratio_products;
 use crate::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_core::convert::f64_from_index;
 
+/// Active control-pole index range for knot `span` and `degree`.
+#[inline]
+pub(super) fn active_pole_range(span: usize, degree: usize) -> std::ops::RangeInclusive<usize> {
+    (span - degree)..=span
+}
+
 /// The B-splines of one axis that are not zero at a parameter. They blend
 /// stored rows, which can hold a pole of weight zero that a neutral spline
 /// refuses.

@@ -107,10 +107,18 @@ impl<'ir> MeasureSession<'_, 'ir> {
             )
         });
         if has_procedural {
+            // `Stage::checks` visits every face in `geometry.faces` (even when
+            // `declared_scope` is empty in `orientation_findings`), so sample
+            // all faces and only edges used by `declared_scope` or those faces.
             let needed_faces: BTreeSet<&'ir str> =
                 geometry.faces.iter().map(|face| face.id.as_str()).collect();
-            let needed_edges: BTreeSet<&'ir str> =
-                geometry.edges.iter().map(|edge| edge.id.as_str()).collect();
+            let mut needed_edges: BTreeSet<&'ir str> = declared_scope
+                .iter()
+                .flat_map(|body| self.owners.body_edges(body))
+                .collect();
+            for face in &geometry.faces {
+                needed_edges.extend(self.owners.face_edges(face));
+            }
             let surfaces =
                 self.procedural_surfaces(&needed_faces, &needed_edges, std::iter::empty())?;
             let sampled = self.sample_procedural(ctx, surfaces)?;

@@ -5213,10 +5213,7 @@ pub(crate) fn nurbs_curve_point_and_tangent_fast(
     }
     let knots = curve.knots();
     let count = curve.pole_count();
-    let Some(low) = knots.get(degree).copied() else {
-        return Ok(None);
-    };
-    let Some(high) = knots.get(count).copied() else {
+    let Some((low, high)) = knots_domain(knots, degree, count) else {
         return Ok(None);
     };
     let t = wrap_periodic(t, curve.periodic(), [low, high]);
@@ -6647,13 +6644,13 @@ impl CurveSpanCache {
 }
 
 #[inline]
-fn cubic_degree(degree_u32: u32) -> Option<usize> {
+pub(crate) fn cubic_degree(degree_u32: u32) -> Option<usize> {
     let degree = usize::try_from(degree_u32).ok()?;
     (1..=3).contains(&degree).then_some(degree)
 }
 
 #[inline]
-fn knots_domain(knots: &[f64], degree: usize, count: usize) -> Option<(f64, f64)> {
+pub(crate) fn knots_domain(knots: &[f64], degree: usize, count: usize) -> Option<(f64, f64)> {
     Some((knots.get(degree).copied()?, knots.get(count).copied()?))
 }
 

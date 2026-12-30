@@ -12,7 +12,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, ResourceLimit};
 use cadmpeg_ir::topology::{Body, Face};
 
 use super::frontier::{run_frontier, FrontierMode, FrontierOutcome, FrontierRun};
-use crate::body::{body_shells_open, closure};
+use crate::body::{body_shells_open, shell_closed};
 use crate::boundary::EdgeGeometry;
 use crate::budget::{ItemBudget, ItemKind, PassAllowance};
 use crate::face::{FaceResult, Verdict};
@@ -559,7 +559,7 @@ pub(super) fn measure_witness_neighbourhood<'ir>(
                 })
                 && owners
                     .shell(shell)
-                    .is_some_and(|shell| closure(owners, faces, edges, shell).closed())
+                    .is_some_and(|shell| shell_closed(owners, faces, edges, shell))
             {
                 next.extend(
                     owners
