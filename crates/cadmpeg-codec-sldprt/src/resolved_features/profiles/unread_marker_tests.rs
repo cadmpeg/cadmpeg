@@ -668,10 +668,10 @@ fn compact_profile_full_circle_requires_zero_center_index() {
     for (prefix, code, kind) in [
         (
             LEGACY_EXTENDED_SKETCH_MARKER,
-            1,
+            1_u32,
             SketchInputKind::LineOrCircle,
         ),
-        (SKETCH_MARKER, 2, SketchInputKind::Arc),
+        (SKETCH_MARKER, 2_u32, SketchInputKind::Arc),
     ] {
         for (center, wanted) in [(0u16, Some(([0.0, 0.0], 20.0))), (1u16, None)] {
             let mut payload = marker_payload(prefix, 256);
