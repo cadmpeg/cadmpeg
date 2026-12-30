@@ -4,6 +4,8 @@
 //! The writer takes each operand that a row names out of the record, and the
 //! reader puts it back, so an operand has one form.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::num::NonZeroI8;
 
 use cadmpeg_core::json;

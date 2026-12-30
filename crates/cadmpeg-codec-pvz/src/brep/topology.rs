@@ -11,6 +11,8 @@
 //! winding of a face's outer loop in its pcurve domain relates the loop
 //! direction to the domain normal.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::eval::end_order::{
@@ -192,18 +194,31 @@ pub(crate) fn resolve(model: &ExactModel, work: usize) -> Result<Topology, Codec
         contested_partners: 0,
         voids: BTreeMap::new(),
     };
-    orient(model, &mut faces, &mut topology, &budget);
-    topology.work_exhausted += usize::from(budget.exhausted());
+    orient(model, &mut faces, &mut topology, &budget)?;
+    topology.work_exhausted = topology
+        .work_exhausted
+        .checked_add(usize::from(budget.exhausted()))
+        .ok_or_else(|| CodecError::malformed("PVZ topology work counter overflows"))?;
     topology.faces = faces;
-    join_vertices(model, &mut topology, next_slot);
+    join_vertices(model, &mut topology, next_slot)?;
     Ok(topology)
 }
 
 pub(crate) fn work_limit(model: &ExactModel) -> usize {
-    let coedges: usize = model.loops.iter().map(|record| record.coedges.len()).sum();
-    let records = model.faces.len() + model.loops.len() + coedges + model.edges.len();
+    let coedges: Option<usize> = model
+        .loops
+        .iter()
+        .try_fold(0_usize, |sum, record| sum.checked_add(record.coedges.len()));
+    let records = coedges.and_then(|coedges| {
+        model
+            .faces
+            .len()
+            .checked_add(model.loops.len())
+            .and_then(|n| n.checked_add(coedges))
+            .and_then(|n| n.checked_add(model.edges.len()))
+    });
     records
-        .checked_mul(TOPOLOGY_WORK_PER_RECORD)
+        .and_then(|n| n.checked_mul(TOPOLOGY_WORK_PER_RECORD))
         .map_or(MAX_TOPOLOGY_WORK, |work| work.max(MAX_TOPOLOGY_WORK))
 }
 
@@ -441,7 +456,11 @@ impl EdgeShape {
                     }
                 }
                 breaks.push(high);
-                let per_span = ARC_LENGTH_DIVISIONS.div_ceil(breaks.len() - 1).max(1);
+                let span_count = breaks.len().checked_sub(1)?;
+                let per_span = ARC_LENGTH_DIVISIONS
+                    .checked_sub(1)?
+                    .checked_div(span_count)?
+                    .checked_add(1)?;
                 let mut params = Vec::new();
                 for pair in breaks.windows(2) {
                     let (a, b) = (pair[0], pair[1]);
@@ -545,7 +564,10 @@ fn coincident_partners(
         let [start, end] = shape.ends;
         let near = [start, end].map(|point| starts.near(point));
         let near = near.iter().flatten().copied().collect::<BTreeSet<_>>();
-        for later in near.range(number + 1..) {
+        let Some(start_later) = number.checked_add(1) else {
+            break 'edges;
+        };
+        for later in near.range(start_later..) {
             if !budget.charge() {
                 break 'edges;
             }
@@ -638,7 +660,7 @@ fn orient(
     faces: &mut [FaceTopology],
     topology: &mut Topology,
     budget: &WorkBudget,
-) {
+) -> Result<(), CodecError> {
     let singular = &topology.singular_edges;
     let uses = edge_uses(model, faces);
     let shared = uses.iter().filter_map(|list| match list.as_slice() {
@@ -692,9 +714,13 @@ fn orient(
                 balance.closes() == Some(true)
             };
             if balanced {
-                closed_classes[*owner] += 1;
+                closed_classes[*owner] = closed_classes[*owner]
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("PVZ closed edge counter overflows"))?;
             } else {
-                open_classes[*owner] += 1;
+                open_classes[*owner] = open_classes[*owner]
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("PVZ open edge counter overflows"))?;
             }
         }
     }
@@ -712,10 +738,12 @@ fn orient(
         .collect();
     let mut enclosing = Vec::new();
     for (group, group_faces) in members.iter().enumerate() {
+        let total_classes = closed_classes[group].checked_add(open_classes[group]);
         let encloses = closed_classes[group] > 0
             && open_classes[group]
                 .checked_mul(OPEN_CLASS_DIVISOR)
-                .is_some_and(|open| open <= closed_classes[group] + open_classes[group]);
+                .zip(total_classes)
+                .is_some_and(|(open, total)| open <= total);
         if !encloses {
             continue;
         }
@@ -748,6 +776,7 @@ fn orient(
             topology.voids.insert(*face, enclosing[exterior].0[0]);
         }
     }
+    Ok(())
 }
 
 struct Extent {
@@ -803,7 +832,14 @@ fn shell_nesting(
                 })
                 .map(|(inner, (_, other))| (inner, other.inmost, 0.0))
                 .collect();
-            let work = ENCLOSURE_CELLS * ENCLOSURE_CELLS * (1 + near.len());
+            let Some(work) = near
+                .len()
+                .checked_add(1)
+                .and_then(|count| ENCLOSURE_CELLS.checked_mul(count))
+                .and_then(|row| ENCLOSURE_CELLS.checked_mul(row))
+            else {
+                return BTreeSet::new();
+            };
             for face in *group_faces {
                 if near.is_empty() || !budget.charge_by(work) {
                     return BTreeSet::new();
@@ -853,16 +889,22 @@ fn add_face_turns(record: &Face, face: &FaceTopology, near: &mut [(usize, Vec3, 
         };
         let mut below = row(0);
         for line in 0..ENCLOSURE_CELLS {
-            let above = row(line + 1);
+            let Some(next_line) = line.checked_add(1) else {
+                break;
+            };
+            let above = row(next_line);
             for column in 0..ENCLOSURE_CELLS {
+                let Some(next_column) = column.checked_add(1) else {
+                    break;
+                };
                 let centre = middle(
                     grid_point(field, [column, line], ENCLOSURE_CELLS),
-                    grid_point(field, [column + 1, line + 1], ENCLOSURE_CELLS),
+                    grid_point(field, [next_column, next_line], ENCLOSURE_CELLS),
                 );
                 let (Some(a), Some(b), Some(c), Some(d)) = (
                     below[column],
-                    below[column + 1],
-                    above[column + 1],
+                    below[next_column],
+                    above[next_column],
                     above[column],
                 ) else {
                     continue;
@@ -1052,13 +1094,27 @@ fn side_votes(
 /// Joins coedge ends into vertices (§8.20). A vertex lies at the mean of the
 /// edge curve ends it joins. When no edge at the vertex has a curve that
 /// evaluates, it lies at the mean of the pcurve images of the coedge ends.
-fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
+fn join_vertices(
+    model: &ExactModel,
+    topology: &mut Topology,
+    slots: usize,
+) -> Result<(), CodecError> {
+    let slot_pair = |edge: usize| -> Result<(usize, usize), CodecError> {
+        let first = edge
+            .checked_mul(2)
+            .ok_or_else(|| CodecError::malformed("PVZ edge vertex slot overflows"))?;
+        let second = first
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("PVZ edge vertex slot overflows"))?;
+        Ok((first, second))
+    };
     let mut parent: Vec<usize> = (0..slots).collect();
     let mut points: Vec<Option<Vec3>> = vec![None; parent.len()];
     for (edge, record) in model.edges.iter().enumerate() {
         if let Some([start, end]) = super::eval::curve_ends(&record.geometry) {
-            points[2 * edge] = Some(start);
-            points[2 * edge + 1] = Some(end);
+            let (first, second) = slot_pair(edge)?;
+            points[first] = Some(start);
+            points[second] = Some(end);
         }
     }
     let loops: BTreeMap<usize, &LoopTopology> = topology
@@ -1072,23 +1128,29 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
             .get(loop_index)
             .and_then(|loop_| loop_.coedges.get(*position)?.ends);
         if let Some([start, end]) = ends {
+            let second = base
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("PVZ free vertex slot overflows"))?;
             points[*base] = Some(start);
-            points[*base + 1] = Some(end);
+            points[second] = Some(end);
         }
     }
     for edge in &topology.singular_edges {
-        disjoint_set::union_to_least(&mut parent, 2 * edge, 2 * edge + 1);
+        let (first, second) = slot_pair(*edge)?;
+        disjoint_set::union_to_least(&mut parent, first, second);
     }
     for (edge, (class, same)) in &topology.partners {
+        let (edge_start, edge_end) = slot_pair(*edge)?;
+        let (class_first, class_second) = slot_pair(*class)?;
         let (start, end) = if *same {
-            (2 * class, 2 * class + 1)
+            (class_first, class_second)
         } else {
-            (2 * class + 1, 2 * class)
+            (class_second, class_first)
         };
-        disjoint_set::union_to_least(&mut parent, 2 * edge, start);
-        disjoint_set::union_to_least(&mut parent, 2 * edge + 1, end);
+        disjoint_set::union_to_least(&mut parent, edge_start, start);
+        disjoint_set::union_to_least(&mut parent, edge_end, end);
     }
-    let mut split = 0;
+    let mut split = 0_usize;
     let mut images: Vec<Option<Vec3>> = vec![None; parent.len()];
     for face in &topology.faces {
         for loop_ in &face.loops {
@@ -1111,7 +1173,10 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
                         image.get_or_insert(end);
                     }
                 }
-                let next = (position + 1) % count;
+                let next = match position.checked_add(1) {
+                    Some(next_pos) if next_pos < count => next_pos,
+                    _ => 0,
+                };
                 let (Some(here), Some(there)) = (
                     topology.end_slots(model, loop_.index, position, loop_.along[position]),
                     topology.end_slots(model, loop_.index, next, loop_.along[next]),
@@ -1125,7 +1190,9 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
                 if joined {
                     disjoint_set::union_to_least(&mut parent, here.end, there.start);
                 } else {
-                    split += 1;
+                    split = split.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("PVZ split junction count overflows")
+                    })?;
                 }
             }
         }
@@ -1136,8 +1203,9 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
     for slot in 0..parent.len() {
         let root = disjoint_set::root(&mut parent, slot);
         let vertex = *vertex_of_root[root].get_or_insert_with(|| {
+            let index = members.len();
             members.push(Vec::new());
-            members.len() - 1
+            index
         });
         slot_vertex[slot] = vertex;
         if let (Some(point), Some(list)) = (points[slot], members.get_mut(vertex)) {
@@ -1178,6 +1246,7 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
     topology.vertices = positions;
     topology.vertex_spread = spread;
     topology.split_junctions = split;
+    Ok(())
 }
 
 #[cfg(test)]

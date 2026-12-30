@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse and transfer independent shape properties in a bounded window.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 use cadmpeg_brep::{transfer_curves, transfer_surfaces, BrepPayloadRef};
@@ -240,7 +241,7 @@ pub(crate) fn read<'p>(
         jobs.jobs.len(),
         workers,
         Window {
-            items: workers * 2,
+            items: workers.checked_mul(2).unwrap_or(workers),
             weight: crate::native::WAVE_BYTES,
         },
         |index| {

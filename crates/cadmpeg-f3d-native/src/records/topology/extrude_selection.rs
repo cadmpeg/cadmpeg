@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrude selection groups, operand and face roles, and group members.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -155,7 +156,12 @@ impl DesignExtrudeSelectionGroup {
             .member_offsets
             .iter()
             .enumerate()
-            .all(|(index, offset)| *offset == offsets[0] + 5 + u64_from_index(index) * stride)
+            .all(|(index, offset)| {
+                offsets[0]
+                    .checked_add(5)
+                    .and_then(|base| u64_from_index(index).checked_mul(stride)?.checked_add(base))
+                    == Some(*offset)
+            })
         {
             return Err(
                 "member_offsets must start after member_count_offset and have the reference stride"
@@ -251,8 +257,13 @@ impl DesignExtrudeSelectionGroup {
         } else {
             (32, 11)
         };
-        let separators = if has_variant { 4 } else { 3 };
-        let tail = u64_from_index(16 + 3 * stride + separators);
+        let separators: usize = if has_variant { 4 } else { 3 };
+        let tail = stride
+            .checked_mul(3)
+            .and_then(|width| width.checked_add(16))
+            .and_then(|width| width.checked_add(separators))
+            .map(u64_from_index)
+            .ok_or("selection group tail width overflows")?;
         let member_count_offset = byte_offset
             .checked_add(u64_from_index(count_at))
             .ok_or("byte_offset overflows member_count_offset")?;
@@ -267,10 +278,13 @@ impl DesignExtrudeSelectionGroup {
         let paired_byte_offset = opaque_index_offset
             .checked_add(tail)
             .ok_or("opaque_index_offset overflows paired_byte_offset")?;
+        let opaque_scalar_offset = opaque_index_offset
+            .checked_add(4)
+            .ok_or("opaque_index_offset overflows opaque_scalar_offset")?;
         Ok([
             member_count_offset,
             opaque_index_offset,
-            opaque_index_offset + 4,
+            opaque_scalar_offset,
             paired_byte_offset,
         ])
     }
@@ -302,11 +316,16 @@ impl DesignExtrudeSelectionGroup {
             self.typed_references,
             self.variant.is_some(),
         )?;
-        let stride = if self.typed_references { 51 } else { 11 };
+        let stride: u64 = if self.typed_references { 51 } else { 11 };
         let mut wire = DesignExtrudeSelectionGroupWire::from(self.clone());
         wire.member_offsets = (0..members.len())
-            .map(|index| offsets[0] + 5 + u64_from_index(index) * stride)
-            .collect();
+            .map(|index| {
+                offsets[0]
+                    .checked_add(5)
+                    .and_then(|base| u64_from_index(index).checked_mul(stride)?.checked_add(base))
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or("member_offsets overflow")?;
         wire.members = members;
         [
             wire.member_count_offset,
@@ -457,6 +476,7 @@ impl Serialize for DesignExtrudeSelectionMember {
 
 impl DesignExtrudeSelectionMember {
     pub fn try_new(draft: DesignExtrudeSelectionMemberDraft) -> Result<Self, String> {
+        const EXTENDED_FRAME_END: u64 = 190 + EXTENDED_TAIL_MAX;
         if draft.context_id_offset <= draft.asset_id_offset {
             return Err("context_id_offset must follow asset_id_offset".into());
         }
@@ -468,7 +488,7 @@ impl DesignExtrudeSelectionMember {
             Some(_) => frame_length == 240 && !draft.tail_slot_present,
             None if frame_length == 204 => draft.tail_slot_present,
             None if draft.next_record_index == 0 => frame_length >= 190 && frame_length != 240,
-            None => (190..=190 + EXTENDED_TAIL_MAX).contains(&frame_length) && frame_length != 240,
+            None => (190..=EXTENDED_FRAME_END).contains(&frame_length) && frame_length != 240,
         };
         if !frame_length_valid {
             return Err("selection member has an invalid frame length".into());

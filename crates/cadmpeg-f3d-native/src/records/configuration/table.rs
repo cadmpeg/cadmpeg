@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed rows and cells of a configuration-table document, in authored row order.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::scalar::FiniteReal;
 use serde_json::{Map, Value};
@@ -121,6 +122,10 @@ pub struct RowGuids {
     pub configuration_revision: String,
 }
 
+fn add_unassigned(total: &mut usize, delta: usize) {
+    *total = total.checked_add(delta).unwrap_or(*total);
+}
+
 impl AdmittedTables {
     pub fn admit(payload: &Map<String, Value>) -> Self {
         let mut admitted = Self::default();
@@ -131,15 +136,19 @@ impl AdmittedTables {
                 "tables" if versioned => match value {
                     Value::Array(tables) => {
                         for (position, value) in tables.iter().enumerate() {
-                            let mut unassigned = 0;
+                            let mut unassigned: usize = 0;
                             match table(value, position, &mut unassigned) {
                                 Some(table) => {
                                     admitted.tables.push(table);
-                                    admitted.unassigned += unassigned;
+                                    add_unassigned(&mut admitted.unassigned, unassigned);
                                 }
                                 None => {
                                     let rows = value.get("rows").and_then(Value::as_array);
-                                    admitted.unassigned += 1 + rows.map_or(0, Vec::len);
+                                    add_unassigned(&mut admitted.unassigned, 1);
+                                    add_unassigned(
+                                        &mut admitted.unassigned,
+                                        rows.map_or(0, Vec::len),
+                                    );
                                 }
                             }
                         }
@@ -149,7 +158,7 @@ impl AdmittedTables {
                 },
                 "cachedRevIds" => match value {
                     Value::Object(ids) => {
-                        admitted.unassigned += ids.len();
+                        add_unassigned(&mut admitted.unassigned, ids.len());
                         true
                     }
                     _ => false,
@@ -159,7 +168,7 @@ impl AdmittedTables {
                     .is_some_and(|cells| cells.iter().all(Value::is_string)),
                 _ => false,
             };
-            admitted.unassigned += usize::from(!assigned);
+            add_unassigned(&mut admitted.unassigned, usize::from(!assigned));
         }
         admitted
     }
@@ -253,7 +262,7 @@ fn table(value: &Value, position: usize, unassigned: &mut usize) -> Option<Confi
                 });
                 targets.insert(column_id.as_str(), target);
             }
-            None => *unassigned += 1,
+            None => add_unassigned(unassigned, 1),
         }
     }
     let view = asset(
@@ -277,10 +286,13 @@ fn table(value: &Value, position: usize, unassigned: &mut usize) -> Option<Confi
     for id in order {
         ordered.push(rows.remove(id.as_str()?)?);
     }
-    *unassigned += members
-        .keys()
-        .filter(|name| !matches!(name.as_str(), "asset" | "rows" | "tableView"))
-        .count();
+    add_unassigned(
+        unassigned,
+        members
+            .keys()
+            .filter(|name| !matches!(name.as_str(), "asset" | "rows" | "tableView"))
+            .count(),
+    );
     Some(ConfigurationTable {
         id: id.to_owned(),
         position,
@@ -965,7 +977,7 @@ fn row(
         return None;
     }
     string(data, "configRevisionId")?;
-    *unassigned += usize::from(boolean(data, "default")?);
+    add_unassigned(unassigned, usize::from(boolean(data, "default")?));
     let cells = typed(
         data.get("rowCells")?,
         "map<autodesk.configuration:components.rowCell-1.0.0>",
@@ -986,7 +998,7 @@ fn row(
                 column_id: column_id.clone(),
                 value,
             }),
-            None => *unassigned += 1,
+            None => add_unassigned(unassigned, 1),
         }
     }
     Some(ConfigurationRow {

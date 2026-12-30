@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: Apache-2.0
+use super::*;
+use crate::decode::feature_record::FeatureRecord;
+use cadmpeg_ir::ids::EdgeId;
+use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
+use cadmpeg_ir::scalar::PositiveLength;
+
+fn feature(id: u32) -> FeatureId {
+    FeatureId::mint(format!("{FEATURE}{id}")).expect("feature")
+}
+
+fn order() -> Order {
+    Order::from([(feature(4), 0), (feature(7), 1)])
+}
+
+fn named(id: u32) -> Edges {
+    Edges::Input {
+        entities: vec![(feature(4), id)],
+    }
+}
+
+fn length(value: f64) -> Option<PositiveLength> {
+    PositiveLength::new(value)
+}
+
+/// Settles a blend 7 after a feature 4, with an earlier edge and size.
+fn settled(scan: &ContainerScan<'_>, chamfer: bool) -> (Vec<FeatureRecord>, Vec<LossNote>) {
+    let edges = Edges::Current {
+        entities: vec![EdgeId::mint("creo:visibgeom:edge#99").expect("edge")],
+        native: "creo:allfeatur:edgs_affected#7:99".to_owned(),
+    };
+    let operation = if chamfer {
+        Operation::Chamfer(Chamfer {
+            edges,
+            distance: length(99.0),
+        })
+    } else {
+        Operation::Round(Round {
+            edges,
+            radius: length(99.0),
+        })
+    };
+    let mut carriers = SourceUnitCarriers::new(None);
+    carriers.admit_feature(FeatureRecord::new(feature(4), Operation::StoredGeometry));
+    carriers.admit_feature(FeatureRecord::new(feature(7), operation));
+    let losses = settle(scan, &mut carriers);
+    (carriers.features().to_vec(), losses)
+}
+
+fn parts(records: &[FeatureRecord]) -> (&Edges, Option<PositiveLength>) {
+    match &records.last().expect("blend").operation {
+        Operation::Round(round) => (&round.edges, round.radius),
+        Operation::Chamfer(chamfer) => (&chamfer.edges, chamfer.distance),
+        _ => panic!("blend"),
+    }
+}
+
+fn codes(losses: &[LossNote]) -> Vec<cadmpeg_ir::report::loss::LossKind> {
+    losses.iter().map(|loss| loss.code.clone()).collect()
+}
+
+fn counts<const N: usize>(
+    scan: &ContainerScan<'_>,
+    records: &[FeatureRecord],
+    keys: [CoverageKey; N],
+) -> [usize; N] {
+    let mut coverage = Coverage::default();
+    crate::decode::build::coverage::collect_feature_coverage(
+        scan,
+        records,
+        0,
+        &mut coverage,
+        &mut Vec::new(),
+    );
+    keys.map(|key| coverage.get(key.as_str()).copied().unwrap_or(0))
+}
+
+#[test]
+fn input_reference_requires_one_topology_row_and_an_earlier_owner() {
+    let mut scan = crate::test_support::empty_container_scan();
+    let row = crate::test_support::curve_topology_row(12, 4, [20, 21]);
+    scan.curves.topology_rows.push(row.clone());
+    let edges = |scan: &ContainerScan<'_>, holder, id| input_edges(scan, &order(), &holder, &[id]);
+    assert_eq!(edges(&scan, feature(7), 12), Some(named(12)));
+    assert_eq!(edges(&scan, feature(4), 12), None);
+    assert_eq!(edges(&scan, feature(7), 13), None);
+    scan.curves.topology_rows.clear();
+    scan.curves.nonvisible_topology_rows.push(row.clone());
+    assert_eq!(edges(&scan, feature(7), 12), Some(named(12)));
+    scan.curves.topology_rows.push(row);
+    assert_eq!(edges(&scan, feature(7), 12), None);
+}
+
+#[test]
+fn an_input_reference_can_name_the_labelled_first_row_of_a_curve_array() {
+    let mut scan = crate::test_support::empty_container_scan();
+    let labelled = |feature_id| crate::curve::CurvePrototype {
+        id: 12,
+        type_byte: 0,
+        feature_id,
+        directions: None,
+        offset: 0,
+    };
+    let edges = |scan: &ContainerScan<'_>| input_edges(scan, &order(), &feature(7), &[12]);
+    scan.curves.nonvisible_prototypes.push(labelled(Some(4)));
+    assert_eq!(edges(&scan), Some(named(12)));
+
+    scan.curves
+        .topology_rows
+        .push(crate::test_support::curve_topology_row(12, 4, [20, 21]));
+    assert_eq!(edges(&scan), None);
+
+    scan.curves.topology_rows.clear();
+    scan.curves.nonvisible_prototypes = vec![labelled(None)];
+    assert_eq!(edges(&scan), None);
+}
+
+fn sized(chamfer: bool, conflict: bool, scan: &mut ContainerScan<'_>) {
+    let prototype = b"\xe3\xe0\x01type\0\x08\xe0\x01dim_type\0\x03\xe0\x01feat_id\0\x07\xe0\x01attr_arr\0\xf8\x00\xe0\x00dim_dat_ptr\0\xe3\xe0\x02value\0\x2f\x14\x00";
+    let tail = if conflict {
+        b"\x2f\x18\x00"
+    } else {
+        b"\x2f\x14\x00"
+    };
+    let mut prototype = prototype.to_vec();
+    let kind = if chamfer { 9 } else { 3 };
+    let label = b"\xe0\x01dim_type\0";
+    let at = cadmpeg_core::bytes::find(&prototype, label).expect("kind");
+    *prototype.get_mut(at + label.len()).expect("kind slot") = kind;
+    let later = [b"\xe3\x08".as_slice(), &[kind, 7, 0xe3], tail].concat();
+    let bytes = crate::test_support::dim_array(
+        b"",
+        &[
+            crate::test_support::DimSlot::Prototype(&prototype),
+            crate::test_support::DimSlot::Later(&later),
+        ],
+    )
+    .0;
+    scan.features.dimensions = dimensions::dimensions(&bytes);
+}
+
+#[test]
+fn a_blend_with_input_edges_and_a_size_counts_as_complete() {
+    use crate::coverage as key;
+    let mut scan = blend_scan(None, BOUNDARIES);
+    sized(false, false, &mut scan);
+    let (records, losses) = settled(&scan, false);
+    assert_eq!(parts(&records), (&named(12), length(99.0)));
+    assert_eq!(
+        codes(&losses),
+        [CreoLossCode::FeatureBlendEdgesInferred.kind()]
+    );
+    assert_eq!(
+        counts(
+            &scan,
+            &records,
+            [
+                key::TRANSFERRED_FILLET_FEATURE_COUNT,
+                key::TRANSFERRED_UNRESOLVED_FILLET_EDGE_SELECTION_FEATURE_COUNT,
+                key::TRANSFERRED_INCOMPLETE_FILLET_FEATURE_COUNT,
+            ]
+        ),
+        [1, 0, 0]
+    );
+}
+
+#[test]
+fn a_conflicting_stored_size_clears_the_measured_size_before_coverage() {
+    use crate::coverage as key;
+    let mut scan = blend_scan(Some(12), BOUNDARIES);
+    sized(true, true, &mut scan);
+    let (records, losses) = settled(&scan, true);
+    assert_eq!(parts(&records), (&named(12), None));
+    assert_eq!(
+        codes(&losses),
+        [CreoLossCode::FeatureBlendSizeUnresolved.kind()]
+    );
+    assert_eq!(
+        counts(
+            &scan,
+            &records,
+            [
+                key::TRANSFERRED_UNRESOLVED_CHAMFER_EDGE_SELECTION_FEATURE_COUNT,
+                key::TRANSFERRED_UNRESOLVED_CHAMFER_SPEC_FEATURE_COUNT,
+                key::TRANSFERRED_INCOMPLETE_CHAMFER_FEATURE_COUNT,
+            ]
+        ),
+        [0, 1, 1]
+    );
+
+    let mut scan = blend_scan(Some(12), BOUNDARIES);
+    sized(false, true, &mut scan);
+    let (records, losses) = settled(&scan, false);
+    assert_eq!(parts(&records), (&named(12), None));
+    assert_eq!(
+        codes(&losses),
+        [CreoLossCode::FeatureBlendSizeUnresolved.kind()]
+    );
+}
+
+#[test]
+fn a_stored_chamfer_distance_charges_its_scheme_assumption() {
+    let mut scan = blend_scan(Some(12), BOUNDARIES);
+    sized(true, false, &mut scan);
+    let (records, losses) = settled(&scan, true);
+    assert_eq!(parts(&records), (&named(12), length(99.0)));
+    assert_eq!(
+        codes(&losses),
+        [CreoLossCode::FeatureChamferDistanceAssumed.kind()]
+    );
+}
+
+#[test]
+fn stored_reference_walk_uses_normalized_nd_section_names() {
+    let labelled = b"\xe0\x00edge_refs\0\xf8\x01\xf7\x44\xfb\xe2\xf7\x45\x0c\x01\xe1";
+    let payload = [b"\x07\x90\x01\xe3\xf6\x83\x91\xe1".as_slice(), labelled].concat();
+    let bytes = crate::test_support::build_prt("test", &[("ND:0:AllFeatur:1", payload)]);
+    let mut scan = crate::container::scan_bytes_ok(bytes);
+    let section = scan
+        .framing
+        .sections
+        .iter()
+        .find(|section| section.name() == "AllFeatur")
+        .expect("normalized section");
+    let region = section_region(&scan.framing.data, section).expect("section bytes");
+    scan.features.rows = crate::feature::rows::rows(
+        region,
+        &std::collections::BTreeSet::from([7]),
+        section.offset(),
+    );
+    assert_eq!(stored_edges(&scan, 7), Some((Some(vec![12]), None)));
+    assert_eq!(stored_edges(&scan, 8), None);
+    let (records, losses) = settled(&scan, false);
+    assert_eq!(parts(&records).0, &Edges::Unread);
+    assert_eq!(
+        codes(&losses),
+        [CreoLossCode::FeatureBlendEdgesUnresolved.kind()]
+    );
+}
+
+const BOUNDARIES: &[u8] = b"\xe0\x00contours\0\xf8\x02\xf7\x44\xfb\xe2\
+    \xe0\x01p_srf\0\x0a\xe0\x01srf_id\0\x0a\
+    \xe0\x00removed\0\xf8\x01\xf7\x46\xfb\xe2\
+    \xe0\x01edges\0\xf8\x01\x0c\xe0\x01first_edge_id\0\x0c\
+    \xe0\x01trv\0\x01\xe0\x01prev_cntr_id\0\xf6\
+    \xe0\x02envlp\0\xf9\x02\x02\x18\xe6\
+    \xe0\x00inserted\0\xf2\xf8\x01\xf7\x47\xfb\xe2\xf7\x48\
+    \x14\x14\x01\xf6\x18\xe6\
+    \xf3\xf7\x44\xe2\x0b\x0b\xf8\x01\xf7\x46\xfb\xe2\xf7\x48\
+    \x0c\x0c\x01\xf6\x18\xe6\
+    \xf2\xf7\x47\xf8\x01\xf7\x47\xfb\xe2\xf7\x48\
+    \x15\x15\x01\xf6\x18\xe6\xf4\x04\xf7\x49\xe1";
+
+fn blend_scan(stored: Option<u8>, boundaries: &[u8]) -> ContainerScan<'static> {
+    let mut payload = b"\x07\x90\x01\xe3\xf6\x83\x91\xe1".to_vec();
+    payload.extend_from_slice(boundaries);
+    if let Some(id) = stored {
+        payload.extend_from_slice(b"\xe0\x00edge_refs\0\xf8\x01\xf7\x50\xfb\xe2\xf7\x51");
+        payload.extend_from_slice(&[id, 1, 0xe1]);
+    }
+    let bytes = crate::test_support::build_prt("test", &[("AllFeatur", payload)]);
+    let mut scan = crate::container::scan_bytes_ok(bytes);
+    let section = scan
+        .framing
+        .sections
+        .iter()
+        .find(|section| section.name() == "AllFeatur")
+        .expect("section");
+    scan.features.rows = crate::feature::rows::rows(
+        section_region(&scan.framing.data, section).expect("payload"),
+        &std::collections::BTreeSet::from([7]),
+        section.offset(),
+    );
+    scan.curves.topology_rows.extend([
+        crate::test_support::curve_topology_row(12, 4, [10, 11]),
+        crate::test_support::curve_topology_row(13, 4, [10, 11]),
+    ]);
+    scan
+}
+
+#[test]
+fn boundary_selection_charges_one_assumption_and_stored_selection_charges_none() {
+    let (inferred, losses) = settled(&blend_scan(None, BOUNDARIES), false);
+    assert_eq!(parts(&inferred).0, &named(12));
+    assert_eq!(
+        codes(&losses),
+        [CreoLossCode::FeatureBlendEdgesInferred.kind()]
+    );
+    let (stored, losses) = settled(&blend_scan(Some(12), BOUNDARIES), false);
+    assert_eq!(parts(&stored).0, &named(12));
+    assert!(losses.is_empty());
+}
+
+#[test]
+fn contradictory_boundaries_keep_the_stored_input_edge_and_charge_a_conflict() {
+    let (records, losses) = settled(&blend_scan(Some(13), BOUNDARIES), false);
+    assert_eq!(parts(&records).0, &named(13));
+    assert_eq!(
+        codes(&losses),
+        [CreoLossCode::FeatureBlendEdgesConflict.kind()]
+    );
+    let (records, losses) = settled(&blend_scan(Some(13), b""), false);
+    assert_eq!(parts(&records).0, &named(13));
+    assert!(losses.is_empty());
+}
+
+#[test]
+fn no_readable_source_clears_the_old_selection_and_charges_unresolved() {
+    for bytes in [
+        b"".as_slice(),
+        BOUNDARIES
+            .get(..BOUNDARIES.len().checked_sub(8).expect("cutoff"))
+            .expect("prefix"),
+    ] {
+        let (records, losses) = settled(&blend_scan(None, bytes), false);
+        assert_eq!(parts(&records).0, &Edges::Unread);
+        assert_eq!(
+            codes(&losses),
+            [CreoLossCode::FeatureBlendEdgesUnresolved.kind()]
+        );
+    }
+}

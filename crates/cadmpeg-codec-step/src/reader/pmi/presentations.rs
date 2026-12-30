@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Presentations: callouts, annotation occurrences, and what they depict.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -1350,10 +1351,11 @@ fn symbol_placement(record: &RawRecord) -> Option<u64> {
 
 fn glyph_placement(exchange: &Exchange, record: &RawRecord) -> Option<u64> {
     let simple = usize::from(record.simple_name().is_some());
-    if let Some(value) = named_parameter(record, "DEFINED_CHARACTER_GLYPH", simple + 1) {
+    let offset = simple.checked_add(1)?;
+    if let Some(value) = named_parameter(record, "DEFINED_CHARACTER_GLYPH", offset) {
         return value.reference();
     }
-    if let Some(value) = named_parameter(record, "DEFINED_SYMBOL", simple + 1) {
+    if let Some(value) = named_parameter(record, "DEFINED_SYMBOL", offset) {
         return symbol_placement(exchange.records().get(value.reference()?)?);
     }
     let elements = named_parameter(record, "GEOMETRIC_SET", simple).and_then(ValueExt::list)?;

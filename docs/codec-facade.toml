@@ -105,6 +105,8 @@ names = [
     "StepCodec",
     "StepWriteOptions",
     "StepXmlWriteOptions",
+    "ManufacturingLinksExportPolicy",
+    "DesignRecipeExportPolicy",
     "Ap242XmlSchemaVersion",
     "StepSchema",
     "RegionShells",

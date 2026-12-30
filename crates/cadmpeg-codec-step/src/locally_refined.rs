@@ -10,6 +10,8 @@
 //! weights (`weights_positive`: `w > 0`) are stored and validated
 //! independently.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::geometry::nurbs::{
     KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
 };
@@ -182,7 +184,7 @@ impl LocalBSplineBasis {
             if knot_idx < 1 || mult < 1 {
                 return None;
             }
-            let zero_based = usize::try_from(knot_idx - 1).ok()?;
+            let zero_based = usize::try_from(knot_idx.checked_sub(1_i64)?).ok()?;
             let knot_val = *axis_knots.get(zero_based)?;
             if !knot_val.is_finite() {
                 return None;
@@ -224,10 +226,10 @@ impl LocalBSplineBasis {
             return None;
         }
         let m = local.len(); // degree + 2
-        if m != degree + 2 {
+        if Some(m) != degree.checked_add(2_usize) {
             return None;
         }
-        let last_knot = local[m - 1];
+        let last_knot = *local.last()?;
         if u < local[0] || u > last_knot {
             return Some(0.0);
         }
@@ -235,33 +237,35 @@ impl LocalBSplineBasis {
             return Some(0.0);
         }
         let at_domain_end = u == domain[1] && last_knot == domain[1];
-        let mut values: Vec<f64> = (0..(m - 1))
-            .map(|j| {
-                let a = local[j];
-                let b = local[j + 1];
-                if a < b && ((a <= u && u < b) || (at_domain_end && b == domain[1])) {
-                    1.0
-                } else {
-                    0.0
-                }
-            })
-            .collect();
+        let span_count = m.checked_sub(1_usize)?;
+        let mut values = Vec::with_capacity(span_count);
+        for pair in local.windows(2) {
+            let [a, b] = [pair[0], pair[1]];
+            let val = if a < b && ((a <= u && u < b) || (at_domain_end && b == domain[1])) {
+                1.0
+            } else {
+                0.0
+            };
+            values.push(val);
+        }
         for k in 1..=degree {
-            let len = m - 1 - k;
-            let next: Vec<f64> = (0..len)
-                .map(|j| {
-                    let d1 = local[j + k] - local[j];
-                    let d2 = local[j + k + 1] - local[j + 1];
-                    let mut sum = 0.0;
-                    if d1 > 0.0 {
-                        sum += ((u - local[j]) / d1) * values[j];
-                    }
-                    if d2 > 0.0 {
-                        sum += ((local[j + k + 1] - u) / d2) * values[j + 1];
-                    }
-                    sum
-                })
-                .collect();
+            let len = span_count.checked_sub(k)?;
+            let mut next = Vec::with_capacity(len);
+            for j in 0..len {
+                let jk = j.checked_add(k)?;
+                let j1 = j.checked_add(1_usize)?;
+                let jk1 = jk.checked_add(1_usize)?;
+                let d1 = local[jk] - local[j];
+                let d2 = local[jk1] - local[j1];
+                let mut sum = 0.0;
+                if d1 > 0.0 {
+                    sum += ((u - local[j]) / d1) * values[j];
+                }
+                if d2 > 0.0 {
+                    sum += ((local[jk1] - u) / d2) * values[j1];
+                }
+                next.push(sum);
+            }
             values = next;
         }
         Some(values[0])
@@ -420,7 +424,7 @@ pub(crate) fn validate_local_basis(
             }
         }
         prev_knot = Some(knot_idx);
-        let max_mult = if k_pos == 0 || k_pos + 1 == len {
+        let max_mult = if k_pos == 0 || k_pos.checked_add(1_usize) == Some(len) {
             basis.degree.checked_add(1)
         } else {
             Some(basis.degree)
@@ -548,8 +552,8 @@ pub(crate) fn validate_knot_values(
                 message: format!("knot value {val} is not finite"),
             });
         }
-        if idx > 0 {
-            let prev = knots[idx - 1];
+        if let Some(prev_idx) = idx.checked_sub(1_usize) {
+            let prev = knots[prev_idx];
             if prev.is_finite() && val.is_finite() && val <= prev {
                 issues.push(LocallyRefinedIssue {
                     rule: "spline_knot_values.WR1",
@@ -1034,7 +1038,8 @@ fn extract_tensor_axis(axis: &LocallyRefinedAxis) -> Option<(u32, KnotVector, Ve
         global_knots.push(*curr.last()?);
     }
     // Verify global knot vector length `n + degree + 1` and domain match.
-    if global_knots.len() != n + degree_usize + 1 {
+    let expected_knots = n.checked_add(degree_usize)?.checked_add(1_usize)?;
+    if global_knots.len() != expected_knots {
         return None;
     }
     if (global_knots[degree_usize] - axis.domain[0]).abs() > EPS_KNOT_DOMAIN
@@ -1061,7 +1066,9 @@ fn extract_tensor_axis(axis: &LocallyRefinedAxis) -> Option<(u32, KnotVector, Ve
 }
 
 fn eval_bspline_basis_vector(degree: usize, knots: &[f64], n: usize, u: f64) -> Option<Vec<f64>> {
-    if n <= degree || knots.len() != n + degree + 1 {
+    let n_plus_deg = n.checked_add(degree)?;
+    let expected_knots = n_plus_deg.checked_add(1_usize)?;
+    if n <= degree || knots.len() != expected_knots {
         return None;
     }
     let dom_lo = knots[degree];
@@ -1069,33 +1076,34 @@ fn eval_bspline_basis_vector(degree: usize, knots: &[f64], n: usize, u: f64) -> 
     if !u.is_finite() || u < dom_lo || u > dom_hi {
         return None;
     }
-    let mut vals: Vec<f64> = (0..(n + degree))
-        .map(|j| {
-            let a = knots[j];
-            let b = knots[j + 1];
-            if a < b && ((a <= u && u < b) || (u == dom_hi && b == dom_hi)) {
-                1.0
-            } else {
-                0.0
-            }
-        })
-        .collect();
+    let mut vals = Vec::with_capacity(n_plus_deg);
+    for pair in knots.windows(2) {
+        let [a, b] = [pair[0], pair[1]];
+        let val = if a < b && ((a <= u && u < b) || (u == dom_hi && b == dom_hi)) {
+            1.0
+        } else {
+            0.0
+        };
+        vals.push(val);
+    }
     for k in 1..=degree {
-        let len = n + degree - k;
-        let next: Vec<f64> = (0..len)
-            .map(|j| {
-                let d1 = knots[j + k] - knots[j];
-                let d2 = knots[j + k + 1] - knots[j + 1];
-                let mut sum = 0.0;
-                if d1 > 0.0 {
-                    sum += ((u - knots[j]) / d1) * vals[j];
-                }
-                if d2 > 0.0 {
-                    sum += ((knots[j + k + 1] - u) / d2) * vals[j + 1];
-                }
-                sum
-            })
-            .collect();
+        let len = n_plus_deg.checked_sub(k)?;
+        let mut next = Vec::with_capacity(len);
+        for j in 0..len {
+            let jk = j.checked_add(k)?;
+            let j1 = j.checked_add(1_usize)?;
+            let jk1 = jk.checked_add(1_usize)?;
+            let d1 = knots[jk] - knots[j];
+            let d2 = knots[jk1] - knots[j1];
+            let mut sum = 0.0;
+            if d1 > 0.0 {
+                sum += ((u - knots[j]) / d1) * vals[j];
+            }
+            if d2 > 0.0 {
+                sum += ((knots[jk1] - u) / d2) * vals[j1];
+            }
+            next.push(sum);
+        }
         vals = next;
     }
     Some(vals)

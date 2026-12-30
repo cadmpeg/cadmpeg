@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compare two revisions of an entity by the content that is not framing or
 //! attribute data (`docs/formats/asm.md` sections 3.2 and 5.1).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::sab::{Record, Token};
 
@@ -20,7 +21,15 @@ pub fn payload(record: &Record) -> &[Token] {
                 };
                 rest = tail;
             }
-            Token::Ident(part) if rest == part => return &record.tokens[index + 1..],
+            Token::Ident(part) if rest == part => {
+                if let Some(tokens) = index
+                    .checked_add(1)
+                    .and_then(|start| record.tokens.get(start..))
+                {
+                    return tokens;
+                }
+                break;
+            }
             _ => break,
         }
     }

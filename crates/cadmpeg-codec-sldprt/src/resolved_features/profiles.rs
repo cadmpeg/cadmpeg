@@ -935,13 +935,17 @@ impl ExactProfiles {
         sole::sole_in(sketches, |sketch| sketch.index == Some(*index))
     }
 
-    /// The first record of each sketch object of the earlier stream `config` that profile features
-    /// of the lane `lane` have, with the name of the feature.
-    pub(crate) fn shared_sketch_owners(&self, lane: &str, config: &str) -> Vec<(usize, &str)> {
+    /// Each sketch object of the stream `config` that profile features of the lane `lane` name, with
+    /// the name of the feature.
+    pub(crate) fn shared_sketch_owners(
+        &self,
+        lane: &str,
+        config: &str,
+    ) -> Vec<(&crate::carchive::reader::WalkedSketch, &str)> {
         let shared = self.slice(lane, |walk| &walk.shared_sketches).iter();
         let owned = shared.filter_map(|(name, _)| {
             let sketch = self.shared_sketch(lane, config, name)?;
-            Some((sketch.records.first()?.0, name.as_str()))
+            Some((sketch, name.as_str()))
         });
         owned.collect()
     }

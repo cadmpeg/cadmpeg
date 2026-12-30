@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edge-recipe selectors and the topology recipe structures they name.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::records::serde_column::SliceColumn;
 use serde::Deserialize;
@@ -318,7 +319,7 @@ crate::wire_forms::wire_forms! {
 impl TryFrom<DesignTopologyRecipeSideWire> for DesignTopologyRecipeSide {
     type Error = &'static str;
     fn try_from(wire: DesignTopologyRecipeSideWire) -> Result<Self, Self::Error> {
-        if wire.field_count != wire.scalars.len() + 1 {
+        if wire.scalars.len().checked_add(1) != Some(wire.field_count) {
             return Err("field_count disagrees with scalars");
         }
         if wire.payload_entry_count != wire.entries.len() {
@@ -335,7 +336,10 @@ impl TryFrom<DesignTopologyRecipeSideWire> for DesignTopologyRecipeSide {
 
 impl DesignTopologyRecipeSide {
     pub fn field_count(&self) -> usize {
-        self.scalars.len() + 1
+        self.scalars
+            .len()
+            .checked_add(1)
+            .unwrap_or(self.scalars.len())
     }
 }
 
@@ -464,7 +468,7 @@ struct DesignTopologyRecipeTripletWire {
 
 impl DesignTopologyRecipeTriplet {
     pub fn vertex_ordinal(&self) -> u32 {
-        self.outer.get() - 1
+        self.outer.get().abs_diff(1)
     }
 }
 

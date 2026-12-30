@@ -2,6 +2,8 @@
 //! Block definitions, inserts, arrays of inserts (`MINSERT`), attributes
 //! (`ATTDEF`/`ATTRIB`), dynamic-block links, and external references.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -1790,7 +1792,10 @@ fn find_cycle_edges(edges: &[(ProductDefinitionId, ProductDefinitionId)]) -> BTr
                 continue;
             }
             let (edge_idx, child) = children[*next_i];
-            *next_i += 1;
+            let Some(advanced) = next_i.checked_add(1) else {
+                break;
+            };
+            *next_i = advanced;
             match color.get(child).copied().unwrap_or(0) {
                 1 => {
                     skip.insert(edge_idx);

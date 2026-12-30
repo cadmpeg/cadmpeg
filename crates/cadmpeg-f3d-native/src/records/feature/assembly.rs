@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::combine::{DesignExternalDocument, DesignExternalSelectorHead};
 use super::hole::DesignHoleConstruction;
 use super::work_geometry::DesignWorkPointConstruction;
@@ -1174,7 +1176,9 @@ impl DesignAssemblyOperandPath {
             && self.occurrence_lists().is_empty()
             && u64::try_from(first.value.as_str().encode_utf16().count())
                 .ok()
-                .and_then(|units| first.offset.checked_add(4 + 2 * units))
+                .and_then(|units| units.checked_mul(2))
+                .and_then(|bytes| bytes.checked_add(4))
+                .and_then(|bytes| first.offset.checked_add(bytes))
                 == Some(second.offset)
     }
 

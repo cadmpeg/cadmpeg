@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The OLE property-set streams of a scene (§1.4).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_container::compound::CompoundSnapshot;
@@ -96,8 +98,8 @@ impl Properties {
     fn skip(&mut self, clause: impl FnOnce() -> String) {
         if self.unread.len() < UNREAD_NOTES {
             self.unread.push(clause());
-        } else {
-            self.unread_more += 1;
+        } else if let Some(next) = self.unread_more.checked_add(1) {
+            self.unread_more = next;
         }
     }
 }
@@ -255,7 +257,7 @@ fn read_profile(
 fn entries(section: &Section<'_>) -> (Vec<PropertyEntry>, usize) {
     let mut stored: Vec<PropertyEntry> = Vec::with_capacity(section.property_count());
     let mut seen = BTreeMap::new();
-    let mut repeated = 0;
+    let mut repeated = 0_usize;
     for entry in section.properties() {
         match seen.get(&entry.id) {
             None => {
@@ -263,7 +265,9 @@ fn entries(section: &Section<'_>) -> (Vec<PropertyEntry>, usize) {
                 stored.push(entry);
             }
             Some(&index) => {
-                repeated += 1;
+                if let Some(next) = repeated.checked_add(1) {
+                    repeated = next;
+                }
                 if let Some(kept) = stored.get_mut(index) {
                     if kind(section, kept.offset).is_err() && kind(section, entry.offset).is_ok() {
                         kept.offset = entry.offset;
@@ -536,14 +540,16 @@ fn shown(name: &str) -> String {
 }
 
 fn capped(name: &str, mut notes: Vec<LossNote>, more: usize) -> Vec<LossNote> {
-    let beyond = notes.len().max(UNREAD_NOTES) - UNREAD_NOTES;
+    let beyond = notes.get(UNREAD_NOTES..).map_or(0, <[LossNote]>::len);
     notes.truncate(UNREAD_NOTES);
-    let more = more + beyond;
-    if more > 0 {
-        notes.push(IronCadLossCode::PropertyUnread.note(format!(
-            "stream `{name}`: parts not read beyond these notes: {more}"
-        )));
-    }
+    let count = match more.checked_add(beyond) {
+        Some(0) => return notes,
+        Some(total) => total.to_string(),
+        None => "overflow".to_owned(),
+    };
+    notes.push(IronCadLossCode::PropertyUnread.note(format!(
+        "stream `{name}`: parts not read beyond these notes: {count}"
+    )));
     notes
 }
 

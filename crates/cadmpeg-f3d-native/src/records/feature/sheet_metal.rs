@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sheet-metal features: base flange, edge flange and hem, with the bend and width forms they state.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::records::serde_column::SliceColumn;
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 
@@ -345,24 +347,24 @@ cadmpeg_core::named_optional_field!(
 /// A group record index with a representable recipe index three records later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u32", into = "u32")]
-pub struct DesignRecipeGroupIndex(u32);
+pub struct DesignRecipeGroupIndex(u32, u32);
 
 impl DesignRecipeGroupIndex {
     pub fn get(self) -> u32 {
         self.0
     }
     fn operand(self) -> u32 {
-        self.0 + 3
+        self.1
     }
 }
 
 impl TryFrom<u32> for DesignRecipeGroupIndex {
     type Error = String;
     fn try_from(value: u32) -> Result<Self, Self::Error> {
-        value
+        let operand = value
             .checked_add(3)
             .ok_or("group_record_index + 3 overflows")?;
-        Ok(Self(value))
+        Ok(Self(value, operand))
     }
 }
 

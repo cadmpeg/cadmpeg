@@ -11,6 +11,7 @@
 //! seed's, is left out of the pattern and adds `assembly.pattern-unread`; the
 //! occurrence of that copy stays an occurrence. A pattern that does not read
 //! adds `assembly.pattern-unread`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -50,8 +51,10 @@ const PROFILE_CLASS: &str = "CLSID_JProfile";
 /// Bytes of one item of a pattern's copy list (§9.14) besides the identifier's
 /// decimal digits: the identifier, the byte `0x10` and a zero byte.
 const LIST_ITEM_FIXED: usize = 6;
+const MIN_LIST_ITEM_LEN: usize = LIST_ITEM_FIXED + 1;
 const LIST_TRAILER_LEN: usize = 12;
 const LIST_GAP_LEN: usize = 1;
+const MIN_COPY_LIST_LEN: usize = LIST_TRAILER_LEN + LIST_GAP_LEN + 4 + MIN_LIST_ITEM_LEN;
 const LIST_ITEM_MARK: u8 = 0x10;
 
 fn note(message: String) -> LossNote {
@@ -62,7 +65,7 @@ fn copy_list_at(bytes: &[u8], at: usize) -> Option<Vec<u32>> {
     let items = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
     let end = bytes.len().checked_sub(LIST_TRAILER_LEN)?;
     let mut next = at.checked_add(4)?.checked_add(LIST_GAP_LEN)?;
-    if items == 0 || items > end.checked_sub(next)? / (LIST_ITEM_FIXED + 1) {
+    if items == 0 || items > end.checked_sub(next)?.checked_div(MIN_LIST_ITEM_LEN)? {
         return None;
     }
     let mut ids = Vec::new();
@@ -85,9 +88,7 @@ fn copy_list_at(bytes: &[u8], at: usize) -> Option<Vec<u32>> {
 }
 
 fn copy_list(bytes: &[u8]) -> Option<Vec<u32>> {
-    let last = bytes
-        .len()
-        .checked_sub(LIST_TRAILER_LEN + LIST_GAP_LEN + 4 + LIST_ITEM_FIXED + 1)?;
+    let last = bytes.len().checked_sub(MIN_COPY_LIST_LEN)?;
     let mut found = None;
     for at in 0..=last {
         if let Some(ids) = copy_list_at(bytes, at) {

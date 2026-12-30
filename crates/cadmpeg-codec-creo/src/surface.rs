@@ -564,33 +564,16 @@ fn positional_spline_close(
     positional_spline_replay_body_end(payload, prototype, body.start, body.end, cache)
 }
 
-fn take_spline_scalars(
-    body: &[u8],
-    cursor: &mut usize,
-    count: usize,
-    name: &str,
-    cache: &scalar::ScalarCache,
-) -> Option<Vec<f64>> {
-    let remaining = body.len().checked_sub(*cursor)?;
-    if count > remaining {
+fn take_spline_scalars(body: &[u8], cursor: &mut usize, count: usize) -> Option<Vec<f64>> {
+    let remaining = body.get(*cursor..)?;
+    if count > remaining.len().checked_mul(3)? {
         return None;
     }
-    let mut values = Vec::new();
-    for _ in 0..count {
-        let (value, next) = named_spline_scalar_slot(
-            &SurfacePrototypeFamily::Spline(SplineLabel::Spline),
-            name,
-            body,
-            *cursor,
-            cache,
-        )?;
-        let value = value?;
-        if next <= *cursor {
-            return None;
-        }
-        values.push(value);
-        *cursor = next;
+    let (values, consumed) = scalar::decode_spline_frame_scalar_slots_prefix(remaining, count)?;
+    if count > 0 && consumed == 0 {
+        return None;
     }
+    *cursor = cursor.checked_add(consumed)?;
     Some(values)
 }
 
@@ -605,14 +588,8 @@ fn spline_vectors(values: &[f64]) -> Option<Vec<[f64; 3]>> {
     Some(vectors)
 }
 
-fn take_spline_vectors(
-    body: &[u8],
-    cursor: &mut usize,
-    count: usize,
-    name: &str,
-    cache: &scalar::ScalarCache,
-) -> Option<Vec<[f64; 3]>> {
-    let scalars = take_spline_scalars(body, cursor, count, name, cache)?;
+fn take_spline_vectors(body: &[u8], cursor: &mut usize, count: usize) -> Option<Vec<[f64; 3]>> {
+    let scalars = take_spline_scalars(body, cursor, count)?;
     spline_vectors(&scalars)
 }
 
@@ -640,38 +617,28 @@ fn parse_positional_spline_replay(
     let Some(point_count) = shape.point_count.checked_mul(3) else {
         return Ok(None);
     };
-    let Some(points) = take_spline_vectors(body, &mut cursor, point_count, "i_points", cache)
-    else {
+    let Some(points) = take_spline_vectors(body, &mut cursor, point_count) else {
         return Ok(None);
     };
     let Some(u_count) = shape.u_derivative_count.checked_mul(3) else {
         return Ok(None);
     };
-    let Some(u_derivatives) =
-        take_spline_vectors(body, &mut cursor, u_count, "end_u_tangts", cache)
-    else {
+    let Some(u_derivatives) = take_spline_vectors(body, &mut cursor, u_count) else {
         return Ok(None);
     };
     let Some(v_count) = shape.v_derivative_count.checked_mul(3) else {
         return Ok(None);
     };
-    let Some(v_derivatives) =
-        take_spline_vectors(body, &mut cursor, v_count, "end_v_tangts", cache)
-    else {
+    let Some(v_derivatives) = take_spline_vectors(body, &mut cursor, v_count) else {
         return Ok(None);
     };
-    let Some(mixed_derivatives) = take_spline_vectors(body, &mut cursor, 12, "end_uv_deriv", cache)
-    else {
+    let Some(mixed_derivatives) = take_spline_vectors(body, &mut cursor, 12) else {
         return Ok(None);
     };
-    let Some(u_parameters) =
-        take_spline_scalars(body, &mut cursor, shape.u_count, "u_params", cache)
-    else {
+    let Some(u_parameters) = take_spline_scalars(body, &mut cursor, shape.u_count) else {
         return Ok(None);
     };
-    let Some(v_parameters) =
-        take_spline_scalars(body, &mut cursor, shape.v_count, "v_params", cache)
-    else {
+    let Some(v_parameters) = take_spline_scalars(body, &mut cursor, shape.v_count) else {
         return Ok(None);
     };
     let Ok(mixed_derivatives) = <[[f64; 3]; 4]>::try_from(mixed_derivatives) else {
@@ -3662,6 +3629,15 @@ fn parsed_named_surface_value(
                 let remaining = body.get(values_start..)?;
                 bounded_len(u64::from(count), 1, remaining.len())?;
                 let extent = arrays::CountedScalars::extent(count)?;
+                if matches!(family, SurfacePrototypeFamily::Spline(_)) {
+                    let values = spline_frame_scalar_slots(ctx, remaining, extent.len(), refusal)?;
+                    let values = match values {
+                        Ok(values) => values,
+                        Err(error) => return Some(Err(error)),
+                    };
+                    return arrays::CountedScalars::from_values(extent, values)
+                        .map(|array| Ok(SurfaceNamedValue::CountedScalarArray(array)));
+                }
                 let slots = named_spline_scalar_slots(
                     family,
                     name,
@@ -3719,7 +3695,18 @@ fn parsed_named_surface_value(
                 | "end_tangts"
         );
         let array = if spline_field {
-            if let Some((grouped, _)) = (name == "end_tangts" && slot_count == 6)
+            if matches!(family, SurfacePrototypeFamily::Spline(_))
+                && matches!(
+                    name,
+                    "i_points" | "end_u_tangts" | "end_v_tangts" | "end_uv_deriv"
+                )
+            {
+                let values = match spline_frame_scalar_slots(ctx, remaining, slot_count, refusal)? {
+                    Ok(values) => values,
+                    Err(error) => return Some(Err(error)),
+                };
+                arrays::DimensionedScalars::from_values(extent, values)?
+            } else if let Some((grouped, _)) = (name == "end_tangts" && slot_count == 6)
                 .then(|| scalar::decode_grouped_frame_scalars_prefix::<6>(remaining))
                 .flatten()
                 .filter(|(_, end)| *end == remaining.len())
@@ -4062,6 +4049,28 @@ fn named_prototype_frames_cached<'a>(
                 truncated_at_close = true;
             } else if scalar_body {
                 let mut bounded = false;
+                if name == "envlp" {
+                    let Some(field) = payload.get(value_offset..value_end) else {
+                        continue;
+                    };
+                    let closes = |length: &usize| {
+                        field.get(*length..).is_some_and(|remaining| {
+                            remaining.is_empty()
+                                || remaining == [0xe1]
+                                || remaining.first() == Some(&psb::token::COMPOUND_CLOSE)
+                                || remaining.first() == Some(&psb::token::NAMED_RECORD)
+                                || starts_with_prototype_block_close(remaining)
+                                || starts_with_named_field_close(remaining)
+                        })
+                    };
+                    if let Some(length) = bounded_envelope_body_len(field).filter(closes) {
+                        let Some(end) = value_offset.checked_add(length) else {
+                            continue;
+                        };
+                        value_end = end;
+                        bounded = true;
+                    }
+                }
                 if name == "local_sys" {
                     let Some(field) = payload.get(value_offset..value_end) else {
                         continue;
@@ -7166,6 +7175,15 @@ fn named_vector_scalar_body_len(
         values_start,
         ..
     } = scalar::dimensioned_scalar_header(body)?;
+    if matches!(family, SurfacePrototypeFamily::Spline(_))
+        && matches!(
+            name,
+            "i_points" | "end_u_tangts" | "end_v_tangts" | "end_uv_deriv"
+        )
+    {
+        return scalar::decode_spline_frame_scalar_slots_prefix(&body[values_start..], slot_count)
+            .map(|(_, consumed)| values_start + consumed);
+    }
     if name == "end_tangts" && slot_count == 6 {
         if let Some((_, consumed)) =
             scalar::decode_grouped_frame_scalars_prefix::<6>(&body[values_start..])
@@ -7458,11 +7476,61 @@ fn scalar_slots(
     Some(slots)
 }
 
+fn spline_frame_scalar_slots(
+    ctx: &DecodeContext<'_>,
+    body: &[u8],
+    count: usize,
+    refusal: &mut ScalarBodyRefusal,
+) -> Option<Result<Vec<Option<f64>>, CodecError>> {
+    let Some((decoded, consumed)) = scalar::decode_spline_frame_scalar_slots_prefix(body, count)
+    else {
+        refusal.state(scalar_body_refusal(body, count, 0, 0));
+        return None;
+    };
+    if consumed != body.len() {
+        refusal.state(trailing_scalar_body_refusal(body, count, consumed));
+        return None;
+    }
+    let mut values = match ctx.alloc_filled(count, None, "creo spline frame scalars") {
+        Ok(values) => values,
+        Err(error) => return Some(Err(error)),
+    };
+    for (slot, value) in values.iter_mut().zip(decoded) {
+        *slot = Some(value);
+    }
+    Some(Ok(values))
+}
+
+fn bounded_envelope_body_len(body: &[u8]) -> Option<usize> {
+    let scalar::DimensionedScalarHeader {
+        slot_count,
+        values_start,
+        ..
+    } = scalar::dimensioned_scalar_header(body)?;
+    let mut refusal = ScalarBodyRefusal::default();
+    let (_, consumed) =
+        envelope_scalar_slots_prefix(&body[values_start..], slot_count, &mut refusal)?;
+    Some(values_start + consumed)
+}
+
 fn envelope_scalar_slots(
     body: &[u8],
     count: usize,
     refusal: &mut ScalarBodyRefusal,
 ) -> Option<Vec<Option<f64>>> {
+    let (slots, consumed) = envelope_scalar_slots_prefix(body, count, refusal)?;
+    if consumed != body.len() {
+        refusal.state(trailing_scalar_body_refusal(body, count, consumed));
+        return None;
+    }
+    Some(slots)
+}
+
+fn envelope_scalar_slots_prefix(
+    body: &[u8],
+    count: usize,
+    refusal: &mut ScalarBodyRefusal,
+) -> Option<(Vec<Option<f64>>, usize)> {
     let mut view = cadmpeg_core::decode::View::over_retained(body);
     let mut slots: Vec<Option<f64>> = Vec::new();
     while slots.len() < count {
@@ -7497,16 +7565,15 @@ fn envelope_scalar_slots(
         };
         slots.push(Some(value));
     }
-    if !view.is_empty() {
-        refusal.state(trailing_scalar_body_refusal(body, count, view.position()));
-        return None;
-    }
-    Some(slots)
+    Some((slots, view.position()))
 }
 
 fn envelope_scalar(head: u8, view: &mut cadmpeg_core::decode::View<'_>) -> Option<f64> {
     if let Some(angle) = scalar::sweep::angle(head) {
         return Some(angle);
+    }
+    if head == 0x0d {
+        return scalar::named_constant(0x0d);
     }
     let replaced_angle = (head <= 0x02)
         .then(|| {

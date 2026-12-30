@@ -154,6 +154,42 @@ fn a_value_ends_where_the_next_one_starts() {
     }
 }
 
+#[test]
+fn slots_preserve_empty_and_single_entries_and_counts_reject_overflow() {
+    let read_slots = |bytes: &[u8]| -> Result<_, CodecError> {
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())?;
+        let sec = Section::read(root, 0)?;
+        let slots = sec.slots(&ctx)?;
+        let collected: Vec<_> = slots
+            .iter()
+            .map(|slot| (slot.id, slot.view.window().to_vec()))
+            .collect();
+        assert_eq!(collected.len(), sec.property_count());
+        Ok((collected, slots.in_order))
+    };
+
+    assert_eq!(read_slots(&section(&[])).unwrap(), (Vec::new(), true));
+    assert_eq!(
+        read_slots(&section(&[(5, &[1, 2, 3, 4])])).unwrap(),
+        (vec![(5, vec![1, 2, 3, 4])], true)
+    );
+
+    let mut header = stream(&[]);
+    put(&mut header, 24, u32::MAX);
+    assert!(matches!(
+        PropertySetStream::read(View::over_retained(&header)),
+        Err(Fault::SectionList(_))
+    ));
+
+    let mut sec = section(&[]);
+    put(&mut sec, 4, u32::MAX);
+    assert!(matches!(
+        Section::read(View::over_retained(&sec), 0),
+        Err(Fault::PropertyList(_))
+    ));
+}
+
 fn dictionary(entries: &[(u32, u32, &[u8])]) -> Vec<u8> {
     let mut bytes = u32::try_from(entries.len()).unwrap().to_le_bytes().to_vec();
     for (id, units, name) in entries {
