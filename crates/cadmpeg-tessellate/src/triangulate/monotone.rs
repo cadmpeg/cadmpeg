@@ -48,9 +48,10 @@ pub(super) fn triangulate_simple(points: &[Uv], ring: &[usize]) -> Option<Vec<[u
     let next: Vec<usize> = (0..m)
         .map(|i| i.checked_add(1).filter(|&n| n < m).unwrap_or(0))
         .collect();
+    let last_vertex = m.checked_sub(1)?;
     let prev: Vec<usize> = (0..m)
-        .map(|i| i.checked_sub(1).unwrap_or(m.checked_sub(1)?))
-        .collect::<Option<Vec<_>>>()?;
+        .map(|i| i.checked_sub(1).unwrap_or(last_vertex))
+        .collect();
 
     let mut order: Vec<usize> = (0..m).collect();
     order.sort_unstable_by(|&a, &b| {
@@ -312,7 +313,7 @@ fn triangulate_monotone(
     let mut stack = vec![sorted[0], sorted[1]];
     let last_idx = k.checked_sub(1)?;
     for &(u, u_left) in &sorted[2..last_idx] {
-        let Some(&(top, top_left)) = stack.last() else {
+        let Some(&(_top, top_left)) = stack.last() else {
             return None;
         };
         if u_left != top_left {

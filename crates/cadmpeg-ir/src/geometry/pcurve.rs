@@ -1583,9 +1583,7 @@ impl PolarPcurveNurbs {
 
     /// Rational weights in pole order.
     pub fn weights(&self) -> Option<Vec<NonZeroReal>> {
-        if self.poles.weight_at(0).is_none() {
-            return None;
-        }
+        self.poles.weight_at(0)?;
         (0..self.poles.count())
             .map(|index| self.poles.weight_at(index))
             .collect()
@@ -2132,7 +2130,9 @@ impl PcurveGeometry {
             | Self::SphericalGreatCircle(_) => None,
         });
         if ctx.is_none() {
-            depth.set(depth.get().checked_sub(1).unwrap_or(0));
+            if let Some(next) = depth.get().checked_sub(1) {
+                depth.set(next);
+            }
         }
         result
     }

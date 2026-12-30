@@ -363,13 +363,11 @@ fn instance_bodies_replace_prototype_bodies_on_targeted_occurrence() {
                 ]),
             )
         });
-    let occurrences = vec![
-        occurrence("plain", &part, None, 0, Transform::identity()),
-        occurrence("cut", &part, None, 1, shifted(4.0)),
-    ];
-    top.occurrences = vec![occurrence_id("plain"), occurrence_id("cut")];
+    let plain = occurrence("plain", &part, None, 0, Transform::identity()).0;
+    let cut = occurrence("cut", &part, None, 1, shifted(4.0)).0;
+    top.occurrences = vec![plain.id.clone(), cut.id.clone()];
     ir.model.product_definitions.extend([part, top]);
-    state(&mut ir, occurrences);
+    ir.model.occurrences.extend([plain, cut]);
     let parts = part_structure(&ir);
     let targets: Vec<_> = parts
         .assemblies
