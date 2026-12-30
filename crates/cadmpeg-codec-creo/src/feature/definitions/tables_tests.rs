@@ -543,3 +543,17 @@ fn dimension_tables_skip_repeated_wrapper_tokens() {
     assert_eq!(parsed_dim.declared_count, 0);
     assert_eq!(parsed_dim.entity_ref, Some(0x42));
 }
+
+#[test]
+fn named_variable_row_separator_skips_f1_to_f3_and_e0_before_e2() {
+    let payload = b"\x00\xf1\x01\xe2";
+    assert_eq!(
+        super::variable_row_separator_end(payload, 0, payload.len(), None, false),
+        Some(4)
+    );
+    let with_e0 = b"\x00\xe0\x01\xe2";
+    assert_eq!(
+        super::variable_row_separator_end(with_e0, 0, with_e0.len(), None, false),
+        Some(4)
+    );
+}

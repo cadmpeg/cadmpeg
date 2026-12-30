@@ -1447,7 +1447,12 @@ fn variable_row_separator_end(
     cursor: usize,
     end: usize,
     class_bytes: Option<&[u8]>,
+    stop_at_boundary: bool,
 ) -> Option<usize> {
+    if !stop_at_boundary && class_bytes.is_none() {
+        return cadmpeg_core::bytes::find_in(payload, &[0xe2], cursor, end)
+            .and_then(|separator| separator.checked_add(1));
+    }
     let mut scan = cursor;
     while scan < end {
         let byte = payload[scan];
@@ -1462,8 +1467,8 @@ fn variable_row_separator_end(
             return scan.checked_add(1);
         }
         // Stop before another section/table record or closing wrapper so a
-        // damaged row missing its delimiter cannot swallow later rows.
-        if matches!(byte, 0xe0 | 0xf1..=0xf3) {
+        // damaged positional row missing its delimiter cannot swallow later rows.
+        if stop_at_boundary && matches!(byte, 0xe0 | 0xf1..=0xf3) {
             return None;
         }
         scan = scan.checked_add(1)?;
@@ -1498,7 +1503,8 @@ fn variable_table_rows(
         };
         match mode {
             VariableTableMode::Named => {
-                let Some(after) = variable_row_separator_end(payload, next, end, None) else {
+                let Some(after) = variable_row_separator_end(payload, next, end, None, false)
+                else {
                     break;
                 };
                 cursor = after;
@@ -1511,7 +1517,8 @@ fn variable_table_rows(
                     .is_some_and(|next_len| next_len < row_limit)
                 {
                     let close_class = rows.is_empty().then_some(class_bytes);
-                    let Some(after) = variable_row_separator_end(payload, cursor, end, close_class)
+                    let Some(after) =
+                        variable_row_separator_end(payload, cursor, end, close_class, true)
                     else {
                         break;
                     };
