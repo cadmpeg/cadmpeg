@@ -2639,9 +2639,18 @@ fn generated_projected_brep_c2_curve(
                 })
                 .map_err(|error| CodecError::NotImplemented(error.to_string()))?;
             if reversed {
-                let sum = projected.knots()[usize::try_from(projected.degree()).map_err(|_| {
-                    CodecError::Malformed("Rhino count exceeds address space".into())
-                })?] + projected.knots()[projected.pole_count()];
+                let [start, end] = cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+                    projected.degree(),
+                    projected.knots(),
+                    projected.pole_count(),
+                )
+                .ok_or_else(|| {
+                    CodecError::NotImplemented(format!(
+                        "curve {} has no active knot domain",
+                        edge.curve_id
+                    ))
+                })?;
+                let sum = start + end;
                 projected.reverse_parameterization();
                 projected
                     .edit_knots(|knots| {

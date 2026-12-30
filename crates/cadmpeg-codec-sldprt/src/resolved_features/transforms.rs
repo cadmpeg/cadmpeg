@@ -735,11 +735,10 @@ pub(super) fn marker_entities<'a>(
         filter,
         visited: HashSet::new(),
         settled: HashMap::new(),
-        remaining: MARKER_ENTITY_WALK_EXPANSIONS,
-        exhausted: false,
+        budget: cadmpeg_core::decode::WorkBudget::new(MARKER_ENTITY_WALK_EXPANSIONS),
     };
     let found = walk.entities(marker_id)?.entities;
-    if walk.exhausted {
+    if walk.budget.exhausted() {
         return Ok(Vec::new());
     }
     let mut result = found.into_iter().cloned().collect::<Vec<_>>();
@@ -763,8 +762,7 @@ struct MarkerEntityWalk<'a, 'loci, 'm, 'f, 'c> {
     filter: MarkerEntityFilter<'f>,
     visited: HashSet<&'a str>,
     settled: HashMap<&'a str, HashSet<&'loci SketchEntityId>>,
-    remaining: usize,
-    exhausted: bool,
+    budget: cadmpeg_core::decode::WorkBudget,
 }
 
 impl<'a, 'loci> MarkerEntityWalk<'a, 'loci, '_, '_, '_> {
@@ -808,14 +806,18 @@ impl<'a, 'loci> MarkerEntityWalk<'a, 'loci, '_, '_, '_> {
                 cut_by_path: false,
             });
         }
-        self.exhausted |= self.remaining == 0;
-        if self.exhausted || !self.visited.insert(marker_id) {
+        if self.budget.exhausted() || !self.visited.insert(marker_id) {
             return Ok(MarkerEntities {
                 entities: HashSet::new(),
                 cut_by_path: true,
             });
         }
-        self.remaining -= 1;
+        if !self.budget.charge() {
+            return Ok(MarkerEntities {
+                entities: HashSet::new(),
+                cut_by_path: true,
+            });
+        }
         let result = self.linked_entities(marker_id, direct);
         self.visited.remove(marker_id);
         let result = result?;

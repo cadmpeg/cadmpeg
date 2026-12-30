@@ -154,6 +154,7 @@ cadmpeg_ir::loss_codes! {
     WriterWireBodyUnjoined => "writer.wire-body-unjoined",
     WriterFaceLoopsUnchained => "writer.face-loops-unchained",
     WriterEdgeRangeAssumed => "writer.edge-range-assumed",
+    WriterTorusBandAssumed => "writer.torus-band-assumed",
     WriterPcurveOmitted => "writer.pcurve-omitted",
     WriterPcurveDirectionAssumed => "writer.pcurve-direction-assumed",
     WriterUnownedTopologyOmitted => "writer.unowned-topology-omitted",
@@ -279,6 +280,7 @@ impl IgesLossCode {
             | Self::WriterFaceOpacityNotRepresented
             | Self::WriterAppearanceNotRepresented
             | Self::WriterEdgeRangeAssumed
+            | Self::WriterTorusBandAssumed
             | Self::WriterPcurveOmitted
             | Self::WriterPcurveDirectionAssumed
             | Self::WriterPcurveMetadataNotRepresented
@@ -330,6 +332,7 @@ impl IgesLossCode {
             | Self::WriterLoopClassificationOmitted
             | Self::WriterUnownedTopologyOmitted => LossTaxonomy::TopologyNotTransferred,
             Self::WriterEdgeRangeAssumed
+            | Self::WriterTorusBandAssumed
             | Self::WriterLoopClassificationAssumed
             | Self::WriterPcurveDirectionAssumed
             | Self::WriterSplineClaimAssumed => LossTaxonomy::TopologyGaugeSubstituted,

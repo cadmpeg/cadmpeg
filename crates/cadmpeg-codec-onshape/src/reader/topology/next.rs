@@ -20,11 +20,11 @@ const WORK_LIMIT: usize = 1_000_000;
 type Point = [f64; 2];
 type Segment = (Point, Point);
 
-fn charge(work: &mut usize, cost: Option<usize>) -> Mapping<()> {
+fn charge(work: &cadmpeg_core::decode::WorkBudget, cost: Option<usize>) -> Mapping<()> {
     let cost = cost.ok_or("the exact extent work count exceeds the limit")?;
-    *work = work
-        .checked_sub(cost)
-        .ok_or("the exact extent work budget is exhausted")?;
+    if !work.charge_by(cost) {
+        return Err("the exact extent work budget is exhausted".into());
+    }
     Ok(())
 }
 
@@ -495,7 +495,7 @@ fn read_profile(
     feature: &Value,
     profile: &Selected,
     sketches: &[SolvedSketch],
-    work: &mut usize,
+    work: &cadmpeg_core::decode::WorkBudget,
 ) -> Mapping<Profile> {
     let (sketch, curves) = source_curves(profile, sketches)?;
     let frame = sketch.frame;
@@ -616,7 +616,7 @@ fn read_face(
     face: &Value,
     state: &State,
     profile: &Profile,
-    work: &mut usize,
+    work: &cadmpeg_core::decode::WorkBudget,
 ) -> Mapping<Face> {
     let frame = &profile.frame;
     let surface = face
@@ -772,8 +772,8 @@ pub(super) fn prove(
     profile: &Selected,
     sketches: &[SolvedSketch],
 ) -> Mapping<Picked> {
-    let mut work = WORK_LIMIT;
-    let profile = read_profile(feature, profile, sketches, &mut work)?;
+    let work = cadmpeg_core::decode::WorkBudget::new(WORK_LIMIT);
+    let profile = read_profile(feature, profile, sketches, &work)?;
     if matches!(profile.shape, Shape::Polygon(_)) {
         convex(&profile.corners, &profile.ends, profile.normal)?;
     }
@@ -784,7 +784,7 @@ pub(super) fn prove(
         if !state.live_faces.contains(id) {
             continue;
         }
-        let face = read_face(id, face, state, &profile, &mut work)?;
+        let face = read_face(id, face, state, &profile, &work)?;
         if face.bounds[1] < reach[0] - tolerance
             || face.bounds[0] > reach[1] + tolerance
             || face.bounds[3] < reach[2] - tolerance
@@ -800,7 +800,7 @@ pub(super) fn prove(
         faces.push(face);
     }
     charge(
-        &mut work,
+        &work,
         faces
             .len()
             .checked_mul(faces.len())
@@ -823,7 +823,7 @@ pub(super) fn prove(
         };
         let mut first = true;
         for other in &faces {
-            charge(&mut work, Some(1))?;
+            charge(&work, Some(1))?;
             if blocks(other) {
                 first = false;
                 break;
