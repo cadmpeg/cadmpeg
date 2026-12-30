@@ -124,6 +124,14 @@ fn validate_neutral_and_native(decoded: cadmpeg_ir::codec::DecodeResult) {
 }
 
 fn synthetic_idw_bytes(schema: u32) -> Vec<u8> {
+    let refs = utf16le_bytes(&[
+        r"C:\Vault\Chassis\bracket.ipt",
+        r"C:\Vault\Chassis\frame.iam",
+    ]);
+    idw_with_reference_stream(schema, refs)
+}
+
+fn idw_with_reference_stream(schema: u32, refs: Vec<u8>) -> Vec<u8> {
     let dummy_rec = ([0x71; 16], vec![0_u8; 8]);
     let rse = companion_rse_streams(
         schema,
@@ -166,10 +174,6 @@ fn synthetic_idw_bytes(schema: u32) -> Vec<u8> {
         ],
     );
     let control = property_set_stream(FMTID_DESIGN_TRACKING_CONTROL, &[(22, "29.2.21500.0")]);
-    let refs = utf16le_bytes(&[
-        r"C:\Vault\Chassis\bracket.ipt",
-        r"C:\Vault\Chassis\frame.iam",
-    ]);
 
     let mut owned: Vec<(String, Vec<u8>)> = rse;
     owned.push(("\u{5}SummaryInformation".to_owned(), summary));
@@ -246,6 +250,63 @@ fn synthetic_ipn_bytes(schema: u32) -> Vec<u8> {
     build_cfb(INVENTOR_PRESENTATION_CLASS, &refs_slice)
 }
 
+fn external_paths(decoded: &cadmpeg_ir::codec::DecodeResult) -> Vec<&str> {
+    decoded
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .filter_map(|def| match &def.storage {
+            Storage::External(doc) => doc
+                .path
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_long_reference_stream_states_the_models_after_its_first_bytes() {
+    let mut refs = vec![0_u8; 2 << 20];
+    refs.extend(utf16le_bytes(&[r"C:\Vault\late.ipt"]));
+    refs.extend_from_slice(b"D:\\ascii name.IAM  \0.ipt\0notes.txt\0");
+    let decoded = InventorCodec
+        .decode(
+            &mut std::io::Cursor::new(&idw_with_reference_stream(31, refs)),
+            &DecodeOptions::default(),
+        )
+        .expect("idw decode");
+    assert_eq!(
+        external_paths(&decoded),
+        [r"C:\Vault\late.ipt", r"D:\ascii name.IAM"]
+    );
+}
+
+#[test]
+fn a_reference_stream_that_does_not_open_is_given_up_by_name() {
+    let mut bytes = synthetic_idw_bytes(31);
+    let name: Vec<u8> = "Ref0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let entry = bytes
+        .chunks_exact(128)
+        .position(|entry| entry.starts_with(&name) && entry[name.len()] == 0)
+        .expect("the directory lists the stream")
+        * 128;
+    bytes[entry + 116..entry + 120].copy_from_slice(&0x00ff_fff0_u32.to_le_bytes());
+    let decoded = InventorCodec
+        .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("idw decode");
+    assert!(external_paths(&decoded).is_empty());
+    assert!(
+        decoded.report().losses.iter().any(|loss| {
+            loss.code.to_string() == "decode:record.unreadable"
+                && loss.entity.as_deref().is_some_and(|id| id.contains("Ref0"))
+        }),
+        "{:#?}",
+        decoded.report().losses
+    );
+}
+
 #[test]
 fn idw_drawing_detects_inspects_decodes_and_validates() {
     let bytes = synthetic_idw_bytes(31);
@@ -304,21 +365,8 @@ fn idw_drawing_detects_inspects_decodes_and_validates() {
     assert!(source.attributes["referenced_models"].contains("bracket.ipt"));
     assert!(source.attributes["referenced_models"].contains("frame.iam"));
 
-    let external_paths: Vec<&str> = decoded
-        .ir()
-        .model
-        .product_definitions
-        .iter()
-        .filter_map(|def| match &def.storage {
-            Storage::External(doc) => doc
-                .path
-                .as_ref()
-                .map(cadmpeg_core::text::NonBlankString::as_str),
-            _ => None,
-        })
-        .collect();
     assert_eq!(
-        external_paths,
+        external_paths(&decoded),
         vec![
             r"C:\Vault\Chassis\bracket.ipt",
             r"C:\Vault\Chassis\frame.iam"
