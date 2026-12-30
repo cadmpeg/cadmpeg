@@ -89,7 +89,6 @@ fn check_shared_workpieces<'a>(
             seen = Some(bodies);
         }
         if differ {
-            let at = super::walk::format_at(at);
             super::error(
                 findings,
                 record.id,
@@ -117,7 +116,7 @@ fn check_record<'w, 'a>(
         .found
         .unplaced
         .iter()
-        .all(|at| lists.insert(at.split_last().map_or(&[][..], |(_, parent)| parent)))
+        .all(|at| lists.insert(at.0.split_last().map_or(&[][..], |(_, parent)| parent)))
     {
         super::error(
             findings,
@@ -181,7 +180,6 @@ fn check_record<'w, 'a>(
                 .get(setup)
                 .map_or(0, |setup| setup.workpieces.len());
             if usize::try_from(*index).map_or(true, |index| index >= count) {
-                let at = super::walk::format_at(at);
                 super::error(
                     findings,
                     id,
@@ -196,7 +194,6 @@ fn check_record<'w, 'a>(
         return;
     };
     for (at, anchor) in &record.found.anchors {
-        let at = super::walk::format_at(at);
         match anchor {
             Anchor::Input => super::error(
                 findings,
@@ -263,7 +260,7 @@ fn check_record<'w, 'a>(
         }
     }
     for (at, context) in &record.found.contexts {
-        let what = format!("pick context at {}", super::walk::format_at(at));
+        let what = format!("pick context at {at}");
         match context {
             PickContext::Occurrence(path) => {
                 check_path(records, scope, path, moved, id, findings);

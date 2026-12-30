@@ -1622,27 +1622,7 @@ fn eval_de_boor_4(
     }
     work.clear();
     work.extend_from_slice(&pts_w[knot_idx - deg..=knot_idx]);
-    for level in 1..=deg {
-        for j in (level..=deg).rev() {
-            let idx = knot_idx - deg + j;
-            let left = knots[idx];
-            let right = knots[idx + deg + 1 - level];
-            let denom = right - left;
-            let alpha = if denom.abs() <= 1.0e-18 {
-                0.0
-            } else {
-                (clamped - left) / denom
-            };
-            let prev = work[j - 1];
-            let cur = work[j];
-            work[j] = [
-                (1.0 - alpha) * prev[0] + alpha * cur[0],
-                (1.0 - alpha) * prev[1] + alpha * cur[1],
-                (1.0 - alpha) * prev[2] + alpha * cur[2],
-                (1.0 - alpha) * prev[3] + alpha * cur[3],
-            ];
-        }
-    }
+    cadmpeg_ir::eval::de_boor_blend(deg, knots, knot_idx - deg, clamped, work, None, 1.0e-18)?;
     Some(work[deg])
 }
 

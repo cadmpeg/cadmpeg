@@ -57,8 +57,8 @@ const fn name_kind(kind: NameKind) -> &'static str {
     }
 }
 
-pub(in crate::validate) fn class(pick: &Picked) -> Class {
-    match &pick.target {
+pub(in crate::validate) fn target_class(target: &PickTarget) -> Class {
+    match target {
         PickTarget::Entity(name) => name.kind().map_or(Class::Unknown, Class::Name),
         PickTarget::Sketch(_) => Class::Sketch,
         PickTarget::SketchEntity(_) => Class::SketchEntity,
@@ -79,18 +79,18 @@ pub(in crate::validate) fn class(pick: &Picked) -> Class {
     }
 }
 
-pub(in crate::validate::design) fn named<O: MemberOrder>(
-    selection: &Selection<O>,
-) -> Option<&[Picked]> {
+pub(in crate::validate) fn class(pick: &Picked) -> Class {
+    target_class(&pick.target)
+}
+
+pub(in crate::validate) fn named<O: MemberOrder>(selection: &Selection<O>) -> Option<&[Picked]> {
     match &selection.picks {
         Picks::Named(members) => Some(members.as_slice()),
         Picks::Unread | Picks::Rule { .. } => None,
     }
 }
 
-pub(in crate::validate::design) fn count<O: MemberOrder>(
-    selection: &Selection<O>,
-) -> Option<usize> {
+pub(in crate::validate) fn count<O: MemberOrder>(selection: &Selection<O>) -> Option<usize> {
     named(selection).map(<[Picked]>::len)
 }
 

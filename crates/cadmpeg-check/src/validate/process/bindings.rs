@@ -19,18 +19,8 @@ pub(super) fn check_bindings(
     let mut graph: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for record in walked {
         let id = record.id;
-        if let Some(error) = &record.found.error {
-            super::error(
-                findings,
-                id,
-                cadmpeg_ir::rule!(
-                    "process.record-cannot-be-walked",
-                    "record cannot be walked: {error}"
-                ),
-            );
-        }
         for choice in &record.found.choices {
-            let at = super::walk::format_at(&choice.at);
+            let at = &choice.at;
             for parameter in &choice.parameters {
                 if !records.parameters.contains_key(parameter.as_str()) {
                     super::error(
@@ -59,7 +49,6 @@ pub(super) fn check_bindings(
         // dependencies are read here.
         let expression = record.arena == "parameters";
         for (at, reference) in &record.found.references {
-            let at = super::walk::format_at(at);
             if expression {
                 if let ParamRef::Process(parameter) = reference {
                     graph.entry(id).or_default().insert(parameter.as_str());

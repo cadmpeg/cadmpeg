@@ -83,6 +83,40 @@ fn message_names(message: &str, id: &str) -> bool {
     })
 }
 
+#[derive(Default)]
+struct OwnerFindings {
+    by_owner: std::collections::HashMap<String, Vec<usize>>,
+    seen: usize,
+}
+
+impl OwnerFindings {
+    fn names(
+        &mut self,
+        findings: &[Finding],
+        owner: &str,
+        target: &str,
+        accept: fn(&Finding) -> bool,
+    ) -> bool {
+        for (position, finding) in findings.iter().enumerate().skip(self.seen) {
+            if !accept(finding) {
+                continue;
+            }
+            if let Some(entity) = &finding.entity {
+                self.by_owner
+                    .entry(entity.clone())
+                    .or_default()
+                    .push(position);
+            }
+        }
+        self.seen = findings.len();
+        self.by_owner.get(owner).is_some_and(|positions| {
+            positions
+                .iter()
+                .any(|&position| message_names(&findings[position].message, target))
+        })
+    }
+}
+
 /// Keys present in both `native_options` and `source_settings` of one record.
 pub(super) fn shared_option_keys<'a>(
     native: &'a cadmpeg_ir::design::options::NativeOptions,

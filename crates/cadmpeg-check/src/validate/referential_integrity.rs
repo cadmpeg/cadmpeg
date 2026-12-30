@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::record_finding;
+use super::{record_finding, OwnerFindings};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::index::identities::IdentitySet;
@@ -34,6 +34,24 @@ fn design_identities(ir: &CadIr) -> DesignSet<'_> {
     cadmpeg_ir::document::every_arena_registry!(collect)
 }
 
+const NON_TOPOLOGY_MISSING_REFERENCE_RULES: &[&str] = &[
+    "drawings.asset-unresolved",
+    "physics.references-missing",
+    "point_clouds.references-missing-product-definition",
+    "products.representation-names-no-body-definition",
+    "products.representation-names-no-feature-definition-scope",
+    "products.representation-names-no-occurrence-definition",
+    "referential_integrity.unresolved-typed-reference",
+    "saved_views.references-missing-product-definition",
+];
+
+fn is_non_topology_referential_finding(finding: &Finding) -> bool {
+    finding.check == Check::ReferentialIntegrity
+        && finding.severity == Severity::Error
+        && NON_TOPOLOGY_MISSING_REFERENCE_RULES
+            .binary_search(&finding.rule.as_str())
+            .is_ok()
+}
 pub(super) fn check_typed_references(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &CadIr,
@@ -205,6 +223,7 @@ fn check_typed_references_impl<'s, 'a: 's>(
             None
         };
     }
+    let mut owned = OwnerFindings::default();
     macro_rules! check_arenas {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
             $(check_arena(
@@ -212,7 +231,7 @@ fn check_typed_references_impl<'s, 'a: 's>(
                 &ir.$home.$field,
                 &targets,
                 arena_role!($field),
-                &mut seen,
+                (&mut seen, &mut owned),
                 findings,
             )?;)*
         };
@@ -503,7 +522,7 @@ fn check_entity_slice<T: EntitySchema>(
     entities: &[T],
     targets: &ReferenceTargets<'_>,
     role: RoleFn<T>,
-    seen: &mut SeenPairs,
+    (seen, owned): (&mut SeenPairs, &mut OwnerFindings),
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     for entity in entities {
@@ -514,7 +533,17 @@ fn check_entity_slice<T: EntitySchema>(
             targets.index,
             role,
             seen,
-            |_, finding| findings.push(finding),
+            |target, finding| {
+                if role.is_none() {
+                    if let (Some(target), Some(owner)) = (&target, &finding.entity) {
+                        if owned.names(findings, owner, target, is_non_topology_referential_finding)
+                        {
+                            return;
+                        }
+                    }
+                }
+                findings.push(finding);
+            },
         )?;
     }
     Ok(())
@@ -525,7 +554,7 @@ fn check_arena<T: EntitySchema + Sync>(
     entities: &[T],
     targets: &ReferenceTargets<'_>,
     role: RoleFn<T>,
-    seen: &mut SeenPairs,
+    state: (&mut SeenPairs, &mut OwnerFindings),
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     check_arena_threshold(
@@ -533,7 +562,7 @@ fn check_arena<T: EntitySchema + Sync>(
         entities,
         targets,
         role,
-        seen,
+        state,
         findings,
         (PARALLEL_ARENA_RECORDS, PARALLEL_CHUNK_RECORDS),
     )
@@ -544,7 +573,7 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
     entities: &[T],
     targets: &ReferenceTargets<'_>,
     role: RoleFn<T>,
-    seen: &mut SeenPairs,
+    (seen, owned): (&mut SeenPairs, &mut OwnerFindings),
     findings: &mut Vec<Finding>,
     (parallel_threshold, chunk_records): (usize, usize),
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -553,12 +582,12 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
         .sync_index
         .filter(|_| entities.len() >= parallel_threshold && workers >= 2)
     else {
-        return check_entity_slice(ctx, entities, targets, role, seen, findings);
+        return check_entity_slice(ctx, entities, targets, role, (seen, owned), findings);
     };
     let chunk_size = chunk_records.max(1);
     let chunks: Vec<&[T]> = entities.chunks(chunk_size).collect();
     if chunks.len() < 2 {
-        return check_entity_slice(ctx, entities, targets, role, seen, findings);
+        return check_entity_slice(ctx, entities, targets, role, (seen, owned), findings);
     }
     let design = targets.design;
     let resolved = targets.resolved;
@@ -585,6 +614,16 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
     let committed = checked.len();
     for (target, finding) in checked.into_iter().flatten() {
         if let (Some(target), Some(owner)) = (target, &finding.entity) {
+            if role.is_none()
+                && owned.names(
+                    findings,
+                    owner,
+                    &target,
+                    is_non_topology_referential_finding,
+                )
+            {
+                continue;
+            }
             if !seen.insert((owner.clone(), target)) {
                 continue;
             }
@@ -602,7 +641,7 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
             &entities[start.min(entities.len())..],
             targets,
             role,
-            seen,
+            (seen, owned),
             findings,
         );
     }
@@ -849,6 +888,40 @@ mod tests {
     }
 
     #[test]
+    fn non_missing_referential_finding_does_not_suppress_unresolved_typed_reference() {
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        let owner = "test:model:region#owner";
+        let missing = "test:model:shell#missing";
+        ir.geometry.regions.push(cadmpeg_ir::topology::Region::new(
+            owner.try_into().unwrap(),
+            "test:model:body#owner".try_into().unwrap(),
+            vec![missing.try_into().unwrap()],
+        ));
+        let identities = cadmpeg_ir::index::identities::BorrowedIdentities::<()>::new();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut findings = Vec::new();
+        crate::validate::record_finding(
+            &mut findings,
+            Check::ReferentialIntegrity,
+            Severity::Error,
+            Some(owner),
+            cadmpeg_ir::rule!(
+                "referential_integrity.entity-schema-cannot-state-typed-references",
+                "entity schema cannot state its typed references: {missing}"
+            ),
+        );
+        check_typed_references(&ctx, &ir, &identities, &mut findings).unwrap();
+        assert!(
+            findings.iter().any(|finding| {
+                finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                    && finding.entity.as_deref() == Some(owner)
+                    && finding.message == format!("unresolved typed reference {missing}")
+            }),
+            "dangling reference was suppressed by unrelated Check::ReferentialIntegrity error: {findings:?}"
+        );
+    }
+
+    #[test]
     fn a_message_names_an_identity_between_punctuation() {
         use crate::validate::message_names;
         let id = "test:model:face#1";
@@ -991,13 +1064,14 @@ mod tests {
             policy.limits.max_recursion_depth = max_depth;
             let (ctx_s, _) = DecodeContext::from_root_bytes(&[], &arena_s, &policy).unwrap();
             let mut seen_s = SeenPairs::default();
+            let mut owned_s = crate::validate::OwnerFindings::default();
             let mut findings_s = Vec::new();
             let res_s = check_arena_threshold(
                 &ctx_s,
                 &vertices,
                 &targets_s,
                 Some(role_of_vertex),
-                &mut seen_s,
+                (&mut seen_s, &mut owned_s),
                 &mut findings_s,
                 (usize::MAX, 32),
             );
@@ -1005,13 +1079,14 @@ mod tests {
             let arena_p = DecodeArena::new();
             let (ctx_p, _) = DecodeContext::from_root_bytes(&[], &arena_p, &policy).unwrap();
             let mut seen_p = SeenPairs::default();
+            let mut owned_p = crate::validate::OwnerFindings::default();
             let mut findings_p = Vec::new();
             let res_p = check_arena_threshold(
                 &ctx_p,
                 &vertices,
                 &targets_p,
                 Some(role_of_vertex),
-                &mut seen_p,
+                (&mut seen_p, &mut owned_p),
                 &mut findings_p,
                 (64, 32),
             );
@@ -1075,7 +1150,10 @@ mod tests {
                 sync_index: None,
             },
             Some(role_of_shell),
-            &mut SeenPairs::default(),
+            (
+                &mut SeenPairs::default(),
+                &mut crate::validate::OwnerFindings::default(),
+            ),
             &mut findings_s,
             (usize::MAX, 1),
         )
@@ -1090,7 +1168,10 @@ mod tests {
                 sync_index: Some(&identities),
             },
             Some(role_of_shell),
-            &mut SeenPairs::default(),
+            (
+                &mut SeenPairs::default(),
+                &mut crate::validate::OwnerFindings::default(),
+            ),
             &mut findings_p,
             (1, 1),
         )

@@ -7,30 +7,29 @@
 //! A place is the path of field names, variant names, map keys, and list
 //! indices from the definition to the dimension; a struct's `kind` tag, once
 //! written, also names the place of the struct's later fields. The dimensions
-//! of a definition are found in the JSON text the canonical walk writes for
-//! it, with the structs that write it: `Dimension` is the adjacently tagged
-//! enum serde names `Dimension`, tagged `literal`, `parameter`, or `negated`.
-//! Names and picks hold no dimension, and a dimension's value is not entered.
-//! Two literal reals are equal within the document's linear and angular
-//! tolerances.
+//! of a definition are found through [`crate::validate::json_walk`]:
+//! `Dimension` is serialized under `"Dimension:length"`, `"Dimension:angle"`,
+//! `"Dimension:real"`, or `"Dimension"` so each literal real is compared with
+//! its own tolerance (linear for lengths, angular for angles, and relative for
+//! dimensionless reals). Names and picks hold no dimension, and a dimension's
+//! value is not entered.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use serde_json::Value;
-
-use crate::validate::json_walk::{parse_value, walk_json, WalkHook};
-use cadmpeg_ir::design::configuration::Overrides;
-use cadmpeg_ir::design::feature::FeatureDefinition;
-use cadmpeg_ir::report::check::Finding;
-
 use std::collections::BTreeMap;
 
+use serde_json::{Map, Value};
+
+use crate::validate::json_walk::{walk_structs, Action, StructVisitor};
+use cadmpeg_ir::design::configuration::Overrides;
+use cadmpeg_ir::design::feature::FeatureDefinition;
 use cadmpeg_ir::queries::design::DesignRecords;
+use cadmpeg_ir::report::check::Finding;
+use cadmpeg_ir::units::Tolerances;
 
 pub(super) fn check(records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let design = &records.ir.design;
     let tolerances = &records.ir.tolerances;
-    let tolerance = tolerances.linear.get().max(tolerances.angular.get());
     let holders = design
         .configurations
         .iter()
@@ -42,7 +41,7 @@ pub(super) fn check(records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
                 .map(|arrangement| (arrangement.id.as_str(), &arrangement.overrides)),
         );
     for (holder, overrides) in holders {
-        check_overrides(records, holder, overrides, tolerance, findings);
+        check_overrides(records, holder, overrides, tolerances, findings);
     }
 }
 
@@ -50,7 +49,7 @@ fn check_overrides(
     records: &DesignRecords<'_>,
     holder: &str,
     overrides: &Overrides,
-    tolerance: f64,
+    tolerances: &Tolerances,
     findings: &mut Vec<Finding>,
 ) {
     for (feature, state) in &overrides.features {
@@ -66,8 +65,8 @@ fn check_overrides(
             let Some(stated) = base.get(place) else {
                 continue;
             };
-            if !dimension.equals(stated, tolerance) {
-                super::error(findings, holder, cadmpeg_ir::rule!("design.definition-override-states-another-dimension-base", 
+            if !dimension.equals(stated, tolerances) {
+                super::error(findings, holder, cadmpeg_ir::rule!("design.definition-override-states-another-dimension-base",
                     "definition override of {} states another dimension at {} than the base definition; a dimension difference is a parameter override",
                     feature.as_str(),
                     place.join(".")
@@ -77,13 +76,32 @@ fn check_overrides(
     }
 }
 
+#[derive(Clone, Copy)]
+enum DimensionKind {
+    Length,
+    Angle,
+    Other,
+}
+
+impl DimensionKind {
+    fn tolerance(self, tolerances: &Tolerances) -> f64 {
+        match self {
+            Self::Length => tolerances.linear.get(),
+            Self::Angle => tolerances.angular.get(),
+            Self::Other => 0.0,
+        }
+    }
+}
+
 struct Found {
+    kind: DimensionKind,
     arm: String,
     value: Value,
 }
 
 impl Found {
-    fn equals(&self, other: &Self, tolerance: f64) -> bool {
+    fn equals(&self, other: &Self, tolerances: &Tolerances) -> bool {
+        let tolerance = self.kind.tolerance(tolerances);
         self.arm == other.arm && close(&self.value, &other.value, tolerance)
     }
 }
@@ -123,85 +141,45 @@ fn close(left: &Value, right: &Value, tolerance: f64) -> bool {
 type Places = BTreeMap<Vec<String>, Found>;
 
 fn dimensions(definition: &FeatureDefinition) -> Option<Places> {
-    let mut collector = Collector::default();
-    walk_json(definition, true, &mut collector).ok()?;
-    Some(collector.found)
-}
-
-enum Role {
-    Entered,
-    Unentered,
-    Dimension { place: Vec<String>, from: usize },
+    let mut visitor = DimensionVisitor::default();
+    walk_structs(definition, true, &mut visitor).ok()?;
+    Some(visitor.found)
 }
 
 #[derive(Default)]
-struct Collector {
-    structs: Vec<Role>,
-    unentered: usize,
+struct DimensionVisitor {
     found: Places,
 }
 
-impl WalkHook for Collector {
-    fn begin(
-        &mut self,
-        name: &'static str,
-        path: impl FnOnce() -> Vec<String>,
-        start: usize,
-    ) -> bool {
-        let role = if self.unentered > 0 || matches!(name, "TopoName" | "Picked") {
-            Role::Unentered
-        } else if name == "Dimension" {
-            Role::Dimension {
-                place: path(),
-                from: start,
-            }
-        } else {
-            Role::Entered
+impl StructVisitor for DimensionVisitor {
+    type Token = DimensionKind;
+
+    fn enter(&mut self, name: &'static str) -> Action<Self::Token> {
+        let token = match name {
+            "TopoName" | "Picked" => return Action::SkipSubtree,
+            "Dimension:length" => DimensionKind::Length,
+            "Dimension:angle" => DimensionKind::Angle,
+            "Dimension:real" | "Dimension" => DimensionKind::Other,
+            _ => return Action::Enter,
         };
-        let captured = !matches!(role, Role::Entered);
-        if captured {
-            if let Some(next) = self.unentered.checked_add(1_usize) {
-                self.unentered = next;
-            }
-        }
-        self.structs.push(role);
-        captured
-    }
-
-    fn end(&mut self, text: &[u8]) -> bool {
-        match self.structs.pop() {
-            Some(Role::Dimension { place, from }) => {
-                if let Some(next) = self.unentered.checked_sub(1_usize) {
-                    self.unentered = next;
-                }
-                if let Some(found) = dimension(&text[from..]) {
-                    self.found.insert(place, found);
-                }
-                true
-            }
-            Some(Role::Unentered) => {
-                if let Some(next) = self.unentered.checked_sub(1_usize) {
-                    self.unentered = next;
-                }
-                true
-            }
-            Some(Role::Entered) | None => false,
+        Action::Capture {
+            token,
+            skip_children: true,
         }
     }
-}
 
-fn dimension(text: &[u8]) -> Option<Found> {
-    let Value::Object(mut members) = parse_value(text)? else {
-        return None;
-    };
-    let Some(Value::String(arm)) = members.remove("kind") else {
-        return None;
-    };
-    if !matches!(arm.as_str(), "literal" | "parameter" | "negated") {
-        return None;
+    fn finish(&mut self, kind: Self::Token, path: Vec<String>, mut members: Map<String, Value>) {
+        let Some(Value::String(arm)) = members.remove("kind") else {
+            return;
+        };
+        if !matches!(arm.as_str(), "literal" | "parameter" | "negated") {
+            return;
+        }
+        let Some(value) = members.remove("value") else {
+            return;
+        };
+        self.found.insert(path, Found { kind, arm, value });
     }
-    let value = members.remove("value")?;
-    Some(Found { arm, value })
 }
 
 #[cfg(test)]

@@ -154,3 +154,41 @@ fn a_fold_refuses_a_placed_conic() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn a_fold_refuses_a_curved_nurbs_edge() {
+    let mut ir = document();
+    let (first, second, _) = corner(&ir);
+    ir = folded([first, second, first, second]);
+    let (EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded(curve, _)) =
+        &ir.geometry.edges[first].carrier
+    else {
+        panic!("the fixture's edges lie on curves");
+    };
+    let nurbs = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(0.5, 1.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+        ],
+        None,
+        false,
+    )
+    .unwrap();
+    let record = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|record| record.id == *curve)
+        .unwrap();
+    record.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
+    let errors = fold_errors(&ir);
+    assert!(
+        errors
+            .iter()
+            .any(|message| message.contains("not straight")),
+        "{errors:?}"
+    );
+}

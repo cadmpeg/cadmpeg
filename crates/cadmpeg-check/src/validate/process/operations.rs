@@ -822,13 +822,6 @@ fn check_cycle(
     }
 }
 
-fn named_picks(selection: &Selection<Ordered>) -> Option<usize> {
-    match &selection.picks {
-        Picks::Named(members) => Some(members.as_slice().len()),
-        Picks::Unread | Picks::Rule { .. } => None,
-    }
-}
-
 fn check_tool_axis(operation: &Operation, findings: &mut Vec<Finding>) {
     let id = operation.id.as_str();
     let admits: fn(Class) -> bool;
@@ -861,7 +854,7 @@ fn check_tool_axis(operation: &Operation, findings: &mut Vec<Finding>) {
             ),
         );
     }
-    let Some(count) = named_picks(&selection.selection) else {
+    let Some(count) = picks::count(&selection.selection) else {
         return;
     };
     if one && count != 1 {

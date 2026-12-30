@@ -3,26 +3,37 @@
 //!
 //! A process record nests `Choice`s, process dimensions, selections, picks,
 //! and constructions through some two hundred fields. Writing the record's
-//! JSON through [`crate::validate::json_walk`] reaches every one of them: a
-//! struct is recognised by the name serde gives it, so a field added to a
-//! process type is walked without a change here.
+//! JSON through the canonical walk reaches every one of them: a struct is
+//! recognised by the name serde gives it, so a field added to a process type
+//! is walked without a change here.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use std::collections::HashMap;
+use std::fmt;
+
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::CodecError;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::validate::json_walk::{format_path, parse_value, walk_json, WalkHook};
+use crate::validate::json_walk::{walk_structs, Action, StructVisitor};
 use cadmpeg_ir::design::dimension::ParamRef;
 use cadmpeg_ir::design::selection::{Anchor, PickContext, Picked};
+use cadmpeg_ir::hash::finite_json::CanonicalJsonError;
 use cadmpeg_ir::process::state::ProcessStateOf;
 use cadmpeg_ir::queries::process::{OwnerKey, ProcessRecords};
 
-pub(super) type At = Vec<String>;
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(in crate::validate) struct At(pub(super) Vec<String>);
 
-pub(super) fn format_at(at: &[String]) -> String {
-    format_path(at)
+impl fmt::Display for At {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for segment in &self.0 {
+            write!(f, "/{segment}")?;
+        }
+        Ok(())
+    }
 }
 
 pub(super) struct ChoiceSite {
@@ -33,7 +44,6 @@ pub(super) struct ChoiceSite {
 
 #[derive(Default)]
 pub(in crate::validate) struct Found {
-    pub(super) error: Option<String>,
     pub(super) choices: Vec<ChoiceSite>,
     pub(in crate::validate) references: Vec<(At, ParamRef)>,
     pub(super) workpieces: Vec<(At, Option<u64>)>,
@@ -43,24 +53,24 @@ pub(in crate::validate) struct Found {
     pub(super) picks: Vec<(At, Picked)>,
 }
 
-pub(super) fn enclosing<'a, T>(rows: &'a [(At, T)]) -> impl Fn(&[String]) -> Option<&'a T> {
-    let by_path = rows
+pub(super) fn enclosing<'a, T>(rows: &'a [(At, T)]) -> impl Fn(&At) -> Option<&'a T> {
+    let by_path: HashMap<&[String], &T> = rows
         .iter()
-        .map(|(at, value)| (at.as_slice(), value))
-        .collect::<std::collections::HashMap<_, _>>();
+        .map(|(at, value)| (at.0.as_slice(), value))
+        .collect();
     move |at| {
-        (0..at.len())
+        (0..at.0.len())
             .rev()
-            .find_map(|end| by_path.get(&at[..end]).copied())
+            .find_map(|end| by_path.get(&at.0[..end]).copied())
     }
 }
 
 impl Found {
-    pub(super) fn anchored_picks(&self) -> impl Iterator<Item = (&[String], &Anchor, &Picked)> {
+    pub(super) fn anchored_picks(&self) -> impl Iterator<Item = (&At, &Anchor, &Picked)> {
         let anchors = enclosing(&self.anchors);
         self.picks.iter().filter_map(move |(at, pick)| {
             let anchor = anchors(at)?;
-            Some((at.as_slice(), anchor, pick))
+            Some((at, anchor, pick))
         })
     }
 
@@ -76,56 +86,63 @@ pub(in crate::validate) struct Walked<'a> {
     pub(in crate::validate) found: Found,
 }
 
-pub(in crate::validate) fn walk_records<'a>(records: &ProcessRecords<'a>) -> Vec<Walked<'a>> {
+pub(in crate::validate) fn walk_records<'a>(
+    records: &ProcessRecords<'a>,
+) -> Result<Vec<Walked<'a>>, CodecError> {
     let process = &records.ir.process;
     let mut walked = Vec::new();
-    let mut push = |arena, id, owner, found| {
+    let mut push = |arena, id, owner, found: Result<Found, CanonicalJsonError>| {
+        let found = found.map_err(|error| match error {
+            CanonicalJsonError::Resource(error) => error,
+            other => CodecError::InvalidInput(other.to_string()),
+        })?;
         walked.push(Walked {
             arena,
             id,
             owner,
             found,
         });
+        Ok::<(), CodecError>(())
     };
     for setup in &process.setups {
         let id = setup.id.as_str();
-        push("setups", id, OwnerKey::Setup(id), walk(setup));
+        push("setups", id, OwnerKey::Setup(id), walk(setup))?;
     }
     for operation in &process.operations {
         let id = operation.id.as_str();
-        push("operations", id, OwnerKey::Operation(id), walk(operation));
+        push("operations", id, OwnerKey::Operation(id), walk(operation))?;
     }
     for feature in &process.features {
         let id = feature.id.as_str();
-        push("features", id, OwnerKey::Feature(id), walk(feature));
+        push("features", id, OwnerKey::Feature(id), walk(feature))?;
     }
     for group in &process.groups {
         let id = group.id.as_str();
-        push("groups", id, OwnerKey::Group(id), walk(group));
+        push("groups", id, OwnerKey::Group(id), walk(group))?;
     }
     for tool in &process.tools {
         let id = tool.id.as_str();
-        push("tools", id, OwnerKey::Tool(id), walk(tool));
+        push("tools", id, OwnerKey::Tool(id), walk(tool))?;
     }
     for preset in &process.presets {
         let id = preset.id.as_str();
-        push("presets", id, OwnerKey::Preset(id), walk(preset));
+        push("presets", id, OwnerKey::Preset(id), walk(preset))?;
     }
     for machine in &process.machines {
         let id = machine.id.as_str();
-        push("machines", id, OwnerKey::Machine(id), walk(machine));
+        push("machines", id, OwnerKey::Machine(id), walk(machine))?;
     }
     for program in &process.programs {
         let id = program.id.as_str();
-        push("programs", id, OwnerKey::Program(id), walk(program));
+        push("programs", id, OwnerKey::Program(id), walk(program))?;
     }
     for parameter in &process.parameters {
         let owner = OwnerKey::of(&parameter.owner);
-        push("parameters", parameter.id.as_str(), owner, walk(parameter));
+        push("parameters", parameter.id.as_str(), owner, walk(parameter))?;
     }
     for toolpath in &process.toolpaths {
         let owner = OwnerKey::Operation(toolpath.operation.as_str());
-        push("toolpaths", toolpath.id.as_str(), owner, walk(toolpath));
+        push("toolpaths", toolpath.id.as_str(), owner, walk(toolpath))?;
     }
     for state in &process.states {
         let owner = match &state.of {
@@ -134,17 +151,20 @@ pub(in crate::validate) fn walk_records<'a>(records: &ProcessRecords<'a>) -> Vec
                 OwnerKey::Operation(operation.as_str())
             }
         };
-        push("states", state.id.as_str(), owner, walk(state));
+        push("states", state.id.as_str(), owner, walk(state))?;
     }
-    walked
+    Ok(walked)
 }
 
-pub(super) fn walk<T: Serialize + ?Sized>(record: &T) -> Found {
-    let mut collector = Collector::default();
-    if let Err(error) = walk_json(record, false, &mut collector) {
-        collector.found.error = Some(error.to_string());
-    }
-    collector.found
+pub(super) fn walk<T: Serialize + ?Sized>(record: &T) -> Result<Found, CanonicalJsonError> {
+    let mut visitor = ProcessVisitor::default();
+    walk_structs(record, false, &mut visitor)?;
+    Ok(visitor.found)
+}
+
+#[derive(Default)]
+struct ProcessVisitor {
+    found: Found,
 }
 
 enum Capture {
@@ -225,43 +245,21 @@ impl Capture {
     }
 }
 
-struct Open {
-    capture: Capture,
-    at: At,
-    start: usize,
-}
+impl StructVisitor for ProcessVisitor {
+    type Token = Capture;
 
-#[derive(Default)]
-struct Collector {
-    structs: Vec<Option<Open>>,
-    found: Found,
-}
-
-impl WalkHook for Collector {
-    fn begin(
-        &mut self,
-        name: &'static str,
-        path: impl FnOnce() -> Vec<String>,
-        start: usize,
-    ) -> bool {
-        let open = Capture::of(name).map(|capture| Open {
-            capture,
-            at: path(),
-            start,
-        });
-        let captured = open.is_some();
-        self.structs.push(open);
-        captured
+    fn enter(&mut self, name: &'static str) -> Action<Self::Token> {
+        match Capture::of(name) {
+            Some(token) => Action::Capture {
+                token,
+                skip_children: false,
+            },
+            None => Action::Enter,
+        }
     }
 
-    fn end(&mut self, text: &[u8]) -> bool {
-        let Some(Some(open)) = self.structs.pop() else {
-            return false;
-        };
-        if let Some(Value::Object(members)) = parse_value(&text[open.start..]) {
-            open.capture.finish(open.at, members, &mut self.found);
-        }
-        true
+    fn finish(&mut self, token: Self::Token, path: Vec<String>, object: Map<String, Value>) {
+        token.finish(At(path), object, &mut self.found);
     }
 }
 

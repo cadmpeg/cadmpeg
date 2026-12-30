@@ -222,8 +222,135 @@ fn a_slide_that_leads_a_turn_is_the_prismatic_joint_of_the_rack() {
         rack.contains("rel physics:hinge = </") && rack.contains("Track>"),
         "{rack}"
     );
+    // `PhysX` refuses a rack whose first body is not the one that turns.
+    assert!(
+        rack.contains("rel physics:body0 = </World/Slide>")
+            && rack.contains("rel physics:body1 = </World/Leader>"),
+        "{rack}"
+    );
     let coefficients = tendon(&text, "Slides_1");
     assert!((coefficients[1] + 250.0).abs() < 1e-9, "{coefficients:?}");
+}
+
+/// The coupled scene with the slide along X, `beside` metres along Y from the
+/// axis of the hinge.
+fn crossed(beside: f64) -> String {
+    let (before, track) = COUPLED.split_once("\"Track\"").unwrap();
+    let track = track.replacen("axis = \"Z\"", "axis = \"X\"", 1).replacen(
+        "localPos0 = (0, 1, 0)",
+        &format!("localPos0 = (0, {beside}, 0)"),
+        1,
+    );
+    format!("{before}\"Track\"{track}").replace(
+        "translate = (0, 1, 0.05)",
+        &format!("translate = (0.05, {beside}, 0)"),
+    )
+}
+
+/// `PhysX` turns the ratio around where the pinion moves against the slide. A
+/// pinion that turns about Z moves its far side, at a positive Y, along -X.
+#[test]
+fn a_rack_moves_as_physx_moves_it_on_each_side_of_its_pinion() {
+    let turn = 1.0 / 900_f64.to_radians();
+    for (place, rate) in [(-1.0, turn), (0.0, turn), (1.0, -turn)] {
+        let source = decode(&crossed(place));
+        let (text, _) = encode(source.ir());
+        let coefficients = tendon(&text, "Slides_1");
+        assert!(
+            (coefficients[1] + rate).abs() < 1e-9,
+            "{place}: {coefficients:?}"
+        );
+        assert_number(prim(&text, "Slides"), "physics:ratio", 900.0);
+        // On the axis of the pinion, rounding would choose the way.
+        let frame = prim(&text, "Track").split_once("localPos0 = (").unwrap().1;
+        let beside: f64 = frame.split(", ").nth(1).unwrap().parse().unwrap();
+        if place == 0.0 {
+            assert!((-0.01..-1e-4).contains(&beside), "{beside}");
+        } else {
+            assert_eq!(beside, place);
+        }
+        let (again, _) = encode(decode(&text).ir());
+        assert_eq!(tendon(&again, "Slides_1"), coefficients, "{place}");
+    }
+}
+
+/// `text` with a prim `name` like `like`, in which `edits` replace text.
+fn with_like(text: &str, like: &str, name: &str, edits: &[(&str, &str)]) -> String {
+    let at = text.find(&format!("\"{like}\"")).unwrap();
+    let at = text[..at].rfind("    def ").unwrap();
+    let end = at + text[at..].find("\n    }\n").unwrap() + 7;
+    let mut copy = text[at..end].replacen(like, name, 1);
+    for (from, to) in edits {
+        assert!(copy.contains(from), "{from} in {copy}");
+        copy = copy.replace(from, to);
+    }
+    format!("{}{copy}{}", &text[..end], &text[end..])
+}
+
+/// Two pinions on one side of a rack, whose axes are opposite. No place of the
+/// slide has both of them move along it.
+#[test]
+fn racks_of_pinions_with_opposite_axes_share_a_slide() {
+    let back = "axis = \"Z\"\n        quatf physics:localRot0 = (0, 1, 0, 0)\n        \
+                quatf physics:localRot1 = (0, 1, 0, 0)";
+    let source = with_like(
+        &crossed(-1.0),
+        "HingeF",
+        "HingeB",
+        &[("/World/Follower", "/World/Back"), ("axis = \"Z\"", back)],
+    );
+    let source = with_like(&source, "Follower", "Back", &[]);
+    let source = with_like(
+        &source,
+        "Slides",
+        "SlidesB",
+        &[("HingeL", "HingeB"), ("/World/Leader", "/World/Back")],
+    );
+    let (text, _) = encode(decode(&source).ir());
+    for name in ["Slides", "SlidesB"] {
+        assert_number(prim(&text, name), "physics:ratio", 900.0);
+    }
+    // Track and HingeB follow HingeL.
+    for text in [&source, &text] {
+        let scene = decode(text);
+        let rate = |name: &str| {
+            let found = followers(scene.ir(), |_| true).into_iter();
+            let mut found = found.filter(|row| row.follower.feature.name.as_deref() == Some(name));
+            found.next().unwrap().rate
+        };
+        let along = 1000.0 / 900_f64.to_radians();
+        assert!((rate("Track") - along).abs() < 1e-6, "{}", rate("Track"));
+        assert!((rate("HingeB") + 1.0).abs() < 1e-6, "{}", rate("HingeB"));
+    }
+}
+
+/// `PhysX` refuses a rack whose first body is not on the hinge.
+#[test]
+fn a_pinion_that_is_fixed_to_its_shaft_couples_by_the_shaft() {
+    let source = with_like(COUPLED, "Leader", "Key", &[]);
+    let source = with_like(
+        &source,
+        "Track",
+        "Keyed",
+        &[
+            ("PhysicsPrismaticJoint", "PhysicsFixedJoint"),
+            ("/World/Base", "/World/Leader"),
+            ("/World/Slide", "/World/Key"),
+            ("uniform token physics:axis = \"Z\"", ""),
+            ("point3f physics:localPos0 = (0, 1, 0)", ""),
+            ("float physics:lowerLimit = -1", ""),
+            ("float physics:upperLimit = 1", ""),
+        ],
+    );
+    let (before, rack) = source.split_once("\"Slides\"").unwrap();
+    let rack = rack.replacen("/World/Leader", "/World/Key", 1);
+    let (text, _) = encode(decode(&format!("{before}\"Slides\"{rack}")).ir());
+    let rack = prim(&text, "Slides");
+    assert!(
+        rack.contains("rel physics:body0 = </World/Leader>")
+            && rack.contains("rel physics:body1 = </World/Slide>"),
+        "{rack}"
+    );
 }
 
 /// A slide `Track` that follows a slide `HingeL` at three times its travel, plus
@@ -290,6 +417,24 @@ fn a_coupling_of_a_joint_that_is_not_written_is_not_written() {
     assert!(!text.contains("MjcTendon"), "{text}");
     let losses = joint_losses(&ir);
     assert!(losses[0].starts_with("2 joints have"), "{losses:?}");
+}
+
+#[test]
+fn a_disabled_coupling_stays_disabled_and_nothing_follows() {
+    for (kind, name) in [
+        ("PhysxPhysicsGearJoint", "Turns"),
+        ("PhysxPhysicsRackAndPinionJoint", "Slides"),
+    ] {
+        let head = format!("def {kind} \"{name}\"\n    {{\n");
+        let off = format!("{head}        bool physics:jointEnabled = 0\n");
+        let source = COUPLED.replace(&head, &off);
+        assert_ne!(source, COUPLED);
+        let first = decode(&source);
+        assert_eq!(followers(first.ir(), |_| true).len(), 1);
+        let (text, _) = encode(first.ir());
+        let coupling = prim(&text, name);
+        assert!(coupling.contains("physics:jointEnabled = 0"), "{coupling}");
+    }
 }
 
 #[test]
