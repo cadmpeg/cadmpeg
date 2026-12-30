@@ -4,41 +4,46 @@
 
 ### SV-1. CSS stylesheet cascade and presentation appearance transfer
 
-**Question.** How should CSS `<style>` rules, inline `style="..."` properties,
-and presentation attributes (`stroke`, `fill`, `stroke-width`, `stroke-dasharray`,
-`opacity`) project into neutral CADIR `Appearance`, `PresentationLayer`, and
-curve style attributes?
+**Question.** Should additional CSS selectors (descendant/child combinators,
+attribute selectors), stroke width/dash patterns, and the full CSS Color 4
+keyword/color-space grammar project into CADIR?
 
-**Known.** SVG elements inherit paint and stroke presentation properties down
-the `<g>` and `<use>` shadow tree, and `<style>` blocks select elements by
-tag, class, and `id`.
+**Known.** Bounded `<style>` rules (type, `.class`, `#id`, compound, and
+comma-separated selectors), presentation attributes, inline `style="..."`
+declarations (with `!important`), numeric CSS colors plus the compact core
+color keyword set, opacity, `visibility`/`display`, and `<g>` / Inkscape
+layers now lower into deduplicated CADIR `Appearance`, `AppearanceBinding`,
+and `PresentationLayer` records. Unprojected stroke properties, unsupported
+`@` at-rules, unrecognized color names, and `url(#...)` paint servers emit
+typed `svg/*` losses.
 
-**Need.** Define CSS selector precedence and inheritance rules for CADIR
-appearance bindings and layer mapping, verified against synthetic multi-layer
-SVG fixtures.
+**Need.** Decide whether CADIR should gain neutral curve-width / dash-pattern
+attributes or keep stroke styling as honest loss notes.
 
-### SV-2. `<text>` glyph outlines and annotation projection
+### SV-2. `<textPath>` and glyph outlines
 
-**Question.** Should `<text>`, `<tspan>`, and `<textPath>` elements lower into
-CADIR `SketchText` / `PmiAnnotation` records?
+**Question.** Should `<textPath>` elements and outlined text glyphs lower into
+CADIR `TextLayout::Path` or vector curves?
 
-**Known.** SVG `<text>` carries `x`, `y`, `dx`, `dy`, `rotate`, `font-family`,
-`font-size`, `text-anchor`, and nested `<tspan>` text runs, while emitting
-`svg/text.not-transferred` today.
+**Known.** `<text>` and nested `<tspan>` runs now lower at
+`DecodeDepth::Design` into `EntityForm::Text` (`SketchText`) records paired
+with a construction `DefiningRole::Anchor` point, converting `font-size` and
+`rotate` through `units.rs` and the active 2D transform matrix. `<textPath>`
+still emits `svg/text.not-transferred`.
 
-**Need.** Specify anchor point calculation, font-size unit conversion, and
-mapping from `<text>` runs to CADIR `SketchText` without embedding a font
-shaping engine.
+**Need.** Map `<textPath href="#id">` references to `TextLayout::Path` once
+path-curve identity linking is defined, without embedding a font shaping
+engine.
 
 ### SV-3. Clipping paths, masks, and boolean region trimming
 
-**Question.** How should `<clipPath>` geometry and `fill-rule` (`nonzero` vs
-`evenodd`) semantics interact with CADIR sketch profile loops and region picks?
+**Question.** Should `<clipPath>` and `<mask>` geometry map to CADIR
+`DrawingDefinition::Clip` or boolean-trimmed sketch regions?
 
-**Known.** SVG `<clipPath>` references closed shapes or paths that restrict
-rendered geometry, and compound `<path>` elements use `fill-rule` to classify
-outer contours and holes.
+**Known.** Closed compound `<path>` subpaths (and single closed primitives) are
+now classified under `fill-rule` (`nonzero` winding vs `evenodd` parity) into
+outer contours and inner holes with canonical orientation (outer CCW, holes
+CW). `<clipPath>` and `<mask>` still emit `svg/filter.not-transferred`.
 
-**Need.** Define loop-nesting classification for compound `<path>` subpaths and
-decide whether `<clipPath>` boundaries should map to CADIR `DrawingDefinition::Clip`
-or sketch regions.
+**Need.** Decide whether `<clipPath>` boundaries should map to CADIR
+`DrawingDefinition::Clip` or trimmed sketch regions.

@@ -18,7 +18,7 @@ fn foreign_cube() -> cadmpeg_ir::CadIr {
 }
 
 #[test]
-fn a_line_edge_range_is_written_bounded_by_its_vertices_and_named() {
+fn a_line_edge_range_that_its_vertices_state_is_not_named() {
     let ir = written_cube();
     assert!(ir
         .geometry
@@ -26,29 +26,36 @@ fn a_line_edge_range_is_written_bounded_by_its_vertices_and_named() {
         .iter()
         .all(|edge| edge.param_range().is_some()));
     let losses = plan_losses(&ir);
-    let note = loss(&losses, "writer.edge-ranges-omitted").unwrap();
-    let edges = ir.geometry.edges.len();
     assert!(
-        note.message.starts_with(&format!("{edges} edge(s)")),
-        "{}",
-        note.message
+        loss(&losses, "writer.edge-ranges-omitted").is_none(),
+        "{losses:#?}"
     );
-    assert!(ir
-        .geometry
-        .edges
-        .iter()
-        .all(|edge| note.message.contains(edge.id.as_str())));
     let decoded = crate::test_support::ir::encode_decode(&ir);
     assert_eq!(decoded.geometry.edges.len(), ir.geometry.edges.len());
-    assert!(decoded
-        .geometry
-        .edges
-        .iter()
-        .all(|edge| edge.param_range().is_none()));
     assert_eq!(
         crate::test_support::ir::sorted_point_positions(&decoded),
         crate::test_support::ir::sorted_point_positions(&ir)
     );
+}
+
+#[test]
+fn a_line_edge_range_that_its_vertices_do_not_state_is_named_alone() {
+    // The first edge runs from (0, 0, 0) to (10, 0, 0) on a line through the
+    // origin, so its vertices state [0, 10].
+    for range in [[0.0, 5.0], [2.0, 10.0], [2.0, 12.0]] {
+        let mut ir = written_cube();
+        let edge = &mut ir.geometry.edges[0];
+        edge.carrier =
+            cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some(range)).unwrap();
+        let edge = edge.id.as_str().to_owned();
+        let losses = plan_losses(&ir);
+        let note = loss(&losses, "writer.edge-ranges-omitted").unwrap();
+        assert!(
+            note.message.ends_with(&format!(": {edge}")),
+            "{range:?}: {}",
+            note.message
+        );
+    }
 }
 
 fn written_cube() -> cadmpeg_ir::CadIr {

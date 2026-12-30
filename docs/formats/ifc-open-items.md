@@ -38,10 +38,17 @@ directly to neutral CADIR B-rep solids or triangle meshes?
 topology over `IFCPLANE`, `IFCCYLINDRICALSURFACE`, `IFCCONICALSURFACE`,
 `IFCSPHERICALSURFACE`, `IFCTOROIDALSURFACE`, `IFCBSPLINESURFACEWITHKNOTS`,
 `IFCRATIONALBSPLINESURFACEWITHKNOTS` with `IFCEDGELOOP` and `IFCVERTEXLOOP`
-bounds and `IFCLINE`/`IFCCIRCLE`/`IFCELLIPSE`/B-spline edge curves),
+bounds, `IFCLINE`/`IFCCIRCLE`/`IFCELLIPSE`/B-spline edge curves, explicit
+`IFCPCURVE` carriers when present, and procedural 2D `Pcurve` generation with
+periodic UV seam unwrapping and Gauss-Newton NURBS projection),
+`IFCCSGSOLID` and `IFCCSGPRIMITIVE3D` (`IFCBLOCK`, `IFCRECTANGULARPYRAMID`,
+`IFCRIGHTCIRCULARCYLINDER`, `IFCRIGHTCIRCULARCONE`, and `IFCSPHERE` lowered to
+exact analytic `BodyKind::Solid` B-reps with `Position` transforms and unit
+scaling),
 `IFCSHELLBASEDSURFACEMODEL`, `IFCFACEBASEDSURFACEMODEL` (`IFCCLOSEDSHELL`,
-`IFCOPENSHELL`, `IFCCONNECTEDFACESET`), `IFCEXTRUDEDAREASOLID` and
-`IFCREVOLVEDAREASOLID` (with `IFCRECTANGLEPROFILEDEF`,
+`IFCOPENSHELL`, `IFCCONNECTEDFACESET`), `IFCEXTRUDEDAREASOLID`,
+`IFCEXTRUDEDAREASOLIDTAPERED`, `IFCREVOLVEDAREASOLID`, and
+`IFCREVOLVEDAREASOLIDTAPERED` (with `IFCRECTANGLEPROFILEDEF`,
 `IFCRECTANGLEHOLLOWPROFILEDEF`, `IFCCIRCLEPROFILEDEF`,
 `IFCCIRCLEHOLLOWPROFILEDEF`, `IFCELLIPSEPROFILEDEF`, `IFCISHAPEPROFILEDEF`,
 `IFCLSHAPEPROFILEDEF`, `IFCTSHAPEPROFILEDEF`, `IFCUSHAPEPROFILEDEF`,
@@ -52,17 +59,17 @@ line and `IFCARCINDEX` circular-arc segments, `IFCCOMPOSITECURVE`,
 and hollow circular cross sections with `StartParam`/`EndParam` trimming and
 Bishop frames), `IFCFIXEDREFERENCESWEPTAREASOLID`,
 `IFCSURFACECURVESWEPTAREASOLID` (analytic and B-spline reference surfaces),
-`IFCBOOLEANCLIPPINGRESULT` (`DIFFERENCE` chains against planar
-`IFCHALFSPACESOLID` and `IFCPOLYGONALBOUNDEDHALFSPACE` operands with
-reconstructed base-plane and prism side-wall caps), and `IFCMAPPEDITEM`
+`IFCBOOLEANRESULT` and `IFCBOOLEANCLIPPINGRESULT` (`DIFFERENCE` and
+`INTERSECTION` against planar `IFCHALFSPACESOLID` and
+`IFCPOLYGONALBOUNDEDHALFSPACE` operands, exact `DIFFERENCE`/`INTERSECTION`/
+`UNION` over convex planar solids, and disjoint `UNION`), and `IFCMAPPEDITEM`
 (reusing shared `IFCREPRESENTATIONMAP` definitions) now decode across
 `IFC2X3`, `IFC4`, and `IFC4X3`. Unsupported items emit
 `ifc/geometry.unsupported`.
 
-**Need.** Add lowering for `IFCBOOLEANRESULT` / non-`DIFFERENCE` clipping
-operators, non-planar half-space base surfaces, procedural B-rep pcurves for
-curved trimmed faces, and optional exact analytic B-rep emission for
-planar/cylindrical extrusions.
+**Need.** Add lowering for non-planar half-space base surfaces, general
+non-convex curved boolean combinations, incompatible-topology tapered sweeps,
+and optional exact analytic B-rep emission for planar/cylindrical extrusions.
 
 ### IF-5399B. Property sets, quantities, materials, and surface styles
 
