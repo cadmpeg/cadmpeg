@@ -1039,6 +1039,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             }
         }
         let mut root_design_done = false;
+        let mut prototypes_written = false;
         let default_prim = match roots.as_slice() {
             [root] if single_root => {
                 let name = text::identifier(root.name.as_deref().unwrap_or(ROOT));
@@ -1047,6 +1048,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     self.populate_material_paths(Some(&name));
                     self.prototypes_with_workers(workers);
                     self.out.blank();
+                    prototypes_written = true;
                 }
                 root_design_done = self.root_occurrence(root, &mut names, &name, workers);
                 Some(name)
@@ -1085,10 +1087,10 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 names.first().map(str::to_owned)
             }
         };
+        if !prototypes_written && !self.shared.is_empty() {
+            self.prototypes_with_workers(workers);
+        }
         if !root_design_done {
-            if !self.shared.is_empty() {
-                self.prototypes_with_workers(workers);
-            }
             self.design_layer(None, &names);
         }
         self.design_prims("");
