@@ -70,7 +70,7 @@ pub(super) fn settle<S, K: Ord + Clone>(
     }
 }
 
-pub(super) fn first_by<'a, K: Eq + Hash, T, V>(
+pub(crate) fn first_by<'a, K: Eq + Hash, T, V>(
     records: &'a [T],
     id: impl Fn(&'a T) -> K,
     value: impl Fn(usize, &'a T) -> V,
@@ -82,7 +82,7 @@ pub(super) fn first_by<'a, K: Eq + Hash, T, V>(
     found
 }
 
-pub(super) fn first_places<K: Eq + Hash + Clone, T>(
+pub(crate) fn first_places<K: Eq + Hash + Clone, T>(
     records: &[T],
     id: impl Fn(&T) -> &K,
 ) -> HashMap<K, usize> {

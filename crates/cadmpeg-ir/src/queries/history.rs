@@ -37,16 +37,8 @@ pub(crate) fn visit_owned_by_features<'a>(
     design: &'a Design,
     mut visit: impl FnMut(&'static str, &'a str, Option<MemberOwner<'a>>),
 ) {
-    let planar: BTreeMap<&str, &'a FeatureId> = design
-        .sketches
-        .iter()
-        .map(|sketch| (sketch.id.as_str(), &sketch.owner))
-        .collect();
-    let spatial: BTreeMap<&str, &'a FeatureId> = design
-        .spatial_sketches
-        .iter()
-        .map(|sketch| (sketch.id.as_str(), &sketch.owner))
-        .collect();
+    let planar = super::design::by_id(&design.sketches, |sketch| sketch.id.as_str());
+    let spatial = super::design::by_id(&design.spatial_sketches, |sketch| sketch.id.as_str());
     let sheets: BTreeMap<&str, &'a FeatureId> = design
         .features
         .iter()
@@ -65,15 +57,13 @@ pub(crate) fn visit_owned_by_features<'a>(
     for entity in &design.sketch_entities {
         let owner = planar
             .get(entity.sketch.as_str())
-            .copied()
-            .map(MemberOwner::Feature);
+            .map(|sketch| MemberOwner::Feature(&sketch.owner));
         visit("sketch_entities", entity.id.as_str(), owner);
     }
     for constraint in &design.sketch_constraints {
         let owner = planar
             .get(constraint.sketch.as_str())
-            .copied()
-            .map(MemberOwner::Feature);
+            .map(|sketch| MemberOwner::Feature(&sketch.owner));
         visit("sketch_constraints", constraint.id.as_str(), owner);
     }
     for sketch in &design.spatial_sketches {
@@ -86,15 +76,13 @@ pub(crate) fn visit_owned_by_features<'a>(
     for entity in &design.spatial_sketch_entities {
         let owner = spatial
             .get(entity.sketch.as_str())
-            .copied()
-            .map(MemberOwner::Feature);
+            .map(|sketch| MemberOwner::Feature(&sketch.owner));
         visit("spatial_sketch_entities", entity.id.as_str(), owner);
     }
     for constraint in &design.spatial_sketch_constraints {
         let owner = spatial
             .get(constraint.sketch.as_str())
-            .copied()
-            .map(MemberOwner::Feature);
+            .map(|sketch| MemberOwner::Feature(&sketch.owner));
         visit("spatial_sketch_constraints", constraint.id.as_str(), owner);
     }
     for sheet in &design.spreadsheets {

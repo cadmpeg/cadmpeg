@@ -1206,6 +1206,24 @@ fn clears(carrier: ComparedCarrier<'_>, point: Point3, radius: f64) -> bool {
     ) == Some(true)
 }
 
+fn is_similarity_transform(transform: crate::transform::Transform) -> bool {
+    let [c0, c1, c2] = transform
+        .linear_columns()
+        .map(crate::scalar::FiniteVector3::get);
+    let n0 = c0.dot(c0);
+    let n1 = c1.dot(c1);
+    let n2 = c2.dot(c2);
+    if !(n0.is_finite() && n1.is_finite() && n2.is_finite() && n0 > 0.0) {
+        return false;
+    }
+    let tol = 1.0e-9 * n0;
+    (n1 - n0).abs() <= tol
+        && (n2 - n0).abs() <= tol
+        && c0.dot(c1).abs() <= tol
+        && c0.dot(c2).abs() <= tol
+        && c1.dot(c2).abs() <= tol
+}
+
 fn curve_distance(
     ctx: &DecodeContext<'_>,
     curve: &Curve,
@@ -1217,9 +1235,11 @@ fn curve_distance(
     let mut solved = curve.geometry.solved();
     let mut local_point = point;
     let mut transformed = false;
+    let mut similarity = true;
     while let Some(SolvedCurveGeometry::Transformed(placed)) = solved {
-        let Some((inverse_point, _)) =
-            crate::eval::inverse_affine_point(*placed.transform(), local_point)
+        let transform = *placed.transform();
+        similarity &= is_similarity_transform(transform);
+        let Some((inverse_point, _)) = crate::eval::inverse_affine_point(transform, local_point)
         else {
             return Ok(None);
         };
@@ -1229,11 +1249,32 @@ fn curve_distance(
     }
     match (solved, range) {
         (Some(SolvedCurveGeometry::Line(_)), _) => return line_distance(ctx, curve, range, point),
-        (Some(SolvedCurveGeometry::Parabola(parabola)), None) => {
+        (Some(SolvedCurveGeometry::Parabola(parabola)), None) if similarity => {
             return parabola_distance(ctx, curve, parabola, local_point, point);
         }
-        (Some(SolvedCurveGeometry::Hyperbola(hyperbola)), None) => {
+        (Some(SolvedCurveGeometry::Hyperbola(hyperbola)), None) if similarity => {
             return hyperbola_distance(ctx, curve, hyperbola, local_point, point);
+        }
+        (Some(SolvedCurveGeometry::Parabola(parabola)), None) => {
+            // Non-similarity placement: basis-frame stationary points are not
+            // nearest in model space, so bracket around the local estimate and
+            // minimize distance directly in model space.
+            let f = parabola.focal_distance().get();
+            let (px, py) =
+                frame_plane_coords(parabola.vertex().get(), parabola.frame(), local_point);
+            let t_est = (py / (2.0 * f)).abs().max((px.abs() / f).sqrt()).max(1.0);
+            let span = (2.0 * t_est + 2.0).min(1.0e6);
+            return sampled_curve_distance(ctx, curve, solved, Some([-span, span]), point);
+        }
+        (Some(SolvedCurveGeometry::Hyperbola(hyperbola)), None) => {
+            use crate::math::portable::Portable;
+            let b = hyperbola.minor_radius().get();
+            let (px, py) =
+                frame_plane_coords(hyperbola.center().get(), hyperbola.frame(), local_point);
+            let s_max = ((py.abs() + (px - hyperbola.major_radius().get()).portable_hypot(py)) / b)
+                .max(1.0);
+            let t_span = (s_max.portable_asinh() + 2.0).min(20.0);
+            return sampled_curve_distance(ctx, curve, solved, Some([-t_span, t_span]), point);
         }
         (Some(SolvedCurveGeometry::Nurbs(nurbs)), _) if !transformed => {
             match nurbs_distance(nurbs, range, point) {

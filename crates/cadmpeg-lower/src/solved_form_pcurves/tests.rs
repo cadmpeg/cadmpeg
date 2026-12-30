@@ -672,3 +672,56 @@ fn apply_reports_removed_uses_without_dropping_first_chart_pcurve() {
         .pcurves
         .is_empty());
 }
+
+#[test]
+fn a_shared_pcurve_on_a_charted_surface_and_a_plane_keeps_the_plane_curve() {
+    let mut ir = revolved_line(line([15.0, 0.0], [0.0, 1.0]), [0.0, PI]);
+    let shared_id = ir.geometry.pcurves[0].id.clone();
+    let original_geometry = ir.geometry.pcurves[0].geometry.clone();
+    let plane_surface = ir.geometry.faces[1].surface.clone();
+    assert!(ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|s| s.id == plane_surface)
+        .unwrap()
+        .geometry
+        .procedural_construction()
+        .is_none());
+    let loop_plane = ir.geometry.faces[1].loops.stated().next().unwrap().clone();
+    ir.geometry
+        .coedges
+        .iter_mut()
+        .find(|c| c.owner_loop == loop_plane)
+        .unwrap()
+        .pcurves = vec![PcurveUse::new(shared_id.clone())];
+    let (restated, undrawn) =
+        with_redrawn_pcurves(Standard, Cow::Borrowed(&ir)).expect("no resource limit");
+    assert!(undrawn.is_empty(), "{undrawn:?}");
+    let plane_coedge = restated
+        .geometry
+        .coedges
+        .iter()
+        .find(|c| c.owner_loop == loop_plane && !c.pcurves.is_empty())
+        .unwrap();
+    assert_eq!(plane_coedge.pcurves[0].pcurve, shared_id);
+    assert_eq!(
+        restated
+            .geometry
+            .pcurves
+            .iter()
+            .find(|p| p.id == shared_id)
+            .unwrap()
+            .geometry,
+        original_geometry,
+        "plane's shared pcurve must not be overwritten in place"
+    );
+    let rev_loop = ir.geometry.faces[0].loops.stated().next().unwrap().clone();
+    let rev_coedge = restated
+        .geometry
+        .coedges
+        .iter()
+        .find(|c| c.owner_loop == rev_loop && !c.pcurves.is_empty())
+        .unwrap();
+    assert_ne!(rev_coedge.pcurves[0].pcurve, shared_id);
+}

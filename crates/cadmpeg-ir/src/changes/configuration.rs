@@ -154,10 +154,7 @@ impl CadIr {
         if outgoing.as_ref() == Some(configuration) {
             return Ok(());
         }
-        let mut containers = HashMap::with_capacity(self.design.containers.len());
-        for container in &self.design.containers {
-            containers.entry(container.id()).or_insert(container);
-        }
+        let containers = super::caches::first_by(&self.design.containers, |c| c.id(), |_, c| c);
         let mut stored: HashMap<&Evaluated, &EvaluationId> = HashMap::new();
         let mut status_only: HashMap<&Evaluated, EvaluationStatus> = HashMap::new();
         for evaluation in &self.design.evaluations {

@@ -76,18 +76,21 @@ impl<'a> Reading<'a> {
     /// Whether a feature is suppressed; `None` where that is a dimension
     /// that is not literal (§10, Bounded values), or is not known.
     pub(super) fn suppressed(self, index: &DesignIndex<'a>, feature: &Feature) -> Option<bool> {
-        match index
+        let own = index
             .records
             .feature_overrides(&feature.id, self.configuration, self.arrangement)?
             .into_iter()
-            .find_map(|stated| stated.suppressed)
-        {
-            Some(suppressed) => Some(suppressed),
-            None => feature
-                .suppressed
-                .as_ref()
-                .map_or(Some(false), Dimension::literal),
+            .find_map(|stated| stated.suppressed);
+        if own.is_none() && feature.suppressed.is_none() {
+            return Some(false);
         }
+        cadmpeg_ir::design::configuration::suppressed_in::<std::convert::Infallible>(
+            feature,
+            own,
+            |_| Ok(None),
+        )
+        .ok()
+        .flatten()
     }
 }
 

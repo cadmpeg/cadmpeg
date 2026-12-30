@@ -501,9 +501,10 @@ fn edge_range(edge: &Edge, geometry: &SolvedCurveGeometry) -> Result<[f64; 2], C
         return Err(unsupported("open edge parameter interval is absent"));
     }
     match geometry {
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-            Ok([0.0, std::f64::consts::TAU])
-        }
+        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => geometry
+            .closed_traversal_range()
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
+            .ok_or_else(|| unsupported("edge parameter interval is absent")),
         _ => Err(unsupported("edge parameter interval is absent")),
     }
 }

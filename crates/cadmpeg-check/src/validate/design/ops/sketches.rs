@@ -235,12 +235,10 @@ impl<'a> Sketches<'a> {
     fn new(index: &DesignRecords<'a>) -> Self {
         let design = &index.ir.design;
         Self {
-            planar: design.sketches.iter().map(|s| (s.id.as_str(), s)).collect(),
-            spatial: design
-                .spatial_sketches
-                .iter()
-                .map(|s| (s.id.as_str(), s))
-                .collect(),
+            planar: cadmpeg_ir::queries::design::by_id(&design.sketches, |s| s.id.as_str()),
+            spatial: cadmpeg_ir::queries::design::by_id(&design.spatial_sketches, |s| {
+                s.id.as_str()
+            }),
         }
     }
 

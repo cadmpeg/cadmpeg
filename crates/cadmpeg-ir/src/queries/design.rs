@@ -13,10 +13,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 type FastSet<K> = HashSet<K, FastBuildHasher>;
 
-pub(crate) fn by_id<'a, T>(
-    records: &'a [T],
-    id: impl Fn(&'a T) -> &'a str,
-) -> BTreeMap<&'a str, &'a T> {
+/// Indexes `records` by the first occurrence of each key in sorted order.
+pub fn by_id<'a, T>(records: &'a [T], id: impl Fn(&'a T) -> &'a str) -> BTreeMap<&'a str, &'a T> {
     let mut index = BTreeMap::new();
     for record in records {
         index.entry(id(record)).or_insert(record);

@@ -9,7 +9,7 @@
 //! each has one spelling (§2.5), and read the record back through its strict
 //! reader after a rewrite.
 
-mod caches;
+pub(crate) mod caches;
 mod configuration;
 mod install;
 mod members;

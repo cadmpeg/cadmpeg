@@ -911,3 +911,44 @@ fn transformed_unranged_curves_measure_distance() {
         "hyperbola: {d_hyperbola}"
     );
 }
+
+#[test]
+fn non_similarity_transformed_parabola_minimizes_distance_in_model_space() {
+    use crate::geometry::analytic::ParabolaCurve;
+    use crate::geometry::{Curve, CurveGeometry, PlacedCurve, SolvedCurveGeometry};
+    use crate::transform::Transform;
+
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+    let stretch_y = Transform::affine([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 10.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .unwrap();
+    let parabola = SolvedCurveGeometry::Parabola(
+        ParabolaCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .unwrap(),
+    );
+    let placed = Curve::new(
+        CurveId::mint("test:model:curve#stretched-parabola").unwrap(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
+            PlacedCurve::try_new(Box::new(parabola), stretch_y).unwrap(),
+        )),
+    );
+    // Placed curve is Q(t) = (t^2, 20t, 0). At t = 1: Q(1) = (1, 20, 0), Q'(1) = (2, 20, 0).
+    let norm = 20.0_f64.hypot(2.0);
+    let vertex = Point3::new(1.0 - 0.01 * 20.0 / norm, 20.0 + 0.01 * 2.0 / norm, 0.0);
+    let distance = curve_distance(&ctx, &placed, vertex)
+        .unwrap()
+        .expect("stretched unranged parabola has distance");
+    assert!(
+        (distance - 0.01).abs() < 1e-6,
+        "expected model-space distance ~0.01, got {distance}"
+    );
+}

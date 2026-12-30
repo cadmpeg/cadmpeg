@@ -280,7 +280,15 @@ impl<'a> WritableObjectCurve<'a> {
             CurveGeometry::Solved(solved) => {
                 let range = match (curve.parameter_range, solved) {
                     (Some(range), _) => FiniteReal::raw_array(range.finite_endpoints()),
-                    (None, SolvedCurveGeometry::Ellipse(_)) => [0.0, std::f64::consts::TAU],
+                    (None, SolvedCurveGeometry::Ellipse(_)) => {
+                        match solved.closed_traversal_range() {
+                            Some(domain) => domain.endpoints(),
+                            None => return Err(CodecError::NotImplemented(format!(
+                                "curve {} states no parameter range, and 3DM holds no unbounded curve",
+                                curve.id.as_str()
+                            ))),
+                        }
+                    }
                     (None, _) => {
                         return Err(CodecError::NotImplemented(format!(
                             "curve {} states no parameter range, and 3DM holds no unbounded \

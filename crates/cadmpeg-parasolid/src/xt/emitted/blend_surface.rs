@@ -438,7 +438,10 @@ impl<'a> Spine<'a> {
         let (domain, knots, degree) = match solved {
             SolvedCurveGeometry::Line(_) => (SpineDomain::Line, Vec::new(), 1),
             SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-                (SpineDomain::Periodic([0.0, TAU]), Vec::new(), 1)
+                let Some(domain) = solved.closed_traversal_range() else {
+                    return Ok(None);
+                };
+                (SpineDomain::Periodic(domain.endpoints()), Vec::new(), 1)
             }
             SolvedCurveGeometry::Nurbs(nurbs) => {
                 let knots = nurbs.knots().as_slice();

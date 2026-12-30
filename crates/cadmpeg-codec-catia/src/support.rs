@@ -645,7 +645,8 @@ fn curve_domain(curve: &SolvedCurveGeometry) -> Option<[f64; 2]> {
             cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
                 .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         }
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => Some([0.0, TAU]),
-        _ => None,
+        _ => geometry
+            .closed_traversal_range()
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
     }
 }

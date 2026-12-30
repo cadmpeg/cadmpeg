@@ -249,10 +249,8 @@ impl CadIr {
     ) -> Result<BTreeMap<OccurrenceId, ConfiguredOccurrence>, EditError> {
         let (levels, held) = self.configured_levels(scope, configuration)?;
         let design = self.design.design_scope(scope);
-        let mut records = HashMap::with_capacity(self.model.occurrences.len());
-        for record in &self.model.occurrences {
-            records.entry(&record.id).or_insert(record);
-        }
+        let records =
+            crate::changes::caches::first_by(&self.model.occurrences, |r| &r.id, |_, r| r);
         let occurrences = match held {
             Some(held) => held.occurrences,
             None => self.spanned_occurrences(scope).collect(),

@@ -332,7 +332,10 @@ impl<S: PrettySink, H: PrettyHooks> PrettyRenderer<S, H> {
         }
     }
 
-    fn finish_result(&mut self, outcome: Result<(), SerError>) -> Result<usize, RenderError> {
+    pub(crate) fn finish_result(
+        &mut self,
+        outcome: Result<(), SerError>,
+    ) -> Result<usize, RenderError> {
         if let Some(value) = self.refused {
             return Err(RenderError::NonFinite(value));
         }
@@ -787,22 +790,16 @@ impl PrettyVecRenderer {
         out: &mut String,
         value: &T,
     ) -> Result<usize, RenderError> {
-        let mut renderer = PrettyRenderer {
-            sink: StrSink {
+        let mut renderer = PrettyRenderer::with_sink(
+            StrSink {
                 out,
                 scratch: &mut self.scratch,
             },
-            hooks: (),
-            floats: self.floats,
+            self.floats,
+            (),
             level,
-            depth: 0,
-            peak: 0,
-            refused: None,
-            json_error: None,
-            state_stack: std::mem::take(&mut self.state_stack),
-            raw_value: false,
-            scratch: Vec::new(),
-        };
+        );
+        renderer.state_stack = std::mem::take(&mut self.state_stack);
         renderer.state_stack.clear();
         let outcome = value.serialize(PrettyDirectSerializer::new(&mut renderer));
         let result = renderer.finish_result(outcome);

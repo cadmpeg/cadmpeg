@@ -3145,18 +3145,9 @@ fn parametric_edges_on_caches(
 
 /// The parameter length of one turn of a closed spine.
 fn spine_turn(spine: &cadmpeg_ir::geometry::CurveGeometry) -> Option<f64> {
-    use cadmpeg_ir::geometry::SolvedCurveGeometry;
-    match spine.solved()? {
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-            Some(std::f64::consts::TAU)
-        }
-        SolvedCurveGeometry::Nurbs(nurbs) if nurbs.periodic() => {
-            let domain = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?;
-            let [low, high] = domain.endpoints();
-            Some(high - low)
-        }
-        _ => None,
-    }
+    let solved = spine.solved()?;
+    let [low, high] = solved.period()?.endpoints();
+    Some(high - low)
 }
 
 /// The part of one spine turn by which a parameter may round past the interval of

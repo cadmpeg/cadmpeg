@@ -141,7 +141,7 @@ pub(super) fn check_design<'a>(
     linkage::check_linkage(records, ids, findings);
     containers::check_containers(records, findings);
     evaluations::check_evaluations(records, ctx.policy().limits.max_state_chain_depth, findings)?;
-    evaluations::check_current_geometry(records, findings);
+    evaluations::check_current_geometry(records, ids, findings);
     resolved::check_resolved_states(
         ctx,
         records,
@@ -164,7 +164,7 @@ pub(super) fn check_design<'a>(
     welds::check(records, findings);
 
     let _depth = ctx.enter_nested("IR design validation")?;
-    let (held, dangling) = collect(ctx, ir, &index)?;
+    let (held, dangling) = collect(ctx, ir, &index, ids)?;
     caches::check_caches(ctx, &index.records, &held, findings)?;
     dimensions::check_dimensions(&index.records, &held, findings)?;
     index.add_dependencies(&held);
@@ -173,7 +173,7 @@ pub(super) fn check_design<'a>(
     let states = matchers.states();
     states.check_read()?;
     membership::check(&index, states, findings);
-    joins::check(&index, states, findings);
+    joins::check(&index, ids, states, findings);
     names::check(ctx, &index, states, &held, findings)?;
     selections::check(ctx, &index, matchers, &held, ids.native_view(), findings)?;
     selections::check_template_inputs(&index.records, &held, findings);
@@ -262,11 +262,12 @@ fn collect<'a>(
     ctx: &DecodeContext<'_>,
     ir: &'a CadIr,
     index: &DesignIndex<'a>,
+    ids: &ModelIndex<'a>,
 ) -> Result<Walked<'a>, CodecError> {
     let design = &ir.design;
     let mut gather = Gather {
         ctx,
-        resolver: references::Resolver::new(&index.records),
+        resolver: references::Resolver::new(&index.records, ids),
         held: Vec::new(),
         dangling: Vec::new(),
     };

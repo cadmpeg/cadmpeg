@@ -41,10 +41,7 @@ impl<'a> Formulas<'a> {
         ) -> Option<Cow<'a, Node<ParameterRef>>>,
     ) -> Self {
         let parameters: Vec<_> = parameters.into_iter().collect();
-        let mut places = HashMap::with_capacity(parameters.len());
-        for (place, parameter) in parameters.iter().enumerate() {
-            places.entry(&parameter.id).or_insert(place);
-        }
+        let places = crate::changes::caches::first_by(&parameters, |p| &p.id, |at, _| at);
         let mut trees: Vec<_> = parameters
             .iter()
             .map(|parameter| tree(parameter, &places))

@@ -1532,9 +1532,14 @@ fn native_carrier_curve(
     let range = match (geometry, range) {
         (SolvedCurveGeometry::Nurbs(curve), _) => return native_nurbs_curve(bytes, curve),
         (_, Some(range)) => range,
-        (SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_), None) => {
-            [0.0, std::f64::consts::TAU]
-        }
+        (SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_), None) => geometry
+            .closed_traversal_range()
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
+            .ok_or_else(|| {
+                CodecError::NotImplemented(
+                    "source-less F3D spline field lacks a finite curve domain".into(),
+                )
+            })?,
         _ => {
             return Err(CodecError::NotImplemented(
                 "source-less F3D spline field lacks a finite curve domain".into(),

@@ -111,17 +111,10 @@ pub(crate) struct ParameterRecords<'a> {
 
 impl<'a> ParameterRecords<'a> {
     pub(crate) fn new(parameters: &'a [DesignParameter], programs: &'a [ParameterProgram]) -> Self {
-        let mut records = Self {
-            parameters: HashMap::with_capacity(parameters.len()),
-            programs: HashMap::with_capacity(programs.len()),
-        };
-        for parameter in parameters {
-            records.parameters.entry(&parameter.id).or_insert(parameter);
+        ParameterRecords {
+            parameters: crate::changes::caches::first_by(parameters, |p| &p.id, |_, p| p),
+            programs: crate::changes::caches::first_by(programs, |p| &p.id, |_, p| p),
         }
-        for program in programs {
-            records.programs.entry(&program.id).or_insert(program);
-        }
-        records
     }
 
     pub(crate) fn parameter(&self, id: &ParameterId) -> Option<&'a DesignParameter> {

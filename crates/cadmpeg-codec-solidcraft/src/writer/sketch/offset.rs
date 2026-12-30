@@ -387,19 +387,32 @@ fn lower(
     welds: &mut BTreeMap<usize, usize>,
     constraints: &mut Vec<Value>,
 ) -> Result<Value, CodecError> {
-    let (value, param, reverse) = match &offset.distance {
-        Dimension::Negated(id) => {
-            let (v, p) = scalar(
+    let (value, param, reverse) = match offset.distance.binding() {
+        Some((id, true)) => {
+            let signed = ctx
+                .source
+                .ir
+                .dimension_value(&offset.distance)
+                .ok()
+                .flatten()
+                .ok_or_else(|| refuse("dimension has no cached value"))?;
+            let (_, p) = scalar(
                 ctx.source,
                 ctx.lineage,
                 &Dimension::Parameter(id.clone()),
                 Length::get,
                 " mm",
             )?;
-            (v, p, true)
+            (-signed.get(), p, true)
         }
-        dim => {
-            let (v, p) = scalar(ctx.source, ctx.lineage, dim, Length::get, " mm")?;
+        _ => {
+            let (v, p) = scalar(
+                ctx.source,
+                ctx.lineage,
+                &offset.distance,
+                Length::get,
+                " mm",
+            )?;
             if p.is_none() && v < 0.0 {
                 (-v, None, true)
             } else {
@@ -564,5 +577,22 @@ mod tests {
         ] {
             assert_eq!(intersections(circle(0.0), second).len(), count);
         }
+    }
+
+    #[test]
+    fn negated_offset_distance_negates_cached_length_via_from_cache() {
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
+        use cadmpeg_ir::ids::{ParameterId, ProductDefinitionId};
+        use cadmpeg_ir::scalar::FiniteReal;
+
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        let pid = ParameterId::mint("test:s:parameter#off").unwrap();
+        let scope = ProductDefinitionId::mint("test:s:definition#part").unwrap();
+        let mut param = DesignParameter::new(pid.clone(), scope, ParameterDefinition::Driven);
+        param.value = Some(ParameterValue::Number(FiniteReal::new(3.5).unwrap()));
+        ir.design.parameters.push(param);
+        let dim = Dimension::<f64>::Negated(pid);
+        assert_eq!(ir.dimension_value(&dim).unwrap(), Some(-3.5));
     }
 }

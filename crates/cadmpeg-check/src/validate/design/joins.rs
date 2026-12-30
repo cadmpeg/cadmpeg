@@ -29,14 +29,14 @@ type FastSet<T> = HashSet<T, FastBuildHasher>;
 
 static INPUT: Anchor = Anchor::Input;
 
-pub(super) fn check<'a>(index: &DesignIndex<'a>, states: &States<'a>, findings: &mut Vec<Finding>) {
+pub(super) fn check<'a>(
+    index: &DesignIndex<'a>,
+    ids: &cadmpeg_ir::index::ModelIndex<'a>,
+    states: &States<'a>,
+    findings: &mut Vec<Finding>,
+) {
     let records = &index.records;
     let ir = records.ir;
-    let mut arena: FastMap<&'a str, &'a Body> =
-        FastMap::with_capacity_and_hasher(ir.geometry.bodies.len(), FastBuildHasher::default());
-    for body in &ir.geometry.bodies {
-        arena.insert(body.id.as_str(), body);
-    }
     let mut regions_of: Option<FastMap<&'a str, Vec<&'a str>>> = None;
     let mut eval_memo: FastMap<&'a str, Option<(bool, bool)>> =
         FastMap::with_hasher(FastBuildHasher::default());
@@ -117,7 +117,7 @@ fn input_body_presence<'a>(
         Stored::Extents(extents) => {
             let mut has_any = false;
             for body in extents.iter().flat_map(|extent| &extent.state.bodies) {
-                if let Some(body) = arena.get(body.as_str()).copied() {
+                if let Some(body) = ids.bodies(body.as_str(), cadmpeg_ir::index::StandardIndex) {
                     has_any = true;
                     if matches!(body.kind, BodyKind::Solid | BodyKind::General) {
                         return Some((true, true));
@@ -167,7 +167,7 @@ fn chain_body_presence<'a>(
         for body in &extent.state.bodies {
             let id = body.as_str();
             if !shadowed.contains(id) {
-                if let Some(body) = arena.get(id).copied() {
+                if let Some(body) = ids.bodies(id, cadmpeg_ir::index::StandardIndex) {
                     has_any = true;
                     if matches!(body.kind, BodyKind::Solid | BodyKind::General) {
                         return (true, true);
@@ -187,11 +187,12 @@ fn holds_emptied_body<'a>(
     memo: &mut FastMap<&'a str, bool>,
 ) -> bool {
     let current_bodies = |extent: &Extent<'a>| {
-        extent
-            .state
-            .bodies
-            .iter()
-            .filter_map(|body| Some((body.as_str(), *arena.get(body.as_str())?)))
+        extent.state.bodies.iter().filter_map(|body| {
+            Some((
+                body.as_str(),
+                ids.bodies(body.as_str(), cadmpeg_ir::index::StandardIndex)?,
+            ))
+        })
     };
     let current_owners = |extent: &Extent<'a>| {
         extent

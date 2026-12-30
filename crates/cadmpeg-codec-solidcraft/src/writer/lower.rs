@@ -689,28 +689,24 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
                 None if feature.suppressed.is_none() => false,
                 None => return Err(refuse(format!("feature {id} has unresolved suppression"))),
             }
+        } else if feature.suppressed.is_none() {
+            false
         } else {
-            match &feature.suppressed {
-                None => false,
-                Some(Dimension::Literal(value)) => *value,
-                Some(Dimension::Parameter(id) | Dimension::Negated(id)) => {
-                    let negated = matches!(feature.suppressed, Some(Dimension::Negated(_)));
-                    match ir
-                        .design
-                        .parameters
-                        .iter()
-                        .find(|p| &p.id == id)
-                        .and_then(|p| p.value.as_ref())
-                    {
-                        Some(ParameterValue::Boolean(value)) => *value != negated,
-                        _ => return Err(refuse("a feature has unresolved suppression")),
-                    }
+            cadmpeg_ir::design::configuration::suppressed_in(&feature, None, |param_id| {
+                match ir
+                    .design
+                    .parameters
+                    .iter()
+                    .find(|p| &p.id == param_id)
+                    .and_then(|p| p.value.as_ref())
+                {
+                    Some(ParameterValue::Boolean(value)) => Ok(Some(*value)),
+                    _ => Err(refuse("a feature has unresolved suppression")),
                 }
-            }
+            })?
+            .ok_or_else(|| refuse("a feature has unresolved suppression"))?
         };
-        if let Some(Dimension::Parameter(parameter) | Dimension::Negated(parameter)) =
-            &feature.suppressed
-        {
+        if let Some((parameter, _)) = feature.suppressed.as_ref().and_then(Dimension::binding) {
             lineage
                 .losses
                 .get_mut()

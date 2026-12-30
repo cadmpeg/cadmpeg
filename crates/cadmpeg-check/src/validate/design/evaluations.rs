@@ -530,7 +530,11 @@ pub(super) fn is_stateless(
     Some(definition.operation.cannot_change_state())
 }
 
-pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
+pub(super) fn check_current_geometry<'a>(
+    index: &DesignRecords<'a>,
+    ids: &cadmpeg_ir::index::ModelIndex<'a>,
+    findings: &mut Vec<Finding>,
+) {
     let ir = index.ir;
     let moved = index.moved_occurrences();
     let bodies: BTreeSet<&str> = ir
@@ -651,7 +655,7 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
             );
         }
     }
-    check_stored_features(index, findings);
+    check_stored_features(index, ids, findings);
 }
 
 /// A current state names an existing position, and one inside an ordered
@@ -714,14 +718,12 @@ fn check_current_position(
 /// A stored-geometry definition's tessellations exist, and a current state
 /// after a feature whose definition in its scope's active configuration is
 /// stored holds each body that definition names (§5.10).
-fn check_stored_features(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
+fn check_stored_features<'a>(
+    index: &DesignRecords<'a>,
+    ids: &cadmpeg_ir::index::ModelIndex<'a>,
+    findings: &mut Vec<Finding>,
+) {
     let ir = index.ir;
-    let tessellations: BTreeMap<&str, &Meshed> = ir
-        .model
-        .tessellations
-        .iter()
-        .map(|tessellation| (tessellation.id.as_str(), &tessellation.of))
-        .collect();
     for (holder, feature, definition) in ir.design.feature_definitions() {
         let FeatureOperation::Stored {
             tessellations: named,
@@ -733,7 +735,10 @@ fn check_stored_features(index: &DesignRecords<'_>, findings: &mut Vec<Finding>)
         let scope = index.scope_of(MemberKey::Feature(feature));
         for tessellation in named {
             let id = tessellation.as_str();
-            match tessellations.get(id) {
+            match ids
+                .tessellations(id, cadmpeg_ir::index::StandardIndex)
+                .map(|t| &t.of)
+            {
                 None => super::error(
                     findings,
                     holder,

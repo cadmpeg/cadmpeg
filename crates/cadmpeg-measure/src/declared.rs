@@ -23,6 +23,7 @@ use cadmpeg_ir::declared_measures::{
 use cadmpeg_ir::drawings::DrawingDefinition;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, PmiId};
 use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::PmiDefinition;
 use cadmpeg_ir::products::ProductDefinition;
@@ -198,21 +199,12 @@ pub(crate) struct ResolvedDeclared<'ir> {
 
 pub(crate) fn resolve_declared(ir: &CadIr) -> ResolvedDeclared<'_> {
     let records = TopologyRecords::new(&ir.geometry);
-    let mut definitions: FastMap<&str, &ProductDefinition> =
-        fast_map_with_capacity(ir.model.product_definitions.len());
-    for definition in &ir.model.product_definitions {
-        definitions.insert(definition.id.as_str(), definition);
-    }
-    let mut occurrences: FastMap<&str, &cadmpeg_ir::products::Occurrence> =
-        fast_map_with_capacity(ir.model.occurrences.len());
-    for occurrence in &ir.model.occurrences {
-        occurrences.insert(occurrence.id.as_str(), occurrence);
-    }
+    let ids = ModelIndex::new_model_only(ir);
     let members: Vec<Result<ResolvedMember<'_>, Unmeasured>> = ir
         .model
         .declared_measures
         .iter()
-        .map(|measure| resolve_member(ir, &records, &definitions, &occurrences, measure))
+        .map(|measure| resolve_member(ir, &records, &ids, measure))
         .collect();
     let scope: BTreeSet<&str> = members
         .iter()
@@ -777,8 +769,7 @@ fn target_ids(target: &DeclaredTarget) -> Vec<String> {
 fn resolve_member<'ir>(
     ir: &'ir CadIr,
     records: &TopologyRecords<'ir>,
-    definitions_by_id: &FastMap<&'ir str, &'ir ProductDefinition>,
-    occurrences_by_id: &FastMap<&'ir str, &'ir cadmpeg_ir::products::Occurrence>,
+    ids: &ModelIndex<'ir>,
     measure: &DeclaredMeasure,
 ) -> Result<ResolvedMember<'ir>, Unmeasured> {
     if measure.quantity.is_count() {
@@ -796,7 +787,7 @@ fn resolve_member<'ir>(
                 "a count target must be a definition or an occurrence",
             )),
             DeclaredTarget::Definition { definition } => {
-                let Some(found) = definitions_by_id.get(definition.as_str()).copied() else {
+                let Some(found) = ids.product_definitions(definition.as_str(), StandardIndex) else {
                     return Err(Unmeasured::gap(
                         Gap::TargetUnresolved,
                         format!("the target definition {definition} is not in the document"),
@@ -808,7 +799,7 @@ fn resolve_member<'ir>(
                 })
             }
             DeclaredTarget::Occurrence { occurrence } => {
-                let Some(found) = occurrences_by_id.get(occurrence.as_str()).copied() else {
+                let Some(found) = ids.occurrences(occurrence.as_str(), StandardIndex) else {
                     return Err(Unmeasured::gap(
                         Gap::TargetUnresolved,
                         format!("the target occurrence {occurrence} is not in the document"),
@@ -823,10 +814,10 @@ fn resolve_member<'ir>(
     }
 
     if let DeclaredTarget::Occurrence { occurrence } = &measure.target {
-        return resolve_occurrence_bodies(ir, records, occurrences_by_id, occurrence, measure);
+        return resolve_occurrence_bodies(ir, records, ids, occurrence, measure);
     }
 
-    member_bodies(records, definitions_by_id, measure).map(|bodies| ResolvedMember::Bodies {
+    member_bodies(records, ids, measure).map(|bodies| ResolvedMember::Bodies {
         bodies,
         transform: None,
     })
@@ -835,11 +826,14 @@ fn resolve_member<'ir>(
 fn resolve_occurrence_bodies<'ir>(
     ir: &'ir CadIr,
     records: &TopologyRecords<'ir>,
-    occurrences_by_id: &FastMap<&'ir str, &'ir cadmpeg_ir::products::Occurrence>,
+    ids: &ModelIndex<'ir>,
     occurrence_id: &OccurrenceId,
     measure: &DeclaredMeasure,
 ) -> Result<ResolvedMember<'ir>, Unmeasured> {
-    if !occurrences_by_id.contains_key(occurrence_id.as_str()) {
+    if ids
+        .occurrences(occurrence_id.as_str(), StandardIndex)
+        .is_none()
+    {
         return Err(Unmeasured::gap(
             Gap::TargetUnresolved,
             format!("the target occurrence {occurrence_id} is not in the document"),
@@ -885,7 +879,7 @@ fn resolve_occurrence_bodies<'ir>(
 
 fn member_bodies<'ir>(
     records: &TopologyRecords<'ir>,
-    definitions_by_id: &FastMap<&'ir str, &'ir ProductDefinition>,
+    ids: &ModelIndex<'ir>,
     measure: &DeclaredMeasure,
 ) -> Result<Vec<&'ir Body>, Unmeasured> {
     let lookup = |id: &BodyId| {
@@ -924,7 +918,7 @@ fn member_bodies<'ir>(
                 .collect()
         }
         DeclaredTarget::Definition { definition } => {
-            let Some(found) = definitions_by_id.get(definition.as_str()).copied() else {
+            let Some(found) = ids.product_definitions(definition.as_str(), StandardIndex) else {
                 return Err(Unmeasured::gap(
                     Gap::TargetUnresolved,
                     format!("the target definition {definition} is not in the document"),

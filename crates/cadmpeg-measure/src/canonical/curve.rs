@@ -299,13 +299,17 @@ impl<'ir> CurveChart<'ir> {
         if let Some(range) = self.curve.parameter_range {
             return Some(range.endpoints());
         }
-        match self.curve.geometry.solved().map(leaf) {
-            Some(Ok((SolvedCurveGeometry::Nurbs(nurbs), _))) => {
-                cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
-                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
-            }
-            _ => None,
-        }
+        self.curve
+            .geometry
+            .solved()
+            .map(leaf)
+            .and_then(|res| res.ok())
+            .and_then(|(solved, _)| match solved {
+                SolvedCurveGeometry::Nurbs(_) => solved
+                    .closed_traversal_range()
+                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
+                _ => None,
+            })
     }
 
     pub(crate) fn breaks(&self) -> Vec<f64> {

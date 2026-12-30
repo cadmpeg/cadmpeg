@@ -2009,7 +2009,35 @@ fn trims_meet_vertices(
                     if curve_samples.len() < 2 {
                         continue;
                     }
-                    if misses.along > misses.against {
+                    let reverse_edge = if start == end {
+                        // On a closed edge both ends match equally; orient from interior samples.
+                        let mut arc_fwd = Vec::with_capacity(curve_samples.len());
+                        arc_fwd.push(0.0_f64);
+                        for pair in curve_samples.windows(2) {
+                            arc_fwd.push(
+                                arc_fwd.last().copied().unwrap_or(0.0) + pair[0].distance(pair[1]),
+                            );
+                        }
+                        let coarse_arc = |pt: Point3| {
+                            let (idx, _) = curve_samples
+                                .iter()
+                                .enumerate()
+                                .map(|(i, s)| (i, pt.distance(*s)))
+                                .min_by(|a, b| a.1.total_cmp(&b.1))
+                                .unwrap_or((0, f64::INFINITY));
+                            arc_fwd[idx]
+                        };
+                        match (
+                            place(parameter([first, second], 0.25)),
+                            place(parameter([first, second], 0.75)),
+                        ) {
+                            (Some(p1), Some(p2)) => coarse_arc(p2) < coarse_arc(p1),
+                            _ => false,
+                        }
+                    } else {
+                        misses.along > misses.against
+                    };
+                    if reverse_edge {
                         curve_params.reverse();
                         curve_samples.reverse();
                     }

@@ -442,12 +442,16 @@ impl<'a> Step<'a> {
     }
 
     fn suppressed(&self, ir: &CadIr) -> Option<bool> {
-        self.state.suppressed.or_else(|| {
-            self.feature
-                .suppressed
-                .as_ref()
-                .map_or(Some(false), |own| ir.dimension_value(own).ok().flatten())
-        })
+        if self.state.suppressed.is_none() && self.feature.suppressed.is_none() {
+            return Some(false);
+        }
+        cadmpeg_ir::design::configuration::suppressed_in(
+            self.feature,
+            self.state.suppressed,
+            |parameter| ir.dimension_value(&Dimension::Parameter(parameter.clone())),
+        )
+        .ok()
+        .flatten()
     }
 
     fn row(&self, ir: &CadIr, name: Option<String>) -> Row<'a> {

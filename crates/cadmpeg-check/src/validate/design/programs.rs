@@ -6,16 +6,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
-use cadmpeg_ir::design::program::{ParameterProgram, ProgramBody, Statement};
+use cadmpeg_ir::design::program::{ProgramBody, Statement};
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey};
 use cadmpeg_ir::report::check::Finding;
 
 pub(super) fn check_programs(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let design = &index.ir.design;
-    let mut programs: BTreeMap<&str, &ParameterProgram> = BTreeMap::new();
-    for program in &design.programs {
-        programs.entry(program.id.as_str()).or_insert(program);
-    }
+    let programs = cadmpeg_ir::queries::design::by_id(&design.programs, |p| p.id.as_str());
     let mut assigned: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for parameter in &design.parameters {
         if let ParameterDefinition::Assigned(program) = &parameter.definition {

@@ -348,7 +348,7 @@ impl<'ir, F: Fn(&Surface, &ProceduralSurfaceDefinition) -> bool> WrittenSurfaces
 }
 
 struct ChartGroup<'a> {
-    chart: &'a RecordChart,
+    chart: Option<&'a RecordChart>,
     stated: Vec<[f64; 2]>,
     edge_range: Option<FiniteVector<2>>,
     sites: Vec<(ReboundOwner, usize)>,
@@ -406,12 +406,12 @@ pub fn redrawn_pcurves(
         }
     }
     let records = &written.records;
-    let on_edges = model.coedges.iter().filter_map(|coedge| {
-        let chart = *loops.get(&coedge.owner_loop)?;
+    let on_edges = model.coedges.iter().flat_map(|coedge| {
+        let chart = loops.get(&coedge.owner_loop).copied();
         let edge_range = records
             .edges(coedge.edge.as_str())
             .and_then(cadmpeg_ir::topology::Edge::param_range);
-        Some(coedge.pcurves.iter().enumerate().map(move |(index, use_)| {
+        coedge.pcurves.iter().enumerate().map(move |(index, use_)| {
             (
                 use_,
                 chart,
@@ -419,27 +419,25 @@ pub fn redrawn_pcurves(
                 ReboundOwner::Coedge(coedge.id.clone()),
                 index,
             )
-        }))
+        })
     });
-    let at_vertices = model.loops.iter().filter_map(|boundary| {
-        let chart = *loops.get(&boundary.id)?;
-        Some(
-            boundary
-                .vertex_pcurves()
-                .enumerate()
-                .map(move |(index, use_)| {
-                    (
-                        use_,
-                        chart,
-                        None,
-                        ReboundOwner::Loop(boundary.id.clone()),
-                        index,
-                    )
-                }),
-        )
+    let at_vertices = model.loops.iter().flat_map(|boundary| {
+        let chart = loops.get(&boundary.id).copied();
+        boundary
+            .vertex_pcurves()
+            .enumerate()
+            .map(move |(index, use_)| {
+                (
+                    use_,
+                    chart,
+                    None,
+                    ReboundOwner::Loop(boundary.id.clone()),
+                    index,
+                )
+            })
     });
     let mut uses: HashMap<&PcurveId, Vec<ChartGroup<'_>>> = HashMap::new();
-    for (use_, chart, edge_range, owner, index) in on_edges.flatten().chain(at_vertices.flatten()) {
+    for (use_, chart, edge_range, owner, index) in on_edges.chain(at_vertices) {
         let stated = use_.parameter_range.map(DirectedParameterRange::endpoints);
         let groups = uses.entry(&use_.pcurve).or_default();
         if let Some(group) = groups.iter_mut().find(|group| group.chart == chart) {
@@ -467,10 +465,19 @@ pub fn redrawn_pcurves(
         ..RedrawnPcurves::default()
     };
     for pcurve in &model.pcurves {
-        let Some(groups) = uses.get(&pcurve.id) else {
+        let Some(groups) = uses.get_mut(&pcurve.id) else {
             continue;
         };
+        if !groups.iter().any(|group| group.chart.is_some()) {
+            continue;
+        }
+        // Keep uncharted (e.g. planar) uses on the original pcurve id so
+        // redrawing for a charted surface never overwrites them in place.
+        groups.sort_by_key(|group| group.chart.is_some());
         for (group_index, group) in groups.iter().enumerate() {
+            let Some(chart) = group.chart else {
+                continue;
+            };
             let range = group
                 .stated
                 .iter()
@@ -508,7 +515,7 @@ pub fn redrawn_pcurves(
                 }
                 continue;
             };
-            match group.chart.redraw(admission, &pcurve.geometry, range)? {
+            match chart.redraw(admission, &pcurve.geometry, range)? {
                 Some(geometry) => {
                     if group_index > 0 {
                         for (owner, index) in &group.sites {
