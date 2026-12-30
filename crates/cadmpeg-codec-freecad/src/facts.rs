@@ -411,13 +411,9 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
         ))),
         "App::PropertyEnumeration" => {
             let selected = crate::enumeration::Enumeration::of(property)?;
-            if selected.has_own_entries() {
-                Some(NativeOption::text(selected.label()?))
-            } else {
-                Some(NativeOption::Integer(Dimension::Literal(
-                    selected.signed_index()?,
-                )))
-            }
+            Some(NativeOption::Integer(Dimension::Literal(
+                selected.signed_index()?,
+            )))
         }
         "App::PropertyInteger" | "App::PropertyIntegerConstraint" | "App::PropertyPercent" => {
             integer(attribute(property, root?)?)

@@ -124,9 +124,7 @@ pub(crate) enum EntryReadFault<'p> {
 
 /// The sole side entry in `side_entries`, `None` when empty, or `Multiple`
 /// when more than one entry is named.
-pub(crate) fn sole_side_entry<'p>(
-    side_entries: &'p [String],
-) -> Result<Option<&'p str>, EntryReadFault<'p>> {
+pub(crate) fn sole_side_entry(side_entries: &[String]) -> Result<Option<&str>, EntryReadFault<'_>> {
     match side_entries {
         [] => Ok(None),
         [entry] => Ok(Some(entry.as_str())),
