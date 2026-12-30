@@ -5,23 +5,25 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::serde_erase::json::to_value;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{record_ids, release_records, state_record_ids};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::physics::material_data::MaterialData;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 use serde_json::{Map, Value};
 
-use super::text::{quoted, real, Names, Reals};
+use super::text::{float, floats, quoted, real, Names, Reals};
 use super::Writer;
 use crate::design::record::{encode, Data, Element, Link, Property, Targets};
 use crate::design::table::{self, Form, Operand};
 use crate::design::{
-    exponents, factor, sketch, ARENAS, DESIGN, FEATURE, HISTORY, OPERANDS, PARAMETER, RECORD,
-    REFERENCES, SKETCH, TOPOLOGY_NAMES,
+    exponents, factor, sketch, view, Arena, ARENAS, DESIGN, FEATURE, HISTORY, MATERIAL_DATA,
+    OPERANDS, PARAMETER, RECORD, REFERENCES, SKETCH, TOPOLOGY_NAMES,
 };
 
 use crate::design::{CONSTRAINT, DEFINITION, ENTITY};
@@ -156,6 +158,13 @@ pub(super) struct LeftOut {
 
 const LISTED: usize = 8;
 
+/// Width in millimetres of a guide curve whose record states none.
+const GUIDE_WIDTH: f64 = 0.5;
+/// Width of the image of a camera for one unit of its height.
+const IMAGE_ASPECT: f64 = 1.5;
+/// Near and far clipping distances for one unit of the focus distance.
+const CLIPPING: [f64; 2] = [1e-2, 1e3];
+
 fn listed(ids: &BTreeSet<String>) -> String {
     let first: Vec<&str> = ids.iter().take(LISTED).map(String::as_str).collect();
     let more = if ids.len() > LISTED {
@@ -224,6 +233,13 @@ pub(super) fn holds_records(ir: &CadIr) -> bool {
         || !design.spreadsheets.is_empty()
         || !design.sheet_metal_rules.is_empty()
         || !design.programs.is_empty()
+        || !design.configuration_rules.is_empty()
+        || !design.welds.is_empty()
+        || !design.cable_routes.is_empty()
+        || !design.motion_studies.is_empty()
+        || !design.motion_traces.is_empty()
+        || !design.contact_sets.is_empty()
+        || !ir.model.saved_views.is_empty()
         || !ir.model.pmi.is_empty()
         || !ir.model.attributes.is_empty()
         || !ir.model.presentation_layers.is_empty()
@@ -311,6 +327,7 @@ fn kept_records(
         .presentation_layers
         .clone_from(&ir.model.presentation_layers);
     kept.model.drawings.clone_from(&ir.model.drawings);
+    kept.model.saved_views.clone_from(&ir.model.saved_views);
     kept.model
         .declared_measures
         .clone_from(&ir.model.declared_measures);
@@ -353,6 +370,19 @@ struct Links<'s> {
     scene: &'s Scene,
     drivers: &'s BTreeMap<String, (f64, String)>,
     paths: Vec<String>,
+}
+
+/// The texts of a record that names no other record.
+struct Unlinked;
+
+impl Targets for Unlinked {
+    fn link(&mut self, _: &str) -> Option<Link> {
+        None
+    }
+
+    fn driver(&mut self, _: &str) -> Option<(f64, String)> {
+        None
+    }
 }
 
 impl Targets for Links<'_> {
@@ -444,6 +474,10 @@ struct Builder {
     order: Vec<Pending>,
     /// The definitions that have a design prim.
     designed: BTreeSet<String>,
+    /// The definition whose coordinates the parent of the design prims has.
+    framed: Option<String>,
+    /// Whether that parent has the coordinates of the document.
+    unmoved: bool,
 }
 
 /// A record with a prim and no properties yet.
@@ -608,10 +642,12 @@ fn parameter_value(record: &Value, millimetres: f64) -> Option<f64> {
 
 impl Writer<'_, '_> {
     /// Builds the design prims. `root` is the root prim and its definition,
-    /// where the layer has one root prim.
+    /// where the layer has one root prim. `unmoved` tells whether the parent
+    /// of the prims has the coordinates of the document.
     pub(super) fn design_layer(
         &mut self,
         root: Option<(&str, &ProductDefinitionId)>,
+        unmoved: bool,
         taken: &Names,
     ) {
         if !self.tracks {
@@ -647,6 +683,8 @@ impl Writer<'_, '_> {
             names: BTreeMap::new(),
             order: Vec::new(),
             designed: BTreeSet::new(),
+            framed: root.map(|(_, id)| id.to_string()),
+            unmoved,
         };
         let inside = root.map(|(name, _)| format!("/{name}")).unwrap_or_default();
         builder.names.insert(inside.clone(), taken.clone());
@@ -689,21 +727,58 @@ impl Writer<'_, '_> {
             }
             self.prim_head(&format!("def {}", prim.type_name), &prim.name, &metadata);
             self.out.open();
-            for line in &prim.lines {
-                match line {
-                    Line::Text(text) => self.out.line(text),
-                    Line::Paths(head, paths) => match paths.as_slice() {
-                        [path] => self.out.line(&format!("{head} = {path}")),
-                        paths => self.out.array(head, paths, ""),
-                    },
-                    Line::Array(head, data) => self.data_array(head, data),
-                }
-            }
+            self.lines(&prim.lines);
             let path = format!("{parent}/{}", prim.name);
             self.design_children(&path, children);
             self.out.close();
             self.drain_stream();
         }
+    }
+
+    fn lines(&mut self, lines: &[Line]) {
+        for line in lines {
+            match line {
+                Line::Text(text) => self.out.line(text),
+                Line::Paths(head, paths) => match paths.as_slice() {
+                    [path] => self.out.line(&format!("{head} = {path}")),
+                    paths => self.out.array(head, paths, ""),
+                },
+                Line::Array(head, data) => self.data_array(head, data),
+            }
+        }
+    }
+
+    /// Writes the engineering data of a physical material (spec §16.6).
+    pub(super) fn material_data(&mut self, data: &MaterialData) {
+        let Ok(mut record) = to_value(data) else {
+            return;
+        };
+        let mut lines = Vec::new();
+        for (field, ty, name) in MATERIAL_DATA {
+            if let Some(text) = table::take(&mut record, field)
+                .as_ref()
+                .and_then(Value::as_str)
+            {
+                lines.push(Line::Text(format!(
+                    "uniform {ty} {name} = {}",
+                    quoted(text)
+                )));
+            }
+        }
+        for list in ["other_designations", "similar_to", "sources", "properties"] {
+            let empty = |list: &Value| list.as_array().is_some_and(Vec::is_empty);
+            if table::at(&record, list).is_some_and(empty) {
+                table::take(&mut record, list);
+            }
+        }
+        if !record.as_object().is_some_and(Map::is_empty) {
+            let mut properties = Vec::new();
+            encode(&record, OPERANDS, &mut Unlinked, &mut properties);
+            for property in properties {
+                data_lines(property, &mut lines);
+            }
+        }
+        self.lines(&lines);
     }
 
     fn data_array(&mut self, head: &str, data: &Data) {
@@ -917,7 +992,8 @@ impl Builder {
                 let parent = home(self, owner.as_deref());
                 table::put(&mut record, "_domain", Value::from(arena.domain));
                 table::put(&mut record, "_type", Value::from(arena.record_type));
-                self.prim(
+                let shown = self.shown(arena, &mut record);
+                let path = self.prim(
                     &parent,
                     RECORD,
                     record,
@@ -925,6 +1001,9 @@ impl Builder {
                     arena.prim_name,
                     owner.as_deref(),
                 );
+                if let Some((type_name, record)) = shown {
+                    self.prim(&path, type_name, record, (None, None), type_name, None);
+                }
             }
         }
         if let Some(names) = table::take(document, "design/names") {
@@ -940,6 +1019,143 @@ impl Builder {
                 );
             }
         }
+    }
+
+    /// The prim that shows `record` in a viewer, where the parent of the design
+    /// prims has the coordinates of the record. The camera of a saved view is
+    /// in its prim only.
+    fn shown(&self, arena: &Arena, record: &mut Value) -> Option<(&'static str, Value)> {
+        let views = arena.field == "saved_views";
+        let definition = text(record, if views { "definition" } else { "scope" });
+        let framed = match definition {
+            None => self.unmoved,
+            Some(id) if self.scene.stage.as_deref() == Some(id) => self.unmoved,
+            Some(id) => self.framed.as_deref() == Some(id),
+        };
+        if !framed {
+            return None;
+        }
+        if views {
+            view::Camera::of(record.get("camera")?, self.millimetres)?;
+            return Some((view::CAMERA, table::take(record, "camera")?));
+        }
+        if !matches!(arena.field, "cable_routes" | "motion_traces") {
+            return None;
+        }
+        let lines = view::polylines(record);
+        (!lines.is_empty()).then(|| {
+            let width = view::width(record).unwrap_or(GUIDE_WIDTH);
+            let lines: Vec<Vec<Vec<f64>>> = lines
+                .iter()
+                .map(|line| line.iter().map(|point| point.to_vec()).collect())
+                .collect();
+            (
+                view::CURVES,
+                cadmpeg_core::json!({ "lines": lines, "width": width }),
+            )
+        })
+    }
+
+    fn camera_properties(&self, prim: &mut Prim, record: &mut Value) {
+        let Some(camera) = view::Camera::of(record, self.millimetres) else {
+            return;
+        };
+        let row = |[a, b, c]: [f64; 3], last: f64| {
+            format!("({}, {}, {}, {})", real(a), real(b), real(c), real(last))
+        };
+        let [right, up, back, eye] = camera.rows;
+        prim.lines.extend(
+            [
+                format!(
+                    "matrix4d xformOp:transform = ({}, {}, {}, {})",
+                    row(right, 0.0),
+                    row(up, 0.0),
+                    row(back, 0.0),
+                    row(eye, 1.0)
+                ),
+                "uniform token[] xformOpOrder = [\"xformOp:transform\"]".to_owned(),
+                format!(
+                    "token projection = \"{}\"",
+                    if camera.perspective {
+                        "perspective"
+                    } else {
+                        "orthographic"
+                    }
+                ),
+                format!("float focalLength = {}", float(camera.focal_length)),
+                format!("float focusDistance = {}", float(camera.focus_distance)),
+                format!(
+                    "float horizontalAperture = {}",
+                    float(camera.vertical_aperture * IMAGE_ASPECT)
+                ),
+                format!(
+                    "float verticalAperture = {}",
+                    float(camera.vertical_aperture)
+                ),
+                format!(
+                    "float2 clippingRange = ({}, {})",
+                    float(camera.focus_distance * CLIPPING[0]),
+                    float(camera.focus_distance * CLIPPING[1])
+                ),
+            ]
+            .map(Line::Text),
+        );
+        *record = Value::Object(Map::new());
+    }
+
+    fn curve_properties(&self, prim: &mut Prim, record: &mut Value) {
+        let width = record.get("width").and_then(Value::as_f64);
+        let width = width.unwrap_or(GUIDE_WIDTH) / self.millimetres;
+        let mut counts = Vec::new();
+        let mut points = Vec::new();
+        for line in record
+            .get("lines")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let line = line.as_array().map(Vec::as_slice).unwrap_or_default();
+            counts.push(line.iter().fold(0, |count, _| count + 1));
+            let values = line.iter().filter_map(Value::as_array).flatten();
+            points.extend(
+                values
+                    .filter_map(Value::as_f64)
+                    .map(|value| value / self.millimetres),
+            );
+        }
+        let corner = |least: f64, pick: fn(f64, f64) -> f64| {
+            let mut corner = [least; 3];
+            for point in points.as_chunks::<3>().0 {
+                for (held, value) in corner.iter_mut().zip(point) {
+                    *held = pick(*held, *value);
+                }
+            }
+            corner
+        };
+        let low = corner(f64::INFINITY, f64::min).map(|value| value - width / 2.0);
+        let high = corner(f64::NEG_INFINITY, f64::max).map(|value| value + width / 2.0);
+        prim.lines
+            .push(Line::Text("uniform token type = \"linear\"".to_owned()));
+        prim.lines
+            .push(Line::Text("uniform token purpose = \"guide\"".to_owned()));
+        prim.lines.push(Line::Text(format!(
+            "float3[] extent = [{}, {}]",
+            floats(&low),
+            floats(&high)
+        )));
+        prim.lines.push(Line::Text(format!(
+            "float[] widths = [{}] (\n    interpolation = \"constant\"\n)",
+            float(width)
+        )));
+        prim.lines.push(Line::Array(
+            "int[] curveVertexCounts".to_owned(),
+            Data::Integers(counts),
+        ));
+        prim.lines.push(Line::Array(
+            "point3f[] points".to_owned(),
+            Data::Vectors(3, points),
+        ));
+        *record = Value::Object(Map::new());
     }
 
     fn finish(mut self) -> Layer {
@@ -1159,6 +1375,8 @@ impl Builder {
                         .push(Line::Paths(format!("rel {}", sketch::PARAMETERS), targets));
                 }
             }
+            view::CAMERA => self.camera_properties(&mut prim, &mut record),
+            view::CURVES => self.curve_properties(&mut prim, &mut record),
             RECORD => {
                 for (path, property) in [
                     ("_domain", "cadmpeg:record:domain"),

@@ -5920,12 +5920,8 @@ fn compact_section_location_frame(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
-    let supports = scalar::decode_compact_plane_rotation(body, cache)?
-        .ok()?
-        .get();
-    let [ux, uy, uz, _, _, _, vx, vy, vz, x, y, z] = supports;
-    let [nx, ny, nz] = crate::vecmath::cross([ux, uy, uz], [vx, vy, vz]);
-    cadmpeg_ir::scalar::FiniteVector::new([ux, uy, uz, vx, vy, vz, nx, ny, nz, x, y, z])
+    let supports = scalar::decode_compact_plane_rotation(body, cache)?.ok()?;
+    scalar::support_slots_frame(supports, true)
 }
 
 fn section_location_values(

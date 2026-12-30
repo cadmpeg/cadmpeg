@@ -647,3 +647,17 @@ fn a_motion_record_of_a_joint_in_another_document_is_named_for_what_it_states() 
     );
     assert!(super::external_motion_loss(&[]).is_none());
 }
+
+#[test]
+fn a_long_list_of_skipped_motion_records_is_capped() {
+    let skipped = (0..100)
+        .map(|record_index| super::SkippedMotion {
+            stream: "s".to_owned(),
+            record_index,
+        })
+        .collect::<Vec<_>>();
+    let loss = super::motion_record_loss(&skipped).expect("a loss");
+    assert!(loss.message.contains("100 joint motion record(s)"));
+    assert!(!loss.message.contains("s#99"), "{}", loss.message);
+    assert!(loss.message.contains("more"), "{}", loss.message);
+}

@@ -507,7 +507,7 @@ mod tests {
 
     #[test]
     fn null_chordal_error_uses_linear_resolution_as_fit_tolerance() {
-        use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::MISSING_PARAMETER;
+        use cadmpeg_parasolid::records::fields::NULL_REAL_BYTES;
         let mut bytes = crate::test_support::chart_partition(1.0);
         let records = PrimaryRecords::read(&bytes)
             .expect("header")
@@ -518,7 +518,7 @@ mod tests {
             .expect("chart")
             .field_range("chordal_error")
             .expect("chordal_error");
-        bytes[err].copy_from_slice(&MISSING_PARAMETER.to_be_bytes());
+        bytes[err].copy_from_slice(&NULL_REAL_BYTES);
         let records = PrimaryRecords::read(&bytes)
             .expect("header")
             .expect("partition");

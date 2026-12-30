@@ -543,7 +543,7 @@ pub(in crate::design::decode) fn work_plane_input_selection(
     )
 }
 
-const PATH_CURVE_IDENTITY_TYPE_GUID: &str = "E2CEFD18-D755-4E09-8E7F-953A2F6D43F8";
+pub(crate) const PATH_CURVE_IDENTITY_TYPE_GUID: &str = "E2CEFD18-D755-4E09-8E7F-953A2F6D43F8";
 
 /// Whether `registrations` lists `record` only as an entity selection of
 /// version 1 and its fourth record only as a sketch-curve identity of version 0.

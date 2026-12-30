@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::decode::body::decode_stream;
-use crate::test_support::lp_ascii;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
+use cadmpeg_test_support::bytes::push_lp;
 
 type Entry<'a> = (&'a str, u32, &'a [u32]);
 
@@ -15,7 +15,7 @@ fn push(out: &mut Vec<u8>, words: &[u32]) {
 fn push_entries(out: &mut Vec<u8>, entries: &[Entry<'_>]) {
     push(out, &[u32::try_from(entries.len()).unwrap()]);
     for (identity, key, identities) in entries {
-        lp_ascii(out, identity);
+        push_lp(out, identity);
         push(out, &[*key, u32::try_from(identities.len()).unwrap()]);
         push(out, identities);
         push(out, &[0]);
