@@ -2,6 +2,8 @@
 //! Neutral assembly occurrences from placement frames whose child part the
 //! part establishes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::collections::insert_consistent;
@@ -60,7 +62,7 @@ fn unique_prototype(
     let mut prototype = None;
     let mut use_count = 0_usize;
     for index in prototype_indices {
-        use_count += 1;
+        use_count = use_count.checked_add(1)?;
         if index >= prototype_count || prototype.is_some_and(|known| known != index) {
             return None;
         }
@@ -283,7 +285,10 @@ pub(super) fn attach(
     }
     let resolved = children.iter().flatten().count();
     let roster_resolved = roster_prototypes.iter().flatten().count();
-    let unresolved = placements.len() - resolved;
+    let unresolved = placements
+        .len()
+        .checked_sub(resolved)
+        .ok_or_else(|| CodecError::malformed("NX resolved placements exceed placement count"))?;
     if unresolved != 0 {
         losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
             "Withheld {unresolved} of {} NX placement(s) because neither a FastLoad UUID group nor the part-reference order selects one child part. Their placement frames remain in the NX native namespace.",
@@ -317,13 +322,19 @@ pub(super) fn attach(
                 let filename = filenames.of(&prototype.name);
                 match filename {
                     Some(filename) => {
-                        joined_filenames += 1;
+                        joined_filenames = joined_filenames.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("NX joined filename count overflow")
+                        })?;
                         ctx.retain_bytes(
                             u64_from_index(filename.len()),
                             "NX external component filename",
                         )?;
                     }
-                    None => missing_documents += 1,
+                    None => {
+                        missing_documents = missing_documents.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("NX missing document count overflow")
+                        })?;
+                    }
                 }
                 let name = (!prototype.name.trim().is_empty()).then(|| prototype.name.clone());
                 if let Some(name) = &name {
@@ -332,7 +343,9 @@ pub(super) fn attach(
                 (format!("prototype-{prototype_index}"), filename, name)
             }
             Some(PlacedChild::Named(filename)) => {
-                named += 1;
+                named = named
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("NX named occurrence count overflow"))?;
                 ctx.retain_bytes(
                     u64_from_index(filename.len()),
                     "NX external component filename",

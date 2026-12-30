@@ -248,7 +248,7 @@ fn prototype_analytic_local_frame(
     Ok(frame)
 }
 
-fn section_complete_surface_arrays(
+pub(super) fn section_complete_surface_arrays(
     scan: &ContainerScan<'_>,
     section: &crate::container::Section,
 ) -> Result<Option<Vec<Range<usize>>>, cadmpeg_core::CodecError> {
@@ -267,7 +267,7 @@ fn section_complete_surface_arrays(
     Ok(Some(crate::surface::complete_surface_array_bounds(payload)))
 }
 
-fn surface_prototype_frame_bounds(
+pub(super) fn surface_prototype_frame_bounds(
     section: &crate::container::Section,
     complete_bounds: Option<&[Range<usize>]>,
     prototype_offset: usize,

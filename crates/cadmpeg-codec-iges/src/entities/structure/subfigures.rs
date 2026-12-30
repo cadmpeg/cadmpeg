@@ -3,6 +3,8 @@
 //! with connect points the definitions of Type 320 and the instances of Type
 //! 420.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -153,18 +155,28 @@ impl<'a> Sources<'a> {
                 connect_points: Some(Vec::new()),
             };
         }
-        let display_valid = record.integer_or(start + 2, 0).is_some_and(|value| {
+        let (Some(i1), Some(i2), Some(i3)) = (
+            start.checked_add(1_usize),
+            start.checked_add(2_usize),
+            start.checked_add(3_usize),
+        ) else {
+            return NetworkFields {
+                valid: false,
+                connect_points: None,
+            };
+        };
+        let display_valid = record.integer_or(i2, 0).is_some_and(|value| {
             value == 0
                 || stated_target(value, self.entries)
                     .is_some_and(|target| target.entity_type == 312)
         });
         NetworkFields {
             valid: flag.is_some_and(|value| matches!(value, 0..=2))
-                && record.string_or_empty(start + 1).is_some()
+                && record.string_or_empty(i1).is_some()
                 && display_valid,
             connect_points: network_connect_points(
                 record,
-                start + 3,
+                i3,
                 self.entries,
                 self.global.global_table(),
             ),
@@ -191,7 +203,9 @@ impl<'a> Sources<'a> {
                 Subfigure::Network => "network definition header or member list is invalid",
             }));
         };
-        let start = 4 + count;
+        let Some(start) = count.checked_add(4_usize) else {
+            return Ok(Err("network definition header or member list is invalid"));
+        };
         let network = self.network_fields(kind, record, start, record.integer(start));
         let Some(connect_points) = network.connect_points else {
             return Ok(Err("network definition connect-point count is invalid"));
@@ -703,13 +717,14 @@ fn network_connect_points(
     global_table: GlobalTable,
 ) -> Option<Vec<Option<u32>>> {
     let count = record.count(count_index)?;
-    let first_pointer_index = count_index + 1;
+    let first_pointer_index = count_index.checked_add(1_usize)?;
+    let end = first_pointer_index.checked_add(count)?;
     let mut points = Vec::new();
-    for index in 0..count {
+    for field in first_pointer_index..end {
         let value = if matches!(global_table, GlobalTable::V4_0) {
-            record.integer(first_pointer_index + index)
+            record.integer(field)
         } else {
-            record.integer_or(first_pointer_index + index, 0)
+            record.integer_or(field, 0)
         };
         let value = value?;
         let point = if value == 0 {
@@ -856,7 +871,11 @@ pub(crate) fn definition_member_pointers(
     record: &ParameterRecord,
     count: usize,
 ) -> impl Iterator<Item = Option<u32>> + '_ {
-    (0..count).map(|index| pointer(record, 4 + index))
+    (0..count).map(|index| {
+        index
+            .checked_add(4_usize)
+            .and_then(|field| pointer(record, field))
+    })
 }
 
 fn definition_members(record: &ParameterRecord, count: usize) -> Option<Vec<u32>> {

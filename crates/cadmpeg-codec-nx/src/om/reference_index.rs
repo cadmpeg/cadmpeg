@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Required operation-reference indices with their exact token encoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Encoding {
@@ -56,7 +57,7 @@ impl ReferenceIndexToken {
     pub(crate) fn value(self) -> u32 {
         match self.0 {
             Encoding::Direct(value) | Encoding::PayloadByte([_, value]) => u32::from(value),
-            Encoding::Compact([high, low]) => (u32::from(high - 0x80) << 8) | u32::from(low),
+            Encoding::Compact([high, low]) => (u32::from(high & 0x0f) << 8) | u32::from(low),
             Encoding::Word([_, high, low]) | Encoding::PayloadWord([_, high, low]) => {
                 (u32::from(high) << 8) | u32::from(low)
             }
@@ -255,31 +256,16 @@ pub(super) fn checked_token_frame_end<'a>(
 ) -> Result<u64, &'static str> {
     let width = tokens
         .into_iter()
-        .map(|token| {
-            token.map_or(1, |token| {
+        .try_fold(0_u64, |total, token| {
+            total.checked_add(token.map_or(1, |token| {
                 cadmpeg_core::decode::u64_from_index(token.raw().len())
-            })
+            }))
         })
-        .sum::<u64>();
+        .ok_or(err)?;
     offset
         .checked_add(fixed_bytes)
         .and_then(|end| end.checked_add(width))
         .ok_or(err)
-}
-
-pub(super) fn located_tokens<const N: usize>(
-    tokens: &[PayloadIndexToken; N],
-    start: u64,
-    mut advance_before: impl FnMut(usize, u64) -> u64,
-) -> [(PayloadIndexToken, u64); N] {
-    let mut at = start;
-    std::array::from_fn(|slot| {
-        at = advance_before(slot, at);
-        let offset = at;
-        let token = tokens[slot];
-        at += cadmpeg_core::decode::u64_from_index(token.raw().len());
-        (token, offset)
-    })
 }
 
 pub(super) fn token_offsets<T>(
@@ -290,7 +276,8 @@ pub(super) fn token_offsets<T>(
     let mut at = start;
     items.iter().map(move |item| {
         let offset = at;
-        at += cadmpeg_core::decode::u64_from_index(width(item));
+        // wrapping-exception: callers validate frame end via checked_token_frame_end/new before iterating token offsets
+        at = at.wrapping_add(cadmpeg_core::decode::u64_from_index(width(item)));
         offset
     })
 }

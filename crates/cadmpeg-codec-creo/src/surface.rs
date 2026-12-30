@@ -290,6 +290,14 @@ pub(crate) struct SurfaceNamedParameter {
     pub(crate) value_offset: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct TabulatedCylinderDumArrayDirectrix {
+    pub(crate) control_point_ids: [u32; 4],
+    pub(crate) world_controls: [[f64; 3]; 4],
+    pub(crate) sweep_axis: [f64; 3],
+    pub(crate) knots: [f64; 8],
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SurfacePrototypeRecord {
     pub(crate) family: SurfacePrototypeFamily,
@@ -316,6 +324,77 @@ impl SurfacePrototypeRecord {
             return None;
         }
         Some([0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0])
+    }
+
+    pub(crate) fn tabulated_cylinder_dum_array_directrix(
+        &self,
+    ) -> Option<TabulatedCylinderDumArrayDirectrix> {
+        let knots = self.tabulated_cylinder_cubic_knots()?;
+        let control_point_ids = self.tabulated_cylinder_control_point_ids()?;
+        let local_system = self.field("local_sys")?.value.local_system_slots()?;
+        let [row0, row1, row2, _] = local_system_lanes(local_system);
+        let col0 = [row0[0], row1[0], row2[0]];
+        let col1 = [row0[1], row1[1], row2[1]];
+        let col2 = [row0[2], row1[2], row2[2]];
+        if ![col0, col1, col2]
+            .into_iter()
+            .all(|axis| (dot(axis, axis) - 1.0).abs() <= EPS_PLANE_FRAME_ZERO)
+            || dot(col0, col1).abs() > EPS_PLANE_FRAME_ZERO
+            || cross(col0, col1)
+                .into_iter()
+                .zip(col2)
+                .any(|(turned, stored)| (turned - stored).abs() > EPS_PLANE_FRAME_ZERO)
+        {
+            return None;
+        }
+        let transform = crate::vecmath::local_system_transform(local_system)?;
+        let body = self.field("dum_array")?.body.as_slice();
+        let mut view = cadmpeg_core::decode::View::over_retained(body);
+        if view.u8()? != psb::token::ARRAY_OPEN {
+            return None;
+        }
+        let (count, after_count) = compact_int(body, view.read_len())?;
+        if count != 3 {
+            return None;
+        }
+        view.seek(after_count)?;
+        let mut local_controls = [[0.0_f64; 3]; 4];
+        for slot in &mut local_controls[0] {
+            let head = view.u8()?;
+            *slot = scalar::frame_scalar(head, &mut view)?;
+        }
+        if view.u8()? != 0xf1 || view.u8()? != psb::token::ENTITY_REF {
+            return None;
+        }
+        let (first_id, after_id) = compact_int(body, view.read_len())?;
+        if first_id != control_point_ids[0] {
+            return None;
+        }
+        view.seek(after_id)?;
+        for control in &mut local_controls[1..] {
+            if view.u8()? != 0xe2 {
+                return None;
+            }
+            for slot in control {
+                let head = view.u8()?;
+                *slot = scalar::frame_scalar(head, &mut view)?;
+            }
+        }
+        if view.read_len() != body.len() {
+            return None;
+        }
+        let mut world_controls = [[0.0_f64; 3]; 4];
+        for (world, local) in world_controls.iter_mut().zip(local_controls) {
+            let point = transform.apply_point(Point3::from(local))?.get();
+            *world = [point.x, point.y, point.z];
+        }
+        let sweep_axis = normalize(col2)?;
+        Some(TabulatedCylinderDumArrayDirectrix {
+            control_point_ids,
+            world_controls,
+            sweep_axis,
+            knots,
+        })
     }
 
     pub(crate) fn tabulated_cylinder_chart_origin(&self) -> Option<[f64; 3]> {

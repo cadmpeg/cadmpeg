@@ -339,7 +339,7 @@ fn dissected_sketch_alias_inherits_an_omitted_class_without_solved_geometry() {
         node("synthetic:test:id#owner", "Sketch1", "owner-native"),
         node("synthetic:test:id#alias", "Sketch1<3>", "alias-native"),
     ];
-    bind_unique_sketch_feature(&mut nodes, &[], std::slice::from_ref(&history));
+    bind_unique_sketch_feature(&mut nodes, &[], std::slice::from_ref(&history), |_| None);
     assert!(matches!(nodes[0].role, Role::Sketch(None)));
     assert_eq!(nodes[1].references, [nodes[0].id.clone()]);
     crate::resolved_features::component_paths::project_dissected_sketches(&mut nodes, &[history]);

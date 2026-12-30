@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixed datum coordinate-system reference frame.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::discriminators::u8_discriminator;
 use super::operation_record::OperationPayload;
 use super::reference_index::{checked_token_frame_end, PayloadIndexToken};
@@ -36,6 +38,7 @@ pub(crate) struct DatumCsysFrame<B> {
     control: u8,
     origin: u64,
     references: [(PayloadIndexToken, B); 8],
+    offsets: [u64; 8],
 }
 
 impl<B> DatumCsysFrame<B> {
@@ -44,16 +47,30 @@ impl<B> DatumCsysFrame<B> {
         origin: u64,
         references: [(PayloadIndexToken, B); 8],
     ) -> Result<Self, &'static str> {
+        let fixed = 14_u64
+            .checked_add(cadmpeg_core::decode::u64_from_index(TRAILER.len()))
+            .ok_or("source_offsets: datum-CSYS frame end overflows")?;
         checked_token_frame_end(
             origin,
-            14 + cadmpeg_core::decode::u64_from_index(TRAILER.len()),
+            fixed,
             references.iter().map(|(token, _)| Some(token)),
             "source_offsets: datum-CSYS frame end overflows",
         )?;
+        let mut at = origin
+            .checked_add(14_u64)
+            .ok_or("source_offsets: datum-CSYS frame end overflows")?;
+        let mut offsets = [0_u64; 8];
+        for (slot, (token, _)) in offsets.iter_mut().zip(&references) {
+            *slot = at;
+            at = at
+                .checked_add(cadmpeg_core::decode::u64_from_index(token.raw().len()))
+                .ok_or("source_offsets: datum-CSYS frame end overflows")?;
+        }
         Ok(Self {
             control,
             origin,
             references,
+            offsets,
         })
     }
 
@@ -64,17 +81,12 @@ impl<B> DatumCsysFrame<B> {
         &self.references
     }
     pub(crate) fn offsets(&self) -> [u64; 8] {
-        let mut at = self.origin + 14;
-        self.references.each_ref().map(|(token, _)| {
-            let offset = at;
-            at += cadmpeg_core::decode::u64_from_index(token.raw().len());
-            offset
-        })
+        self.offsets
     }
     pub(crate) fn references(&self) -> impl Iterator<Item = (&PayloadIndexToken, &B, u64)> {
         self.references
             .iter()
-            .zip(self.offsets())
+            .zip(self.offsets)
             .map(|((token, binding), offset)| (token, binding, offset))
     }
     pub(crate) fn relocate(self, base: u64) -> Option<Self> {
@@ -98,6 +110,7 @@ impl<B> DatumCsysFrame<B> {
             references: [
                 slot0?, slot1?, slot2?, slot3?, slot4?, slot5?, slot6?, slot7?,
             ],
+            offsets: self.offsets,
         })
     }
 }
@@ -106,17 +119,18 @@ pub(crate) fn datum_csys_references(record: OperationPayload<'_>) -> Option<Datu
     if record.name() != "DATUM_CSYS" || record.payload().get(1..14) != Some(&HEADER_SUFFIX) {
         return None;
     }
-    let mut at = 14;
+    let mut at = 14_usize;
     let [slot0, slot1, slot2, slot3, slot4, slot5, slot6, slot7] =
         std::array::from_fn::<_, 8, _>(|_| {
             let token = PayloadIndexToken::read(record.payload().get(at..)?)?;
-            at += token.raw().len();
+            at = at.checked_add(token.raw().len())?;
             Some((token, ()))
         });
     let references = [
         slot0?, slot1?, slot2?, slot3?, slot4?, slot5?, slot6?, slot7?,
     ];
-    if record.payload().get(at..at + TRAILER.len()) != Some(&TRAILER) {
+    let end = at.checked_add(TRAILER.len())?;
+    if record.payload().get(at..end) != Some(&TRAILER) {
         return None;
     }
     DatumCsysFrame::new(

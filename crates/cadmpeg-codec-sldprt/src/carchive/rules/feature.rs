@@ -3115,11 +3115,13 @@ pub(crate) fn profile(r: &mut Reader<'_>, c: &str) -> Res<V> {
         .last_class()
         .map_or_else(|| c.to_owned(), |c| c.to_string());
     let mut n = feature(r, c)?;
+    r.note_profile(n.get("name"));
     let chooser_at = r.tag_end(r.p + 10);
     if r.zeros(r.p, 6) && !r.zeros(r.p + 6, 4) && isclass(r, chooser_at, &["moContourChooser_c"])? {
         r.skip(6);
         r.u32()?;
-        r.ptr(None)?;
+        let base = r.ptr(None)?;
+        r.note_reused_profile(n.get("name"), &base);
         r.ptr(Some(&["moContourChooser_c"]))?;
         return Ok(n);
     }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Joined payload bytes and the source spans that produced them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::u64_from_index;
 use std::collections::BTreeMap;
 
@@ -21,12 +23,15 @@ impl JoinedPayload {
     ) -> Option<Self> {
         let mut bytes = Vec::new();
         let mut sources = Vec::new();
+        let mut total_len = 0_u64;
         for id in ids {
             let (fragment, source_offset) = blocks.get(id).copied()?;
-            source_offset.checked_add(u64_from_index(fragment.len()))?;
+            let byte_len = u64_from_index(fragment.len());
+            source_offset.checked_add(byte_len)?;
+            total_len = total_len.checked_add(byte_len)?;
             bytes.extend_from_slice(fragment);
             sources.push(SourceSpan {
-                byte_len: u64_from_index(fragment.len()),
+                byte_len,
                 source_offset,
             });
         }
@@ -38,11 +43,11 @@ impl JoinedPayload {
     }
 
     fn source_spans(&self) -> impl Iterator<Item = (u64, u64, u64)> + '_ {
-        let mut at = 0;
-        self.sources.iter().map(move |span| {
-            let start = at;
-            at += span.byte_len;
-            (start, span.byte_len, span.source_offset)
+        // `from_source` checks that cumulative span lengths fit in `u64`.
+        self.sources.iter().scan(0_u64, |at, span| {
+            let start = *at;
+            *at = (*at).checked_add(span.byte_len)?;
+            Some((start, span.byte_len, span.source_offset))
         })
     }
 
@@ -67,7 +72,12 @@ impl JoinedPayload {
 
     pub(super) fn source_offset(&self, relative: u64) -> Option<u64> {
         self.source_spans().find_map(|(start, length, source)| {
-            (relative >= start && relative - start < length).then(|| source + (relative - start))
+            let delta = relative.checked_sub(start)?;
+            if delta < length {
+                source.checked_add(delta)
+            } else {
+                None
+            }
         })
     }
 }
