@@ -1043,6 +1043,52 @@ fn shell_with_native_faces_emits_loss() {
 }
 
 #[test]
+fn delete_faces_with_native_faces_emits_loss() {
+    let ctx = context();
+    let (inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
+    let native = inventory.properties[0].id();
+    retarget(
+        &mut feature,
+        "delete_face",
+        Operation::DeleteFaces {
+            faces: FaceRead::Native(native),
+        },
+    );
+    let notes = native_losses(std::slice::from_ref(&feature));
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        notes[0].code.local_code(),
+        "feature.delete-face-operands-native"
+    );
+}
+
+#[test]
+fn wrapped_subident_surface_and_face_are_recognized() {
+    let mut live_records = archive(44);
+    live_records[0] = face_on(1, 3, false);
+    live_records.push(plane(3));
+    let live_index = super::super::edge_selection::records_by_index(&live_records);
+    let mut wrapped_surface_tokens = vec![Token::SubIdent("plane-surface".into())];
+    wrapped_surface_tokens.extend(plane(3).tokens.iter().cloned());
+    let wrapped_surface = record(3, "End-of-ASM-History-Section", wrapped_surface_tokens);
+    let mut wrapped_records = live_records.clone();
+    let last = wrapped_records.len() - 1;
+    wrapped_records[last] = wrapped_surface.clone();
+    let wrapped_index = super::super::edge_selection::records_by_index(&wrapped_records);
+    assert!(is_surface(&wrapped_surface, "plane"));
+    assert_eq!(
+        surface_signature(&live_records[0], &live_index),
+        surface_signature(&wrapped_records[0], &wrapped_index)
+    );
+    let wrapped_face = record(
+        1,
+        "End-of-ASM-History-Section",
+        vec![Token::SubIdent("face".into())],
+    );
+    assert!(is_face(&wrapped_face));
+}
+
+#[test]
 fn thread_with_native_or_unresolved_faces_emits_loss() {
     let ctx = context();
     let (_, mut feature) = fixture(&ctx, [&[41], &[43]]);

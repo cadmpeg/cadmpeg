@@ -115,7 +115,7 @@ const COVERAGE: ArenaDispositions = {
         drawings: Reported,
         tessellations: Reported,
         point_clouds: Omitted,
-        saved_views: Omitted,
+        saved_views: Reported,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Reported,
@@ -1090,7 +1090,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 if !self.shared.is_empty() {
                     self.prototypes_with_workers(workers);
                 }
-                self.design_layer(None, &names);
+                self.design_layer(None, self.turn.is_none(), &names);
                 self.design_prims("");
             }
         }
@@ -1717,7 +1717,10 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             self.joints(&mut child_names);
             if self.tracks {
                 prototypes = Some(self.prototypes_apart(workers));
-                self.design_layer(Some((root, &occurrence.prototype)), &child_names);
+                let unmoved = occurrence
+                    .transform
+                    .is_none_or(|transform| transform == Transform::identity());
+                self.design_layer(Some((root, &occurrence.prototype)), unmoved, &child_names);
                 self.design_prims(&format!("/{root}"));
             }
         }
