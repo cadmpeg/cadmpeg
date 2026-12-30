@@ -148,6 +148,8 @@ pub(crate) struct ModelTables<'a> {
     pub(super) pcurves: ArenaMap<'a, Pcurve>,
     pub(super) procedural_surfaces: FastMap<&'a str, &'a ProceduralSurface>,
     pub(super) procedural_curves: FastMap<&'a str, &'a ProceduralCurve>,
+    pub(super) locally_refined_by_carrier:
+        FastMap<&'a str, &'a crate::locally_refined::StepLocallyRefinedSplineRecord>,
     pub(super) edge_coedges: FastMap<&'a str, Vec<PcurveUse<'a>>>,
     pub(super) coedge_faces: FastMap<&'a str, (&'a str, &'a str)>,
     pub(super) model_index: ModelIndex<'a>,
@@ -2252,6 +2254,19 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
     s.set_depth(depth + 1);
     let mark = s.emitter().non_finite_mark();
     let result = (|| {
+        if let Some(lr) = s
+            .tables()
+            .locally_refined_by_carrier
+            .get(surface_id)
+            .copied()
+        {
+            if let Some(reference) = super::locally_refined::emit_record(s.emitter(), lr) {
+                return Some(WrittenSurface {
+                    reference,
+                    side: Side::default(),
+                });
+            }
+        }
         let surf = s.tables().surfaces.get(surface_id).copied()?;
         let procedural = s
             .tables()
@@ -2719,6 +2734,11 @@ pub(super) fn emit_curve_with<'a, S: EmitStore<'a>>(s: &mut S, curve_id: &'a str
     s.set_depth(depth + 1);
     let mark = s.emitter().non_finite_mark();
     let result = (|| {
+        if let Some(lr) = s.tables().locally_refined_by_carrier.get(curve_id).copied() {
+            if let Some(reference) = super::locally_refined::emit_record(s.emitter(), lr) {
+                return Some(reference);
+            }
+        }
         let geometry = &s.tables().curves.get(curve_id).copied()?.geometry;
         let procedural = s
             .tables()
