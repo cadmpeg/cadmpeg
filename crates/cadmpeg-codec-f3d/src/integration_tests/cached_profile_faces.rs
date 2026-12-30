@@ -24,8 +24,8 @@ const CODES: [F3dLossCode; 2] = [
     F3dLossCode::FeatureProfileRegionUnresolved,
 ];
 const HEADER_LEN: usize = 11;
-/// The length of a status record without properties, references, and status.
-const STATUS_LEN: usize = 29;
+/// The length of a status record with an empty property list and no references.
+const STATUS_LEN: usize = 33;
 
 /// The profile pick of the second Extrude, and the codes of the losses that are
 /// about a lost reference or a native profile.
