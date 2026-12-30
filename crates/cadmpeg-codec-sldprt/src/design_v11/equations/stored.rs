@@ -13,6 +13,8 @@
 //! first word is not 1. The operand of a global variable ends with a counted
 //! string that holds its evaluated number, then its name token.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 
 use super::line::{Line, Segment};
@@ -47,7 +49,7 @@ pub(super) fn read(payload: &[u8], side: usize, form: u8, line: &Line) -> Option
     if count == 0 {
         return None;
     }
-    let (assigned, end) = operand(payload, side + 2, &line.name)?;
+    let (assigned, end) = operand(payload, side.checked_add(2)?, &line.name)?;
     let (_, repeated) = text_at(payload, end)?;
     let lead = &separator::SEPARATOR_LEAD_VALUE;
     if payload.get(repeated..repeated.checked_add(lead.len())?)? != lead {
@@ -55,7 +57,7 @@ pub(super) fn read(payload: &[u8], side: usize, form: u8, line: &Line) -> Option
     }
     let mut cursor = class_end(payload, repeated.checked_add(separator::LEN)?)?;
     let tokens = View::u16_le_at(payload, cursor)?;
-    cursor += 2;
+    cursor = cursor.checked_add(2)?;
     let mut names = line.segments.iter().filter_map(|segment| match segment {
         Segment::Name(name) => Some(name.as_str()),
         Segment::Text(_) => None,
@@ -103,7 +105,7 @@ fn evaluated(payload: &[u8], at: usize, name: usize) -> Option<f64> {
             let value = text.trim().parse::<f64>().ok()?;
             return value.is_finite().then_some(value);
         }
-        start = find_from(payload, STRING, start + 1)?;
+        start = find_from(payload, STRING, start.checked_add(1)?)?;
     }
     None
 }
@@ -151,10 +153,11 @@ fn repeat_token(payload: &[u8], at: usize) -> Option<u16> {
 
 fn class_end(payload: &[u8], at: usize) -> Option<usize> {
     if payload.get(at..)?.starts_with(NEW_CLASS) {
-        let length = View::u16_le_at(payload, at + NEW_CLASS.len())?;
-        return (at + NEW_CLASS.len() + 2).checked_add(usize::from(length));
+        let len_at = at.checked_add(NEW_CLASS.len())?;
+        let length = View::u16_le_at(payload, len_at)?;
+        return len_at.checked_add(2)?.checked_add(usize::from(length));
     }
-    repeat_token(payload, at).map(|_| at + 2)
+    repeat_token(payload, at).and_then(|_| at.checked_add(2))
 }
 
 /// The token at `at`, after its class tag if it has one: its text, its lead
@@ -179,7 +182,7 @@ fn name_token(payload: &[u8], from: usize, name: &str) -> Option<(usize, usize)>
                 return Some((at, end));
             }
         }
-        at = find_from(payload, STRING, at + 1)?;
+        at = find_from(payload, STRING, at.checked_add(1)?)?;
     }
 }
 

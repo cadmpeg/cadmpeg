@@ -139,7 +139,7 @@ pub(super) fn changes_body(feature: &Feature, read: &Read<'_>) -> bool {
         .and_then(|record| record.input_class.as_deref());
     (class == Some(MODELED_THREAD_CLASS) || operation_changes_body(&feature.definition.operation))
         && !feature.is_suppressed()
-        && !class.is_some_and(|class| BODILESS_CLASSES.contains(&class))
+        && class.is_none_or(|class| !BODILESS_CLASSES.contains(&class))
 }
 
 pub(super) const MODELED_THREAD_CLASS: &str = "moSweepThread_c";

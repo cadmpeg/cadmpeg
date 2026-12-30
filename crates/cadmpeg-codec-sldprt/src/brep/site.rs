@@ -3,6 +3,8 @@
 //! facts bound to its faces and bodies, and the site qualification that
 //! merges alternate configuration sites into one document.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::loss::SldprtLossCode;
 use crate::sole::unanimous;
 use cadmpeg_core::collections::insert_consistent_option;
@@ -150,7 +152,14 @@ pub(crate) fn append_entity_facts(target: &mut entity::Facts, mut source: entity
     target.body_payloads.append(&mut source.body_payloads);
     target.face_keys.append(&mut source.face_keys);
     target.body_modifiers.append(&mut source.body_modifiers);
-    target.unresolved_face_colors += source.unresolved_face_colors;
+    if let Some(next) = target
+        .unresolved_face_colors
+        .checked_add(source.unresolved_face_colors)
+    {
+        target.unresolved_face_colors = next;
+    } else {
+        debug_assert!(false, "unresolved face colors overflow");
+    }
 }
 
 pub(crate) fn unique_body_modifiers(
@@ -195,7 +204,7 @@ pub(crate) fn unique_face_colors(
         }
     }
 
-    let mut unresolved = 0;
+    let mut unresolved = 0_usize;
     let mut selected = Vec::new();
     for mut candidates in by_face.into_values() {
         let first = &candidates[0];
@@ -203,8 +212,10 @@ pub(crate) fn unique_face_colors(
             candidate.color_attr == first.color_attr && candidate.color == first.color
         }) {
             selected.push(candidates.swap_remove(0));
+        } else if let Some(next) = unresolved.checked_add(1_usize) {
+            unresolved = next;
         } else {
-            unresolved += 1;
+            debug_assert!(false, "unresolved face color counter overflow");
         }
     }
 
@@ -216,8 +227,10 @@ pub(crate) fn unique_face_colors(
     for candidates in by_color.into_values() {
         if unanimous(candidates.iter().map(|candidate| candidate.color)).is_some() {
             out.extend(candidates);
+        } else if let Some(next) = unresolved.checked_add(candidates.len()) {
+            unresolved = next;
         } else {
-            unresolved += candidates.len();
+            debug_assert!(false, "unresolved face color counter overflow");
         }
     }
     out.sort_by_key(|color| (color.face_attr, color.offset));
