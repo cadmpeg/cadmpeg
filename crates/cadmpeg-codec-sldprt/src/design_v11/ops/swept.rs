@@ -1073,7 +1073,20 @@ fn walked_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
     });
     let sections = sections.collect::<Option<Vec<_>>>()?;
     note_order(reader, &sections);
-    let guides = if let Some(stored) = stored {
+    let walked = read.loft_guides(reader.record);
+    let unstored = stored.is_none_or(|stored| stored.guides.is_err());
+    let guides = if let Some(walked) = walked.filter(|_| unstored) {
+        let paths = walked.into_iter().map(|guide| {
+            let picks = reader.members(guide?)?;
+            named(picks.into_iter().map(Some))
+        });
+        let paths = paths.collect::<Vec<_>>();
+        let paths = paths.into_iter().map(|picks| match picks {
+            Some(picks) => reader.selection(picks),
+            None => reader.unread_picks("the guide curves of a loft"),
+        });
+        paths.map(Guide::new).collect()
+    } else if let Some(stored) = stored {
         if stored.guide_short_form {
             let feature = reader.feature.id.clone();
             reader.out.lofts.short_forms.push(feature);
@@ -1206,7 +1219,16 @@ pub(super) fn loft(mut reader: Reader<'_>) -> FeatureOperation {
     if net && !crossed {
         reader.unread("the second-direction curves of a boundary feature");
     }
-    reader.unread("the spine of a loft");
+    // An object whose every reference is part of a section, a guide or a connector names no spine.
+    let read = reader.context.read;
+    let covered = if net {
+        crossed && read.covers_boundary(reader.record)
+    } else {
+        read.loft_guides(reader.record).is_some()
+    };
+    if !covered {
+        reader.unread("the spine of a loft");
+    }
     FeatureOperation::Loft(Box::new(Loft {
         sections,
         cross,

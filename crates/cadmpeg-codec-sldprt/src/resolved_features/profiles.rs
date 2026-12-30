@@ -291,6 +291,18 @@ impl ExactProfiles {
         sections.get(first..last).unwrap_or_default()
     }
 
+    /// The objects in `span` of the lane `lane` that can be parts of a loft, in stream order.
+    pub(crate) fn loft_parts(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::lofts::LoftPart] {
+        // A walk that stopped in the loft can miss a part of it.
+        let walk = self.through(lane, span);
+        let parts = walk.map_or(&[][..], |walk| &walk.surfaces.loft_parts);
+        in_span(parts, span, |part, at| part.at < at)
+    }
+
     /// The boxes of pieces in `span` of the lane `lane`, in stream order.
     pub(crate) fn piece_boxes(
         &self,
