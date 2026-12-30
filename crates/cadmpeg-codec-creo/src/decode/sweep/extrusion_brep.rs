@@ -169,6 +169,8 @@ struct PreparedExtrusionEntity {
     param_range: Option<[f64; 2]>,
 }
 
+type PreparedEdgeCurve = (CurveGeometry, Option<[f64; 2]>);
+
 fn prepare_extrusion_edge_curve(
     transform: &crate::placement::FeatureSectionTransform,
     geometry: &ProfileGeometry,
@@ -177,7 +179,7 @@ fn prepare_extrusion_edge_curve(
     start: [f64; 2],
     end: [f64; 2],
     offset: f64,
-) -> Result<Option<(CurveGeometry, Option<[f64; 2]>)>, cadmpeg_core::CodecError> {
+) -> Result<Option<PreparedEdgeCurve>, cadmpeg_core::CodecError> {
     let shifted = |point: [f64; 3]| {
         Point3::new(
             point[0] + offset * transform.normal()[0],

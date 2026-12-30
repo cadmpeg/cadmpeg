@@ -1330,12 +1330,14 @@ fn chart_circle(
     })
 }
 
+type SampledCarrierPoints = (CurveGeometry, Vec<[f64; 3]>);
+
 fn sampled_carrier(
     ctx: &DecodeContext<'_>,
     record: &TwoChartPcurveSamples,
     surfaces: &[Surface],
     source_carriers: &SourceUnitCarriers,
-) -> Result<Option<(CurveGeometry, Vec<[f64; 3]>)>, CodecError> {
+) -> Result<Option<SampledCarrierPoints>, CodecError> {
     let Some(points) = paired_points(ctx, record, surfaces, source_carriers)? else {
         return Ok(None);
     };

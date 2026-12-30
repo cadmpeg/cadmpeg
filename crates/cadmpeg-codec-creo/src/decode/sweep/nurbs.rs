@@ -436,10 +436,9 @@ pub(in super::super) fn tabulated_extruded_nurbs_surface(
     .ok()
 }
 
-fn rational_arc_u_profile(
-    u_bounds: [f64; 2],
-    max_angle_step: f64,
-) -> Option<(Vec<f64>, Vec<(f64, f64, f64)>)> {
+type RationalArcProfile = (Vec<f64>, Vec<(f64, f64, f64)>);
+
+fn rational_arc_u_profile(u_bounds: [f64; 2], max_angle_step: f64) -> Option<RationalArcProfile> {
     let [u0, u1] = u_bounds;
     let sweep = u1 - u0;
     if !u0.is_finite() || !u1.is_finite() || sweep <= EPS_FILLET_ANGULAR_SWEEP {

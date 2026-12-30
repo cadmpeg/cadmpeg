@@ -87,15 +87,17 @@ pub(in crate::decode) fn shared_generator_line(
     curve_contains_points(&geometry, points).then_some(geometry)
 }
 
+type ResolvedCurveGenerator<'a> = (
+    &'a crate::curve::CurveParameterRecord,
+    [CylinderPatch; 2],
+    [[[f64; 2]; 2]; 2],
+);
+
 pub(in crate::decode) fn resolve_curve_generator<'a>(
     parameters: &'a [crate::curve::CurveParameterRecord],
     row: &crate::curve::CurveTopologyRow,
     mut patch_for_face: impl FnMut(u32) -> Option<CylinderPatch>,
-) -> Option<(
-    &'a crate::curve::CurveParameterRecord,
-    [CylinderPatch; 2],
-    [[[f64; 2]; 2]; 2],
-)> {
+) -> Option<ResolvedCurveGenerator<'a>> {
     let record = exactly_one(
         parameters
             .iter()
