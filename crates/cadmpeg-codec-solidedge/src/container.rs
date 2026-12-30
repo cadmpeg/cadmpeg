@@ -250,6 +250,17 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         }
     }
 
+    pub(crate) fn read_unaccounted(
+        &self,
+        ctx: &DecodeContext<'a>,
+        path: &str,
+    ) -> Result<Option<(CompoundStreamId, View<'a>)>, CodecError> {
+        let Some(entry) = self.stream(path) else {
+            return Ok(None);
+        };
+        Ok(readable(self.snapshot.open(ctx, entry))?.map(|view| (entry.id(), view)))
+    }
+
     pub(crate) fn embedded(&self, site: u32) -> Option<Self> {
         let embedded = Self {
             snapshot: self.snapshot,

@@ -584,7 +584,7 @@ impl Form {
     /// itself (§6.7, Connectors): every connector of a rigid joint, each
     /// entity of a tangent joint but a plane that another entity touches, and an
     /// entity of a concentric joint that has no axis. `planar` states that
-    /// every entity of the joint is a plane.
+    /// both entities that the joint relates are planes.
     fn entity(&self, kind: EntityKind, planar: bool) -> bool {
         match self {
             Self::Pairwise(Pairwise::Rigid) => true,
@@ -698,6 +698,7 @@ fn feature(record: &MateRecord, mate: Option<&V>, tree: &Tree, joints: &mut Join
     }
     let planar = operands
         .iter()
+        .take(2)
         .all(|operand| operand.kind == EntityKind::Plane);
     let connect = |index: usize| match operands.get(index) {
         Some(operand) => operand.connector(form.entity(operand.kind, planar)),

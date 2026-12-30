@@ -997,7 +997,7 @@ fn check_constraint<S: Space>(
         sketch,
         id,
     };
-    check_relation(&ops, &constraint.relation, findings);
+    check_relation(index, sketches, &ops, &constraint.relation, findings);
     if let SketchRelation::Distance {
         along: Some(DistanceAxis::Aligned),
         value,
@@ -1036,6 +1036,8 @@ fn check_constraint<S: Space>(
 }
 
 fn check_relation<S: Space>(
+    index: &DesignRecords<'_>,
+    sketches: &Sketches<'_>,
     ops: &Operands<'_, '_, S>,
     relation: &SketchRelation<S>,
     findings: &mut Vec<Finding>,
@@ -1304,7 +1306,7 @@ fn check_relation<S: Space>(
                 }
             }
         }
-        SketchRelation::Pattern(pattern) => check_pattern(ops, pattern, findings),
+        SketchRelation::Pattern(pattern) => check_pattern(index, sketches, ops, pattern, findings),
         SketchRelation::Polygon(polygon) => {
             ops.entity(&polygon.center, findings);
             for edge in &polygon.edges {
@@ -1426,6 +1428,8 @@ fn check_relation<S: Space>(
 }
 
 fn check_pattern<S: Space>(
+    index: &DesignRecords<'_>,
+    sketches: &Sketches<'_>,
     ops: &Operands<'_, '_, S>,
     pattern: &cadmpeg_ir::design::ops::sketch::SketchPattern<S>,
     findings: &mut Vec<Finding>,
@@ -1442,9 +1446,9 @@ fn check_pattern<S: Space>(
     let site = Site {
         entity: ops.id,
         feature: ops.id,
-        scope: None,
+        scope: sketches.owner_scope(index, ops.sketch),
         assembly: false,
-        index: None,
+        index: Some(index),
         definition: None,
     };
     let seeds: BTreeSet<&str> = pattern.seeds.iter().map(|s| S::entity(s)).collect();

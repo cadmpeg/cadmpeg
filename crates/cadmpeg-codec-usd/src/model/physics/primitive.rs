@@ -39,26 +39,34 @@ fn uniform(scales: [f64; 3]) -> Option<f64> {
     (largest - first.min(second).min(third) <= TOLERANCE * largest).then_some(first)
 }
 
-fn placed(shape: Primitive, matrix: Transform, scale: f64) -> Option<ColliderShape> {
-    let (axes, scales) = frame(matrix)?;
+fn placed(
+    shape: Primitive,
+    matrix: Transform,
+    scale: f64,
+) -> Result<ColliderShape, Option<&'static str>> {
+    let (axes, scales) = frame(matrix).ok_or(None)?;
     let origin = matrix.translation().get();
-    let point = |offset: Vector3| {
+    let point = |offset: Vector3, property: &'static str| {
         let reached = Vector3::new(
             origin.x + offset.x,
             origin.y + offset.y,
             origin.z + offset.z,
         )
         .scale(scale);
-        FinitePoint3::new(Point3::new(reached.x, reached.y, reached.z))
+        FinitePoint3::new(Point3::new(reached.x, reached.y, reached.z)).ok_or(Some(property))
     };
-    Some(match shape {
+    let positive_scaled = |value: f64, factor: f64, property: &'static str| {
+        let scaled = value * factor * scale;
+        PositiveReal::new(scaled).ok_or_else(|| (!scaled.is_finite()).then_some(property))
+    };
+    Ok(match shape {
         Primitive::Capsule {
             bottom: radius,
             top,
             height,
             axis,
         } if radius == top => {
-            let factor = uniform(scales)?;
+            let factor = uniform(scales).ok_or(None)?;
             let [x, y, z] = axes;
             let along = match axis {
                 Axis::X => x,
@@ -67,15 +75,18 @@ fn placed(shape: Primitive, matrix: Transform, scale: f64) -> Option<ColliderSha
             };
             let half = along.scale(height * factor / 2.0);
             ColliderShape::Capsule {
-                start: point(half.scale(-1.0))?,
-                end: point(half)?,
-                radius: PositiveReal::new(radius * factor * scale)?,
+                start: point(half.scale(-1.0), "height")?,
+                end: point(half, "height")?,
+                radius: positive_scaled(radius, factor, "radius")?,
             }
         }
-        Primitive::Sphere { radius } => ColliderShape::Sphere {
-            center: point(Vector3::new(0.0, 0.0, 0.0))?,
-            radius: PositiveReal::new(radius * uniform(scales)? * scale)?,
-        },
+        Primitive::Sphere { radius } => {
+            let factor = uniform(scales).ok_or(None)?;
+            ColliderShape::Sphere {
+                center: point(Vector3::new(0.0, 0.0, 0.0), "xformOp:translate")?,
+                radius: positive_scaled(radius, factor, "radius")?,
+            }
+        }
         Primitive::Cube { size } => {
             let [x, y, z] = axes;
             ColliderShape::Cuboid {
@@ -83,15 +94,16 @@ fn placed(shape: Primitive, matrix: Transform, scale: f64) -> Option<ColliderSha
                     [x.x, y.x, z.x, origin.x * scale],
                     [x.y, y.y, z.y, origin.y * scale],
                     [x.z, y.z, z.z, origin.z * scale],
-                ])?,
+                ])
+                .ok_or(Some("xformOp:translate"))?,
                 size: [
-                    PositiveReal::new(size * scales[0] * scale)?,
-                    PositiveReal::new(size * scales[1] * scale)?,
-                    PositiveReal::new(size * scales[2] * scale)?,
+                    positive_scaled(size, scales[0], "size")?,
+                    positive_scaled(size, scales[1], "size")?,
+                    positive_scaled(size, scales[2], "size")?,
                 ],
             }
         }
-        _ => return None,
+        _ => return Err(None),
     })
 }
 
@@ -105,11 +117,19 @@ impl crate::model::Builder<'_, '_, '_, '_> {
         if !crate::schema::physics::is_primitive_collider(prim, &mut self.issues) {
             return Ok(false);
         }
-        let Some(shape) = crate::schema::intrinsic::read(prim, &mut self.issues)
-            .ok()
-            .and_then(|shape| placed(shape, placement, self.scale))
-        else {
-            return Ok(false);
+        let shape = match crate::schema::intrinsic::read(prim, &mut self.issues) {
+            Ok(shape) => match placed(shape, placement, self.scale) {
+                Ok(shape) => shape,
+                Err(overflow) => {
+                    if let Some(property) = overflow {
+                        self.tallies
+                            .physics_properties
+                            .push(format!("{}.{property}", prim.path));
+                    }
+                    return Ok(false);
+                }
+            },
+            Err(_) => return Ok(false),
         };
         let data = crate::schema::physics::collision(prim, &mut self.issues);
         let material = self.physics_material(prim)?;

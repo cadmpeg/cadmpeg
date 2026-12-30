@@ -1597,7 +1597,7 @@ mod tests {
     fn line_side(path: u32) -> ConstraintSide<'static> {
         side(
             path,
-            crate::assembly::constraints::COPY_LINE_TYPE,
+            crate::pmdc::class_offsets::WORK_AXIS_TYPE,
             GeometryCopy::Line {
                 point: [0.0, 0.0, 0.0],
                 direction: [0.0, 0.0, 1.0],

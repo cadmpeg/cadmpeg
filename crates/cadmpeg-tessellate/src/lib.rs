@@ -23,6 +23,7 @@
 mod ahead;
 mod boundary;
 mod count;
+mod display;
 mod domain;
 mod face;
 mod ordered;
@@ -33,6 +34,7 @@ mod refusal;
 mod surface;
 mod triangulate;
 
+pub use display::display_options;
 pub use face::{CoedgeTrace, FaceMesh};
 pub use pcurve::DerivedPcurve;
 pub use refusal::Refusal;

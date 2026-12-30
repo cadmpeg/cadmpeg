@@ -16,7 +16,7 @@ use cadmpeg_ir::scalar::PositiveReal;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn unit(kind: i64, name: &[u8]) -> Option<(f64, Option<cadmpeg_ir::design::units::UnitSymbol>)> {
-    use cadmpeg_ir::design::units::UnitSymbol::{Cm, In, Kg, Lb, Mm, G, M, S};
+    use cadmpeg_ir::design::units::UnitSymbol::{Cm, In, Kg, Lb, Mm, G, H, M, S};
     let symbol = match (kind, name) {
         (0, b"MM") => Mm,
         (0, b"CM") => Cm,
@@ -27,6 +27,7 @@ fn unit(kind: i64, name: &[u8]) -> Option<(f64, Option<cadmpeg_ir::design::units
         (1, b"LBM" | b"POUND") => Lb,
         (1, b"TONNE") => return Some((1000.0, None)),
         (2, b"SECS") => S,
+        (2, b"HOURS") => H,
         _ => return None,
     };
     Some((symbol.canonical().0, Some(symbol)))
@@ -116,6 +117,188 @@ fn states_result(name: &[u8], token: Token<'_>) -> bool {
     }
 }
 
+/// Whether a legacy ASCII mass record states a calculated result. Legacy ASCII
+/// stores `-1` as the unset revision sentinel.
+fn legacy_states_result(persistence: &crate::legacy::Persistence, parent: usize) -> bool {
+    let revision = persistence.integer_values.rows.iter().any(|row| {
+        row.parent == Some(parent)
+            && matches!(row.name.as_str(), "revnum" | "vrevnum")
+            && row.payload.scalar().is_some_and(|&value| value != -1)
+    });
+    let measure = persistence.real_values.rows.iter().any(|row| {
+        row.parent == Some(parent)
+            && matches!(
+                row.name.as_str(),
+                "value" | "mass" | "volume" | "aver_density" | "surfarea"
+            )
+            && row
+                .payload
+                .scalar()
+                .is_some_and(|value| value.value() != 0.0)
+    });
+    revision || measure
+}
+
+struct LegacyBasicText<'a> {
+    units: BTreeMap<i64, &'a [u8]>,
+    complete: bool,
+    calculated: bool,
+    material_name: Option<&'a str>,
+    density: Option<f64>,
+    relative_density: Option<f64>,
+    initialized: Option<i64>,
+    relative: Option<i64>,
+}
+
+fn read_legacy_basic_text<'a>(
+    persistence: &'a crate::legacy::Persistence,
+    notes: &mut Notes,
+) -> Option<LegacyBasicText<'a>> {
+    let root = crate::uniqueness::exactly_one(
+        persistence
+            .objects
+            .iter()
+            .filter(|object| object.name == "Sld_BasicText"),
+    )?;
+    let tree = crate::legacy::ObjectTree::new(&persistence.objects);
+    let mut material_name = None;
+    let mut mat_rows = persistence
+        .string_values
+        .iter()
+        .filter(|row| row.parent == Some(root.offset) && row.name == "mat_name_ptr");
+    if let (Some(row), None) = (mat_rows.next(), mat_rows.next()) {
+        if let Some(value) = row.payload.scalar() {
+            match value {
+                crate::legacy::StringValue::Null => {}
+                other => match other.text() {
+                    Some(name) if name.is_empty() || !name.trim().is_empty() => {
+                        material_name = Some(name);
+                    }
+                    _ => unread(
+                        notes,
+                        "The part material name is not nonblank UTF-8 and is left out",
+                    ),
+                },
+            }
+        }
+    }
+    let mut calculated = false;
+    let mut density = None;
+    let mut relative_density = None;
+    let mut initialized = None;
+    let mut relative = None;
+    for child in persistence
+        .objects
+        .iter()
+        .filter(|object| object.parent == Some(root.offset))
+    {
+        if matches!(
+            child.name.as_str(),
+            "assem_mass_prop_ptr" | "mass_prop_ptr" | "p_calc_obj_mp"
+        ) {
+            calculated |= legacy_states_result(persistence, child.offset);
+        }
+        if matches!(
+            child.name.as_str(),
+            "gen_mass_prop_data" | "p_leg_dens_data"
+        ) {
+            let flag = |name: &str| {
+                let mut rows = persistence
+                    .type_5_values
+                    .rows
+                    .iter()
+                    .filter(|row| row.parent == Some(child.offset) && row.name == name);
+                let row = rows.next()?;
+                rows.next()
+                    .is_none()
+                    .then(|| row.payload.scalar().copied().map(i64::from))
+                    .flatten()
+            };
+            density = persistence.unique_real_scalar(child.offset, "density");
+            relative_density = persistence.unique_real_scalar(child.offset, "rel_density");
+            initialized = flag("init_dens").or_else(|| {
+                persistence
+                    .unique_integer_scalar(child.offset, "init_dens")
+                    .map(i64::from)
+            });
+            relative = flag("init_rel_dens").or_else(|| {
+                persistence
+                    .unique_integer_scalar(child.offset, "init_rel_dens")
+                    .map(i64::from)
+            });
+        }
+    }
+    let mut units = BTreeMap::new();
+    let has_unit_info = tree.child(Some(root.offset), "p_unit_info").is_some();
+    let Some(unit_arr) = tree.child(Some(root.offset), "unit_arr") else {
+        unread(notes, "The unit array has missing or repeated kinds");
+        return Some(LegacyBasicText {
+            units,
+            complete: false,
+            calculated,
+            material_name,
+            density,
+            relative_density,
+            initialized,
+            relative,
+        });
+    };
+    let Some(elements) = tree.elements(unit_arr) else {
+        unread(notes, "BasicText mass or unit records are incomplete");
+        return Some(LegacyBasicText {
+            units,
+            complete: false,
+            calculated,
+            material_name,
+            density,
+            relative_density,
+            initialized,
+            relative,
+        });
+    };
+    let mut duplicated = false;
+    for element in elements {
+        let Some(kind) = persistence
+            .unique_integer_scalar(element.offset, "unit_type")
+            .map(i64::from)
+        else {
+            unread(notes, "BasicText mass or unit records are incomplete");
+            break;
+        };
+        let Some(name) = persistence.unique_text_scalar(element.offset, "name") else {
+            unread(notes, "BasicText mass or unit records are incomplete");
+            break;
+        };
+        if units.insert(kind, name.as_bytes()).is_some() {
+            units.clear();
+            duplicated = true;
+            unread(notes, "Unit kinds repeat");
+            break;
+        }
+        if unit(kind, name.as_bytes()).is_none() {
+            notes.add(
+                CreoLossCode::MetadataUnitUnresolved,
+                "Unit names of the part are not known",
+            );
+        }
+    }
+    let required_end = if has_unit_info { 2 } else { 1 };
+    let complete = !duplicated && (0..=required_end).all(|kind| units.contains_key(&kind));
+    if !duplicated && !complete {
+        unread(notes, "The unit array has missing or repeated kinds");
+    }
+    Some(LegacyBasicText {
+        units,
+        complete,
+        calculated,
+        material_name,
+        density,
+        relative_density,
+        initialized,
+        relative,
+    })
+}
+
 pub(super) fn transfer(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -203,6 +386,20 @@ pub(super) fn transfer(
                 _ => {}
             }
         }
+    } else if let Some(legacy) = scan
+        .framing
+        .layout
+        .legacy_ascii()
+        .and_then(|legacy| read_legacy_basic_text(&legacy.persistence, notes))
+    {
+        units = legacy.units;
+        complete = legacy.complete;
+        calculated = legacy.calculated;
+        material_name = legacy.material_name;
+        density = legacy.density;
+        relative_density = legacy.relative_density;
+        initialized = legacy.initialized;
+        relative = legacy.relative;
     } else if section(scan, "BasicText").is_some() {
         unread(notes, "BasicText has no readable root field");
     }

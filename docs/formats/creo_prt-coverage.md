@@ -558,7 +558,10 @@ that gate.
   faces. Type-4 stacked frames and type-5 dimension leaders use the selected
   annotation's targets with an inference loss. Segment texts transfer zone
   forms, material and state modifiers, projected lengths, profile displacement,
-  maximum values, and unit areas. Conflicts and unread suffixes retain native
+  maximum values, and unit areas. Matching dual-unit brackets ` [<value>]`
+  immediately after the primary magnitude are accepted across millimetres and
+  inches within half of the displayed decimal unit; mismatches and repeated
+  brackets remain unread. Conflicts and unread suffixes retain native
   text and name the affected segment in a loss. Displayed tangent symbols take
   precedence over clear logical fields with `pmi.tangent-plane-display-assumed`. Composite segments retain their
   grouping and separate datum systems; `PTC_GTOL_COMP_SHARE_DTM_REFS` accepts
@@ -572,7 +575,8 @@ that gate.
   Additional tag text transfers separately. Unread rows keep the label roster
   incomplete and do not discard later readable labels.
 - The counted `Notes.notes` rows supply full multiline note text,
-  geometric-characteristic symbols (`0x845`), displayed
+  `0x81` parameter-note runs, geometric-characteristic symbols (`0x845`),
+  inline `00 0c 98`/`9a` height scalars after `txt_attrib`, displayed
   dimension slots, and single edge or surface leaders; empty `Sld_Notes`
   sections and `f2`-closed `notes` arrays read cleanly. Attribute-only text
   remains readable with losses for incomplete content and leaders. Prefix and
@@ -1359,7 +1363,12 @@ both agree in ten, both fail in 18, and 214 remain unevaluable.
 
 The diagonal middle-sign relation holds in all 410 images examined across the
 53 files. The compact rotation gate requires a direction repeat and a complete
-right-handed rotation. The repeated-origin test supplies a right-handed
+right-handed rotation. Bounded rotation cylinders also accept the §9.1
+`frame_scalar` lattice (with `0d` denoting `0.25`) across their ten-slot
+envelope, `e3`-separated twelve-slot `local_sys`, and trailing radius when
+the envelope contains at least one grouped-lattice token (`19..4a`) and agrees
+with the cylinder patch box; synthetic tests cover acceptance and box-mismatch
+refusal. The repeated-origin test supplies a right-handed
 negative-unit matrix and retains its signed-origin assertion.
 
 The frozen `axis_aligned_plane` and `closed_plane_intersection_brep` envelopes
@@ -1537,10 +1546,13 @@ Section ownership and frame reconciliation:
 ## Stored part metadata
 
 Named materials, set density, and the mass and time units of `BasicText` transfer
-by the rules in `creo_prt.md` §8.12. Body assignment requires a stored identifier
+by the rules in `creo_prt.md` §8.12, including legacy ASCII `@Sld_BasicText`
+persistence trees and `HOURS` time units. Body assignment requires a stored identifier
 joined through every admitted face. A calculated mass result does not transfer and
 charges a loss, because the field that marks it as current is not known. No field
-of the mass record transfers as a source attribute.
+of the mass record transfers as a source attribute. Synthetic tests cover legacy
+ASCII two- and three-entry unit arrays, `HOURS`, the `-1` unset revision sentinel,
+and missing time units when `p_unit_info` is present.
 
 `LargeText` symbol sets of the part and of its features transfer as design
 parameters with their current typed value, unit, description, owner, and part
