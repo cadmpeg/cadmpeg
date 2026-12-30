@@ -493,6 +493,57 @@ fn a_mirrored_part_is_a_reflected_occurrence_of_its_source() {
 }
 
 #[test]
+fn mirror_rejects_non_vector_runtime_type_for_base() {
+    let origin = at([0.0, 0.0, 0.0]);
+    let result = decode_result(
+        &[
+            (
+                "Source",
+                "App::Part",
+                vec![
+                    link_list_property("Group", &["Base"]),
+                    at([3.0, 0.0, 0.0]).property("Placement"),
+                ],
+            ),
+            (
+                "Base",
+                "Part::Feature",
+                vec![shape("Base"), origin.property("Placement")],
+            ),
+            (
+                "Mirror",
+                "Part::Mirroring",
+                vec![
+                    link("Source", "Source"),
+                    r#"<Property name="Base" type="App::PropertyString"><PropertyVector valueX="10" valueY="0" valueZ="0"/></Property>"#.to_owned(),
+                    vector("Normal", [1.0, 0.0, 0.0]),
+                    shape("Mirror"),
+                    origin.property("Placement"),
+                ],
+            ),
+        ],
+        &[
+            (
+                "Base.Shape.brp",
+                located_vertex(&origin, [1.0, 2.0, 3.0]).into_bytes(),
+            ),
+            (
+                "Mirror.Shape.brp",
+                located_vertex(&origin, [16.0, 2.0, 3.0]).into_bytes(),
+            ),
+        ],
+    );
+    let ir = result.ir();
+    assert!(
+        !ir.design.features.iter().any(|feature| matches!(
+            feature.definition.operation,
+            FeatureOperation::MirrorComponents(_)
+        )),
+        "Part::Mirroring with App::PropertyString Base must not project MirrorComponents"
+    );
+}
+
+#[test]
 fn a_hidden_array_hides_its_own_occurrence_and_not_its_copies() {
     let origin = at([0.0, 0.0, 0.0]);
     let mut properties = array(ARRAY, "Base", 2, &origin);

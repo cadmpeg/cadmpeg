@@ -173,8 +173,32 @@ pub struct StepWriteOptions {
     /// losslessly in the target schema (for example AP242 Edition 1, AP203, or
     /// AP214, which lack `LOCAL_B_SPLINE` and `LOCALLY_REFINED_SPLINE_*`).
     pub refuse_lossy_local_splines: bool,
+    /// Policy for exporting manufacturing operation links and AP242 Edition 4
+    /// task-method graphs when the target schema cannot represent them
+    /// losslessly.
+    pub manufacturing_links_policy: ManufacturingLinksExportPolicy,
     /// Options for AP242 BO-Model XML and Domain Model XML package exports.
     pub xml: StepXmlWriteOptions,
+}
+
+/// Policy for exporting manufacturing operation links and AP242 Edition 4
+/// task-method graphs to target schemas that cannot carry every association.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ManufacturingLinksExportPolicy {
+    /// Emit named loss notes for unrepresentable associations or graphs and continue.
+    #[default]
+    BestEffort,
+    /// Refuse export when any operation link, document association, or
+    /// task-method graph cannot be transferred losslessly.
+    RefuseLossy,
+}
+
+impl ManufacturingLinksExportPolicy {
+    /// Returns `true` when lossy manufacturing-link export must be refused.
+    #[must_use]
+    pub const fn refuse_lossy(self) -> bool {
+        matches!(self, Self::RefuseLossy)
+    }
 }
 
 /// The roles of the shells of one solid region.
@@ -219,6 +243,7 @@ impl Default for StepWriteOptions {
             region_shells: Vec::new(),
             add_periodic_seams: false,
             refuse_lossy_local_splines: false,
+            manufacturing_links_policy: ManufacturingLinksExportPolicy::BestEffort,
             xml: StepXmlWriteOptions::default(),
         }
     }

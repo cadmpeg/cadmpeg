@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Deferred reference resolution and component cycle removal for VFF models.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::num::NonZeroU64;
 
@@ -50,12 +52,10 @@ impl VffBuilder {
             ctx.alloc_filled(def_count, Vec::new(), "skp.vff.curve_bucket_index")?;
         let mut curve_slot_to_cidx: Vec<Option<(usize, crate::model::CurveIdx)>> =
             ctx.alloc_filled(pending_curves.len(), None, "skp.vff.curve_slots")?;
-        let mut curve_cursor = 0usize;
-        for pc in &pending_curves {
+        for (pc, slot) in pending_curves.iter().zip(curve_slot_to_cidx.iter_mut()) {
             let def = &mut self.model.definitions[pc.def.index()];
             let Some(cidx) = crate::model::CurveIdx::from_usize(def.curves.len()) else {
-                curve_slot_to_cidx[curve_cursor] = None;
-                curve_cursor += 1;
+                *slot = None;
                 continue;
             };
             def.curves.push(Curve {
@@ -69,8 +69,7 @@ impl VffBuilder {
             let bucket_id = curve_edge_buckets.len();
             curve_edge_buckets.push(Vec::new());
             curve_edge_buckets_by_def[pc.def.index()].push(bucket_id);
-            curve_slot_to_cidx[curve_cursor] = Some((pc.def.index(), cidx));
-            curve_cursor += 1;
+            *slot = Some((pc.def.index(), cidx));
             if pc.entity_id != 0 {
                 def_curve_maps[pc.def.index()].insert(pc.entity_id, cidx);
                 self.model
@@ -146,8 +145,17 @@ impl VffBuilder {
                 if ctx.admit_optional(edge_bytes, 0, "skp curve edges").is_ok() {
                     let def = &mut self.model.definitions[di];
                     let span_start = def.curve_edges.len();
-                    def.curve_edges.extend_from_slice(bucket);
-                    Span::from_usize(span_start, bucket.len()).unwrap_or(Span::EMPTY)
+                    if let Some(span) = Span::from_usize(span_start, bucket.len()) {
+                        def.curve_edges.extend_from_slice(bucket);
+                        span
+                    } else {
+                        self.model.push_diagnostic(
+                            DiagnosticKind::ResourceSkipped,
+                            "curve edge index list exceeds u32 span",
+                            (pc.entity_id != 0).then_some(pc.entity_id),
+                        );
+                        Span::EMPTY
+                    }
                 } else {
                     self.model.push_diagnostic(
                         DiagnosticKind::ResourceSkipped,
@@ -208,7 +216,21 @@ impl VffBuilder {
                     }
                     continue;
                 }
-                let eu_span = Span::from_usize(eu_start, eu_count).unwrap_or(Span::EMPTY);
+                let Some(eu_span) = Span::from_usize(eu_start, eu_count) else {
+                    self.model.definitions[pf.def.index()]
+                        .edge_uses
+                        .truncate(eu_start);
+                    self.model.push_diagnostic(
+                        DiagnosticKind::ResourceSkipped,
+                        "face loop edge-use arena exceeds u32 span",
+                        (pf.entity_id != 0).then_some(pf.entity_id),
+                    );
+                    if ordinal == 0 {
+                        missing_outer = true;
+                        break;
+                    }
+                    continue;
+                };
                 let def = &mut self.model.definitions[pf.def.index()];
                 def.loops.push(Loop { edge_uses: eu_span });
                 let Some(next_loop) = loop_count.checked_add(1) else {
@@ -228,7 +250,17 @@ impl VffBuilder {
                 );
                 continue;
             }
-            let loop_span = Span::from_usize(loop_start, loop_count).unwrap_or(Span::EMPTY);
+            let Some(loop_span) = Span::from_usize(loop_start, loop_count) else {
+                self.model.definitions[pf.def.index()]
+                    .loops
+                    .truncate(loop_start);
+                self.model.push_diagnostic(
+                    DiagnosticKind::ResourceSkipped,
+                    "face loop arena exceeds u32 span",
+                    (pf.entity_id != 0).then_some(pf.entity_id),
+                );
+                continue;
+            };
             let def = &mut self.model.definitions[pf.def.index()];
             let [front_uv_opt, back_uv_opt] = pf.uv_mappings;
             let front_uv = front_uv_opt.and_then(|uv| {
@@ -435,7 +467,10 @@ impl VffBuilder {
                     color[node] = 2;
                     continue;
                 }
-                stack.push((node, next_i + 1));
+                let next = next_i
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("skp cycle dfs index overflow"))?;
+                stack.push((node, next));
                 let target = self.model.definitions[node].instances[next_i]
                     .definition
                     .index();
@@ -466,12 +501,8 @@ impl VffBuilder {
                     *flag = true;
                 }
             }
-            let mut i = 0_usize;
-            insts.retain(|_| {
-                let keep = !drop_flags[i];
-                i += 1;
-                keep
-            });
+            let mut flags = drop_flags.into_iter();
+            insts.retain(|_| matches!(flags.next(), Some(false) | None));
         }
         Ok(())
     }

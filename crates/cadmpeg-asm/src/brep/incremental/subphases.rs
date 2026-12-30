@@ -6,6 +6,8 @@
 //! so incremental execution matches `decode_graph_with_workers(..., Purpose::Unit(bytes), ...)`
 //! bit-for-bit.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
@@ -417,11 +419,17 @@ fn compute_raw_pcurve_unit_inner(
             |_, _| None,
         )?;
         if let Some((nurbs_pc, interval, fallback)) = normalized {
-            interval_fallbacks += usize::from(fallback);
+            if fallback {
+                interval_fallbacks = interval_fallbacks.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("ASM pcurve interval fallback count overflows usize")
+                })?;
+            }
             last_nurbs = Some(nurbs_pc);
             coedge_ranges.insert(coedge_slot, interval);
         } else {
-            undecoded_uses += 1;
+            undecoded_uses = undecoded_uses.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("ASM undecoded pcurve use count overflows usize")
+            })?;
         }
     }
 

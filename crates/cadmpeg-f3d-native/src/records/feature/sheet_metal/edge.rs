@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::DesignEdgeFlangeOperation;
 use crate::layout::edge_flange_full_edge_wrapper as full_edge_wrapper;
 use crate::layout::edge_flange_two_offset_wrapper as two_offset_wrapper;
@@ -201,7 +203,12 @@ impl DesignReferenceEdgeFlange {
                     .is_none_or(|field| within(field.offset, 11))
                     && result.trailer.as_ref().is_none_or(|field| {
                         within(field.offset, 4)
-                            && field.value == u32::from(ordinal + 1 < self.results.len())
+                            && field.value
+                                == u32::from(
+                                    ordinal
+                                        .checked_add(1)
+                                        .is_some_and(|next| next < self.results.len()),
+                                )
                     })
             })
     }

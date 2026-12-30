@@ -8,6 +8,8 @@
 //! agrees with the outward normal of the sphere, and to the right where it
 //! does not.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{whole_turns, LoopTrace};
 use crate::brep::{AnalyticSurface, SurfaceKind};
 

@@ -2,6 +2,8 @@
 //! Evaluation of native surfaces, edge curves, and pcurves in the
 //! parameterisations of §8.4 to §8.16.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::eval::SpanBasis;
@@ -56,7 +58,7 @@ fn wrap(knots: &[f64], order: usize, periodic: bool, t: f64) -> Option<f64> {
     let [low, high] = knot_domain(knots, order)?;
     let period = high - low;
     Some(if period > 0.0 {
-        low + (t - low).rem_euclid(period)
+        low + f64::rem_euclid(t - low, period)
     } else {
         t
     })
@@ -161,7 +163,11 @@ pub(crate) fn curve_point<const N: usize>(curve: &CurveGeometry<N>, t: f64) -> O
             let last = points.len().checked_sub(1)?;
             let clamped = t.clamp(0.0, cadmpeg_core::convert::f64_from_index(last)?);
             let index = cadmpeg_core::convert::truncate_f64_to_usize(clamped.floor())?.min(last);
-            let next = (index + 1).min(last);
+            let next = if index < last {
+                index.checked_add(1)?
+            } else {
+                last
+            };
             let fraction = clamped - cadmpeg_core::convert::f64_from_index(index)?;
             let start = *points.get(index)?;
             Some(add(start, scale(sub(*points.get(next)?, start), fraction)))

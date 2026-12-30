@@ -5,6 +5,7 @@
 //! A reference whose target no longer exists or cannot be narrowed to a unique
 //! entity stays a native `Shapr3D` pick with an `Unresolved` resolution; this
 //! module never matches by position, centroid, bounding box, or size.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -325,10 +326,10 @@ impl VisitState {
     }
 
     fn spend(&mut self) -> bool {
-        if self.remaining == 0 {
+        let Some(next) = self.remaining.checked_sub(1) else {
             return false;
-        }
-        self.remaining -= 1;
+        };
+        self.remaining = next;
         true
     }
 }
@@ -424,7 +425,10 @@ impl<'a> TopologyResolver<'a> {
                                 continue;
                             }
                             if forward_lineage.entry(old_pid).or_default().insert(new_pid) {
-                                lineage_edges += 1;
+                                let Some(next) = lineage_edges.checked_add(1) else {
+                                    break 'lineage;
+                                };
+                                lineage_edges = next;
                                 if lineage_edges >= MAX_LINEAGE_EDGES {
                                     break 'lineage;
                                 }
@@ -560,7 +564,12 @@ impl<'a> TopologyResolver<'a> {
             None => unresolved_not_found(),
             Some(row) => match row.kind {
                 18 => match names.anchor_target(id) {
-                    Some(target) => self.resolve_inner(names, target, kind, depth + 1, state),
+                    Some(target) => match depth.checked_add(1) {
+                        Some(next_depth) => {
+                            self.resolve_inner(names, target, kind, next_depth, state)
+                        }
+                        None => unresolved_not_found(),
+                    },
                     None => unresolved_not_found(),
                 },
                 16 => resolve_principal(&row.data),
@@ -650,7 +659,10 @@ impl<'a> TopologyResolver<'a> {
             if let [single] = sources.as_slice() {
                 if let Some(src_id) = single.as_i64() {
                     if names.get(src_id).is_some_and(|row| row.kind == 11) {
-                        return self.resolve_inner(names, src_id, kind, depth + 1, state);
+                        let Some(next_depth) = depth.checked_add(1) else {
+                            return unresolved_not_found();
+                        };
+                        return self.resolve_inner(names, src_id, kind, next_depth, state);
                     }
                 }
             }
@@ -719,11 +731,14 @@ impl<'a> TopologyResolver<'a> {
     ) -> ResolvedRef {
         let mut out = BTreeSet::new();
         let mut ambiguous = false;
+        let Some(next_depth) = depth.checked_add(1) else {
+            return unresolved_not_found();
+        };
         for &child_id in ids {
             if state.remaining == 0 {
                 break;
             }
-            match self.resolve_inner(names, child_id, kind, depth + 1, state) {
+            match self.resolve_inner(names, child_id, kind, next_depth, state) {
                 ResolvedRef::Entities(entities) => {
                     for entity in entities {
                         out.insert(entity);
@@ -790,8 +805,11 @@ impl<'a> TopologyResolver<'a> {
         if faces_a.is_empty() || faces_b.is_empty() {
             return unresolved_not_found();
         }
-        let side_a = self.collect_face_nodes(names, faces_a, depth + 1, state);
-        let side_b = self.collect_face_nodes(names, faces_b, depth + 1, state);
+        let Some(next_depth) = depth.checked_add(1) else {
+            return unresolved_not_found();
+        };
+        let side_a = self.collect_face_nodes(names, faces_a, next_depth, state);
+        let side_b = self.collect_face_nodes(names, faces_b, next_depth, state);
         if side_a.is_empty() || side_b.is_empty() {
             return unresolved_not_found();
         }
@@ -825,11 +843,14 @@ impl<'a> TopologyResolver<'a> {
         depth: usize,
         state: &mut VisitState,
     ) -> ResolvedRef {
+        let Some(next_depth) = depth.checked_add(1) else {
+            return unresolved_not_found();
+        };
         let weak_res = data
             .get("weakName")
             .and_then(JsonValue::as_i64)
             .map_or_else(unresolved_not_found, |id| {
-                self.resolve_inner(names, id, TargetKind::Body, depth + 1, state)
+                self.resolve_inner(names, id, TargetKind::Body, next_depth, state)
             });
         let face_names = json_i64_list(data.get("faceNames"));
         let edge_names = json_i64_list(data.get("edgeNames"));
@@ -842,7 +863,7 @@ impl<'a> TopologyResolver<'a> {
         let mut owners = BTreeSet::new();
         for fid in face_names {
             if let ResolvedRef::Entities(items) =
-                self.resolve_inner(names, fid, TargetKind::Face, depth + 1, state)
+                self.resolve_inner(names, fid, TargetKind::Face, next_depth, state)
             {
                 for item in items {
                     if let Some(body_id) = self.body_of_entity(&item) {
@@ -853,7 +874,7 @@ impl<'a> TopologyResolver<'a> {
         }
         for eid in edge_names {
             if let ResolvedRef::Entities(items) =
-                self.resolve_inner(names, eid, TargetKind::Edge, depth + 1, state)
+                self.resolve_inner(names, eid, TargetKind::Edge, next_depth, state)
             {
                 for item in items {
                     if let Some(body_id) = self.body_of_entity(&item) {
@@ -915,11 +936,14 @@ impl<'a> TopologyResolver<'a> {
         depth: usize,
         state: &mut VisitState,
     ) -> ResolvedRef {
+        let Some(next_depth) = depth.checked_add(1) else {
+            return unresolved_not_found();
+        };
         let weak_res = data
             .get("weakName")
             .and_then(JsonValue::as_i64)
             .map_or_else(unresolved_not_found, |id| {
-                self.resolve_inner(names, id, TargetKind::Face, depth + 1, state)
+                self.resolve_inner(names, id, TargetKind::Face, next_depth, state)
             });
         let mut candidates: BTreeSet<EntityRef> = match weak_res {
             ResolvedRef::Entities(items) => items.into_iter().collect(),
@@ -931,7 +955,7 @@ impl<'a> TopologyResolver<'a> {
         };
         if let Some(parent_id) = data.get("parentBodyName").and_then(JsonValue::as_i64) {
             if let ResolvedRef::Entities(items) =
-                self.resolve_inner(names, parent_id, TargetKind::Body, depth + 1, state)
+                self.resolve_inner(names, parent_id, TargetKind::Body, next_depth, state)
             {
                 if let [EntityRef::Body(parent_body)] = items.as_slice() {
                     candidates
@@ -959,7 +983,7 @@ impl<'a> TopologyResolver<'a> {
         let mut resolved_edges = BTreeSet::new();
         for eid in edge_ids {
             if let ResolvedRef::Entities(items) =
-                self.resolve_inner(names, eid, TargetKind::Edge, depth + 1, state)
+                self.resolve_inner(names, eid, TargetKind::Edge, next_depth, state)
             {
                 if let [EntityRef::Edge(edge_id)] = items.as_slice() {
                     resolved_edges.insert(edge_id.clone());
@@ -986,17 +1010,20 @@ impl<'a> TopologyResolver<'a> {
         depth: usize,
         state: &mut VisitState,
     ) -> ResolvedRef {
+        let Some(next_depth) = depth.checked_add(1) else {
+            return unresolved_not_found();
+        };
         let weak_res = data
             .get("weakName")
             .and_then(JsonValue::as_i64)
             .map_or_else(unresolved_not_found, |id| {
-                self.resolve_inner(names, id, TargetKind::Edge, depth + 1, state)
+                self.resolve_inner(names, id, TargetKind::Edge, next_depth, state)
             });
         let parent_body = data
             .get("parentBodyName")
             .and_then(JsonValue::as_i64)
             .and_then(|parent_id| {
-                match self.resolve_inner(names, parent_id, TargetKind::Body, depth + 1, state) {
+                match self.resolve_inner(names, parent_id, TargetKind::Body, next_depth, state) {
                     ResolvedRef::Entities(items) => match items.as_slice() {
                         [EntityRef::Body(body_id)] => Some(body_id.clone()),
                         _ => None,
@@ -1059,7 +1086,7 @@ impl<'a> TopologyResolver<'a> {
             let mut resolved_adj = Vec::new();
             for eid in adj_edge_ids {
                 if let ResolvedRef::Entities(items) =
-                    self.resolve_inner(names, eid, TargetKind::Edge, depth + 1, state)
+                    self.resolve_inner(names, eid, TargetKind::Edge, next_depth, state)
                 {
                     if let [EntityRef::Edge(edge_id)] = items.as_slice() {
                         resolved_adj.push(edge_id.clone());
@@ -1155,13 +1182,17 @@ impl<'a> TopologyResolver<'a> {
                     }
                 }
                 18 => {
-                    if let Some(target) = names.anchor_target(id) {
-                        stack.push((target, depth + 1));
+                    if let (Some(target), Some(next_depth)) =
+                        (names.anchor_target(id), depth.checked_add(1))
+                    {
+                        stack.push((target, next_depth));
                     }
                 }
                 6 => {
-                    for orig in json_i64_list(row.data.get("originals")) {
-                        stack.push((orig, depth + 1));
+                    if let Some(next_depth) = depth.checked_add(1) {
+                        for orig in json_i64_list(row.data.get("originals")) {
+                            stack.push((orig, next_depth));
+                        }
                     }
                 }
                 0 => {
@@ -1173,7 +1204,9 @@ impl<'a> TopologyResolver<'a> {
                         if let [single] = sources.as_slice() {
                             if let Some(src_id) = single.as_i64() {
                                 if names.get(src_id).is_some_and(|r| r.kind == 11) {
-                                    stack.push((src_id, depth + 1));
+                                    if let Some(next_depth) = depth.checked_add(1) {
+                                        stack.push((src_id, next_depth));
+                                    }
                                 }
                             }
                         }
@@ -1402,14 +1435,15 @@ impl<'a> TopologyResolver<'a> {
     ) -> (Selection<O>, usize) {
         let mut seen = BTreeSet::new();
         let mut picks = Vec::with_capacity(raw_ids.len());
-        let mut unresolved = 0;
+        let mut unresolved_flags = Vec::with_capacity(raw_ids.len());
         for &raw_id in raw_ids {
             if seen.insert(raw_id) {
                 let (pick, is_unresolved) = self.build_picked(names, raw_id, kind);
-                unresolved += usize::from(is_unresolved);
+                unresolved_flags.push(is_unresolved);
                 picks.push(pick);
             }
         }
+        let unresolved = unresolved_flags.into_iter().filter(|&flag| flag).count();
         let picks = Members::new(picks).map_or(Picks::Unread, Picks::Named);
         (Selection::new(Anchor::Current, picks), unresolved)
     }

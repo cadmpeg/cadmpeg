@@ -11,10 +11,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use super::feature_options::parameter_option;
-use super::operations::selections::{path_selection, profile_selection, SketchData};
-use super::partial_operands::{Kind, Operands, Partial, Records};
-use super::Reads;
-use crate::design::PmDcParameter;
+use super::operations::selections::{resolved_selection, SelectionKind};
+use super::partial_operands::{Kind, Operands, Partial};
+use super::FinishIndex;
 use crate::feature::loft_sweep::ResolvedSelection;
 use crate::feature::{
     FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
@@ -26,24 +25,15 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     inventory: &FeatureInventory,
-    parameters: &[PmDcParameter],
-    reads: Reads<'_>,
+    index: &FinishIndex<'_>,
     selection_reads: &std::collections::BTreeMap<String, ResolvedSelection>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let sketches = SketchData {
-        sketches: &reads.sketches.sketches,
-        entities: &reads.sketches.entities,
-        arrangements: None,
-    };
+    let sketches = index.sketches;
     super::partial_operands::project(
         ctx,
         ir,
-        Records {
-            inventory,
-            parameters,
-            reads: reads.parameters,
-        },
+        index,
         &Kind {
             native: "inventor:Loft",
             word: "loft",
@@ -89,7 +79,8 @@ pub(super) fn project(
             let mut sections = Vec::with_capacity(partial.sections.len());
             let mut unread_sections = 0_usize;
             for (record, condition) in partial.sections.iter().zip(&partial.conditions) {
-                let Some((profile, read)) = profile_selection(record, selection_reads, sketches)
+                let Some((profile, read)) =
+                    resolved_selection(record, selection_reads, SelectionKind::Profile(sketches))
                 else {
                     continue;
                 };
@@ -105,7 +96,9 @@ pub(super) fn project(
             let mut guides = Vec::with_capacity(partial.rails.len());
             let mut read_rails = 0_usize;
             for rail in &partial.rails {
-                let Some((path, read)) = path_selection(rail, selection_reads) else {
+                let Some((path, read)) =
+                    resolved_selection(rail, selection_reads, SelectionKind::Path)
+                else {
                     continue;
                 };
                 read_rails += usize::from(read);
@@ -117,7 +110,9 @@ pub(super) fn project(
             let mut centerline_read = false;
             let spine = match partial.centerline {
                 Some(record) => {
-                    let Some((path, read)) = path_selection(record, selection_reads) else {
+                    let Some((path, read)) =
+                        resolved_selection(record, selection_reads, SelectionKind::Path)
+                    else {
                         return Ok(None);
                     };
                     centerline_read = read;

@@ -2,13 +2,15 @@
 //! The attribute stream (§5): appearance values, appearance references, and
 //! the appearance table a tessellation patch indexes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use super::{MemberResidue, UnreadReference};
+use super::{add_count, MemberResidue, UnreadReference};
 use crate::layout::{appearance_values, token};
 use crate::loss::PvzLossCode;
 use crate::read::{at, f32x3};
@@ -39,8 +41,8 @@ pub(crate) struct AppearanceTailSummary {
 }
 
 impl AppearanceTailSummary {
-    fn record(&mut self, tail: AppearanceTail) {
-        self.total += 1;
+    fn record(&mut self, tail: AppearanceTail) -> Result<(), CodecError> {
+        add_count(&mut self.total, 1)?;
         let known_word = matches!(tail.word, REFERENCE_TAIL_NONE | 0);
         let known_flag = tail.flag <= 1;
         let known_trailer = tail
@@ -48,30 +50,32 @@ impl AppearanceTailSummary {
             .iter()
             .all(|&byte| byte == REFERENCE_TAIL_FILLER);
         if known_word && known_flag && known_trailer {
-            self.canonical += 1;
+            add_count(&mut self.canonical, 1)?;
             if tail.word == REFERENCE_TAIL_NONE {
-                self.word_none += 1;
+                add_count(&mut self.word_none, 1)?;
             } else {
-                self.word_zero += 1;
+                add_count(&mut self.word_zero, 1)?;
             }
             if tail.flag == 0 {
-                self.flag_zero += 1;
+                add_count(&mut self.flag_zero, 1)?;
             } else {
-                self.flag_one += 1;
+                add_count(&mut self.flag_one, 1)?;
             }
         } else {
-            self.other += 1;
+            add_count(&mut self.other, 1)?;
         }
+        Ok(())
     }
 
-    pub(crate) fn absorb(&mut self, other: &Self) {
-        self.total += other.total;
-        self.word_none += other.word_none;
-        self.word_zero += other.word_zero;
-        self.flag_zero += other.flag_zero;
-        self.flag_one += other.flag_one;
-        self.canonical += other.canonical;
-        self.other += other.other;
+    pub(crate) fn absorb(&mut self, other: &Self) -> Result<(), CodecError> {
+        add_count(&mut self.total, other.total)?;
+        add_count(&mut self.word_none, other.word_none)?;
+        add_count(&mut self.word_zero, other.word_zero)?;
+        add_count(&mut self.flag_zero, other.flag_zero)?;
+        add_count(&mut self.flag_one, other.flag_one)?;
+        add_count(&mut self.canonical, other.canonical)?;
+        add_count(&mut self.other, other.other)?;
+        Ok(())
     }
 
     pub(crate) fn describe(&self) -> String {
@@ -144,7 +148,7 @@ pub(crate) fn read(
                 && record.payload.window().len() == appearance_values::LEN =>
             {
                 if values.is_some() {
-                    residue.appearance_orphan_values += 1;
+                    add_count(&mut residue.appearance_orphan_values, 1)?;
                 }
                 pending = Some(read_values(record.payload)?);
             }
@@ -153,23 +157,23 @@ pub(crate) fn read(
             }
             TEXTURE_REFERENCE => {
                 pending = values;
-                residue.attribute_records.count(record.tag);
+                residue.attribute_records.count(record.tag)?;
             }
             _ if record.is_terminator() => {
                 if values.is_some() {
-                    residue.appearance_orphan_values += 1;
+                    add_count(&mut residue.appearance_orphan_values, 1)?;
                 }
             }
             tag => {
                 if values.is_some() {
-                    residue.appearance_orphan_values += 1;
+                    add_count(&mut residue.appearance_orphan_values, 1)?;
                 }
-                residue.attribute_records.count(tag);
+                residue.attribute_records.count(tag)?;
             }
         }
     }
     if pending.is_some() {
-        residue.appearance_orphan_values += 1;
+        add_count(&mut residue.appearance_orphan_values, 1)?;
     }
     Ok(table)
 }
@@ -194,19 +198,19 @@ fn table_reference(
             });
             table.entries.push(None);
             if values.is_some() {
-                residue.appearance_orphan_values += 1;
+                add_count(&mut residue.appearance_orphan_values, 1)?;
             }
             return Ok(());
         }
     };
     residue.tally.add(PvzLossCode::AttributeAppearanceTail, 1);
-    residue.appearance_tail.record(tail);
+    residue.appearance_tail.record(tail)?;
     table.entries.push(Some(base_index));
     let Some(values) = values else {
         return Ok(());
     };
     match table.defined.entry(base_index) {
-        Entry::Occupied(_) => residue.appearance_redefinitions += 1,
+        Entry::Occupied(_) => add_count(&mut residue.appearance_redefinitions, 1)?,
         Entry::Vacant(slot) => {
             slot.insert(Appearance { name, values });
         }

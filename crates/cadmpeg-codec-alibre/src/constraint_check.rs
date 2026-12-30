@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Agreement of the constraints of a sketch with its stored geometry
 //! (`alibre.md` §4.3).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 

@@ -5,6 +5,8 @@
 //! angles from degrees to radians. At design depth each joint is a design
 //! `Joint` feature on the joint's local frames (`crate::joint`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod primitive;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -346,18 +348,23 @@ impl super::Builder<'_, '_, '_, '_> {
         let id = crate::ids::physical_material(&material.path);
         if self.physical_materials.insert(material.path.clone()) {
             let data = crate::schema::physics::material(material, &mut self.issues);
-            let engineering = super::design::material_data(material, &mut self.issues)
-                .unwrap_or_else(|reason| {
+            let engineering = match super::design::material_data(material, &mut self.issues) {
+                Ok(Some((data, unread))) => {
+                    for name in unread {
+                        let entry = self.tallies.unread_properties.entry(name).or_default();
+                        *entry = entry.checked_add(1).ok_or_else(|| {
+                            cadmpeg_core::CodecError::malformed("unread property count overflows")
+                        })?;
+                    }
+                    Some(data)
+                }
+                Ok(None) => None,
+                Err(reason) => {
                     let schema = crate::design::MATERIAL_DATA_API;
                     self.issues.malformed(material, schema, reason);
                     None
-                })
-                .map(|(data, unread)| {
-                    for name in unread {
-                        *self.tallies.unread_properties.entry(name).or_default() += 1;
-                    }
-                    data
-                });
+                }
+            };
             let density = data
                 .density
                 .map(|value| value * self.kilograms_per_unit / self.scale.powi(3));

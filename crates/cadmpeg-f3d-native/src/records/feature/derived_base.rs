@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The timeline record that owns a `Derived Base Feature` scope.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::records::identity::Located;
 use cadmpeg_core::decode::u64_from_index;
 use serde::{Deserialize, Serialize};
@@ -139,6 +141,9 @@ impl DesignDerivedBaseOwner {
         use crate::layout::{
             derived_base_mirror_companion as companion, derived_base_mirror_scope as mirror,
         };
+        const DOUBLE_BODY_REFERENCE_LEN: usize = 2 * BODY_REFERENCE_LEN;
+        const COMPANION_OWNER_OFFSET: usize = mirror::LEN + companion::OWNER_REFERENCE;
+        const RESULT_BODY_END: usize = mirror::RESULT_BODY_REFERENCE + 1;
 
         let Some(shift) = byte_offset
             .checked_add(u64_from_index(
@@ -149,7 +154,7 @@ impl DesignDerivedBaseOwner {
             return false;
         };
         let in_run = shift == 0
-            || (shift.is_multiple_of(u64_from_index(2 * BODY_REFERENCE_LEN))
+            || (shift.is_multiple_of(u64_from_index(DOUBLE_BODY_REFERENCE_LEN))
                 && self.record_index.offset < self.repeat_offset);
         let in_frame = in_run
             && paired_byte_offset.checked_sub(u64_from_index(REPEAT_FROM_END))
@@ -158,14 +163,13 @@ impl DesignDerivedBaseOwner {
             && self.record_index.value != 0
             && byte_offset.checked_add(u64_from_index(mirror::PAIRED_HEADER))
                 == Some(paired_byte_offset)
-            && byte_offset.checked_add(u64_from_index(mirror::LEN + companion::OWNER_REFERENCE))
+            && byte_offset.checked_add(u64_from_index(COMPANION_OWNER_OFFSET))
                 == Some(self.repeat_offset);
         match self.result_body {
             Some(body) => {
                 in_companion
                     && body.value != 0
-                    && byte_offset.checked_add(u64_from_index(mirror::RESULT_BODY_REFERENCE + 1))
-                        == Some(body.offset)
+                    && byte_offset.checked_add(u64_from_index(RESULT_BODY_END)) == Some(body.offset)
             }
             None => in_frame || in_companion,
         }

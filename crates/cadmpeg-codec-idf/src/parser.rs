@@ -2,6 +2,8 @@
 //! Detection and bounded ASCII parsing of IDF 2.0 / 3.0 / 4.0 (`.emn`, `.emp`)
 //! files.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -419,7 +421,10 @@ pub(crate) fn detect(prefix: View<'_>) -> Confidence {
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        non_empty += 1;
+        let Some(next_non_empty) = non_empty.checked_add(1) else {
+            break;
+        };
+        non_empty = next_non_empty;
         if non_empty > MAX_DETECT_LINES {
             break;
         }
@@ -490,9 +495,11 @@ pub(crate) fn parse(
             ));
         }
         if raw_line.len() > MAX_LINE_BYTES {
+            let line_no = line_idx
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("IDF line index overflow".to_owned()))?;
             return Err(CodecError::WrongFormat(format!(
-                "IDF header line {} exceeds {MAX_LINE_BYTES} bytes",
-                line_idx + 1
+                "IDF header line {line_no} exceeds {MAX_LINE_BYTES} bytes"
             )));
         }
         let trimmed = raw_line.trim();
@@ -558,7 +565,11 @@ pub(crate) fn parse(
             break;
         }
         if raw_line.len() > MAX_LINE_BYTES {
-            noncanonical_lines += 1;
+            let Some(next) = noncanonical_lines.checked_add(1) else {
+                capped = true;
+                break;
+            };
+            noncanonical_lines = next;
             continue;
         }
         let trimmed = raw_line.trim();
@@ -566,19 +577,39 @@ pub(crate) fn parse(
             continue;
         }
         let Ok(tokens) = tokenize_line(trimmed) else {
-            noncanonical_lines += 1;
+            let Some(next) = noncanonical_lines.checked_add(1) else {
+                capped = true;
+                break;
+            };
+            noncanonical_lines = next;
             continue;
         };
         let Some(first) = tokens.first() else {
             continue;
         };
-        if !first.starts_with('.') || first.len() < 2 {
-            noncanonical_lines += 1;
+        let Some(rest) = first.strip_prefix('.') else {
+            let Some(next) = noncanonical_lines.checked_add(1) else {
+                capped = true;
+                break;
+            };
+            noncanonical_lines = next;
+            continue;
+        };
+        if rest.is_empty() {
+            let Some(next) = noncanonical_lines.checked_add(1) else {
+                capped = true;
+                break;
+            };
+            noncanonical_lines = next;
             continue;
         }
-        let section_name = first[1..].to_ascii_uppercase();
+        let section_name = rest.to_ascii_uppercase();
         if section_name.starts_with("END_") {
-            noncanonical_lines += 1;
+            let Some(next) = noncanonical_lines.checked_add(1) else {
+                capped = true;
+                break;
+            };
+            noncanonical_lines = next;
             continue;
         }
         if sections.len() >= MAX_SECTIONS {
@@ -595,12 +626,14 @@ pub(crate) fn parse(
             closed,
         });
         if !closed {
+            let line_no = line_idx
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("IDF line index overflow".to_owned()))?;
             parsed
                 .losses
                 .push(IdfLossCode::ContainerNoncanonical.note(format!(
-                "section .{section_name} opened at line {} without matching .END_{section_name}",
-                line_idx + 1
-            )));
+                    "section .{section_name} opened at line {line_no} without matching .END_{section_name}"
+                )));
         }
 
         if !container_only {
@@ -656,7 +689,11 @@ where
             break;
         }
         if raw_line.len() > MAX_LINE_BYTES {
-            bad_lines += 1;
+            let Some(next) = bad_lines.checked_add(1) else {
+                capped = true;
+                break;
+            };
+            bad_lines = next;
             continue;
         }
         let trimmed = raw_line.trim();
@@ -671,7 +708,11 @@ where
                         break;
                     }
                     if first.starts_with(".END_") {
-                        bad_lines += 1;
+                        let Some(next) = bad_lines.checked_add(1) else {
+                            capped = true;
+                            break;
+                        };
+                        bad_lines = next;
                         closed = true;
                         break;
                     }
@@ -683,7 +724,11 @@ where
                 records.push(tokens);
             }
             Err(()) => {
-                bad_lines += 1;
+                let Some(next) = bad_lines.checked_add(1) else {
+                    capped = true;
+                    break;
+                };
+                bad_lines = next;
             }
         }
     }
@@ -920,6 +965,14 @@ fn consume_optional_owner(records: &[Vec<String>]) -> (Option<IdfOwner>, usize) 
     (None, 0)
 }
 
+fn checked_inc(counter: &mut usize, context: &'static str) -> Result<(), CodecError> {
+    let next = (*counter)
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed(format!("{context} overflow")))?;
+    *counter = next;
+    Ok(())
+}
+
 fn parse_thickness_outline(
     ctx: &DecodeContext<'_>,
     kind: OutlineSectionKind,
@@ -931,7 +984,7 @@ fn parse_thickness_outline(
     let thickness = match records.get(idx) {
         Some(rec) if rec.len() == 1 => match parse_finite_f64(&rec[0]) {
             Some(v) => {
-                idx += 1;
+                checked_inc(&mut idx, "IDF outline record index")?;
                 Some(v)
             }
             None => {
@@ -940,7 +993,7 @@ fn parse_thickness_outline(
                     kind.section_name(),
                     rec[0]
                 )));
-                idx += 1;
+                checked_inc(&mut idx, "IDF outline record index")?;
                 None
             }
         },
@@ -952,7 +1005,12 @@ fn parse_thickness_outline(
             None
         }
     };
-    let vertices = parse_outline_vertices(ctx, kind.section_name(), &records[idx..], losses)?;
+    let vertices = parse_outline_vertices(
+        ctx,
+        kind.section_name(),
+        records.get(idx..).unwrap_or(&[]),
+        losses,
+    )?;
     out.push(OutlineSection {
         kind,
         owner,
@@ -995,7 +1053,7 @@ fn parse_other_outline(
                     );
                 }
             }
-            idx += 1;
+            checked_inc(&mut idx, "IDF outline record index")?;
         } else {
             losses.push(
                 IdfLossCode::ContainerNoncanonical
@@ -1003,7 +1061,12 @@ fn parse_other_outline(
             );
         }
     }
-    let vertices = parse_outline_vertices(ctx, "OTHER_OUTLINE", &records[idx..], losses)?;
+    let vertices = parse_outline_vertices(
+        ctx,
+        "OTHER_OUTLINE",
+        records.get(idx..).unwrap_or(&[]),
+        losses,
+    )?;
     out.push(OutlineSection {
         kind: OutlineSectionKind::OtherOutline,
         owner,
@@ -1029,18 +1092,23 @@ fn parse_routing_outline(
         if rec.len() == 1 {
             if let Some(layers) = RoutingLayers::from_token(&rec[0]) {
                 routing_layers = Some(layers);
-                idx += 1;
+                checked_inc(&mut idx, "IDF outline record index")?;
             } else {
                 losses.push(IdfLossCode::ContainerNoncanonical.note(format!(
                     ".{} routing layers '{}' is unrecognized",
                     kind.section_name(),
                     rec[0]
                 )));
-                idx += 1;
+                checked_inc(&mut idx, "IDF outline record index")?;
             }
         }
     }
-    let vertices = parse_outline_vertices(ctx, kind.section_name(), &records[idx..], losses)?;
+    let vertices = parse_outline_vertices(
+        ctx,
+        kind.section_name(),
+        records.get(idx..).unwrap_or(&[]),
+        losses,
+    )?;
     out.push(OutlineSection {
         kind,
         owner,
@@ -1074,15 +1142,20 @@ fn parse_place_height_outline(
                     rec
                 )));
             }
-            idx += 1;
+            checked_inc(&mut idx, "IDF outline record index")?;
         } else if rec.len() == 1 {
             side = BoardSide::from_token(&rec[0]);
             if side.is_some() {
-                idx += 1;
+                checked_inc(&mut idx, "IDF outline record index")?;
             }
         }
     }
-    let vertices = parse_outline_vertices(ctx, kind.section_name(), &records[idx..], losses)?;
+    let vertices = parse_outline_vertices(
+        ctx,
+        kind.section_name(),
+        records.get(idx..).unwrap_or(&[]),
+        losses,
+    )?;
     out.push(OutlineSection {
         kind,
         owner,
@@ -1102,7 +1175,12 @@ fn parse_via_keepout(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let (owner, idx) = consume_optional_owner(records);
-    let vertices = parse_outline_vertices(ctx, "VIA_KEEPOUT", &records[idx..], losses)?;
+    let vertices = parse_outline_vertices(
+        ctx,
+        "VIA_KEEPOUT",
+        records.get(idx..).unwrap_or(&[]),
+        losses,
+    )?;
     out.push(OutlineSection {
         kind: OutlineSectionKind::ViaKeepout,
         owner,
@@ -1125,7 +1203,7 @@ fn parse_place_region(
     let mut side = None;
     let mut group_name = None;
     if let Some(rec) = records.get(idx) {
-        if rec.len() >= 2 && rec.len() <= 2 {
+        if rec.len() == 2 {
             side = BoardSide::from_token(&rec[0]);
             if !rec[1].is_empty() {
                 group_name = Some(rec[1].clone());
@@ -1136,10 +1214,15 @@ fn parse_place_region(
                         .note(format!(".PLACE_REGION side '{}' is unrecognized", rec[0])),
                 );
             }
-            idx += 1;
+            checked_inc(&mut idx, "IDF outline record index")?;
         }
     }
-    let vertices = parse_outline_vertices(ctx, "PLACE_REGION", &records[idx..], losses)?;
+    let vertices = parse_outline_vertices(
+        ctx,
+        "PLACE_REGION",
+        records.get(idx..).unwrap_or(&[]),
+        losses,
+    )?;
     out.push(OutlineSection {
         kind: OutlineSectionKind::PlaceRegion,
         owner,
@@ -1162,11 +1245,11 @@ fn parse_outline_vertices(
     let mut skipped = 0usize;
     for rec in records {
         if rec.len() < 4 {
-            skipped += 1;
+            checked_inc(&mut skipped, "IDF skipped vertex count")?;
             continue;
         }
         let Ok(loop_label) = rec[0].parse::<i64>() else {
-            skipped += 1;
+            checked_inc(&mut skipped, "IDF skipped vertex count")?;
             continue;
         };
         let (Some(x), Some(y), Some(angle)) = (
@@ -1174,7 +1257,7 @@ fn parse_outline_vertices(
             parse_finite_f64(&rec[2]),
             parse_finite_f64(&rec[3]),
         ) else {
-            skipped += 1;
+            checked_inc(&mut skipped, "IDF skipped vertex count")?;
             continue;
         };
         ctx.charge_entities(1, "idf outline vertex")?;
@@ -1202,7 +1285,7 @@ fn parse_drilled_holes(
     let mut skipped = 0usize;
     for rec in records {
         if rec.len() < 5 {
-            skipped += 1;
+            checked_inc(&mut skipped, "IDF skipped hole count")?;
             continue;
         }
         let (Some(diameter), Some(x), Some(y), Some(plating)) = (
@@ -1211,11 +1294,11 @@ fn parse_drilled_holes(
             parse_finite_f64(&rec[2]),
             HolePlating::from_token(&rec[3]),
         ) else {
-            skipped += 1;
+            checked_inc(&mut skipped, "IDF skipped hole count")?;
             continue;
         };
         if diameter <= 0.0 {
-            skipped += 1;
+            checked_inc(&mut skipped, "IDF skipped hole count")?;
             continue;
         }
         let associated_part = rec[4].clone();
@@ -1247,23 +1330,19 @@ fn parse_placements(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let mut skipped = 0usize;
-    let mut idx = 0usize;
-    while idx < records.len() {
-        let Some(id_rec) = records.get(idx) else {
+    let pairs = records.chunks_exact(2);
+    let has_unpaired_tail = !pairs.remainder().is_empty();
+    for pair in pairs {
+        let [id_rec, pose_rec] = pair else {
             break;
         };
-        let Some(pose_rec) = records.get(idx + 1) else {
-            skipped += 1;
-            break;
-        };
-        idx += 2;
         if id_rec.len() < 3 {
-            skipped += 1;
+            checked_inc(&mut skipped, "IDF skipped placement count")?;
             continue;
         }
         let Some((x, y, z_offset, rotation_deg, side, status)) = parse_placement_pose(pose_rec)
         else {
-            skipped += 1;
+            checked_inc(&mut skipped, "IDF skipped placement count")?;
             continue;
         };
         ctx.charge_entities(1, "idf component placement")?;
@@ -1278,6 +1357,9 @@ fn parse_placements(
             side,
             status,
         });
+    }
+    if has_unpaired_tail {
+        checked_inc(&mut skipped, "IDF skipped placement count")?;
     }
     if skipped > 0 {
         losses.push(IdfLossCode::ContainerNoncanonical.note(format!(
@@ -1364,7 +1446,7 @@ fn parse_footprint(
                 ctx.charge_entities(1, "idf footprint property")?;
                 properties.push((rec[1].clone(), rec[2..].join(" ")));
             } else {
-                skipped_props += 1;
+                checked_inc(&mut skipped_props, "IDF skipped footprint property count")?;
             }
         } else {
             vertex_records.push(rec.clone());
@@ -1398,7 +1480,7 @@ fn parse_notes(
     let mut skipped = 0usize;
     for rec in records {
         if rec.len() < 5 {
-            skipped += 1;
+            checked_inc(&mut skipped, "IDF skipped note count")?;
             continue;
         }
         let (Some(x), Some(y), Some(text_height), Some(text_length)) = (
@@ -1407,7 +1489,7 @@ fn parse_notes(
             parse_finite_f64(&rec[2]),
             parse_finite_f64(&rec[3]),
         ) else {
-            skipped += 1;
+            checked_inc(&mut skipped, "IDF skipped note count")?;
             continue;
         };
         ctx.charge_entities(1, "idf note")?;
@@ -1452,18 +1534,24 @@ impl<'a> Iterator for LineSplitter<'a> {
         let bytes = self.rest.as_bytes();
         for (idx, &b) in bytes.iter().enumerate() {
             if b == b'\n' {
-                let line = &self.rest[..idx];
-                self.rest = &self.rest[idx + 1..];
+                let line = self.rest.get(..idx).unwrap_or(self.rest);
+                self.rest = idx
+                    .checked_add(1)
+                    .and_then(|next| self.rest.get(next..))
+                    .unwrap_or("");
                 return Some(line);
             }
             if b == b'\r' {
-                let line = &self.rest[..idx];
-                let skip = if bytes.get(idx + 1) == Some(&b'\n') {
+                let line = self.rest.get(..idx).unwrap_or(self.rest);
+                let skip = if idx.checked_add(1).and_then(|next| bytes.get(next)) == Some(&b'\n') {
                     2
                 } else {
                     1
                 };
-                self.rest = &self.rest[idx + skip..];
+                self.rest = idx
+                    .checked_add(skip)
+                    .and_then(|next| self.rest.get(next..))
+                    .unwrap_or("");
                 return Some(line);
             }
         }

@@ -315,6 +315,20 @@ pub(crate) enum StepLossCode {
     LocallyRefinedSplineVolumeOmitted,
     /// A locally refined spline entity appears in a file whose declared schema lacks it.
     LocallyRefinedSplineSchemaMismatch,
+    /// A manufacturing operation references a missing or unresolved work-instruction document.
+    OperationDocumentUnresolved,
+    /// A declared action precedence graph contains a cycle.
+    OperationPrecedenceCycle,
+    /// A target schema lacks an operation-to-document or assignment association.
+    OperationAssociationUnavailable,
+    /// A target schema cannot carry an AP242 Edition 4 task-method graph as a usable graph.
+    TaskMethodGraphUnavailable,
+    /// A task-method graph branch or concurrent structure was flattened on export.
+    TaskMethodFlattened,
+    /// A task-method graph element is missing a required exit or method-version link.
+    TaskMethodLinkIncomplete,
+    /// A task-method graph entity appears in a file whose declared schema lacks it.
+    TaskMethodSchemaMismatch,
 }
 }
 
@@ -606,6 +620,15 @@ impl StepLossCode {
             Self::LocallyRefinedSplineSchemaMismatch => {
                 "geometry.locally-refined-spline-schema-mismatch"
             }
+            Self::OperationDocumentUnresolved => "manufacturing.operation-document-unresolved",
+            Self::OperationPrecedenceCycle => "manufacturing.operation-precedence-cycle",
+            Self::OperationAssociationUnavailable => {
+                "manufacturing.operation-association-unavailable"
+            }
+            Self::TaskMethodGraphUnavailable => "manufacturing.task-method-graph-unavailable",
+            Self::TaskMethodFlattened => "manufacturing.task-method-flattened",
+            Self::TaskMethodLinkIncomplete => "manufacturing.task-method-link-incomplete",
+            Self::TaskMethodSchemaMismatch => "manufacturing.task-method-schema-mismatch",
         }
     }
 
@@ -938,6 +961,13 @@ impl StepLossCode {
             Self::LocallyRefinedSplineInvalid | Self::LocallyRefinedSplineSchemaMismatch => {
                 LossTaxonomy::DecodeDiagnostic
             }
+            Self::OperationDocumentUnresolved
+            | Self::OperationPrecedenceCycle
+            | Self::TaskMethodLinkIncomplete
+            | Self::TaskMethodSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
+            Self::OperationAssociationUnavailable
+            | Self::TaskMethodGraphUnavailable
+            | Self::TaskMethodFlattened => LossTaxonomy::SourceAssociationOmitted,
         }
     }
 
@@ -1271,6 +1301,13 @@ mod tests {
                 "geometry.locally-refined-spline-shape-deviation",
                 "geometry.locally-refined-spline-volume-omitted",
                 "geometry.locally-refined-spline-schema-mismatch",
+                "manufacturing.operation-document-unresolved",
+                "manufacturing.operation-precedence-cycle",
+                "manufacturing.operation-association-unavailable",
+                "manufacturing.task-method-graph-unavailable",
+                "manufacturing.task-method-flattened",
+                "manufacturing.task-method-link-incomplete",
+                "manufacturing.task-method-schema-mismatch",
             ]
         );
     }

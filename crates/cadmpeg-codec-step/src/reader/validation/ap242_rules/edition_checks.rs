@@ -1052,3 +1052,139 @@ pub(super) fn check_locally_refined_splines(
         }
     }
 }
+
+/// Edition-scoped standalone validation for manufacturing operation histories,
+/// work-instruction links, and declared precedence graphs (`#5802`).
+pub(super) fn check_manufacturing_operation_links(
+    input: &[u8],
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    let rule = "manufacturing_operation_links";
+    let decoded = crate::reader::manufacturing::decode(input, exchange, 1.0);
+    if decoded.histories.is_empty() {
+        out.emit(
+            rule,
+            "ACTION",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no manufacturing operation instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+    for history in &decoded.histories {
+        if history.diagnostics.is_empty() {
+            out.emit(
+                rule,
+                format!("MANUFACTURING_HISTORY({})", history.part_scope),
+                RuleOutcome::Pass,
+                format!(
+                    "{} operation(s), {} relationship(s), {} document(s) pass {}",
+                    history.operations.len(),
+                    history.relationships.len(),
+                    history.documents.len(),
+                    edition.label()
+                ),
+            );
+        } else {
+            for diag in &history.diagnostics {
+                let target = if diag.affected.is_empty() {
+                    history.part_scope.clone()
+                } else {
+                    diag.affected.join(",")
+                };
+                out.emit(
+                    rule,
+                    format!("{}[{}]", diag.code, target),
+                    RuleOutcome::Fail,
+                    diag.message.clone(),
+                );
+            }
+        }
+    }
+}
+
+/// Edition-scoped standalone validation for AP242 Edition 4 task-method control
+/// graphs (`#5802`). Keeps legal `LOOPING_ELEMENT` constructs strictly distinct
+/// from illegal cycles in action precedence graphs.
+pub(super) fn check_task_method_graph_constraints(
+    input: &[u8],
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    let rule = "task_method_graph_constraints";
+    let decoded = crate::reader::manufacturing::decode(input, exchange, 1.0);
+    if !edition.supports_task_method_graph() {
+        if decoded.task_graphs.is_empty() {
+            out.emit(
+                rule,
+                "TASK_METHOD",
+                RuleOutcome::Unsupported,
+                format!(
+                    "AP242-E4 task-method graph entities are not defined in {}",
+                    edition.label()
+                ),
+            );
+            return;
+        }
+        for graph in &decoded.task_graphs {
+            out.emit(
+                rule,
+                format!("TASK_METHOD_GRAPH({})", graph.id),
+                RuleOutcome::Fail,
+                format!(
+                    "task-method graph entities are not defined in declared schema {} (retained opaque)",
+                    edition.label()
+                ),
+            );
+        }
+        return;
+    }
+    if decoded.task_graphs.is_empty() {
+        out.emit(
+            rule,
+            "TASK_METHOD",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no task-method graph instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+    for graph in &decoded.task_graphs {
+        if graph.diagnostics.is_empty() {
+            out.emit(
+                rule,
+                format!("TASK_METHOD_GRAPH({})", graph.id),
+                RuleOutcome::Pass,
+                format!(
+                    "{} task method(s), {} version(s), {} element(s), {} relationship(s) pass {}",
+                    graph.task_methods.len(),
+                    graph.task_method_versions.len(),
+                    graph.elements.len(),
+                    graph.relationships.len(),
+                    edition.label()
+                ),
+            );
+        } else {
+            for diag in &graph.diagnostics {
+                let target = if diag.affected.is_empty() {
+                    graph.id.as_str().to_owned()
+                } else {
+                    diag.affected.join(",")
+                };
+                out.emit(
+                    rule,
+                    format!("{}[{}]", diag.code, target),
+                    RuleOutcome::Fail,
+                    diag.message.clone(),
+                );
+            }
+        }
+    }
+}

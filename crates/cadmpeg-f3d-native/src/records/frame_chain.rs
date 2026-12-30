@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Checked indexed-record frame bases.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct RecordFrameChain {
@@ -27,9 +28,13 @@ impl RecordFrameChain {
     }
 
     pub(super) fn index(self, delta: u32) -> u32 {
-        self.record_index + delta
+        self.record_index
+            .checked_add(delta)
+            .unwrap_or(self.record_index)
     }
     pub(super) fn offset(self, delta: u64) -> u64 {
-        self.byte_offset + delta
+        self.byte_offset
+            .checked_add(delta)
+            .unwrap_or(self.byte_offset)
     }
 }

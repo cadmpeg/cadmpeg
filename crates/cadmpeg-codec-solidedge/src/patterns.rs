@@ -48,7 +48,7 @@ use crate::extents::PART_CLASS;
 use crate::face_names::{face_topo_name, is_blend_operation, ProducerLink, ProducerLinks};
 use crate::feature_list::{
     apply, feature_id, feature_indices, function_name, function_span, Kind, Listed, ListedIndex,
-    GROUP_CLASS, PLANE_CLASS,
+    CONSTRUCTION_CLASS, GROUP_CLASS, PLANE_CLASS,
 };
 use crate::layout::{
     arc_2d, dummy_fast_pattern_slots, fast_mirror_seed_list, fast_mirror_slots,
@@ -315,13 +315,14 @@ pub(crate) fn smart_pattern_operands(group: &Object<'_>) -> Option<SmartPattern>
     })
 }
 
-/// Read the entry names and form-3 `CLSID_JMPart` list of a group using the
+/// Read the entry names and form-3 object list of a group using the
 /// `[count, 1, 1, 1]` header and `[1, 1]` name separators (§8.3).
 fn read_result_group<'a>(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &'a Object<'_>,
     expected_count: Option<usize>,
+    allowed_classes: &[&str],
 ) -> Option<(Vec<&'a [u8]>, Vec<u32>)> {
     let count = usize::try_from(View::u32_le_at(
         object.bytes,
@@ -352,7 +353,7 @@ fn read_result_group<'a>(
         .iter()
         .all(|&part_id| {
             cluster
-                .object_of_class(types, part_id, PART_CLASS)
+                .object_of_classes(types, part_id, allowed_classes)
                 .is_some()
         })
         .then_some((names, parts))
@@ -367,7 +368,8 @@ pub(crate) fn smart_pattern_result_parts(
     seed_count: usize,
 ) -> Option<Vec<u32>> {
     let result = cluster.object_of_class(types, id, GROUP_CLASS)?;
-    read_result_group(cluster, types, &result, Some(seed_count)).map(|(_, parts)| parts)
+    read_result_group(cluster, types, &result, Some(seed_count), &[PART_CLASS])
+        .map(|(_, parts)| parts)
 }
 
 /// The child `JMHoleFunction` identifiers of a listed
@@ -378,7 +380,7 @@ pub(crate) fn user_defined_hole_group_parts(
     group: &Object<'_>,
 ) -> Option<Vec<u32>> {
     counted_name_end(group.bytes, USER_DEFINED_PATTERN_FUNCTION)?;
-    let (_, parts) = read_result_group(cluster, types, group, None)?;
+    let (_, parts) = read_result_group(cluster, types, group, None, &[PART_CLASS])?;
     parts
         .iter()
         .all(|&part_id| {
@@ -1350,7 +1352,13 @@ pub(crate) fn mirror_copy_entries(
         return None;
     }
     let copies_obj = cluster.object_of_class(types, copy_list_id, GROUP_CLASS)?;
-    let (names, copies) = read_result_group(cluster, types, &copies_obj, Some(seeds.len()))?;
+    let (names, copies) = read_result_group(
+        cluster,
+        types,
+        &copies_obj,
+        Some(seeds.len()),
+        &[PART_CLASS, CONSTRUCTION_CLASS],
+    )?;
     let mut pairs = Vec::with_capacity(seeds.len());
     for ((&seed_id, &copy_id), entry_name) in seeds.iter().zip(&copies).zip(&names) {
         if listed_ids.contains(&copy_id) {
@@ -1581,12 +1589,16 @@ fn record_group_links(
                 let Some(seed_obj) = cluster.object(seed_id) else {
                     return false;
                 };
-                if types.class_name(seed_obj.form, seed_obj.flags) != Some(PART_CLASS) {
-                    return true;
-                }
+                let seed_class = types.class_name(seed_obj.form, seed_obj.flags);
                 let Some(copy_obj) = cluster.object(copy_id) else {
                     return false;
                 };
+                if seed_class != types.class_name(copy_obj.form, copy_obj.flags) {
+                    return false;
+                }
+                if seed_class != Some(PART_CLASS) {
+                    return true;
+                }
                 let seed_fn = function_name(&seed_obj);
                 seed_fn.is_some() && seed_fn == function_name(&copy_obj)
             });

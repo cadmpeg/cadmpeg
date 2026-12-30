@@ -1109,3 +1109,63 @@ fn fixed_object_table_handles_boundary_crossing_monotone_run() {
     })
     .is_none());
 }
+
+#[test]
+fn polynomial_spline_accepts_forms_3_and_7_with_unit_weights() {
+    // Form 3 (clamped piecewise-polynomial quadratic): 3 poles, order 3, 6 knots.
+    let mut form3 = vec![0x00];
+    form3.extend_from_slice(&SPLINE_HEADER_MARKER);
+    form3.extend_from_slice(&[0x04, 4, 4, 3]);
+    form3.extend_from_slice(&SPLINE_KNOTS_MARKER);
+    form3.push(7);
+    for k in [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] {
+        form3.extend_from_slice(&encode_om_f64(k));
+    }
+    form3.extend_from_slice(&SPLINE_POLES_MARKER);
+    form3.push(13);
+    for p in [0.0, 0.0, 0.0, 1.0, 5.0, 10.0, 0.0, 1.0, 10.0, 0.0, 0.0, 1.0] {
+        form3.extend_from_slice(&encode_om_f64(p));
+    }
+    let s3 = parse_model_spline(&form3, 1.0).expect("form 3 polynomial spline");
+    assert_eq!(s3.degree, 2);
+    assert_eq!(s3.poles.len(), 3);
+
+    // Form 7 (piecewise-linear): 3 poles, order 2, 5 knots.
+    let mut form7 = vec![0x00];
+    form7.extend_from_slice(&SPLINE_HEADER_MARKER);
+    form7.extend_from_slice(&[0x04, 4, 3, 7]);
+    form7.extend_from_slice(&SPLINE_KNOTS_MARKER);
+    form7.push(6);
+    for k in [0.0, 0.0, 0.5, 1.0, 1.0] {
+        form7.extend_from_slice(&encode_om_f64(k));
+    }
+    form7.extend_from_slice(&SPLINE_POLES_MARKER);
+    form7.push(13);
+    for p in [0.0, 0.0, 0.0, 1.0, 5.0, 5.0, 0.0, 1.0, 10.0, 0.0, 0.0, 1.0] {
+        form7.extend_from_slice(&encode_om_f64(p));
+    }
+    let s7 = parse_model_spline(&form7, 1.0).expect("form 7 piecewise-linear spline");
+    assert_eq!(s7.degree, 1);
+    assert_eq!(s7.poles.len(), 3);
+
+    // Non-unit weight on form 3 must still be refused.
+    let mut bad_form3 = vec![0x00];
+    bad_form3.extend_from_slice(&SPLINE_HEADER_MARKER);
+    bad_form3.extend_from_slice(&[0x04, 4, 4, 3]);
+    bad_form3.extend_from_slice(&SPLINE_KNOTS_MARKER);
+    bad_form3.push(7);
+    for k in [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] {
+        bad_form3.extend_from_slice(&encode_om_f64(k));
+    }
+    bad_form3.extend_from_slice(&SPLINE_POLES_MARKER);
+    bad_form3.push(13);
+    for p in [0.0, 0.0, 0.0, 1.0, 5.0, 10.0, 0.0, 2.0, 10.0, 0.0, 0.0, 1.0] {
+        bad_form3.extend_from_slice(&encode_om_f64(p));
+    }
+    assert!(parse_model_spline(&bad_form3, 1.0).is_none());
+
+    // Unsupported form 4 must still be refused.
+    let mut bad_form = form3;
+    bad_form[8] = 4;
+    assert!(parse_model_spline(&bad_form, 1.0).is_none());
+}

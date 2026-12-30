@@ -8,6 +8,8 @@
 //! sense agrees with the outward normal of the standard torus, and to the
 //! right where it does not.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::geometry::periods::{band_above, ring_band, RingBand, RING_BAND_SLACK};
@@ -61,7 +63,7 @@ pub(super) fn tube_band(
     if lift == 0.0 {
         return unchanged(turns);
     }
-    let upper = &rings[1 - lower];
+    let upper = &rings[usize::from(lower == 0)];
     for oriented in &upper.uses {
         match turns.iter_mut().find(|(index, _)| index == oriented) {
             Some((_, shift)) => shift[1] += lift * TAU,

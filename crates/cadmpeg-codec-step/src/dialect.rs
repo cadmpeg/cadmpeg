@@ -499,6 +499,21 @@ impl StepSchema {
         matches!(self, Self::Ap242Edition2 | Self::Ap242Edition3)
     }
 
+    /// Whether the schema defines `action_method_with_associated_documents`.
+    pub(crate) const fn supports_action_method_with_documents(self) -> bool {
+        matches!(
+            self,
+            Self::Ap214 | Self::Ap242Edition1 | Self::Ap242Edition2 | Self::Ap242Edition3
+        )
+    }
+
+    /// Whether the schema defines `applied_action_assignment`,
+    /// `applied_organization_assignment`, and
+    /// `applied_person_and_organization_assignment`.
+    pub(crate) const fn supports_applied_manufacturing_assignments(self) -> bool {
+        !matches!(self, Self::Ap203Edition1)
+    }
+
     /// Whether the schema holds `cartesian_transformation_operator_3d`.
     pub(crate) const fn supports_operator_3d(self) -> bool {
         !matches!(self, Self::Ap203Edition1)

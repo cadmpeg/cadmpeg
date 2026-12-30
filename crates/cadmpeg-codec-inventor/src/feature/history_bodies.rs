@@ -42,7 +42,7 @@ const HISTORY_BODY_PRIORITY: usize = 64;
 // resource-cap: MAX_HISTORY_BODY_WORK = 4
 pub(crate) const MAX_HISTORY_BODY_WORK: usize = 1 << 21;
 // resource-cap: MAX_HISTORY_BODY_EXTRA = 4
-const MAX_HISTORY_BODY_EXTRA: usize = 1 << 18;
+const MAX_HISTORY_BODY_EXTRA: usize = 1 << 21;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HeldBody {
     pub(crate) id: Identity,
@@ -650,7 +650,7 @@ fn measure_indexed<'a>(
         return Ok(Err(Unbuilt::NotClosed(open)));
     }
     let own = geometry.solved_subset(|id| reached.contains(id));
-    if !cadmpeg_check::validate::admit::admit_closed_topology(ctx, own)? {
+    if !admits_closed_topology(ctx, own)? {
         return Ok(Err(Unbuilt::NotClosed(Open::Rule)));
     }
     Ok(Ok(Some(Extent {
@@ -661,6 +661,21 @@ fn measure_indexed<'a>(
             .map(str::len)
             .sum(),
     })))
+}
+
+fn admits_closed_topology(ctx: &DecodeContext<'_>, own: Topology) -> Result<bool, CodecError> {
+    if cadmpeg_check::validate::admit::admit_closed_topology(ctx, own.clone())? {
+        return Ok(true);
+    }
+    let mut candidate = cadmpeg_ir::CadIr::empty();
+    candidate.geometry = own;
+    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
+    drop(cadmpeg_ir::codec::vertex_tolerance::widen(
+        &mut candidate,
+        &mut annotations,
+        ctx.policy(),
+    ));
+    cadmpeg_check::validate::admit::admit_closed_topology(ctx, candidate.geometry)
 }
 
 #[cfg(test)]

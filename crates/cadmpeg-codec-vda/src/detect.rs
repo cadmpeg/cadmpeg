@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded content detection for DIN 66301 `VDA-FS` 1.0 and 2.0 ASCII files.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::codec::Confidence;
 
 // resource-cap: MAX_PREFIX_DETECT_BYTES = 1
@@ -151,14 +153,17 @@ fn scan_str(text: &str, truncated: bool, max_lines: usize) -> Confidence {
     for (line_idx, raw_line) in text.lines().take(max_lines).enumerate() {
         let raw_line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
         if looks_like_iges_card(raw_line) {
-            iges_card_lines += 1;
+            let Some(next) = iges_card_lines.checked_add(1) else {
+                return Confidence::No;
+            };
+            iges_card_lines = next;
             if iges_card_lines >= 2 || line_idx == 0 {
                 return Confidence::No;
             }
         }
 
-        if header_skip_remaining > 0 {
-            header_skip_remaining -= 1;
+        if let Some(next) = header_skip_remaining.checked_sub(1) {
+            header_skip_remaining = next;
             continue;
         }
 
@@ -200,7 +205,9 @@ fn scan_str(text: &str, truncated: bool, max_lines: usize) -> Confidence {
             || upper.starts_with("BEGINSET /")
             || upper == "BEGINSET"
         {
-            total_entities += 1;
+            if let Some(next) = total_entities.checked_add(1) {
+                total_entities = next;
+            }
             continue;
         }
 
@@ -223,8 +230,12 @@ fn scan_str(text: &str, truncated: bool, max_lines: usize) -> Confidence {
                         .any(|candidate| kw.eq_ignore_ascii_case(candidate))
                     {
                         if !rest.contains(';') && !rest.contains('{') && !rest.contains('}') {
-                            geom_entities += 1;
-                            total_entities += 1;
+                            if let Some(next) = geom_entities.checked_add(1) {
+                                geom_entities = next;
+                            }
+                            if let Some(next) = total_entities.checked_add(1) {
+                                total_entities = next;
+                            }
                             continue;
                         }
                     } else if VDA_AUX_KEYWORDS
@@ -234,19 +245,26 @@ fn scan_str(text: &str, truncated: bool, max_lines: usize) -> Confidence {
                         && !rest.contains('{')
                         && !rest.contains('}')
                     {
-                        total_entities += 1;
+                        if let Some(next) = total_entities.checked_add(1) {
+                            total_entities = next;
+                        }
                         continue;
                     }
                 } else if rhs.eq_ignore_ascii_case("BEGINSET") || rhs.eq_ignore_ascii_case("ENDSET")
                 {
-                    total_entities += 1;
+                    if let Some(next) = total_entities.checked_add(1) {
+                        total_entities = next;
+                    }
                     continue;
                 }
             }
         }
 
         if !saw_header && total_entities == 0 {
-            non_vda_leading_lines += 1;
+            let Some(next) = non_vda_leading_lines.checked_add(1) else {
+                return Confidence::No;
+            };
+            non_vda_leading_lines = next;
             if non_vda_leading_lines >= 4 {
                 return Confidence::No;
             }
