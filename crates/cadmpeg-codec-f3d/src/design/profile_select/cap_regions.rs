@@ -1090,9 +1090,10 @@ impl StoredLoops {
 /// inside it equals its boundary, and that outline holds only named and later
 /// curves. The caps of one plane show the selection when every stored loop has
 /// a curve on their outlines. Planes that show different selections, or no
-/// plane that shows every loop, give `None`. So does a Cut without two end
-/// planes: a face that it leaves beside the picked area is no cap, and only the
-/// second plane tells the two apart.
+/// plane that shows every loop, give `None`. A Join or a Cut also leaves the
+/// face beside the picked area, which the curves of the profile bound too. For
+/// these, each cap needs a stored outward normal and the travel needs two end
+/// planes, since [`bounds_other_material`] tells the two apart only then.
 pub(super) fn stored_loop_selection(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
@@ -1100,9 +1101,13 @@ pub(super) fn stored_loop_selection(
     (offsets, operation): (&[f64], DesignExtrudeOperation),
     stored: &StoredLoops,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
+    let leaves_face_beside = matches!(
+        operation,
+        DesignExtrudeOperation::Join | DesignExtrudeOperation::Cut
+    );
     if stored.named.is_empty()
         || stored.named.iter().any(HashSet::is_empty)
-        || (operation == DesignExtrudeOperation::Cut && offsets.len() < 2)
+        || (leaves_face_beside && offsets.len() < 2)
     {
         return Ok(None);
     }
@@ -1133,6 +1138,7 @@ pub(super) fn stored_loop_selection(
             let state = (&*topology, &index);
             if (frame.height(origin) - offset).abs() > tolerance
                 || bounds_other_material(&frame, state, face, offsets, operation, tolerance)
+                || (leaves_face_beside && topology.outward_normal(face).is_none())
             {
                 continue;
             }

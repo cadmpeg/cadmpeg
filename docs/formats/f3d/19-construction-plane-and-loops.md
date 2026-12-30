@@ -105,7 +105,7 @@ The loops of a counted `Extrude` selection can stop bounding a region of the `Sk
 - Each outline curve is a named curve, or a curve whose persistent identity is above every named identity. At least one outline curve is named.
 - Each stored loop has a curve on the outlines of the caps of one plane. A plane without this property gives no selection.
 - All planes that give a selection give the same regions.
-- A cap looks to the side that the operation leaves. A `Cut` has two decoded travel planes, because one plane does not tell a cap from the face beside the picked area.
+- A cap looks to the side that the operation leaves. A `Join` or a `Cut` has two decoded travel planes, and each of its caps has a stored outward normal. Without these, a cap is not told from the face beside the picked area.
 
 Other outcomes leave the pick native. The reading adds `feature.profile-region-identities-stale` to the codes of the fallback.
 

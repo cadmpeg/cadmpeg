@@ -450,11 +450,23 @@ fn faces_without_a_stored_sense_leave_both_caps_and_the_pick_native() {
     assert!(pocket_regions(DesignExtrudeOperation::Cut, None).is_none());
 }
 
-/// The regions that `faces` show for a selection with the stored `loops`, when
-/// the Sketch gained the `later` curves after the selection was stored.
+/// As [`stored_loop_regions_with_senses`], for faces without a stored sense.
 fn stored_loop_regions(
     operation: DesignExtrudeOperation,
     (entities, faces): (&[SketchEntity], &[PlaneFace]),
+    offsets: &[f64],
+    loops: &[&[usize]],
+    later: &[usize],
+) -> Option<Vec<SketchProfileRegion>> {
+    stored_loop_regions_with_senses(operation, (entities, faces, &[]), offsets, loops, later)
+}
+
+/// The regions that `faces` show for a selection with the stored `loops`, when
+/// the Sketch gained the `later` curves after the selection was stored.
+/// `senses` states which faces look along the sketch normal.
+fn stored_loop_regions_with_senses(
+    operation: DesignExtrudeOperation,
+    (entities, faces, senses): (&[SketchEntity], &[PlaneFace], &[(i64, bool)]),
     offsets: &[f64],
     loops: &[&[usize]],
     later: &[usize],
@@ -470,7 +482,13 @@ fn stored_loop_regions(
         later: ids(later),
     };
     let required = ids(&loops.concat());
-    let history = cut_history(AsmHistoricalTopology::default(), plane_faces(faces));
+    let mut after = plane_faces(faces);
+    for &(face, forward) in senses {
+        after
+            .face_senses
+            .push(AsmHistoricalFaceSense { face, forward });
+    }
+    let history = cut_history(AsmHistoricalTopology::default(), after);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let work = ProfileGeometryWork::new();
     let resolution = ScopedExtrudeProfileResolution {
@@ -560,10 +578,40 @@ fn a_cap_selects_the_region_that_a_later_curve_closes_around_a_hole() {
         select(DesignExtrudeOperation::NewBody, &[]).is_none(),
         "the outline holds a curve that is neither named nor later"
     );
-    assert!(
-        select(DesignExtrudeOperation::Cut, &[3]).is_none(),
-        "one end plane does not tell a cap of a Cut from the face beside it"
-    );
+    for operation in [DesignExtrudeOperation::Cut, DesignExtrudeOperation::Join] {
+        assert!(
+            select(operation, &[3]).is_none(),
+            "one end plane does not tell a cap of a {operation:?} from the face beside it"
+        );
+    }
+}
+
+#[test]
+fn the_caps_of_a_cut_or_a_join_need_a_stored_sense() {
+    let (entities, [left, right]) = separate_rectangles();
+    let named: [&[usize]; 2] = [&[0, 1, 2, 3], &[4, 5, 6, 7]];
+    for (operation, far) in [
+        (DesignExtrudeOperation::Cut, -3.0),
+        (DesignExtrudeOperation::Join, 3.0),
+    ] {
+        let faces = [(1, far, vec![left.clone()]), (2, far, vec![right.clone()])];
+        let select = |senses: &[(i64, bool)]| {
+            stored_loop_regions_with_senses(
+                operation,
+                (&entities, &faces, senses),
+                &[0.0, far],
+                &named,
+                &[],
+            )
+        };
+        let both = select(&[(1, true), (2, true)]).expect("both far caps");
+        assert_eq!(hole_counts(&both), [0, 0], "{operation:?}");
+        assert!(select(&[]).is_none(), "{operation:?} without senses");
+        assert!(
+            select(&[(1, false), (2, false)]).is_none(),
+            "{operation:?} with faces that look to the other side"
+        );
+    }
 }
 
 #[test]
