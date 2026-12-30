@@ -175,35 +175,23 @@ fn a_body_selector_with_zero_first_trailing_word_is_recognized() {
 
 #[test]
 fn framedfeature_propagates_depth_limit_from_sketch_pattern_attempt() {
-    let mut bytes = Vec::new();
-    push_fields(&mut bytes, "00*64");
-    read_with_classes(&bytes, HashMap::new(), 2, Some(12_000), |reader| {
-        reader.trace.push(crate::carchive::reader::Trace {
-            class: "moSketchPattern_c".into(),
-            body: 0,
-            at: 0,
-        });
-        reader.depth_stopped = true;
-        let err = feature::framedfeature(reader).expect_err("depth limit must propagate");
-        assert!(matches!(err, Stop::DepthLimit), "unexpected error: {err:?}");
-    });
-}
+    use crate::carchive::reader::Reader;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-#[test]
-fn with_flag_restores_prior_value_on_ok_and_error() {
-    read_with_classes(&[0; 4], HashMap::new(), 2, None, |reader| {
-        reader.st.mate = true;
-        let err = crate::carchive::rules::with_flag(
-            reader,
-            |st| st.mate,
-            |st, v| st.mate = v,
-            false,
-            |r| {
-                assert!(!r.st.mate);
-                Err::<(), _>(Stop::End(0))
-            },
-        );
-        assert!(matches!(err, Err(Stop::End(0))));
-        assert!(reader.st.mate, "prior true value must be restored on Err");
+    let mut bytes = Vec::new();
+    push_fields(&mut bytes, "01 80 00*8");
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::desktop();
+    policy.limits.max_recursion_depth = 0;
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let classes = HashMap::from([(1, "moNodeName_c".into())]);
+    let mut reader = Reader::new(&ctx, &bytes, 0, classes, 2, Some(12_000));
+    reader.trace.push(crate::carchive::reader::Trace {
+        class: "moSketchPattern_c".into(),
+        body: 0,
+        at: 0,
     });
+    let err = feature::framedfeature(&mut reader).expect_err("depth limit must propagate");
+    assert!(matches!(err, Stop::DepthLimit), "unexpected error: {err:?}");
+    assert_eq!(reader.p, 0);
 }

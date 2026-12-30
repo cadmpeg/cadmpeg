@@ -1026,15 +1026,24 @@ fn open_compound_stream_payload(
     })
 }
 
-fn split_stream_payload(
-    content: StreamPayload,
-) -> Result<(Option<Vec<u8>>, Option<u32>), Range<usize>> {
+struct SplitStream {
+    bytes: Option<Vec<u8>>,
+    count_mismatch: Option<u32>,
+}
+
+fn split_stream_payload(content: StreamPayload) -> Result<SplitStream, Range<usize>> {
     match content {
-        StreamPayload::Stored => Ok((None, None)),
+        StreamPayload::Stored => Ok(SplitStream {
+            bytes: None,
+            count_mismatch: None,
+        }),
         StreamPayload::Decoded {
             bytes,
             count_mismatch,
-        } => Ok((Some(bytes), count_mismatch)),
+        } => Ok(SplitStream {
+            bytes: Some(bytes),
+            count_mismatch,
+        }),
         StreamPayload::Unreadable(span) => Err(span),
     }
 }
@@ -1070,7 +1079,10 @@ fn compound_stream(
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<CompoundStream, CodecError> {
     let stream = compound_stream_name(path, directory_id);
-    let (decoded_bytes, count_mismatch) = match split_stream_payload(content) {
+    let SplitStream {
+        bytes: decoded_bytes,
+        count_mismatch,
+    } = match split_stream_payload(content) {
         Ok(parts) => parts,
         Err(span) => {
             given_up.push(give_up_wrapped_member(
@@ -1185,7 +1197,10 @@ fn compound_streams_with_workers(
                 open_compound_stream_payload(fork_ctx, &snapshot, entry, configuration_bodies)
                     .ok()?
                     .ok()?;
-            let (decoded_bytes, count_mismatch) = split_stream_payload(content).ok()?;
+            let SplitStream {
+                bytes: decoded_bytes,
+                count_mismatch,
+            } = split_stream_payload(content).ok()?;
             let path = entry.path();
             let directory_id = entry.id().directory_id();
             let semantic_payload = decoded_bytes.as_deref().unwrap_or(&payload);
@@ -1877,6 +1892,7 @@ pub(crate) fn is_admissible_body_section_for(name: &str, allow_deltas: bool) -> 
         && virtual_component_key(name).is_none()
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct DigestPart<'a> {
     pub(crate) stream: &'a cadmpeg_ir::StreamName,
     pub(crate) stored: &'a [u8],

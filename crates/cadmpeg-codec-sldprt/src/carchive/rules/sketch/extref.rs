@@ -3,7 +3,33 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::*;
+use super::{
+    arc_circle, arc_circle_at, arc_range_before_circle_at, at_off, backed_geometry_at, bad, blob,
+    body_handle_block, comp_profile_point_end, context_component_at, cseh_tail, cseh_transforms,
+    curve_body_block_at, edge_circle, edge_circle_mark, edge_circle_values, edge_lead_narrow,
+    entname, extent_face_box, extent_face_tail_at, f64s, face_two_handle_box, frame,
+    group_curve_end, handle_run, handle_tail_at, handle_transforms_after_zeros, handle_version,
+    in_context_body_ffs_lead, in_context_cylinder_at, in_context_face_body_at, isclass, iscomp,
+    isver, line_direction, line_handle_in, mate_reference_tail, mate_selection_start, name_tail,
+    named_block_len, named_handle, named_handle_9000, named_words_block, named_zero_version_block,
+    objat, object_after_zeros, off, selection_head, sentinel_box, sub, sub_at,
+    synch_edge_handle_at, synch_group_box_end, synch_group_handle_at, tagword,
+    three_sentinel_head_at, two_word, version_tail, versioned_name_at, vertex_handle_len,
+    zeros12_then, Ptr, Reader, Res, BODY_BLOCK_VERSION_ZEROS, BODY_HANDLE_RUN_LEAD,
+    BODY_HANDLE_SHORT_TAIL_ZEROS, BODY_HANDLE_TAIL_ZEROS, BODY_HANDLE_WORD_LEAD, CSEH_ZEROS,
+    CURVE_BODY_AT, CURVE_BODY_ID_AT, CURVE_BODY_VERSION_AT, CURVE_EDGE_LONG_SCALE_AT,
+    CURVE_EDGE_LONG_VERSION_AT, CURVE_EDGE_SCALE_AT, CURVE_EDGE_TAIL_ZEROS, CURVE_FLAG_TAIL_ZEROS,
+    EDGE_CIRCLE_GAP, END_POINT_RUN_AT, EXTENT_FACE_TAIL_BACK, FACE_BARE_TAIL_ZEROS, FACE_BOX_LEAD,
+    FACE_BOX_TAIL, FACE_ENTITY_BLOCK, FACE_HANDLE_REACH, FACE_TWO_RUN_BOX_LEAD, FACE_TWO_RUN_ZEROS,
+    GROUP_POINT_AFTER_RUN, GROUP_POINT_REACH, HANDLE_ZERO_VERSION_TAIL, IN_CONTEXT_BODY_LEAD,
+    IN_CONTEXT_CYLINDER_VALUES, IN_CONTEXT_FACE_VALUES_REACH, IN_CONTEXT_TAIL_REACH,
+    LINE_NAME_LEAD, M12345, NAMED_HANDLE_EARLY_LEAD, NAMED_VERTEX_LEAD, NAMED_VERTEX_NEAR,
+    NEXT_REFERENCES, PLANE_LINE_HANDLE, PLANE_LINE_REACH, SHORT_BLOCK_PAIR_AT, SHORT_BLOCK_SKIP,
+    SHORT_BLOCK_VERSION_AT, SILHOUETTE_NAME_LEAD, SILHOUETTE_NAME_ZEROS, SILHOUETTE_ZEROS,
+    STRING_MARKER, SUPPORT_VERSION_LEAD, SUPPORT_VERSION_ZEROS, SYNCH_EDGE_POINT_AT,
+    SYNCH_EDGE_REACH, SYNCH_EDGE_VALUES, SYNCH_EDGE_VALUES_AT, SYNCH_GROUP_HANDLE,
+    SYNCH_GROUP_REACH, SYNCH_GROUP_VALUES, SYNCH_GROUP_VALUES_AT, V,
+};
 
 pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     let me = reader

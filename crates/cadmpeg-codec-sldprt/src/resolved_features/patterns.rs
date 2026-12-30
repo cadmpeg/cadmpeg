@@ -402,11 +402,7 @@ fn mirror_plane_tail_end(tail: &[u8]) -> Option<usize> {
         let nx = View::f64_le_at(tail, body_start.checked_add(56)?)?;
         let ny = View::f64_le_at(tail, body_start.checked_add(64)?)?;
         let nz = View::f64_le_at(tail, body_start.checked_add(72)?)?;
-        if crate::axis_tail::unit_direction_within([nx, ny, nz], 2.0 * EPS_MIRROR_PLANE_NORMAL)
-            .is_none()
-        {
-            return None;
-        }
+        crate::axis_tail::unit_direction_within([nx, ny, nz], 2.0 * EPS_MIRROR_PLANE_NORMAL)?;
         let transform_count = match tail.get(body_start.checked_add(80)?).copied() {
             Some(0) => 3usize,
             Some(1) => 12,
